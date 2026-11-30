@@ -237,6 +237,43 @@ fn a_module_type_card_holds_a_config_fragment_and_its_ports() {
 }
 
 #[test]
+fn a_module_type_card_leads_with_what_the_type_does_to_the_sound() {
+    let registry = ModuleRegistry::default();
+    let (index, _) = gather(snapshot(false, Vec::new()));
+    for name in registry.types() {
+        let about = registry.about(name).unwrap();
+        let when = &card(&index, FindKind::ModuleType, name).when;
+        assert!(when.starts_with(about), "{name}: {when}");
+        // The sentence comes before the controls, and before the reason a
+        // type that needs a config could not be described.
+        let rest = &when[about.len()..];
+        assert!(
+            rest.is_empty() || rest.starts_with(" Controls: ") || rest.starts_with(" Needs a "),
+            "{name}: {when}"
+        );
+    }
+    // A type with no sentence, as a development registered by a piece has
+    // none, still says what it is.
+    let mut list =
+        ModuleTypeList::from_registry(&registry, SAMPLE_RATE, RegistryScope::Builtins, &{
+            crate::rpc::ModuleTypeQuery {
+                types: Some(vec!["adsr".into()]),
+                detail: crate::rpc::TypeDetail::Full,
+            }
+        })
+        .unwrap();
+    if let Some(crate::rpc::ModuleTypeDetail::Available { info }) = list
+        .details
+        .as_mut()
+        .and_then(|details| details.first_mut())
+    {
+        info.about = None;
+    }
+    let when = &module_type_entries(&list)[0].card.when;
+    assert!(when.starts_with("An adsr module. Controls: "), "{when}");
+}
+
+#[test]
 fn a_loaded_piece_lists_each_control_with_the_call_that_reaches_it() {
     let registry = ModuleRegistry::default();
     let piece = snapshot(
