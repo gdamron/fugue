@@ -26,10 +26,10 @@ use super::synonyms;
 /// searches for.
 #[rustfmt::skip]
 pub const EVERYDAY: &[(&[&str], &[&str])] = &[
-    (&["calm", "relax", "chill", "peaceful", "soothe", "soothing", "serene", "tranquil", "restful", "cozy", "meditate", "meditation", "yoga", "spa", "sleep", "bedtime", "lullaby", "nap", "baby"], &["pad", "vibraphone", "piano", "reverb"]),
-    (&["focus", "study", "concentrate", "concentration", "homework", "background", "office", "productive"], &["pad", "piano", "vibraphone"]),
+    (&["calm", "relax", "chill", "peaceful", "soothe", "soothing", "serene", "tranquil", "restful", "cozy", "meditate", "meditation", "yoga", "spa", "sleep", "bedtime", "lullaby", "nap", "baby"], &["pad", "vibraphone", "reverb"]),
+    (&["focus", "study", "concentrate", "concentration", "homework", "background", "office", "productive"], &["pad", "vibraphone", "reverb"]),
     (&["rain", "storm", "thunder", "ocean", "sea", "beach", "water", "river", "waterfall", "nature", "forest", "snow", "breeze", "weather"], &["noise", "filter", "reverb"]),
-    (&["happy", "cheerful", "joy", "joyful", "playful", "fun", "bouncy", "bubbly", "sunny", "silly", "cute", "kid", "child", "children", "toy", "cartoon", "whimsical", "upbeat"], &["marimba", "pluck", "piano"]),
+    (&["happy", "cheerful", "joy", "joyful", "playful", "fun", "bouncy", "bubbly", "sunny", "silly", "cute", "kid", "child", "children", "toy", "cartoon", "whimsical", "upbeat"], &["marimba", "pluck", "vibraphone"]),
     (&["energetic", "energy", "workout", "exercise", "gym", "dance", "party", "lively", "excited", "exciting", "hype", "intense", "powerful"], &["drum", "kit", "pluck", "drive"]),
     (&["spooky", "scary", "creepy", "eerie", "haunted", "ghost", "ominous", "sinister", "tense", "suspense", "mysterious", "mystery", "moody", "gloomy", "halloween", "horror"], &["pad", "reverb", "noise", "phaser"]),
     (&["dream", "spacey", "spacy", "float", "drift", "ethereal", "underwater", "hazy", "misty", "foggy", "airy", "heavenly", "magic", "magical", "cosmic", "weightless"], &["pad", "reverb", "granular", "delay"]),

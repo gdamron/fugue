@@ -98,11 +98,19 @@ const PHRASES: &[(&str, &[&str])] = &[
     ),
     (
         "relaxing background music for reading",
-        &["fugue.instruments.pad", "fugue.instruments.vibraphone"],
+        &[
+            "fugue.instruments.pad",
+            "fugue.instruments.vibraphone",
+            "reverb",
+        ],
     ),
     (
         "help me focus while I work",
-        &["fugue.instruments.pad", "fugue.instruments.vibraphone"],
+        &[
+            "fugue.instruments.pad",
+            "fugue.instruments.vibraphone",
+            "reverb",
+        ],
     ),
     (
         "a happy bouncy tune for a kid",

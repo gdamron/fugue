@@ -119,8 +119,8 @@ speak music: each row pairs words for a mood, an activity or a texture
 ("calm", "focus", "rain", "spooky", "bouncy") with what a piece that feels
 that way is built from ("pad", "vibraphone", "reverb", "noise"). A query
 word in a row searches for those too, weighted as a musical synonym is, so
-"something calm for a rainy afternoon" leads with a reverb, a pad and a
-piano.
+"something calm for a rainy afternoon" finds a reverb, a pad, a vibraphone
+and the noise to shape into rain.
 
 A row gives each word once, in its plain form. A query word with no row in
 either table is read as the everyday word it is a form of, by its ending
