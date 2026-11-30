@@ -5,7 +5,9 @@
 //! afternoon", not for a pad and a reverb. Each row pairs words like those
 //! with the instruments and sound-shaping modules to start from, and a
 //! query word in a row also searches for them, as it does for a musical
-//! synonym (see [`synonyms`]).
+//! synonym (see [`synonyms`]). A row leads to things to build from: a
+//! host's tools and views are not found through one, and count for less
+//! where they hold the word itself.
 //!
 //! Give each word once, in its plain form: "rainy", "calmer" and
 //! "relaxing" are found through "rain", "calm" and "relax" (see
@@ -84,21 +86,30 @@ pub(super) fn bases(word: &str) -> Vec<String> {
     bases
 }
 
+/// The everyday words, normalized.
+fn words() -> &'static HashSet<String> {
+    static WORDS: OnceLock<HashSet<String>> = OnceLock::new();
+    WORDS.get_or_init(|| {
+        (EVERYDAY.iter().flat_map(|(heard, _)| heard.iter()))
+            .map(|heard| singular(heard))
+            .collect()
+    })
+}
+
+/// Whether `word` (normalized) is an everyday word or a form of one.
+pub(super) fn holds(word: &str) -> bool {
+    words().contains(word) || base_of(word).is_some()
+}
+
 /// The everyday word `word` (normalized) is a form of, when it has no row
 /// of its own in either table: "rain" for "rainy", "calm" for "calmer",
 /// and "sleep" for "sleepier" by way of "sleepy". A search treats such a
 /// word as its everyday word.
 pub(super) fn base_of(word: &str) -> Option<&'static str> {
-    static WORDS: OnceLock<HashSet<String>> = OnceLock::new();
-    let words = WORDS.get_or_init(|| {
-        (EVERYDAY.iter().flat_map(|(heard, _)| heard.iter()))
-            .map(|heard| singular(heard))
-            .collect()
-    });
     if !synonyms::of(word).is_empty() {
         return None;
     }
     let first = bases(word);
     let second: Vec<String> = first.iter().flat_map(|base| bases(base)).collect();
-    (first.iter().chain(&second)).find_map(|base| words.get(base).map(String::as_str))
+    (first.iter().chain(&second)).find_map(|base| words().get(base).map(String::as_str))
 }

@@ -200,3 +200,56 @@ fn an_everyday_word_is_one_plain_word_with_no_musical_row() {
         assert!(seen.insert(*word), "{word} is in two rows");
     }
 }
+
+/// A host's cards that hold an everyday word or what a row leads to: the
+/// tools for what the person pointed at, the search itself, which names a
+/// reverb, and the piano roll. (kind, name, what, when)
+#[rustfmt::skip]
+const HOST_CARDS: &[(FindKind, &str, &str, &str)] = &[
+    (FindKind::Tool, "get_focus", "Get Focus", "Read what the person last pointed at in a view."),
+    (FindKind::Tool, "set_focus", "Set Focus", "Report what the person selected in a view."),
+    (FindKind::Tool, "find", "Find", "Find what is offered from key words (\"reverb\")."),
+    (FindKind::View, "piano-roll", "The piano roll view", "One module's notes against musical time."),
+];
+
+#[test]
+fn an_everyday_word_leads_with_what_to_build_from_on_a_host_with_a_tool_named_for_it() {
+    let mut index = index();
+    index.extend(HOST_CARDS.iter().map(|&(kind, name, what, when)| {
+        Entry::new(Card {
+            kind,
+            name: name.into(),
+            what: what.into(),
+            when: when.into(),
+            how: serde_json::json!({}),
+        })
+    }));
+    for (words, wanted) in PHRASES {
+        let cards = found(&index, words, DEFAULT_FIND_LIMIT);
+        assert!(wanted.contains(&cards[0].as_str()), "{words}: {cards:?}");
+    }
+    // The tools named for the word follow what its row leads to, and lead
+    // when asked for by name or by kind.
+    let cards = found(&index, "help me focus while I work", MAX_FIND_LIMIT);
+    let at = |name: &str| cards.iter().position(|card| card == name).unwrap();
+    for built in [
+        "fugue.instruments.pad",
+        "fugue.instruments.vibraphone",
+        "reverb",
+    ] {
+        assert!(at(built) < at("get_focus"), "{cards:?}");
+    }
+    assert_eq!(found(&index, "get focus", 1), ["get_focus"]);
+    let tools = FindQuery {
+        kind: Some(FindKind::Tool),
+        ..FindQuery::words("focus")
+    };
+    assert_eq!(index.find(&tools).unwrap().cards[0].name, "get_focus");
+    // A row leads to no tool or view, which a word of their own still finds.
+    let sad = found(&index, "sad and lonely", MAX_FIND_LIMIT);
+    assert!(sad.iter().any(|card| card == "fugue.instruments.piano"));
+    assert!(!sad.iter().any(|card| card == "piano-roll"), "{sad:?}");
+    let calm = found(&index, "calm", MAX_FIND_LIMIT);
+    assert!(!calm.iter().any(|card| card == "find"), "{calm:?}");
+    assert_eq!(found(&index, "piano roll", 1), ["piano-roll"]);
+}

@@ -130,6 +130,13 @@ with a doubled letter or a dropped `e` put right): "rainy" searches as
 "sleep". Musical synonyms list their own forms and are never guessed at,
 so a musician's request ranks as it did.
 
+An everyday word says how a piece should feel, not which tool to call. In a
+host's tool or view card a row leads nowhere, and the word itself counts for
+half of what it does elsewhere: "help me focus while I work" leads with the
+pad, the vibraphone and the reverb, and lists the tools that read what the
+person pointed at (`get_focus`, `set_focus`) after them. Asked for by name
+("get focus") or by kind, those tools lead.
+
 Add a word when a plain request misses. Leave out a word the musical table
 holds, and an everyday verb that requests for help are full of ("work",
 "think", "read"): it would send "how does the filter work" to a pad. Keep
