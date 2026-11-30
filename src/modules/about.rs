@@ -32,7 +32,7 @@ const ABOUT: &[(&str, &str)] = &[
     ("filter", "Makes a sound darker or brighter, muffled or thin, by taking away some of its highs or lows."),
     ("follower", "Tracks how loud a sound is, so one sound can dip out of the way of another."),
     ("gain", "Turns a sound up or down."),
-    ("gain_curve", "Works out how far to turn down a sound that gets too loud; with a follower and a gain it evens out loudness."),
+    ("gain_curve", "Decides how far to turn down a sound that gets too loud; with a follower and a gain it evens out loudness."),
     ("granular", "Breaks a sound into tiny grains and scatters them into clouds, shimmer and frozen textures."),
     ("lfo", "A slow, steady wobble that moves another setting back and forth, for vibrato, tremolo or a sweeping tone."),
     ("limiter", "Catches sudden loud peaks at the end of the mix, so the piece never distorts or jumps out."),
