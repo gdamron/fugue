@@ -190,7 +190,7 @@ pub struct FindAnswer {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more: usize,
     /// What the reader should know: no piece is loaded, a source could not
-    /// be read, why the list stopped.
+    /// be read, why the list stopped, where to start when nothing matched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// When nothing matched: the nearest words the index holds, and the
