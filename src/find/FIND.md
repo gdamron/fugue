@@ -55,8 +55,10 @@ refused as an invalid request. A query that matches nothing is an answer.
   leaves a kind out of its index (`Index::leave_out`) says so, and why,
   when a query asks for that kind or matches nothing: `fyug find` holds no
   tools or views, which only the MCP `find` tool searches. A query that
-  matches nothing says so, and says where to start: `list_examples` for
-  pieces to play and `list_developments` for instruments to build with.
+  matches nothing says so. One that matches nothing of any kind also says
+  where to start: `list_examples` for pieces to play and
+  `list_developments` for instruments to build with. One that matches only
+  other kinds than the one it asked for is sent to them by `nearest`.
 - `nearest`: only when nothing matched. `terms` are up to five words the
   index holds that are spelled close to the query's ("revreb" gets
   "reverb"), and an empty list when none is: words that only happen to be

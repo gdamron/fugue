@@ -227,7 +227,7 @@ pub struct Index {
     left_out: Vec<(FindKind, String)>,
 }
 
-/// Where a search that matched nothing sends its reader.
+/// Where a search that matched nothing of any kind sends its reader.
 const WHERE_TO_START: &str = "To start from something, list_examples lists pieces to play and list_developments lists instruments to build with.";
 
 /// The most notes an index keeps; the rest are counted.
@@ -344,7 +344,10 @@ impl Index {
         if matches.is_empty() {
             answer.nearest = Some(self.nearest(query, &ranked));
             answer.notes.push("Nothing matched.".into());
-            answer.notes.push(WHERE_TO_START.into());
+            // A query that matched another kind is sent there by `nearest`.
+            if ranked.is_empty() {
+                answer.notes.push(WHERE_TO_START.into());
+            }
             return Ok(answer);
         }
         self.fill(&mut answer, &matches, limit, query.kind.is_none());

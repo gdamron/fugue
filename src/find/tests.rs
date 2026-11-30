@@ -175,8 +175,10 @@ fn nothing_matched_is_an_answer_with_where_to_look() {
         kind: Some(FindKind::Example),
         ..FindQuery::words("reverb")
     };
-    let nearest = index().find(&query).unwrap().nearest.unwrap();
-    assert_eq!(nearest.kinds, [FindKind::ModuleType]);
+    let answer = index().find(&query).unwrap();
+    assert_eq!(answer.nearest.unwrap().kinds, [FindKind::ModuleType]);
+    // The kinds it matched are where to look, not a place to start over.
+    assert_eq!(answer.notes.last().unwrap(), "Nothing matched.");
 }
 
 #[test]
