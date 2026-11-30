@@ -43,6 +43,7 @@ pub const SYNONYMS: &[(&[&str], &[&str])] = &[
     (&["hiss", "static", "wind"], &["noise"]),
     (&["sustain", "hold", "pedal"], &["sustain"]),
     (&["piece", "song", "composition", "track", "patch"], &["invention"]),
+    (&["sheet", "notation"], &["score"]),
     (&["favorite", "bookmark", "keep", "pin", "pinned"], &["pin", "pinned"]),
     (&["knob", "slider", "fader", "parameter", "param", "setting"], &["control"]),
     (&["wire", "patch", "route", "routing", "cable"], &["connect", "connection"]),

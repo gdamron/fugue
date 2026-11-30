@@ -112,7 +112,9 @@ module type, tool, view, development, example, package), then by name.
 each row pairs words a musician might use ("brighter", "echo", "faster")
 with Fugue's words for them ("cutoff", "delay", "bpm"). Add a row, or a word
 to one, when a musical request misses what it means, and keep Fugue's words
-to ones the index holds.
+to ones the index holds. A dropped word is dropped from a card's prose too,
+so a word that leaned on one needs a row of its own: "sheet music" reaches a
+score through "sheet".
 
 ## Everyday words
 

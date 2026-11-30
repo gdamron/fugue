@@ -201,19 +201,21 @@ fn an_everyday_word_is_one_plain_word_with_no_musical_row() {
     }
 }
 
-/// A host's cards that hold an everyday word or what a row leads to: the
-/// tools for what the person pointed at, the search itself, which names a
-/// reverb, and the piano roll. (kind, name, what, when)
+/// A host's cards that hold an everyday word, a stop word or what a row
+/// leads to: the tools for what the person pointed at, the search itself,
+/// which names a reverb, the score importer and the piano roll.
+/// (kind, name, what, when)
 #[rustfmt::skip]
 const HOST_CARDS: &[(FindKind, &str, &str, &str)] = &[
     (FindKind::Tool, "get_focus", "Get Focus", "Read what the person last pointed at in a view."),
     (FindKind::Tool, "set_focus", "Set Focus", "Report what the person selected in a view."),
     (FindKind::Tool, "find", "Find", "Find what is offered from key words (\"reverb\")."),
+    (FindKind::Tool, "import_score", "Import Score", "Import a MusicXML score (.musicxml/.xml/.mxl) into a validated asset."),
     (FindKind::View, "piano-roll", "The piano roll view", "One module's notes against musical time."),
 ];
 
-#[test]
-fn an_everyday_word_leads_with_what_to_build_from_on_a_host_with_a_tool_named_for_it() {
+/// [`index`] with a host's cards beside it.
+fn host_index() -> Index {
     let mut index = index();
     index.extend(HOST_CARDS.iter().map(|&(kind, name, what, when)| {
         Entry::new(Card {
@@ -224,6 +226,22 @@ fn an_everyday_word_leads_with_what_to_build_from_on_a_host_with_a_tool_named_fo
             how: serde_json::json!({}),
         })
     }));
+    index
+}
+
+#[test]
+fn a_musicians_words_reach_a_score_without_the_stop_word_beside_them() {
+    // "music" is dropped from a query and from a card's prose, where only
+    // "MusicXML" held it: the word beside it has to find the score.
+    let index = host_index();
+    for words in ["sheet music", "music notation", "import sheet music"] {
+        assert_eq!(found(&index, words, 1), ["import_score"], "{words}");
+    }
+}
+
+#[test]
+fn an_everyday_word_leads_with_what_to_build_from_on_a_host_with_a_tool_named_for_it() {
+    let index = host_index();
     for (words, wanted) in PHRASES {
         let cards = found(&index, words, DEFAULT_FIND_LIMIT);
         assert!(wanted.contains(&cards[0].as_str()), "{words}: {cards:?}");
