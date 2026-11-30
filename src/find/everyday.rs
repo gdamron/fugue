@@ -5,11 +5,11 @@
 //! afternoon", not for a pad and a reverb. Each row pairs words like those
 //! with the instruments and sound-shaping modules to start from, and a
 //! query word in a row also searches for them, as it does for a musical
-//! synonym (see [`synonyms`](super::synonyms)).
+//! synonym (see [`synonyms`]).
 //!
 //! Give each word once, in its plain form: "rainy", "calmer" and
 //! "relaxing" are found through "rain", "calm" and "relax" (see
-//! [`base_of`]). Leave out words the musical table already holds, so a
+//! `base_of`). Leave out words the musical table already holds, so a
 //! musician's request ranks as it did, and everyday verbs a request for
 //! help is full of ("work", "think", "read"), which would send "how does
 //! the filter work" to a pad. Keep what a row leads to to words a card
