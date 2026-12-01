@@ -147,7 +147,10 @@ fn patching_mid_block_counts_from_the_patch() {
         .iter()
         .zip(&out)
         .fold(0.0f32, |w, (a, b)| w.max((a - b).abs()));
-    assert!(worst < 1e-5, "patched at the control's value differs by {worst}");
+    assert!(
+        worst < 1e-5,
+        "patched at the control's value differs by {worst}"
+    );
 }
 
 /// A cable unpatched partway through an engine block hands its later
@@ -160,6 +163,9 @@ fn unpatching_mid_block_hands_back_from_the_unpatch() {
     r.set_input_connected(DAMPING_IN, false);
     let mixed = finish_block(&mut r, 0.1);
     let want = (16.0 * 0.1 + 8.0 * 0.7) / 24.0;
-    assert!((mixed - want).abs() < 1e-6, "mixed block: {mixed}, want {want}");
+    assert!(
+        (mixed - want).abs() < 1e-6,
+        "mixed block: {mixed}, want {want}"
+    );
     assert_eq!(finish_block(&mut r, 0.1), 0.7, "the next block");
 }
