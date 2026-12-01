@@ -151,7 +151,8 @@ pub struct Resonator {
     frequency_frames: usize,
     /// Finite `damping` input frames in the block, summed and clamped.
     damping_sum: f32,
-    /// Frames whose `damping` input was not finite: they read as the control.
+    /// Frames whose `damping` input was unpatched or not finite: they read
+    /// as the control.
     damping_unread: usize,
     strum_high: bool,
     rising: bool,
@@ -241,8 +242,10 @@ impl Resonator {
         } else {
             hz.clamp(0.0, self.sample_rate)
         };
+        // Connectivity counts per frame, so a cable patched or unpatched
+        // mid-block takes over only from its own frame.
         let damping = self.inputs[DAMPING_IN][i];
-        if damping.is_finite() {
+        if self.connected[DAMPING_IN] && damping.is_finite() {
             self.damping_sum += damping.clamp(0.0, 1.0);
         } else {
             self.damping_unread += 1;
@@ -284,11 +287,12 @@ impl Resonator {
     }
 
     /// The shape controls for the next engine block, one glide step on.
-    /// A connected `damping` input, averaged over the block, takes the
-    /// place of the control; the control's glide still moves meanwhile.
+    /// A `damping` input patched for any of the block's frames, averaged
+    /// over the block, takes the place of the control; the control's glide
+    /// still moves meanwhile.
     fn next_patch(&mut self) -> Patch {
         let control = self.damping.next_value();
-        let damping = if self.connected[DAMPING_IN] && self.gathered > 0 {
+        let damping = if self.damping_unread < self.gathered {
             let unread = self.damping_unread as f32;
             (self.damping_sum + unread * control) / self.gathered as f32
         } else {

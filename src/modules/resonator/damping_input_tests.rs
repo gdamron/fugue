@@ -93,14 +93,73 @@ fn dropping_the_input_damps_a_ringing_string() {
     );
 }
 
-/// Unpatching the input hands the ring back to the control, and the
-/// port rests at the control's value meanwhile.
+/// The port rests at the control's value, so unpatching glides toward
+/// what the control holds.
 #[test]
 fn the_unpatched_input_rests_at_the_control() {
-    let mut r = with_model(0, 0.7);
+    let r = with_model(0, 0.7);
     assert_eq!(r.input_rest(DAMPING_IN), Some(0.7));
     assert!(!r.input_fades_in(DAMPING_IN), "damping is not audio");
-    render(&mut r, 2, Some(&|_| 0.1));
+}
+
+/// Gathers the rest of the current engine block with the `damping` input
+/// at `value`, and returns the damping the voices would get for it.
+fn finish_block(r: &mut Resonator, value: f32) -> f32 {
+    let start = r.gathered;
+    for i in 0..ENGINE_BLOCK - start {
+        r.inputs[DAMPING_IN][i] = value;
+        r.inputs[STRUM_IN][i] = 0.0;
+        r.gather(i);
+    }
+    let damping = r.next_patch().damping;
+    // What rendering the block resets.
+    r.gathered = 0;
+    r.damping_sum = 0.0;
+    r.damping_unread = 0;
+    damping
+}
+
+/// A cable patched partway through an engine block counts only from its
+/// own frame: the frames before it read as the control, not as whatever
+/// the unpatched port held.
+#[test]
+fn patching_mid_block_counts_from_the_patch() {
+    // 256 frames leave 16 of the next 24-frame block gathered.
+    let mut r = with_model(0, 0.7);
+    render(&mut r, 1, None);
+    assert_eq!(r.gathered, 16);
+    r.set_input_connected(DAMPING_IN, true);
+    let damping = finish_block(&mut r, 0.7);
+    assert!((damping - 0.7).abs() < 1e-6, "patched mid-block: {damping}");
+
+    // Patched at the control's value, it sounds as if never patched.
+    let never = render(&mut with_model(2, 0.7), 8, None);
+    let mut r = with_model(2, 0.7);
+    let mut out = render(&mut r, 1, None);
+    r.set_input_connected(DAMPING_IN, true);
+    for _ in 1..8 {
+        r.inputs[DAMPING_IN][..HOST].fill(0.7);
+        r.inputs[STRUM_IN][..HOST].fill(0.0);
+        r.process(HOST);
+        out.extend_from_slice(&r.audio[..HOST]);
+    }
+    let worst = never
+        .iter()
+        .zip(&out)
+        .fold(0.0f32, |w, (a, b)| w.max((a - b).abs()));
+    assert!(worst < 1e-5, "patched at the control's value differs by {worst}");
+}
+
+/// A cable unpatched partway through an engine block hands its later
+/// frames back to the control, and the next block is the control's alone.
+#[test]
+fn unpatching_mid_block_hands_back_from_the_unpatch() {
+    let mut r = with_model(0, 0.7);
+    render(&mut r, 1, Some(&|_| 0.1));
+    assert_eq!(r.gathered, 16);
     r.set_input_connected(DAMPING_IN, false);
-    assert_eq!(r.next_patch().damping, 0.7);
+    let mixed = finish_block(&mut r, 0.1);
+    let want = (16.0 * 0.1 + 8.0 * 0.7) / 24.0;
+    assert!((mixed - want).abs() < 1e-6, "mixed block: {mixed}, want {want}");
+    assert_eq!(finish_block(&mut r, 0.1), 0.7, "the next block");
 }
