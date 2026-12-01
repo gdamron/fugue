@@ -2,8 +2,11 @@
 //! (MIT, Copyright 2015 Emilie Gillet), adapted to Fugue: delay lines sized
 //! for the sample rate, the loss calibrated in seconds, the damping filter's
 //! delay compensated exactly for its warped phase, the stiffness allpass
-//! always running so dispersion can fade in without a click, and no
-//! infinite sustain. See THIRD_PARTY_NOTICES.md.
+//! always running so dispersion can fade in without a click, the
+//! fundamental kept in tune when the string is stiff or its bridge curved
+//! (the reference lets both sharpen it), a silent string starting at its
+//! settings instead of gliding to them, and no infinite sustain. See
+//! THIRD_PARTY_NOTICES.md.
 //!
 //! A plucked string: a delay line one period long with a loss filter in
 //! the loop. With dispersion, an allpass in the loop stretches the upper
@@ -16,10 +19,17 @@ use crate::dsp::{exp2, tan_quarter_turn, DcBlocker, DelayLine, Rng, Svf};
 
 use super::t60_seconds;
 
-/// The delay line: long enough for a string at the `frequency` control's
-/// lowest 20 Hz, where the reference's 2048 samples at 48 kHz stop at
-/// about 23.5 Hz.
-const LINE_SECONDS: f32 = 0.0525;
+/// The longest period: long enough for a string at the `frequency`
+/// control's lowest 20 Hz, where the reference's 2048 samples at 48 kHz
+/// stop at about 23.5 Hz.
+const PERIOD_SECONDS: f32 = 0.0525;
+/// How much longer than the longest period the delay line is: a curved
+/// bridge leads the fundamental by up to an eighth of a period at 20 Hz
+/// and stretches the delay by up to 3% as it buzzes, which the line takes
+/// up.
+const LINE_PER_PERIOD: f32 = 1.17;
+/// The corner of the DC blocker a curved bridge puts in the loop.
+const BRIDGE_DC_HZ: f32 = 20.0;
 /// The shortest delay a read or the allpass may use.
 const MIN_DELAY: f32 = 4.0;
 
@@ -40,6 +50,12 @@ impl DampingFilter {
         let step = 1.0 / frames.max(1) as f32;
         self.damping_step = (damping - self.damping) * step;
         self.brightness_step = (brightness - self.brightness) * step;
+    }
+
+    /// Moves to `damping` and `brightness` at once.
+    fn jump(&mut self, damping: f32, brightness: f32) {
+        (self.damping, self.damping_step) = (damping, 0.0);
+        (self.brightness, self.brightness_step) = (brightness, 0.0);
     }
 
     #[inline]
@@ -73,7 +89,11 @@ struct Glide {
 }
 
 impl Glide {
-    fn start(&mut self, target: f32, frames: usize) {
+    /// Heads for `target` over `frames`, or lands there now when `jump`.
+    fn start(&mut self, target: f32, frames: usize, jump: bool) {
+        if jump {
+            self.value = target;
+        }
         self.step = (target - self.value) / frames.max(1) as f32;
     }
 
@@ -103,20 +123,24 @@ pub(crate) struct KarplusString {
     curved_bridge: f32,
     /// The frequency the string is playing, for a glide to a new one.
     frequency: f32,
-    /// Whether the main delay takes up the stiffness allpass's own delay at
-    /// the fundamental, so a stiff string stays in tune.
-    tuned_stiffness: bool,
-    /// How much longer than its length the allpass delays the fundamental.
-    allpass_excess: Glide,
-    /// The excess last worked out, and the loop and stiffness it is for.
+    /// How much longer than the delays' lengths the loop delays the
+    /// fundamental (the stiffness allpass holds it back, a curved bridge's
+    /// DC blocker moves it ahead). The main delay takes it up, so the
+    /// string stays in tune.
+    loop_excess: Glide,
+    /// The excess last worked out, and the loop and dispersion it is for.
     excess: f32,
     excess_key: (u32, u32),
+    /// Whether the string holds nothing (new or reset): its next block
+    /// starts at its settings instead of gliding to them from stale ones,
+    /// which would fade a pluck in.
+    empty: bool,
 }
 
 impl KarplusString {
     pub(crate) fn new(sample_rate: u32, dispersive: bool, seed: u64) -> Self {
         let rate = sample_rate.max(1) as f32;
-        let length = (LINE_SECONDS * rate).ceil() as usize + 4;
+        let length = (PERIOD_SECONDS * LINE_PER_PERIOD * rate).ceil() as usize + 4;
         let mut string = Self {
             sample_rate: rate,
             dispersive,
@@ -128,26 +152,18 @@ impl KarplusString {
             compensation: Glide::default(),
             damping_filter: DampingFilter::default(),
             loop_filter: Svf::new(sample_rate, rate * 0.25, 0.5),
-            dc_blocker: DcBlocker::with_cutoff(sample_rate, 20.0),
+            dc_blocker: DcBlocker::with_cutoff(sample_rate, BRIDGE_DC_HZ),
             rng: Rng::new(seed),
             dispersion_noise: 0.0,
             curved_bridge: 0.0,
             frequency: 220.0 / rate,
-            tuned_stiffness: false,
-            allpass_excess: Glide::default(),
+            loop_excess: Glide::default(),
             excess: 0.0,
             excess_key: (u32::MAX, u32::MAX),
+            empty: true,
         };
         string.delay.value = 1.0 / string.frequency;
         string
-    }
-
-    /// Keeps the fundamental in tune when the string is stiff, by taking the
-    /// stiffness allpass's delay at the fundamental out of the main delay.
-    /// Without it the stiffness sharpens the pitch, as in the reference.
-    pub(crate) fn with_tuned_stiffness(mut self) -> Self {
-        self.tuned_stiffness = true;
-        self
     }
 
     /// The frequency the string glides to, as a fraction of the sample rate;
@@ -165,6 +181,7 @@ impl KarplusString {
         self.dc_blocker.reset();
         self.dispersion_noise = 0.0;
         self.curved_bridge = 0.0;
+        self.empty = true;
     }
 
     /// Plays one block: `input` excites the string, its sound is added into
@@ -179,17 +196,18 @@ impl KarplusString {
     ) -> f32 {
         self.frequency = self.frequency.clamp(1.0e-5, 0.49);
         let frames = input.len().min(out.len()).min(aux.len());
-        let longest = (self.line.len() - 4) as f32;
+        let longest = (PERIOD_SECONDS * self.sample_rate).ceil();
         let delay = (1.0 / self.frequency).clamp(MIN_DELAY, longest);
         let clamped_position = 0.5 - 0.98 * (settings.position.clamp(0.0, 1.0) - 0.5).abs();
-        self.delay.start(delay, frames);
-        self.position.start(clamped_position, frames);
+        let jump = std::mem::take(&mut self.empty);
+        self.delay.start(delay, frames, jump);
+        self.position.start(clamped_position, frames, jump);
         let dispersion = if self.dispersive {
             settings.dispersion.clamp(-1.0, 1.0)
         } else {
             0.0
         };
-        self.dispersion.start(dispersion, frames);
+        self.dispersion.start(dispersion, frames, jump);
 
         let damping = settings.damping.clamp(0.0, 1.0);
         let brightness_control = settings.brightness.clamp(0.0, 1.0);
@@ -200,24 +218,32 @@ impl KarplusString {
         let brightness = brightness_control * brightness_control;
         let noise_filter = exp2((brightness_control - 1.0) * 4.0);
         let cutoff_semitones = (24.0 + damping * damping * 48.0 + brightness * 24.0).min(84.0);
-        let cutoff = (self.frequency * exp2(cutoff_semitones / 12.0)).min(0.499);
+        let cutoff = self.frequency * exp2(cutoff_semitones / 12.0);
+        self.loop_filter.set(cutoff * self.sample_rate, 0.5);
+        // The cutoff the filter took: it stops short of half the rate, and
+        // the line below is shortened for where the filter really is.
+        let cutoff = self.loop_filter.cutoff() / self.sample_rate;
+        if jump {
+            self.damping_filter.jump(damping_coefficient, brightness);
+        }
         self.damping_filter
             .configure(damping_coefficient, brightness, frames);
-        self.loop_filter.set(cutoff * self.sample_rate, 0.5);
         // The loop filter delays the fundamental by its phase: a critically
         // damped two-pole low-pass shifts it by 2·atan(Ω), Ω the warped
         // ratio of the pitch to the cutoff. Shorten the line to match.
         let omega = tan_quarter_turn(PI * self.frequency) / tan_quarter_turn(PI * cutoff);
-        self.compensation.start(1.0 - omega.atan() / PI, frames);
-        if self.tuned_stiffness && self.dispersive {
+        self.compensation
+            .start(1.0 - omega.atan() / PI, frames, jump);
+        if self.dispersive {
             let loop_delay = delay * (1.0 - omega.atan() / PI) - 1.0;
-            // Worked out again only when the loop or its stiffness moves.
+            // Worked out again only when the loop or its dispersion moves.
             let key = (loop_delay.to_bits(), dispersion.to_bits());
             if key != self.excess_key {
                 self.excess_key = key;
-                self.excess = self.allpass_excess_at(loop_delay, dispersion);
+                self.excess = self.allpass_excess_at(loop_delay, dispersion)
+                    - self.bridge_lead_at(dispersion);
             }
-            self.allpass_excess.start(self.excess, frames);
+            self.loop_excess.start(self.excess, frames, jump);
         }
 
         let mut largest = 0.0f32;
@@ -277,11 +303,7 @@ impl KarplusString {
             .min((self.stretch.len() - 1) as f32)
             .floor();
         let ap_gain = ap_gain * (raw / MIN_DELAY).min(1.0);
-        let main = if self.tuned_stiffness {
-            (*delay - ap_delay - self.allpass_excess.next()).max(1.0)
-        } else {
-            (*delay - ap_delay).max(1.0)
-        };
+        let main = (*delay - ap_delay - self.loop_excess.next()).max(1.0);
         let s = self.line.read_fractional(main);
         let read = self.stretch.read(ap_delay as usize);
         let write = s + ap_gain * read;
@@ -319,6 +341,29 @@ impl KarplusString {
         // Its phase is -ωD - 2·atan2(g·sin ωD, 1 - g·cos ωD), unwrapped, so
         // a short loop (ωD past π) does not jump a whole period.
         2.0 * (gain * sin).atan2(1.0 - gain * cos) / omega
+    }
+
+    /// How far ahead, in samples, a curved bridge moves the fundamental at
+    /// `dispersion` (below 0): the bridge mixes the loop with a DC-blocked
+    /// copy of itself, whose phase leads most on low notes. Worked out
+    /// once per block.
+    fn bridge_lead_at(&self, dispersion: f32) -> f32 {
+        let curving = (-dispersion).max(0.0);
+        if curving == 0.0 {
+            return 0.0;
+        }
+        // The blocker is H = (1 - z^-1) / (1 - r·z^-1) and the bridge
+        // (1 - c) + c·H. With s = sin(ω/2), 1 - cos ω is 2s²: exact where
+        // the cosine itself is too close to 1 to subtract from.
+        let pole = self.dc_blocker.pole();
+        let omega = 2.0 * PI * self.frequency;
+        let (sin, cos) = omega.sin_cos();
+        let half = (0.5 * omega).sin();
+        let versine = 2.0 * half * half;
+        let norm = (1.0 - pole) * (1.0 - pole) + 2.0 * pole * versine;
+        let real = (versine * (1.0 - pole * cos) + pole * sin * sin) / norm;
+        let imaginary = sin * (1.0 - pole) / norm;
+        (curving * imaginary).atan2(1.0 - curving + curving * real) / omega
     }
 }
 

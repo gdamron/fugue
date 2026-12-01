@@ -24,9 +24,14 @@ use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
 const STRINGS: usize = 3;
 /// A string whose loop holds nothing louder than this has fallen silent.
 const SILENT: f32 = 1.0e-7;
-/// The excitation's DC blocker corner. Dust is one-signed, and the string
-/// would hold its average as an offset.
+/// The excitation's DC blocker corner, in hertz and as a fraction of the
+/// pitch (whichever is higher). Dust is one-signed and a burst of noise
+/// has an average of its own, which the string would hold as an offset. On
+/// a high note a 20 Hz blocker takes dozens of periods to take a burst's
+/// average back out, heard as a thump; two octaves under the pitch it is
+/// gone in a few periods, and the fundamental loses a quarter of a decibel.
 const EXCITATION_DC_CUTOFF_HZ: f32 = 20.0;
+const EXCITATION_DC_PER_PITCH: f32 = 0.25;
 /// How long ago, in seconds, the pitch a string keeps ringing at when the
 /// next one takes over was read: a pitch that arrives a little before its
 /// trigger then belongs to the new note, not the old one.
@@ -41,6 +46,8 @@ pub(in crate::modules::macro_oscillator) struct StringEngine {
     /// Each string's excitation filter and DC blocker.
     filters: [Svf; STRINGS],
     dc_blockers: [DcBlocker; STRINGS],
+    /// Each DC blocker's corner, in hertz.
+    dc_corners: [f32; STRINGS],
     /// Each string's pitch, as a fraction of the sample rate.
     pitches: [f32; STRINGS],
     /// The pitch of recent blocks, newest at `history_at`.
@@ -66,12 +73,13 @@ impl StringEngine {
         Self {
             sample_rate: sample_rate.max(1) as f32,
             strings: std::array::from_fn(|i| {
-                KarplusString::new(sample_rate, true, 0x5717 + i as u64).with_tuned_stiffness()
+                KarplusString::new(sample_rate, true, 0x5717 + i as u64)
             }),
             filters: std::array::from_fn(|_| Svf::new(sample_rate, 1_000.0, 0.5)),
             dc_blockers: std::array::from_fn(|_| {
                 DcBlocker::with_cutoff(sample_rate, EXCITATION_DC_CUTOFF_HZ)
             }),
+            dc_corners: [EXCITATION_DC_CUTOFF_HZ; STRINGS],
             pitches: [220.0 / sample_rate.max(1) as f32; STRINGS],
             history: [220.0 / sample_rate.max(1) as f32; PITCH_HISTORY],
             history_at: 0,
@@ -148,6 +156,12 @@ impl StringEngine {
                     self.noise_left[i] = (1.0 / f0) as usize;
                 }
                 self.filters[i].set(cutoff * self.sample_rate, q);
+                let corner =
+                    (EXCITATION_DC_PER_PITCH * f0 * self.sample_rate).max(EXCITATION_DC_CUTOFF_HZ);
+                if corner != self.dc_corners[i] {
+                    self.dc_corners[i] = corner;
+                    self.dc_blockers[i].set_cutoff(self.sample_rate as u32, corner);
+                }
             }
             if sustain {
                 let dust_f = 0.000_05 + 0.999_95 * density * density;
@@ -184,6 +198,7 @@ impl StringEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::tone::{cents_from, offset};
 
     const RATE: u32 = 48_000;
 
@@ -272,5 +287,52 @@ mod tests {
             engine.pitches[engine.active],
             params(64.0, false, false).note_to_frequency(64.0)
         );
+    }
+
+    /// A string plucked once at `note`, with `harmonics` as its structure.
+    fn pluck(note: f32, harmonics: f32, seconds: f32) -> Vec<f32> {
+        let mut engine = StringEngine::new(RATE);
+        let shaped = |trigger| EngineParameters {
+            harmonics,
+            harmonics_target: harmonics,
+            ..params(note, trigger, false)
+        };
+        let blocks = (seconds * RATE as f32) as usize / ENGINE_BLOCK;
+        let mut sound = play(&mut engine, &shaped(true), 1);
+        sound.extend(play(&mut engine, &shaped(false), blocks - 1));
+        sound
+    }
+
+    /// A burst of noise one period long has an average of its own. The
+    /// string holds none of it: neither as an offset that rings as long as
+    /// the note, nor as a thump under the pluck.
+    #[test]
+    fn a_plucked_string_holds_no_offset() {
+        let frames = |seconds: f32| (seconds * RATE as f32) as usize;
+        for note in [36.0f32, 60.0, 84.0, 96.0, 108.0] {
+            let x = pluck(note, 0.5, 0.6);
+            let ring = offset(&x[frames(0.05)..frames(0.55)]);
+            assert!(ring.abs() < 0.002, "note {note} rings at {ring}");
+            let thump = offset(&x[frames(0.005)..frames(0.05)]);
+            assert!(thump.abs() < 0.01, "note {note} thumps {thump}");
+        }
+    }
+
+    /// `harmonics` shapes the string's partials and leaves its pitch alone,
+    /// buzzing (where a DC blocker joins the loop and would pull low notes
+    /// sharp), plain or stiff.
+    #[test]
+    fn the_string_holds_its_pitch_buzzing_plain_or_stiff() {
+        for harmonics in [0.0f32, 0.1, 0.25, 0.4, 0.75] {
+            for note in [28.0f32, 45.0, 69.0, 96.0] {
+                let x = pluck(note, harmonics, 0.8);
+                let hz = 440.0 * ((note - 69.0) / 12.0).exp2();
+                let cents = cents_from(&x[RATE as usize / 10..], RATE, hz, -60.0, 300.0);
+                assert!(
+                    cents.abs() < 3.0,
+                    "harmonics {harmonics} at note {note}: {cents} cents"
+                );
+            }
+        }
     }
 }

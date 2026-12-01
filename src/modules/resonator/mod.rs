@@ -33,6 +33,8 @@ mod controls;
 mod damping_input_tests;
 mod limiter;
 mod plucker;
+#[cfg(test)]
+mod string_tests;
 mod sympathetic;
 #[cfg(test)]
 mod tests;
