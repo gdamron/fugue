@@ -39,11 +39,11 @@ fn with_model(model: usize, damping_control: f32) -> Resonator {
 /// would, whatever the control says, for every model.
 #[test]
 fn a_steady_input_rings_as_the_control_would() {
-    for model in 0..MODELS.len() {
+    for (model, name) in MODELS.iter().enumerate() {
         let blocks = RATE / HOST;
         let by_control = render(&mut with_model(model, 0.5), blocks, None);
         let by_input = render(&mut with_model(model, 0.9), blocks, Some(&|_| 0.5));
-        assert_eq!(by_control, by_input, "model {}", MODELS[model]);
+        assert_eq!(by_control, by_input, "model {name}");
     }
 }
 
@@ -52,8 +52,7 @@ fn a_steady_input_rings_as_the_control_would() {
 #[test]
 fn wild_input_clamps_and_non_finite_reads_as_the_control() {
     let blocks = RATE / 2 / HOST;
-    for model in 0..MODELS.len() {
-        let name = MODELS[model];
+    for (model, name) in MODELS.iter().enumerate() {
         let cases: [(f32, f32, Option<f32>); 4] = [
             (7.0, 0.5, Some(1.0)),
             (-3.0, 0.5, Some(0.0)),
