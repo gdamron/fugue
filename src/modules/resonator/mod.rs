@@ -106,8 +106,8 @@ impl ModuleFactory for ResonatorFactory {
 ///   polyphony above 1, moves to the next voice
 /// - `damping`: how long it rings, 0 to 1; when connected it overrides the
 ///   control at once (no glide), so a gate-shaped signal damps the strings
-///   on key-up. Clamped to 0 to 1; a value that is not finite reads as
-///   the control's
+///   on key-up. It damps every voice still ringing, not only the newest.
+///   Clamped to 0 to 1; a value that is not finite reads as the control's
 ///
 /// The voices render in blocks of 24 frames, so the output runs 24 frames
 /// (0.5 ms at 48 kHz) behind the inputs and sounds the same at any block
@@ -394,7 +394,7 @@ impl Module for Resonator {
         // An unpatched `frequency` or `damping` gives way to the control.
         Some(match index {
             FREQUENCY_IN => self.frequency,
-            DAMPING_IN => self.damping.target(),
+            DAMPING_IN => self.damping.value(),
             _ => 0.0,
         })
     }
