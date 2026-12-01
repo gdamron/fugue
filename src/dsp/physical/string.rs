@@ -236,12 +236,15 @@ impl KarplusString {
             .start(1.0 - omega.atan() / PI, frames, jump);
         if self.dispersive {
             let loop_delay = delay * (1.0 - omega.atan() / PI) - 1.0;
-            // Worked out again only when the loop or its dispersion moves.
+            // Worked out again only when the loop or its dispersion moves,
+            // and at the pitch the loop plays: its period stops at the
+            // line's ends, however far the frequency goes.
             let key = (loop_delay.to_bits(), dispersion.to_bits());
             if key != self.excess_key {
                 self.excess_key = key;
-                self.excess = self.allpass_excess_at(loop_delay, dispersion)
-                    - self.bridge_lead_at(dispersion);
+                let pitch = 1.0 / delay;
+                self.excess = self.allpass_excess_at(pitch, loop_delay, dispersion)
+                    - self.bridge_lead_at(pitch, dispersion);
             }
             self.loop_excess.start(self.excess, frames, jump);
         }
@@ -321,10 +324,10 @@ impl KarplusString {
 
 impl KarplusString {
     /// How much longer than its length, in samples, the stiffness allpass
-    /// delays the fundamental for a loop of `delay` samples at
-    /// `dispersion`: its phase delay there, less its length. Worked out
-    /// once per block.
-    fn allpass_excess_at(&self, delay: f32, dispersion: f32) -> f32 {
+    /// delays a fundamental of `pitch` (a fraction of the sample rate) for
+    /// a loop of `delay` samples at `dispersion`: its phase delay there,
+    /// less its length. Worked out once per block.
+    fn allpass_excess_at(&self, pitch: f32, delay: f32, dispersion: f32) -> f32 {
         if dispersion <= 0.0 {
             return 0.0;
         }
@@ -336,18 +339,18 @@ impl KarplusString {
             .floor();
         let gain = -0.618 * dispersion / (0.15 + dispersion) * (raw / MIN_DELAY).min(1.0);
         // H = (z^-D - g) / (1 - g·z^-D), at the fundamental.
-        let omega = 2.0 * PI * self.frequency;
+        let omega = 2.0 * PI * pitch;
         let (sin, cos) = (omega * length).sin_cos();
         // Its phase is -ωD - 2·atan2(g·sin ωD, 1 - g·cos ωD), unwrapped, so
         // a short loop (ωD past π) does not jump a whole period.
         2.0 * (gain * sin).atan2(1.0 - gain * cos) / omega
     }
 
-    /// How far ahead, in samples, a curved bridge moves the fundamental at
-    /// `dispersion` (below 0): the bridge mixes the loop with a DC-blocked
-    /// copy of itself, whose phase leads most on low notes. Worked out
-    /// once per block.
-    fn bridge_lead_at(&self, dispersion: f32) -> f32 {
+    /// How far ahead, in samples, a curved bridge moves a fundamental of
+    /// `pitch` (a fraction of the sample rate) at `dispersion` (below 0):
+    /// the bridge mixes the loop with a DC-blocked copy of itself, whose
+    /// phase leads most on low notes. Worked out once per block.
+    fn bridge_lead_at(&self, pitch: f32, dispersion: f32) -> f32 {
         let curving = (-dispersion).max(0.0);
         if curving == 0.0 {
             return 0.0;
@@ -356,7 +359,7 @@ impl KarplusString {
         // (1 - c) + c·H. With s = sin(ω/2), 1 - cos ω is 2s²: exact where
         // the cosine itself is too close to 1 to subtract from.
         let pole = self.dc_blocker.pole();
-        let omega = 2.0 * PI * self.frequency;
+        let omega = 2.0 * PI * pitch;
         let (sin, cos) = omega.sin_cos();
         let half = (0.5 * omega).sin();
         let versine = 2.0 * half * half;

@@ -24,12 +24,13 @@ use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
 const STRINGS: usize = 3;
 /// A string whose loop holds nothing louder than this has fallen silent.
 const SILENT: f32 = 1.0e-7;
-/// The excitation's DC blocker corner, in hertz and as a fraction of the
-/// pitch (whichever is higher). Dust is one-signed and a burst of noise
-/// has an average of its own, which the string would hold as an offset. On
-/// a high note a 20 Hz blocker takes dozens of periods to take a burst's
-/// average back out, heard as a thump; two octaves under the pitch it is
-/// gone in a few periods, and the fundamental loses a quarter of a decibel.
+/// The excitation's DC blocker corner, in hertz and, for a pluck, as a
+/// fraction of the pitch (whichever is higher). Dust is one-signed and a
+/// burst of noise has an average of its own, which the string would hold
+/// as an offset. On a high note a 20 Hz blocker takes dozens of periods to
+/// take a burst's average back out, heard as a thump; two octaves under
+/// the pitch it is gone in a few periods, and the fundamental loses a
+/// quarter of a decibel.
 const EXCITATION_DC_CUTOFF_HZ: f32 = 20.0;
 const EXCITATION_DC_PER_PITCH: f32 = 0.25;
 /// How long ago, in seconds, the pitch a string keeps ringing at when the
@@ -156,8 +157,14 @@ impl StringEngine {
                     self.noise_left[i] = (1.0 / f0) as usize;
                 }
                 self.filters[i].set(cutoff * self.sample_rate, q);
-                let corner =
-                    (EXCITATION_DC_PER_PITCH * f0 * self.sample_rate).max(EXCITATION_DC_CUTOFF_HZ);
+                // Dust keeps the fixed corner: it never stops, so its
+                // average is steady, and its low end is part of the bow.
+                let follows = if sustain {
+                    0.0
+                } else {
+                    EXCITATION_DC_PER_PITCH
+                };
+                let corner = (follows * f0 * self.sample_rate).max(EXCITATION_DC_CUTOFF_HZ);
                 if corner != self.dc_corners[i] {
                     self.dc_corners[i] = corner;
                     self.dc_blockers[i].set_cutoff(self.sample_rate as u32, corner);
@@ -323,8 +330,8 @@ mod tests {
     /// sharp), plain or stiff.
     #[test]
     fn the_string_holds_its_pitch_buzzing_plain_or_stiff() {
-        for harmonics in [0.0f32, 0.1, 0.25, 0.4, 0.75] {
-            for note in [28.0f32, 45.0, 69.0, 96.0] {
+        for harmonics in [0.0f32, 0.1, 0.25, 0.4, 0.6, 0.75] {
+            for note in [28.0f32, 45.0, 69.0, 84.0, 96.0] {
                 let x = pluck(note, harmonics, 0.8);
                 let hz = 440.0 * ((note - 69.0) / 12.0).exp2();
                 let cents = cents_from(&x[RATE as usize / 10..], RATE, hz, -60.0, 300.0);

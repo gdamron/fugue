@@ -69,6 +69,21 @@ fn a_string_with_a_curved_bridge_stays_in_tune() {
     }
 }
 
+/// Asked for a pitch under the lowest the line holds, a buzzing string
+/// plays the lowest: the bridge's lead is worked out for the pitch the
+/// loop plays, where the one asked for would run the read off the line's
+/// end and leave the string a tone flat. (So low and so buzzing, the note
+/// lasts a few periods, and its pitch reads no closer than this.)
+#[test]
+fn a_buzzing_string_under_the_lowest_pitch_holds_the_lowest() {
+    let lowest = 1.0 / (PERIOD_SECONDS * RATE as f32).ceil();
+    let mut string = KarplusString::new(RATE, true, 1);
+    string.glide_to(0.5 * lowest, 1.0);
+    let x = pluck(&mut string, &settings(-1.0), 2 * RATE as usize);
+    let cents = spectral_cents(&x[4800..], lowest * RATE as f32);
+    assert!(cents.abs() < 20.0, "{cents} cents from the lowest pitch");
+}
+
 /// A plain string plays at its pitch, the loop filter's delay included:
 /// on a high note the filter's cutoff stops short of half the rate, and
 /// the line is shortened for where the filter stops, not where it was
@@ -107,14 +122,13 @@ fn a_reset_string_plays_as_a_new_one_does() {
 /// more than half a period (a loop of 8 samples, about 6 kHz).
 #[test]
 fn the_stiffness_correction_is_continuous_for_short_loops() {
-    let mut string = KarplusString::new(RATE, true, 1);
+    let string = KarplusString::new(RATE, true, 1);
     let mut last = None;
     // Loops of 5 to 9 samples, where the allpass stays at its shortest
     // length, so the correction has no whole-sample steps of its own.
     for step in 0..=40 {
         let delay = 5.0 + step as f32 * 0.1;
-        string.frequency = 1.0 / delay;
-        let excess = string.allpass_excess_at(delay, 0.7);
+        let excess = string.allpass_excess_at(1.0 / delay, delay, 0.7);
         if let Some(previous) = last {
             let jump: f32 = excess - previous;
             assert!(jump.abs() < 0.5, "jumps {jump} at a loop of {delay}");
