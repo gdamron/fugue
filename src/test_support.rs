@@ -7,6 +7,7 @@ pub(crate) mod sampler;
 pub(crate) mod table;
 pub(crate) mod tabler;
 pub(crate) mod tape;
+pub(crate) mod tone;
 
 use std::thread;
 use std::time::{Duration, Instant};

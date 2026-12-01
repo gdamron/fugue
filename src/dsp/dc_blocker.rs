@@ -37,12 +37,18 @@ impl DcBlocker {
     /// A blocker at `sample_rate` with its corner near `cutoff_hz` (exact
     /// for corners far below the sample rate).
     pub fn with_cutoff(sample_rate: u32, cutoff_hz: f32) -> Self {
-        let pole = (-TAU * cutoff_hz.max(0.0) / sample_rate.max(1) as f32).exp();
-        Self {
-            pole,
+        let mut blocker = Self {
+            pole: 0.0,
             input: 0.0,
             output: 0.0,
-        }
+        };
+        blocker.set_cutoff(sample_rate, cutoff_hz);
+        blocker
+    }
+
+    /// Moves the corner to `cutoff_hz`, keeping the filter's memory.
+    pub fn set_cutoff(&mut self, sample_rate: u32, cutoff_hz: f32) {
+        self.pole = (-TAU * cutoff_hz.max(0.0) / sample_rate.max(1) as f32).exp();
     }
 
     /// Filters one sample.
@@ -55,6 +61,11 @@ impl DcBlocker {
         self.input = input;
         self.output = output;
         output
+    }
+
+    /// The pole: how much of the last output each sample keeps.
+    pub(crate) fn pole(&self) -> f32 {
+        self.pole
     }
 
     /// Clears the filter's memory.
