@@ -9,7 +9,11 @@ const HOST_BLOCK: usize = 128;
 const BEFORE: f64 = 0.1;
 const AFTER: f64 = 0.15;
 /// The end of `AFTER` that counts as the steady ringing after the change.
-const SETTLED: f64 = 0.03;
+const SETTLED: f64 = 0.05;
+/// The longest a change takes to land (a model's crossfade). The settled
+/// ringing starts after it, so a click at the change never sets its own bound.
+const CROSSFADE: f64 = 0.1;
+const _: () = assert!(AFTER - SETTLED > CROSSFADE - 1e-9);
 /// The bound is this multiple of the steady-state maximum step.
 const RATIO: f32 = 1.5;
 /// A steady maximum below this is treated as silence-level (1e-6 is -120 dBFS).
@@ -19,7 +23,7 @@ const FLOOR: f32 = 1e-6;
 /// largest step over the change and the 150 ms after (including the step
 /// from the last old sample) to be at most `RATIO` times the largest step of
 /// the steady ringing on either side of the change, on each of `audio`,
-/// `odd` and `even`: the 100 ms just before it, or the last `SETTLED` of the
+/// `odd` and `even`: the 100 ms just before it, or the last 50 ms of the
 /// 150 ms after, whichever is larger. A change can leave the ringing louder
 /// (at polyphony 1 `audio` sums a voice's two halves, above 1 their
 /// difference), and a smooth swing of the louder sound is not a click.

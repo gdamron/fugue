@@ -128,9 +128,10 @@ pub(crate) struct KarplusString {
     /// DC blocker moves it ahead). The main delay takes it up, so the
     /// string stays in tune.
     loop_excess: Glide,
-    /// The excess last worked out, and the loop and dispersion it is for.
+    /// The excess last worked out, and the period, loop and dispersion it
+    /// is for.
     excess: f32,
-    excess_key: (u32, u32),
+    excess_key: (u32, u32, u32),
     /// Whether the string holds nothing (new or reset): its next block
     /// starts at its settings instead of gliding to them from stale ones,
     /// which would fade a pluck in.
@@ -159,7 +160,7 @@ impl KarplusString {
             frequency: 220.0 / rate,
             loop_excess: Glide::default(),
             excess: 0.0,
-            excess_key: (u32::MAX, u32::MAX),
+            excess_key: (u32::MAX, u32::MAX, u32::MAX),
             empty: true,
         };
         string.delay.value = 1.0 / string.frequency;
@@ -239,7 +240,7 @@ impl KarplusString {
             // Worked out again only when the loop or its dispersion moves,
             // and at the pitch the loop plays: its period stops at the
             // line's ends, however far the frequency goes.
-            let key = (loop_delay.to_bits(), dispersion.to_bits());
+            let key = (delay.to_bits(), loop_delay.to_bits(), dispersion.to_bits());
             if key != self.excess_key {
                 self.excess_key = key;
                 let pitch = 1.0 / delay;
