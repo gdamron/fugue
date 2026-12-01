@@ -29,6 +29,8 @@ use self::voices::{Patch, Performance, Voices, MODELS, VOICES};
 pub use self::tuning::ring_seconds;
 
 mod controls;
+#[cfg(test)]
+mod damping_input_tests;
 mod limiter;
 mod plucker;
 mod sympathetic;
@@ -44,10 +46,11 @@ const TYPE_ID: &str = "resonator";
 pub(super) const ENGINE_BLOCK: usize = 24;
 
 /// Input port names, in `input_block_mut` order.
-const INPUTS: [&str; 3] = ["audio", "frequency", "strum"];
+const INPUTS: [&str; 4] = ["audio", "frequency", "strum", "damping"];
 const AUDIO_IN: usize = 0;
 const FREQUENCY_IN: usize = 1;
 const STRUM_IN: usize = 2;
+const DAMPING_IN: usize = 3;
 
 /// Output port names, in `output_block` order.
 const OUTPUTS: [&str; 3] = ["odd", "even", "audio"];
@@ -101,6 +104,10 @@ impl ModuleFactory for ResonatorFactory {
 /// - `frequency`: pitch in Hz; when connected it overrides the control
 /// - `strum`: each rising edge strikes (with the internal exciter) and, at
 ///   polyphony above 1, moves to the next voice
+/// - `damping`: how long it rings, 0 to 1; when connected it overrides the
+///   control at once (no glide), so a gate-shaped signal damps the strings
+///   on key-up. It damps every voice still ringing, not only the newest.
+///   Clamped to 0 to 1; a value that is not finite reads as the control's
 ///
 /// The voices render in blocks of 24 frames, so the output runs 24 frames
 /// (0.5 ms at 48 kHz) behind the inputs and sounds the same at any block
@@ -142,6 +149,11 @@ pub struct Resonator {
     /// Frames in `frequency_sum`: from the block's start, or from a strum
     /// within it, so a new voice starts at the pitch that came with it.
     frequency_frames: usize,
+    /// Finite `damping` input frames in the block, summed and clamped.
+    damping_sum: f32,
+    /// Frames whose `damping` input was unpatched or not finite: they read
+    /// as the control.
+    damping_unread: usize,
     strum_high: bool,
     rising: bool,
     excitation: [f32; ENGINE_BLOCK],
@@ -149,8 +161,8 @@ pub struct Resonator {
     ready_odd: [f32; ENGINE_BLOCK],
     ready_even: [f32; ENGINE_BLOCK],
 
-    inputs: [[f32; MAX_BLOCK]; 3],
-    connected: [bool; 3],
+    inputs: [[f32; MAX_BLOCK]; 4],
+    connected: [bool; 4],
     odd: [f32; MAX_BLOCK],
     even: [f32; MAX_BLOCK],
     audio: [f32; MAX_BLOCK],
@@ -183,13 +195,15 @@ impl Resonator {
             gathered: 0,
             frequency_sum: 0.0,
             frequency_frames: 0,
+            damping_sum: 0.0,
+            damping_unread: 0,
             strum_high: false,
             rising: false,
             excitation: [0.0; ENGINE_BLOCK],
             ready_odd: [0.0; ENGINE_BLOCK],
             ready_even: [0.0; ENGINE_BLOCK],
-            inputs: [[0.0; MAX_BLOCK]; 3],
-            connected: [false; 3],
+            inputs: [[0.0; MAX_BLOCK]; 4],
+            connected: [false; 4],
             odd: [0.0; MAX_BLOCK],
             even: [0.0; MAX_BLOCK],
             audio: [0.0; MAX_BLOCK],
@@ -228,6 +242,14 @@ impl Resonator {
         } else {
             hz.clamp(0.0, self.sample_rate)
         };
+        // Connectivity counts per frame, so a cable patched or unpatched
+        // mid-block takes over only from its own frame.
+        let damping = self.inputs[DAMPING_IN][i];
+        if self.connected[DAMPING_IN] && damping.is_finite() {
+            self.damping_sum += damping.clamp(0.0, 1.0);
+        } else {
+            self.damping_unread += 1;
+        }
         let excitation = self.inputs[AUDIO_IN][i];
         self.excitation[self.gathered] = if excitation.is_finite() {
             excitation.clamp(-16.0, 16.0)
@@ -259,15 +281,27 @@ impl Resonator {
         self.gathered = 0;
         self.frequency_sum = 0.0;
         self.frequency_frames = 0;
+        self.damping_sum = 0.0;
+        self.damping_unread = 0;
         self.rising = false;
     }
 
     /// The shape controls for the next engine block, one glide step on.
+    /// A `damping` input patched for any of the block's frames, averaged
+    /// over the block, takes the place of the control; the control's glide
+    /// still moves meanwhile.
     fn next_patch(&mut self) -> Patch {
+        let control = self.damping.next_value();
+        let damping = if self.damping_unread < self.gathered {
+            let unread = self.damping_unread as f32;
+            (self.damping_sum + unread * control) / self.gathered as f32
+        } else {
+            control
+        };
         Patch {
             structure: self.structure.next_value(),
             brightness: self.brightness.next_value(),
-            damping: self.damping.next_value(),
+            damping,
             position: self.position.next_value(),
         }
     }
@@ -361,11 +395,11 @@ impl Module for Resonator {
     }
 
     fn input_rest(&self, index: usize) -> Option<f32> {
-        // An unpatched `frequency` gives way to the control.
-        Some(if index == FREQUENCY_IN {
-            self.frequency
-        } else {
-            0.0
+        // An unpatched `frequency` or `damping` gives way to the control.
+        Some(match index {
+            FREQUENCY_IN => self.frequency,
+            DAMPING_IN => self.damping.value(),
+            _ => 0.0,
         })
     }
 

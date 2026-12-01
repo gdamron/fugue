@@ -89,7 +89,7 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
         &["frequency", "frequency_mod"],
     ),
     ("phaser", &["audio_left"], &["audio_right", "bpm"]),
-    ("resonator", &["audio"], &["frequency", "strum"]),
+    ("resonator", &["audio"], &["frequency", "strum", "damping"]),
     ("reverb", &["audio_left"], &["audio_right"]),
     ("rtmp_sink", &["audio", "audio_left", "audio_right"], &[]),
     ("sample_instrument", &[], &["frequency", "gate", "velocity"]),
