@@ -51,6 +51,7 @@ const FIRST_RESERVATION: usize = 1 << 20;
 /// still have that length reserved up front. Real recordings compress to
 /// about half; a stream claiming more (long silence, or a false header)
 /// grows as it decodes instead.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 const FLAC_MAX_EXPANSION: u64 = 8;
 
 /// The frames to reserve per channel before decoding: the header's `frames`
