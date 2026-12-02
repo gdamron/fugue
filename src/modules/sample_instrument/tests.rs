@@ -790,7 +790,7 @@ fn the_retired_spellings_are_refused() {
         let error = build(serde_json::json!({ "zones": [old] })).err().unwrap();
         assert!(
             error.contains(&format!(
-                "zones[0] has no field '{field}'; it takes root_note, key_range, asset, level, loop"
+                "zones[0] has no field '{field}'; it takes root_note, key_range, velocity_range, asset, level, loop"
             )),
             "{error}"
         );
@@ -828,3 +828,4 @@ mod levels;
 mod release_order;
 mod release_zero;
 mod swaps;
+mod velocity;

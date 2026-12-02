@@ -10,6 +10,7 @@ use crate::modules::sample_loading::SampleData;
 use crate::payload::Shared;
 
 use super::controls::{ScaledLoop, ZoneAudio};
+use super::velocity::VelocityRange;
 
 /// Upper bound on pool voices; bounds per-block work.
 pub const MAX_VOICES: usize = 16;
@@ -22,29 +23,33 @@ pub(crate) struct ZoneRuntime {
     pub audio: Shared<ZoneAudio>,
     pub key_low: u8,
     pub key_high: u8,
+    pub velocity: VelocityRange,
     pub root_note: u8,
     pub root_freq: f32,
 }
 
-/// Resolves a note to its zone: a zone whose key range contains the note
-/// wins (nearest root breaks ties between overlapping ranges); otherwise
-/// the zone whose range lies nearest the note.
-pub(crate) fn resolve_zone(zones: &[ZoneRuntime], note: u8) -> Option<usize> {
+/// Resolves a note struck at `velocity` to its zone: a zone whose key
+/// range contains the note wins, otherwise the zone whose range lies
+/// nearest it. Among those, the zone whose velocity range best fits the
+/// strike (see [`VelocityRange::fit`]), then the nearest root, then the
+/// first listed. One pass over the zones, at note-on only, never per
+/// frame; zones without a velocity range all fit alike, so they resolve
+/// as they did before ranges existed.
+pub(crate) fn resolve_zone(zones: &[ZoneRuntime], note: u8, velocity: f32) -> Option<usize> {
     let note = i32::from(note);
-    let mut best: Option<(usize, i32, i32)> = None;
+    let velocity = velocity.clamp(0.0, 1.0);
+    let mut best: Option<(usize, (i32, (f32, bool), i32))> = None;
     for (index, zone) in zones.iter().enumerate() {
         let low = i32::from(zone.key_low);
         let high = i32::from(zone.key_high);
         let outside = (low - note).max(note - high).max(0);
         let root_distance = (note - i32::from(zone.root_note)).abs();
-        if best
-            .map(|(_, out, dist)| (outside, root_distance) < (out, dist))
-            .unwrap_or(true)
-        {
-            best = Some((index, outside, root_distance));
+        let rank = (outside, zone.velocity.fit(velocity), root_distance);
+        if best.map(|(_, best)| rank < best).unwrap_or(true) {
+            best = Some((index, rank));
         }
     }
-    best.map(|(index, _, _)| index)
+    best.map(|(index, _)| index)
 }
 
 /// Rounds a frequency in Hz to the nearest MIDI note, clamped to 0..=127.

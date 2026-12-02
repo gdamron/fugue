@@ -2,11 +2,13 @@
 //! trigger-shaped `sample_kit`.
 //!
 //! Config maps samples to root notes with key ranges (sparse multisampling —
-//! sample every few semitones and let neighbouring keys pitch-shift). An
-//! incoming note resolves to its containing/nearest zone, derives a pitch
-//! ratio from the zone's root, and plays on a pre-allocated polyphonic voice
-//! pool keyed by note — so two sounding notes that resolve to the same zone
-//! never choke each other.
+//! sample every few semitones and let neighbouring keys pitch-shift), and
+//! optionally to velocity ranges (one recording per dynamic). An incoming
+//! note resolves to its containing/nearest zone, derives a pitch ratio from
+//! the zone's root, and plays on a pre-allocated polyphonic voice pool keyed
+//! by note and zone — so two sounding notes that resolve to the same zone
+//! never choke each other, and a key struck again at another dynamic rings
+//! beside the first.
 //!
 //! ```json
 //! {
@@ -22,6 +24,28 @@
 //!     ]
 //!   }
 //! }
+//! ```
+//!
+//! # Zone fields
+//!
+//! - `root_note` (required): the MIDI note the sample was recorded at.
+//! - `key_range`: `[low, high]` MIDI notes the zone covers; without one,
+//!   only its root.
+//! - `velocity_range`: `[low, high]`, each from 0 to 1, the strikes the
+//!   zone covers; without one, every velocity. Zones on the same keys
+//!   with different ranges are dynamics: a note plays the zone whose
+//!   range holds its velocity, the higher zone on a shared boundary, and
+//!   the nearest range when none holds it. A sounding note keeps the
+//!   recording it started with. Matching loudness across dynamics is the
+//!   zones' `level`s.
+//! - `asset` (required), `level` (default 1), `loop`: the sample, its
+//!   level and its sustain loop.
+//!
+//! ```json
+//! "zones": [
+//!   { "root_note": 60, "key_range": [58, 62], "velocity_range": [0, 0.5], "asset": "c4-soft.wav" },
+//!   { "root_note": 60, "key_range": [58, 62], "velocity_range": [0.5, 1], "asset": "c4-loud.wav" }
+//! ]
 //! ```
 //!
 //! # Gate semantics
@@ -86,11 +110,13 @@ pub use self::voice::MAX_VOICES;
 
 use self::controls::{control_at, index_of, midi_note, InstrumentControl, ZoneAudio};
 use self::controls::{held_release, RELEASE_RANGE};
+use self::velocity::{parse_velocity_range, VelocityRange};
 use self::voice::{note_from_freq, resolve_zone, Voice, ZoneRuntime};
 
 mod controls;
 mod inputs;
 mod outputs;
+mod velocity;
 mod voice;
 
 const DEFAULT_VOICE_COUNT: usize = 8;
@@ -102,7 +128,14 @@ const TYPE_ID: &str = "sample_instrument";
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
 /// The fields a `zones` entry takes.
-const ZONE_FIELDS: &[&str] = &["root_note", "key_range", "asset", "level", "loop"];
+const ZONE_FIELDS: &[&str] = &[
+    "root_note",
+    "key_range",
+    "velocity_range",
+    "asset",
+    "level",
+    "loop",
+];
 
 impl ModuleFactory for SampleInstrumentFactory {
     fn type_id(&self) -> &'static str {
@@ -210,6 +243,11 @@ fn parse_zone(
         }
     };
 
+    let velocity = match zone.get("velocity_range") {
+        Some(value) => parse_velocity_range(value, index, reader)?,
+        None => VelocityRange::FULL,
+    };
+
     let asset = zone
         .get("asset")
         .ok_or_else(|| format!("zones[{}] is missing 'asset'", index))?;
@@ -238,6 +276,7 @@ fn parse_zone(
         root_note,
         key_low,
         key_high,
+        velocity,
         asset,
         level,
         loop_spec,
@@ -327,6 +366,7 @@ impl SampleInstrument {
                 audio,
                 key_low: spec.key_low,
                 key_high: spec.key_high,
+                velocity: spec.velocity,
                 root_note: spec.root_note,
                 root_freq: Note::new(spec.root_note).frequency(),
             })
@@ -464,7 +504,7 @@ impl SampleInstrument {
             return None;
         }
         let note = note_from_freq(freq);
-        let zone_index = resolve_zone(&self.zones, note)?;
+        let zone_index = resolve_zone(&self.zones, note, velocity)?;
         let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
 
         // A zone silent since a write plays its next note at the level
@@ -472,7 +512,7 @@ impl SampleInstrument {
         if !self.sounds(zone_index) {
             self.settle_level(zone_index);
         }
-        let slot = self.claim_voice(note);
+        let slot = self.claim_voice(note, zone_index);
         // Taking over a sounding voice would cut its waveform mid-cycle;
         // hand the old note to the crossfade slot so it rings out instead.
         if self.voices[slot].active {
@@ -492,11 +532,13 @@ impl SampleInstrument {
         Some(slot)
     }
 
-    /// Picks the voice for a note-on. Keyed by note: a note already
-    /// sounding retriggers its own voice, so distinct notes sharing a
-    /// sparse zone never choke each other. Otherwise an idle voice, then
-    /// steal-oldest (preferring voices already releasing).
-    fn claim_voice(&self, note: u8) -> usize {
+    /// Picks the voice for a note-on. Keyed by note and zone: a note
+    /// already sounding on the same zone retriggers its own voice, so
+    /// distinct notes sharing a sparse zone never choke each other, and a
+    /// note struck at another dynamic leaves the first ringing on its own
+    /// recording. Otherwise an idle voice, then steal-oldest (preferring
+    /// voices already releasing).
+    fn claim_voice(&self, note: u8, zone: usize) -> usize {
         let mut idle = None;
         let mut oldest_releasing: Option<(usize, u64)> = None;
         let mut oldest: Option<(usize, u64)> = None;
@@ -505,7 +547,7 @@ impl SampleInstrument {
                 idle.get_or_insert(index);
                 continue;
             }
-            if voice.note == note {
+            if voice.note == note && voice.zone == zone {
                 return index;
             }
             if !voice.held
@@ -524,31 +566,34 @@ impl SampleInstrument {
             .unwrap_or(0)
     }
 
-    /// Releases the held voice keyed by `note`. With `fallback_newest`
+    /// Releases the held voices keyed by `note`: one per zone, as a key
+    /// struck at two dynamics sounds on two. With `fallback_newest`
     /// (the gate-input path, where a falling edge always means "the note
     /// that just ended") an unmatched note releases the most recently
     /// started held voice instead; the explicit `note_off` control stays
     /// strictly keyed, so releasing a note the pool already stole is a
     /// no-op rather than cutting an unrelated held note.
     fn note_off(&mut self, note: u8, (step, curved): (f32, bool), fallback_newest: bool) {
-        let mut matched = None;
+        let mut matched = false;
         let mut newest_held: Option<(usize, u64)> = None;
+        for voice in self.voices.iter_mut() {
+            if voice.active && voice.held && voice.note == note {
+                voice.release(step, curved);
+                matched = true;
+            }
+        }
+        if matched || !fallback_newest {
+            return;
+        }
         for (index, voice) in self.voices.iter().enumerate() {
-            if !voice.active || !voice.held {
-                continue;
-            }
-            if voice.note == note {
-                matched = Some(index);
-                break;
-            }
-            if newest_held.map(|(_, s)| voice.started > s).unwrap_or(true) {
+            if voice.active
+                && voice.held
+                && newest_held.map(|(_, s)| voice.started > s).unwrap_or(true)
+            {
                 newest_held = Some((index, voice.started));
             }
         }
-        let fallback = newest_held
-            .filter(|_| fallback_newest)
-            .map(|(index, _)| index);
-        if let Some(index) = matched.or(fallback) {
+        if let Some((index, _)) = newest_held {
             self.voices[index].release(step, curved);
         }
     }
