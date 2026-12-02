@@ -157,18 +157,47 @@ fn a_trailing_period_is_not_a_safe_path() {
 }
 
 #[test]
+fn a_windows_device_name_is_not_a_safe_path() {
+    for path in [
+        "samples/con.wav",
+        "NUL",
+        "aux.wav",
+        "kit/COM1.wav",
+        "lpt9/a.wav",
+        "prn.tar.wav",
+    ] {
+        assert!(!is_safe_path(path), "{path}");
+    }
+    for path in ["samples/console.wav", "com10.wav", "nulls/a.wav", "lpt.wav"] {
+        assert!(is_safe_path(path), "{path}");
+    }
+}
+
+#[test]
 fn a_sample_may_not_sit_under_or_be_a_folder_of_the_package_s_own_files() {
-    let refused = |files: Value, entry: &str| {
+    let refused = |files: Value, entry: &str, path: &str| {
         let error = check(&pack(files), entry).expect_err("a clash with the package's own files");
-        assert!(matches!(error, PinError::Collision { .. }), "{error}");
+        assert_eq!(error, PinError::ReservedPath { path: path.into() });
+        assert!(error.to_string().contains("package's own files"), "{error}");
     };
     refused(
         json!([file("fugue.pkg.json/tone.wav", KICK)]),
         "samples.json",
+        "fugue.pkg.json/tone.wav",
     );
-    refused(json!([file("Package.json/tone.wav", KICK)]), "samples.json");
-    refused(json!([file("index", KICK)]), "index/samples.json");
-    refused(json!([file("index/tone.wav", KICK)]), "Index/samples.json");
+    refused(
+        json!([file("Package.json/tone.wav", KICK)]),
+        "samples.json",
+        "Package.json/tone.wav",
+    );
+    refused(json!([file("index", KICK)]), "index/samples.json", "index");
+    // The entry's folder spelled another way is two spellings of one folder.
+    let error = check(
+        &pack(json!([file("index/tone.wav", KICK)])),
+        "Index/samples.json",
+    )
+    .expect_err("one folder spelled two ways");
+    assert!(matches!(error, PinError::Collision { .. }), "{error}");
     assert_eq!(
         check(
             &pack(json!([file("index/tone.wav", KICK)])),

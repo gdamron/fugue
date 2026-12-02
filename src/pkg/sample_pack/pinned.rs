@@ -30,10 +30,11 @@ pub enum PinError {
     /// A file without a `sha256` or a `size`.
     Unpinned { path: String },
     /// A path a fetch may not write: not plain ASCII letters, digits, `.`,
-    /// `_` and `-` in `/`-separated segments, a segment starting with `.`,
-    /// or one too long.
+    /// `_` and `-` in `/`-separated segments, a segment starting or ending
+    /// with `.`, a Windows device name, or one too long.
     UnsafePath { path: String },
-    /// A path that names a file every package holds for itself.
+    /// A path that is, sits under, or is a folder of one of the package's
+    /// own files (`fugue.pkg.json`, `package.json` or its entry).
     ReservedPath { path: String },
     /// Two paths that are the same file on a case-insensitive filesystem, a
     /// file that is also another file's folder, or one folder spelled two
@@ -67,10 +68,15 @@ impl fmt::Display for PinError {
             PinError::UnsafePath { path } => write!(
                 f,
                 "`{path}` is not a path a package may hold: use letters, digits, `.`, `_` and `-` \
-                 in `/`-separated segments that do not start with `.`"
+                 in `/`-separated segments that do not start or end with `.` and are not a Windows \
+                 device name such as `con` or `nul`"
             ),
             PinError::ReservedPath { path } => {
-                write!(f, "`{path}` names a file the package holds for itself")
+                write!(
+                    f,
+                    "`{path}` clashes with one of the package's own files \
+                     (`fugue.pkg.json`, `package.json` or its entry)"
+                )
             }
             PinError::Collision { path, other } => write!(
                 f,
@@ -143,7 +149,7 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
             return Err(PinError::ReservedPath { path: path.into() });
         }
         if !folded.insert(lower) {
-            return Err(collision(manifest, path));
+            return Err(collision(manifest, path, &entry_lower));
         }
         total = total.saturating_add(size);
     }
@@ -158,7 +164,7 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
         while let Some((folder, _)) = parent.rsplit_once('/') {
             let lower = folder.to_ascii_lowercase();
             if folded.contains(&lower) {
-                return Err(collision(manifest, folder));
+                return Err(collision(manifest, folder, &entry_lower));
             }
             match folders.get(&lower) {
                 Some(spelled) if *spelled != folder => {
@@ -182,9 +188,14 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
 }
 
 /// The two listed paths that fold to `path`'s lowercase form, or that are
-/// `path` and a file inside it.
-fn collision(manifest: &SamplePackManifest, path: &str) -> PinError {
+/// `path` and a file inside it; or, when `path` is one of the package's own
+/// files or a folder of its entry (`entry_lower`), the listed path that
+/// clashes with it.
+fn collision(manifest: &SamplePackManifest, path: &str, entry_lower: &str) -> PinError {
     let lower = path.to_ascii_lowercase();
+    let own = RESERVED.contains(&lower.as_str())
+        || lower == entry_lower
+        || entry_lower.starts_with(&format!("{lower}/"));
     let mut clashing = manifest
         .files
         .iter()
@@ -194,13 +205,17 @@ fn collision(manifest: &SamplePackManifest, path: &str) -> PinError {
             other == lower || other.starts_with(&format!("{lower}/"))
         });
     let first = clashing.next().unwrap_or(path).to_string();
+    if own {
+        return PinError::ReservedPath { path: first };
+    }
     let other = clashing.next().unwrap_or(path).to_string();
     PinError::Collision { path: first, other }
 }
 
 /// Whether `path` is a plain relative path a fetch may write anywhere:
 /// `/`-separated segments of ASCII letters, digits, `.`, `_` and `-`, none
-/// empty, none starting with `.`, none longer than 255 bytes.
+/// empty, none starting or ending with `.`, none a Windows device name, none
+/// longer than 255 bytes.
 pub fn is_safe_path(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|segment| {
@@ -209,10 +224,24 @@ pub fn is_safe_path(path: &str) -> bool {
                 && !segment.starts_with('.')
                 // Windows drops a trailing period, so `a.wav.` is `a.wav` there.
                 && !segment.ends_with('.')
+                && !is_device_name(segment)
                 && segment
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
         })
+}
+
+/// Whether Windows reads `segment` as a device rather than a file: `con`,
+/// `prn`, `aux`, `nul`, `com0`-`com9` or `lpt0`-`lpt9`, in any case, with
+/// or without an extension (`nul.wav` is the device too).
+fn is_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    let stem = stem.to_ascii_lowercase();
+    match stem.as_bytes() {
+        [a, b, c] => matches!(&[*a, *b, *c], b"con" | b"prn" | b"aux" | b"nul"),
+        [a, b, c, digit] => matches!(&[*a, *b, *c], b"com" | b"lpt") && digit.is_ascii_digit(),
+        _ => false,
+    }
 }
 
 /// Whether `hash` is a SHA-256 as an index writes it: 64 lowercase hex
