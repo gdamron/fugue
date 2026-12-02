@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use super::{decode, split, Decoded};
+use super::{decode, reservation, split, Decoded, FLAC_MAX_EXPANSION};
 
 /// A WAV file in memory holding `samples`, interleaved over `channels`.
 fn wav(channels: u16, bits: u16, float: bool, samples: &[i32]) -> Vec<u8> {
@@ -28,7 +28,8 @@ fn wav(channels: u16, bits: u16, float: bool, samples: &[i32]) -> Vec<u8> {
 }
 
 fn decoded(name: &str, bytes: Vec<u8>) -> Decoded {
-    decode(name, Box::new(Cursor::new(bytes))).unwrap()
+    let size = Some(bytes.len() as u64);
+    decode(name, Box::new(Cursor::new(bytes)), size).unwrap()
 }
 
 /// Each channel is held at exactly its length: nothing grew while decoding.
@@ -87,7 +88,7 @@ fn channels_past_the_second_are_not_kept() {
 #[test]
 fn a_trailing_partial_frame_reads_its_first_sample_on_both_sides() {
     let samples = [0.1f32, 0.2, 0.3].map(Ok::<f32, String>);
-    let (left, right) = split(samples.into_iter(), 2, 2).unwrap();
+    let (left, right) = split(samples.into_iter(), 2, 2, 0).unwrap();
     assert_eq!(left, [0.1, 0.3]);
     assert_eq!(right.unwrap(), [0.2, 0.3]);
 }
@@ -95,17 +96,52 @@ fn a_trailing_partial_frame_reads_its_first_sample_on_both_sides() {
 #[test]
 fn a_header_claiming_more_frames_than_arrive_reserves_only_what_arrived() {
     let samples = (0..10).map(|i| Ok::<f32, String>(i as f32));
-    let (left, right) = split(samples, 2, 1 << 40).unwrap();
+    let (left, right) = split(samples, 2, 1 << 40, 0).unwrap();
     assert_eq!(left.len(), 5);
     assert_eq!(left.capacity(), 5, "the claimed length is never reserved");
     assert_eq!(right.unwrap().capacity(), 5);
 }
 
 #[test]
+fn a_header_length_the_input_can_hold_is_reserved_up_front() {
+    // 1000 stereo 16-bit frames are 4000 bytes of audio after a 44-byte header.
+    assert_eq!(reservation(1000, 2, 2, Some(4044), 1), 1000);
+    assert_eq!(reservation(1000, 2, 2, Some(4000), 1), 1000);
+    assert_eq!(
+        reservation(1000, 2, 2, Some(500), FLAC_MAX_EXPANSION),
+        1000,
+        "a stream compressed eightfold still reserves"
+    );
+}
+
+#[test]
+fn a_header_length_the_input_cannot_hold_is_not_reserved() {
+    assert_eq!(reservation(1 << 30, 1, 2, Some(44), 1), 0);
+    assert_eq!(reservation(1000, 2, 2, Some(3999), 1), 0);
+    assert_eq!(reservation(1000, 2, 2, Some(499), FLAC_MAX_EXPANSION), 0);
+    assert_eq!(reservation(usize::MAX, 2, 4, Some(1 << 40), 1), 0);
+    assert_eq!(
+        reservation(1000, 2, 2, None, 1),
+        0,
+        "a stream of unknown size grows"
+    );
+}
+
+#[test]
+fn a_long_stereo_file_reserved_up_front_ends_at_exactly_its_length() {
+    let frames = 3 * super::FIRST_RESERVATION + 17;
+    let samples = (0..2 * frames).map(|i| Ok::<f32, String>(i as f32));
+    let (left, right) = split(samples, 2, frames, frames).unwrap();
+    let right = right.unwrap();
+    assert_eq!((left.len(), left.capacity()), (frames, frames));
+    assert_eq!((right.len(), right.capacity()), (frames, frames));
+}
+
+#[test]
 fn a_long_file_with_a_truthful_header_ends_at_exactly_its_length() {
     let frames = 3 * super::FIRST_RESERVATION + 17;
     let samples = (0..frames).map(|i| Ok::<f32, String>(i as f32));
-    let (left, _) = split(samples, 1, frames).unwrap();
+    let (left, _) = split(samples, 1, frames, 0).unwrap();
     assert_eq!(left.len(), frames);
     assert_eq!(left.capacity(), frames);
 }

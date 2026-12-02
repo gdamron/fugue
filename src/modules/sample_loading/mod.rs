@@ -153,7 +153,7 @@ impl SampleData {
         }
         let frames = samples.len().div_ceil(channels);
         let samples = samples.into_iter().map(Ok::<f32, String>);
-        let (left, right) = decode::split(samples, channels, frames).expect("in memory");
+        let (left, right) = decode::split(samples, channels, frames, frames).expect("in memory");
         let decoded = decode::Decoded {
             sample_rate,
             left,
@@ -315,12 +315,15 @@ pub(crate) fn load_cached_sample(
     }
 
     let sample = match bytes {
-        Some(bytes) => decode_sample(
-            source,
-            Box::new(std::io::Cursor::new(bytes)),
-            false,
-            target_sample_rate,
-        )?,
+        Some(bytes) => {
+            let size = Some(bytes.len() as u64);
+            let opened = (
+                Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read>,
+                false,
+                size,
+            );
+            decode_sample(source, opened, target_sample_rate)?
+        }
         None => load_sample(source, target_sample_rate)?,
     };
     Ok(cache_loaded(key, Arc::new(sample)))
@@ -360,17 +363,19 @@ fn cache_loaded(key: SampleKey, sample: Arc<SampleData>) -> Arc<SampleData> {
 }
 
 fn load_sample(source: &str, target_sample_rate: u32) -> Result<SampleData, String> {
-    let (reader, remote) = open_source(source)?;
-    decode_sample(source, reader, remote, target_sample_rate)
+    decode_sample(source, open_source(source)?, target_sample_rate)
 }
+
+/// An opened sample: its reader, whether it is remote, and its length in
+/// bytes when known.
+type Opened = (Box<dyn Read>, bool, Option<u64>);
 
 fn decode_sample(
     source: &str,
-    reader: Box<dyn Read>,
-    remote: bool,
+    (reader, remote, size): Opened,
     target_sample_rate: u32,
 ) -> Result<SampleData, String> {
-    let data = SampleData::from_decoded(decode::decode(source, reader)?, target_sample_rate);
+    let data = SampleData::from_decoded(decode::decode(source, reader, size)?, target_sample_rate);
 
     if data.len() == 0 {
         let location = if remote { "URL" } else { "file" };
@@ -380,11 +385,12 @@ fn decode_sample(
     Ok(data)
 }
 
-fn open_source(source: &str) -> Result<(Box<dyn Read>, bool), String> {
+fn open_source(source: &str) -> Result<Opened, String> {
     // Only the browser engine is provided samples; native loads read files.
     #[cfg(any(test, target_arch = "wasm32"))]
     if let Some(bytes) = provided::bytes(source) {
-        return Ok((Box::new(std::io::Cursor::new(bytes)), false));
+        let size = Some(bytes.len() as u64);
+        return Ok((Box::new(std::io::Cursor::new(bytes)), false, size));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -400,7 +406,7 @@ fn open_source(source: &str) -> Result<(Box<dyn Read>, bool), String> {
         if source.starts_with("https://") {
             let response = crate::http::get(source)
                 .map_err(|err| format!("Failed to download sample: {}", err))?;
-            return Ok((Box::new(response.into_body().into_reader()), true));
+            return Ok((Box::new(response.into_body().into_reader()), true, None));
         }
 
         if source.starts_with("http://") {
@@ -411,7 +417,8 @@ fn open_source(source: &str) -> Result<(Box<dyn Read>, bool), String> {
         // file turns each read into a syscall.
         let file = std::fs::File::open(source)
             .map_err(|err| format!("Failed to open sample '{}': {}", source, err))?;
-        Ok((Box::new(std::io::BufReader::new(file)), false))
+        let size = file.metadata().ok().map(|metadata| metadata.len());
+        Ok((Box::new(std::io::BufReader::new(file)), false, size))
     }
 }
 

@@ -1,9 +1,8 @@
 //! Decoding a WAV or FLAC stream into its channels, at the file's own rate.
 //!
-//! The decoders write each sample straight into its channel, reserved once
-//! at the length the file's header gives, so a load holds no interleaved
-//! copy and no buffer that grew past what the audio needs. Control thread
-//! only, like everything in [`super`].
+//! The decoders write each sample straight into its channel, so a load holds
+//! no interleaved copy and no buffer that grew past what the audio needs.
+//! Control thread only, like everything in [`super`].
 
 use std::fmt::Display;
 use std::io::Read;
@@ -23,8 +22,13 @@ enum AudioFormat {
 }
 
 /// Decodes `reader`, choosing the format by the header's magic bytes, with
-/// `source`'s extension as a fallback.
-pub(super) fn decode(source: &str, mut reader: Box<dyn Read>) -> Result<Decoded, String> {
+/// `source`'s extension as a fallback. `size` is the input's length in bytes
+/// when known, which lets a header's length be checked before it is reserved.
+pub(super) fn decode(
+    source: &str,
+    mut reader: Box<dyn Read>,
+    size: Option<u64>,
+) -> Result<Decoded, String> {
     // Peek the header magic so format detection is header-driven (authoritative)
     // with the file extension as a fallback. The source readers (file or HTTPS
     // stream) are not seekable, so the consumed bytes are chained back on.
@@ -33,29 +37,63 @@ pub(super) fn decode(source: &str, mut reader: Box<dyn Read>) -> Result<Decoded,
     let format = detect_format(source, &magic[..filled])?;
     let reader = std::io::Cursor::new(magic[..filled].to_vec()).chain(reader);
     match format {
-        AudioFormat::Wav => decode_wav(reader),
-        AudioFormat::Flac => decode_flac(reader),
+        AudioFormat::Wav => decode_wav(reader, size),
+        AudioFormat::Flac => decode_flac(reader, size),
     }
 }
 
-/// Frames reserved per channel before any sample is read: a header's length
-/// is a claim until the samples arrive, so a file that claims more than it
-/// holds costs at most this, or twice what it did hold.
+/// Frames a channel grows by at least, when its length was not reserved up
+/// front: a file that claims more than it holds costs at most this, or
+/// twice what it did hold.
 const FIRST_RESERVATION: usize = 1 << 20;
 
+/// How many times its own size a FLAC stream may claim to decode to and
+/// still have that length reserved up front. Real recordings compress to
+/// about half; a stream claiming more (long silence, or a false header)
+/// grows as it decodes instead.
+const FLAC_MAX_EXPANSION: u64 = 8;
+
+/// The frames to reserve per channel before decoding: the header's `frames`
+/// when `channels` of `bytes_per_sample` each fit in `expansion` times the
+/// input's `size`, otherwise none. A reservation made up front is never
+/// moved, which keeps a long stereo file from being copied as its two
+/// channels take turns growing.
+pub(super) fn reservation(
+    frames: usize,
+    channels: usize,
+    bytes_per_sample: u64,
+    size: Option<u64>,
+    expansion: u64,
+) -> usize {
+    let claimed = (frames as u64)
+        .saturating_mul(channels as u64)
+        .saturating_mul(bytes_per_sample);
+    match size {
+        Some(size) if claimed <= size.saturating_mul(expansion) => frames,
+        _ => 0,
+    }
+}
+
 /// Splits `samples`, interleaved over `channels`, into the first two
-/// channels. A channel is reserved toward the `frames` the header gives, in
-/// steps no larger than what has been read, so a truthful header ends with
-/// no slack. A trailing partial frame without a second sample reads its
-/// first on both sides, as a mono frame does.
+/// channels, each reserved at `reserved` frames before any is read. A full
+/// channel grows toward the `frames` the header gives, in steps no larger
+/// than what has been read, so a truthful header ends with no slack. A
+/// trailing partial frame without a second sample reads its first on both
+/// sides, as a mono frame does.
 pub(super) fn split<E: Display>(
     samples: impl Iterator<Item = Result<f32, E>>,
     channels: usize,
     frames: usize,
+    reserved: usize,
 ) -> Result<(Vec<f32>, Option<Vec<f32>>), String> {
     let channels = channels.max(1);
     let mut left = Vec::new();
     let mut right = (channels > 1).then(Vec::new);
+    for channel in std::iter::once(&mut left).chain(right.as_mut()) {
+        channel
+            .try_reserve_exact(reserved)
+            .map_err(|_| format!("sample of {reserved} frames is too large to hold"))?;
+    }
     let mut channel = 0;
     for sample in samples {
         let sample = sample.map_err(|err| err.to_string())?;
@@ -146,20 +184,22 @@ fn source_extension(source: &str) -> Option<String> {
 }
 
 /// Decodes a WAV stream, scaling integer samples to `-1.0..=1.0`.
-fn decode_wav<R: Read>(reader: R) -> Result<Decoded, String> {
+fn decode_wav<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String> {
     let mut wav =
         hound::WavReader::new(reader).map_err(|err| format!("Failed to decode WAV: {}", err))?;
     let spec = wav.spec();
     let channels = spec.channels.max(1) as usize;
     let frames = (wav.len() as usize).div_ceil(channels);
+    let bytes_per_sample = u64::from(spec.bits_per_sample).div_ceil(8);
+    let reserved = reservation(frames, channels, bytes_per_sample, size, 1);
     let (left, right) = match spec.sample_format {
-        hound::SampleFormat::Float => split(wav.samples::<f32>(), channels, frames)?,
+        hound::SampleFormat::Float => split(wav.samples::<f32>(), channels, frames, reserved)?,
         hound::SampleFormat::Int => {
             let scale = int_scale(u32::from(spec.bits_per_sample));
             let samples = wav
                 .samples::<i32>()
                 .map(|sample| sample.map(|value| (value as f32 / scale).clamp(-1.0, 1.0)));
-            split(samples, channels, frames)?
+            split(samples, channels, frames, reserved)?
         }
     };
     Ok(Decoded {
@@ -172,7 +212,7 @@ fn decode_wav<R: Read>(reader: R) -> Result<Decoded, String> {
 /// Decodes a FLAC stream, matching the normalization used for integer WAV so
 /// both formats share the downstream contract.
 #[cfg(not(target_arch = "wasm32"))]
-fn decode_flac<R: Read>(reader: R) -> Result<Decoded, String> {
+fn decode_flac<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String> {
     let mut flac =
         claxon::FlacReader::new(reader).map_err(|err| format!("Failed to decode FLAC: {}", err))?;
     let info = flac.streaminfo();
@@ -183,11 +223,13 @@ fn decode_flac<R: Read>(reader: R) -> Result<Decoded, String> {
         .samples
         .and_then(|frames| usize::try_from(frames).ok())
         .unwrap_or(0);
+    let bytes_per_sample = u64::from(info.bits_per_sample).div_ceil(8);
+    let reserved = reservation(frames, channels, bytes_per_sample, size, FLAC_MAX_EXPANSION);
     let scale = int_scale(info.bits_per_sample);
     let samples = flac
         .samples()
         .map(|sample| sample.map(|value| (value as f32 / scale).clamp(-1.0, 1.0)));
-    let (left, right) = split(samples, channels, frames)?;
+    let (left, right) = split(samples, channels, frames, reserved)?;
     Ok(Decoded {
         sample_rate: info.sample_rate,
         left,
@@ -196,7 +238,7 @@ fn decode_flac<R: Read>(reader: R) -> Result<Decoded, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn decode_flac<R: Read>(_reader: R) -> Result<Decoded, String> {
+fn decode_flac<R: Read>(_reader: R, _size: Option<u64>) -> Result<Decoded, String> {
     Err("FLAC decoding is not available on wasm32".to_string())
 }
 
