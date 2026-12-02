@@ -38,34 +38,37 @@ pub(super) fn decode(source: &str, mut reader: Box<dyn Read>) -> Result<Decoded,
     }
 }
 
+/// Frames reserved per channel before any sample is read: a header's length
+/// is a claim until the samples arrive, so a file that claims more than it
+/// holds costs at most this, or twice what it did hold.
+const FIRST_RESERVATION: usize = 1 << 20;
+
 /// Splits `samples`, interleaved over `channels`, into the first two
-/// channels, each reserved at `frames`. A trailing partial frame without a
-/// second sample reads its first on both sides, as a mono frame does.
+/// channels. A channel is reserved toward the `frames` the header gives, in
+/// steps no larger than what has been read, so a truthful header ends with
+/// no slack. A trailing partial frame without a second sample reads its
+/// first on both sides, as a mono frame does.
 pub(super) fn split<E: Display>(
     samples: impl Iterator<Item = Result<f32, E>>,
     channels: usize,
     frames: usize,
 ) -> Result<(Vec<f32>, Option<Vec<f32>>), String> {
     let channels = channels.max(1);
-    let mut left = reserve(frames)?;
-    let mut right = if channels > 1 {
-        Some(reserve(frames)?)
-    } else {
-        None
-    };
+    let mut left = Vec::new();
+    let mut right = (channels > 1).then(Vec::new);
     let mut channel = 0;
     for sample in samples {
         let sample = sample.map_err(|err| err.to_string())?;
         match (channel, &mut right) {
-            (0, _) => left.push(sample),
-            (1, Some(right)) => right.push(sample),
+            (0, _) => push(&mut left, sample, frames)?,
+            (1, Some(right)) => push(right, sample, frames)?,
             _ => {}
         }
         channel = (channel + 1) % channels;
     }
     if let Some(right) = &mut right {
-        if right.len() < left.len() {
-            right.extend(left.last().copied());
+        if let (true, Some(&last)) = (right.len() < left.len(), left.last()) {
+            push(right, last, frames)?;
         }
     }
     // A header that gave too few frames left a channel grown past its
@@ -77,14 +80,25 @@ pub(super) fn split<E: Display>(
     Ok((left, right))
 }
 
-/// An empty channel with room for `frames` samples, refusing a header whose
-/// length cannot be held rather than aborting on the allocation.
-fn reserve(frames: usize) -> Result<Vec<f32>, String> {
-    let mut channel = Vec::new();
-    channel
-        .try_reserve_exact(frames)
-        .map_err(|_| format!("sample of {frames} frames is too large to hold"))?;
-    Ok(channel)
+/// Pushes `sample`, growing a full `channel` toward `frames`: by what it
+/// holds (at least [`FIRST_RESERVATION`]) up to `frames`, and past `frames`
+/// the same way. Refuses a length that cannot be held rather than aborting
+/// on the allocation.
+fn push<T>(channel: &mut Vec<T>, sample: T, frames: usize) -> Result<(), String> {
+    if channel.len() == channel.capacity() {
+        let len = channel.len();
+        let step = len.max(FIRST_RESERVATION);
+        let more = if len < frames {
+            step.min(frames - len)
+        } else {
+            step
+        };
+        channel
+            .try_reserve_exact(more)
+            .map_err(|_| format!("sample of {} frames is too large to hold", len + more))?;
+    }
+    channel.push(sample);
+    Ok(())
 }
 
 /// Reads up to `buf.len()` header bytes, returning how many were read. Short
