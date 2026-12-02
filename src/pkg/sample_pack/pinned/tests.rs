@@ -1,6 +1,6 @@
 use super::*;
 use crate::pkg::sample_pack::parse_str;
-use serde_json::json;
+use serde_json::{json, Value};
 
 const KICK: &[u8] = b"RIFF kick";
 const ANY_SHA: &str = "4f1b0d8a8d6a3d3c1cbbd1a5e6c2b6a4e3fb7a0f8e7ae3c43b1c4d1ad27e0d8b";
@@ -142,6 +142,40 @@ fn paths_that_fold_together_collide() {
         check(&manifest, "samples.json"),
         Err(PinError::Collision { .. })
     ));
+}
+
+#[test]
+fn a_trailing_period_is_not_a_safe_path() {
+    for path in ["samples/kick.wav.", "samples./kick.wav", "fugue.pkg.json."] {
+        assert!(!is_safe_path(path), "{path}");
+        let manifest = pack(json!([file(path, KICK)]));
+        assert_eq!(
+            check(&manifest, "samples.json"),
+            Err(PinError::UnsafePath { path: path.into() })
+        );
+    }
+}
+
+#[test]
+fn a_sample_may_not_sit_under_or_be_a_folder_of_the_package_s_own_files() {
+    let refused = |files: Value, entry: &str| {
+        let error = check(&pack(files), entry).expect_err("a clash with the package's own files");
+        assert!(matches!(error, PinError::Collision { .. }), "{error}");
+    };
+    refused(
+        json!([file("fugue.pkg.json/tone.wav", KICK)]),
+        "samples.json",
+    );
+    refused(json!([file("Package.json/tone.wav", KICK)]), "samples.json");
+    refused(json!([file("index", KICK)]), "index/samples.json");
+    refused(json!([file("index/tone.wav", KICK)]), "Index/samples.json");
+    assert_eq!(
+        check(
+            &pack(json!([file("index/tone.wav", KICK)])),
+            "index/samples.json"
+        ),
+        Ok(())
+    );
 }
 
 #[test]

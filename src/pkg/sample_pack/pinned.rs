@@ -124,7 +124,11 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
             count: manifest.files.len(),
         });
     }
-    let mut folded = BTreeSet::new();
+    let entry_lower = entry_path.to_ascii_lowercase();
+    // The package's own files are in the namespace too: a sample may not be
+    // one of them, nor sit under one, nor be one of the entry's folders.
+    let mut folded: BTreeSet<String> = RESERVED.iter().map(|name| name.to_string()).collect();
+    folded.insert(entry_lower.clone());
     let mut total: u64 = 0;
     for file in &manifest.files {
         let path = file.path.as_str();
@@ -135,7 +139,7 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
             return Err(PinError::UnsafePath { path: path.into() });
         }
         let lower = path.to_ascii_lowercase();
-        if RESERVED.contains(&lower.as_str()) || lower == entry_path.to_ascii_lowercase() {
+        if RESERVED.contains(&lower.as_str()) || lower == entry_lower {
             return Err(PinError::ReservedPath { path: path.into() });
         }
         if !folded.insert(lower) {
@@ -147,8 +151,10 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
     // one way: a case-insensitive filesystem would merge `samples/` and
     // `Samples/`, so the same files would hash differently there.
     let mut folders: BTreeMap<String, &str> = BTreeMap::new();
-    for file in &manifest.files {
-        let mut parent = file.path.as_str();
+    let paths =
+        std::iter::once(entry_path).chain(manifest.files.iter().map(|file| file.path.as_str()));
+    for path in paths {
+        let mut parent = path;
         while let Some((folder, _)) = parent.rsplit_once('/') {
             let lower = folder.to_ascii_lowercase();
             if folded.contains(&lower) {
@@ -201,6 +207,8 @@ pub fn is_safe_path(path: &str) -> bool {
             !segment.is_empty()
                 && segment.len() <= MAX_SEGMENT_BYTES
                 && !segment.starts_with('.')
+                // Windows drops a trailing period, so `a.wav.` is `a.wav` there.
+                && !segment.ends_with('.')
                 && segment
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))

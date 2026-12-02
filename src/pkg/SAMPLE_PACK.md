@@ -106,8 +106,9 @@ whether a pack may be fetched this way. It refuses:
 
 - a file without `sha256` or `size`;
 - a path that is not plain ASCII letters, digits, `.`, `_` and `-` in
-  `/`-separated segments, or a segment starting with `.`;
-- a path naming `fugue.pkg.json`, `package.json` or the entry file itself;
+  `/`-separated segments, or a segment starting or ending with `.`;
+- a path naming `fugue.pkg.json`, `package.json` or the entry file itself,
+  under one of them, or naming one of the entry's folders;
 - two paths that are one file on a case-insensitive filesystem, a file that
   is also another file's folder, or one folder spelled two ways (`samples/`
   and `Samples/`);
