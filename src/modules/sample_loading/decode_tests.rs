@@ -1,0 +1,121 @@
+use std::io::Cursor;
+
+use super::{decode, split, Decoded};
+
+/// A WAV file in memory holding `samples`, interleaved over `channels`.
+fn wav(channels: u16, bits: u16, float: bool, samples: &[i32]) -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate: 44_100,
+        bits_per_sample: bits,
+        sample_format: if float {
+            hound::SampleFormat::Float
+        } else {
+            hound::SampleFormat::Int
+        },
+    };
+    let mut bytes = Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
+    for &sample in samples {
+        if float {
+            writer.write_sample(sample as f32 / 1000.0).unwrap();
+        } else {
+            writer.write_sample(sample).unwrap();
+        }
+    }
+    writer.finalize().unwrap();
+    bytes.into_inner()
+}
+
+fn decoded(name: &str, bytes: Vec<u8>) -> Decoded {
+    decode(name, Box::new(Cursor::new(bytes))).unwrap()
+}
+
+/// Each channel is held at exactly its length: nothing grew while decoding.
+fn assert_exact(channel: &[f32], capacity: usize, frames: usize) {
+    assert_eq!(channel.len(), frames);
+    assert_eq!(capacity, frames, "a channel holds no slack");
+}
+
+#[test]
+fn a_stereo_wav_decodes_into_two_channels_of_exact_size() {
+    let samples: Vec<i32> = (0..2000).map(|i| (i * 13 % 6000) - 3000).collect();
+    let out = decoded("a.wav", wav(2, 16, false, &samples));
+    let right = out
+        .right
+        .as_ref()
+        .expect("a stereo file keeps its second channel");
+    assert_exact(&out.left, out.left.capacity(), 1000);
+    assert_exact(right, right.capacity(), 1000);
+    assert_eq!(out.sample_rate, 44_100);
+    for (frame, pair) in samples.chunks(2).enumerate() {
+        assert_eq!(out.left[frame], pair[0] as f32 / 32768.0);
+        assert_eq!(right[frame], pair[1] as f32 / 32768.0);
+    }
+}
+
+#[test]
+fn a_mono_wav_decodes_into_one_channel() {
+    let samples: Vec<i32> = (0..500).map(|i| i * 7 - 1700).collect();
+    let out = decoded("a.wav", wav(1, 16, false, &samples));
+    assert!(out.right.is_none());
+    assert_exact(&out.left, out.left.capacity(), 500);
+}
+
+#[test]
+fn integer_and_float_wavs_keep_their_scaling() {
+    let out = decoded("a.wav", wav(1, 24, false, &[8_388_607, -8_388_608, 1]));
+    assert_eq!(
+        out.left,
+        [8_388_607.0 / 8_388_608.0, -1.0, 1.0 / 8_388_608.0]
+    );
+    let out = decoded("a.wav", wav(1, 32, true, &[250, -1500]));
+    assert_eq!(
+        out.left,
+        [0.25, -1.5],
+        "float samples pass through unclamped"
+    );
+}
+
+#[test]
+fn channels_past_the_second_are_not_kept() {
+    let out = decoded("a.wav", wav(3, 16, false, &[1, 2, 3, 4, 5, 6]));
+    assert_eq!(out.left, [1.0 / 32768.0, 4.0 / 32768.0]);
+    assert_eq!(out.right.unwrap(), [2.0 / 32768.0, 5.0 / 32768.0]);
+}
+
+#[test]
+fn a_trailing_partial_frame_reads_its_first_sample_on_both_sides() {
+    let samples = [0.1f32, 0.2, 0.3].map(Ok::<f32, String>);
+    let (left, right) = split(samples.into_iter(), 2, 2).unwrap();
+    assert_eq!(left, [0.1, 0.3]);
+    assert_eq!(right.unwrap(), [0.2, 0.3]);
+}
+
+#[test]
+fn a_header_length_that_cannot_be_held_is_refused() {
+    let samples = std::iter::empty::<Result<f32, String>>();
+    let err = split(samples, 2, usize::MAX).unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_flac_decodes_into_channels_of_exact_size() {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let config = flacenc::config::Encoder::default().into_verified().unwrap();
+    let source = flacenc::source::MemSource::from_samples(&samples, 2, 16, 44_100);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).unwrap();
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).unwrap();
+
+    let out = decoded("a.flac", sink.as_slice().to_vec());
+    let right = out.right.as_ref().unwrap();
+    assert_exact(&out.left, out.left.capacity(), 2000);
+    assert_exact(right, right.capacity(), 2000);
+    assert_eq!(out.left[7], samples[14] as f32 / 32768.0);
+    assert_eq!(right[7], samples[15] as f32 / 32768.0);
+}

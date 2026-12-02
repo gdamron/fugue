@@ -16,6 +16,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod asset;
+mod decode;
 pub(crate) mod elastic;
 mod local;
 mod provided;
@@ -118,27 +119,15 @@ impl SampleData {
         self.elastic.get()
     }
 
-    pub(crate) fn from_interleaved(
-        channels: usize,
-        sample_rate: u32,
-        target_sample_rate: u32,
-        samples: Vec<f32>,
-    ) -> Self {
-        if channels == 0 {
-            return Self::new(Vec::new(), Vec::new(), sample_rate, target_sample_rate);
-        }
-
-        let frames = samples.len() / channels;
-        let mut left = Vec::with_capacity(frames);
-        let mut right = Vec::with_capacity(frames);
-
-        for frame in samples.chunks(channels) {
-            let l = frame.first().copied().unwrap_or(0.0);
-            let r = frame.get(1).copied().unwrap_or(l);
-            left.push(l);
-            right.push(r);
-        }
-
+    /// A decoded file, at `target_sample_rate`: a mono file reads the same
+    /// on both sides.
+    fn from_decoded(decoded: decode::Decoded, target_sample_rate: u32) -> Self {
+        let decode::Decoded {
+            sample_rate,
+            left,
+            right,
+        } = decoded;
+        let right = right.unwrap_or_else(|| left.clone());
         if sample_rate == target_sample_rate || left.is_empty() {
             return Self::new(left, right, sample_rate, target_sample_rate);
         }
@@ -149,6 +138,28 @@ impl SampleData {
             sample_rate,
             target_sample_rate,
         )
+    }
+
+    /// Samples interleaved over `channels`, as a decoder would give them.
+    #[cfg(test)]
+    pub(crate) fn from_interleaved(
+        channels: usize,
+        sample_rate: u32,
+        target_sample_rate: u32,
+        samples: Vec<f32>,
+    ) -> Self {
+        if channels == 0 {
+            return Self::new(Vec::new(), Vec::new(), sample_rate, target_sample_rate);
+        }
+        let frames = samples.len().div_ceil(channels);
+        let samples = samples.into_iter().map(Ok::<f32, String>);
+        let (left, right) = decode::split(samples, channels, frames).expect("in memory");
+        let decoded = decode::Decoded {
+            sample_rate,
+            left,
+            right,
+        };
+        Self::from_decoded(decoded, target_sample_rate)
     }
 }
 
@@ -254,12 +265,6 @@ pub(crate) fn load_sample_source(
     Ok((resolved, sample))
 }
 
-/// Audio container formats the loaders can decode.
-enum AudioFormat {
-    Wav,
-    Flac,
-}
-
 /// Process-wide cache of decoded + resampled buffers, keyed by the resolved
 /// source string, the target (engine) sample rate and, for a file inside a
 /// package's source checkout, the SHA-256 of its bytes. Decode/resample happens
@@ -361,23 +366,11 @@ fn load_sample(source: &str, target_sample_rate: u32) -> Result<SampleData, Stri
 
 fn decode_sample(
     source: &str,
-    mut reader: Box<dyn Read>,
+    reader: Box<dyn Read>,
     remote: bool,
     target_sample_rate: u32,
 ) -> Result<SampleData, String> {
-    // Peek the header magic so format detection is header-driven (authoritative)
-    // with the file extension as a fallback. The source readers (file or HTTPS
-    // stream) are not seekable, so the consumed bytes are chained back on.
-    let mut magic = [0u8; 4];
-    let filled = read_magic(&mut reader, &mut magic)?;
-    let format = detect_format(source, &magic[..filled])?;
-    let reader = std::io::Cursor::new(magic[..filled].to_vec()).chain(reader);
-
-    let (channels, sample_rate, samples) = match format {
-        AudioFormat::Wav => decode_wav(reader)?,
-        AudioFormat::Flac => decode_flac(reader)?,
-    };
-    let data = SampleData::from_interleaved(channels, sample_rate, target_sample_rate, samples);
+    let data = SampleData::from_decoded(decode::decode(source, reader)?, target_sample_rate);
 
     if data.len() == 0 {
         let location = if remote { "URL" } else { "file" };
@@ -385,50 +378,6 @@ fn decode_sample(
     }
 
     Ok(data)
-}
-
-/// Reads up to `buf.len()` header bytes, returning how many were read. Short
-/// reads are tolerated so detection can fall back to the file extension.
-fn read_magic<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<usize, String> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        match reader.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(read) => filled += read,
-            Err(err) => return Err(format!("Failed to read audio header: {}", err)),
-        }
-    }
-    Ok(filled)
-}
-
-fn detect_format(source: &str, magic: &[u8]) -> Result<AudioFormat, String> {
-    if magic.starts_with(b"RIFF") {
-        return Ok(AudioFormat::Wav);
-    }
-    if magic.starts_with(b"fLaC") {
-        return Ok(AudioFormat::Flac);
-    }
-
-    match source_extension(source).as_deref() {
-        Some("wav") => Ok(AudioFormat::Wav),
-        Some("flac") => Ok(AudioFormat::Flac),
-        _ => Err(format!(
-            "Unsupported audio format for '{}': expected WAV or FLAC",
-            source
-        )),
-    }
-}
-
-/// Lowercased file extension of `source`, ignoring any URL query/fragment.
-fn source_extension(source: &str) -> Option<String> {
-    let path = source.split(['?', '#']).next().unwrap_or(source);
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let (_, ext) = name.rsplit_once('.')?;
-    if ext.is_empty() {
-        None
-    } else {
-        Some(ext.to_ascii_lowercase())
-    }
 }
 
 fn open_source(source: &str) -> Result<(Box<dyn Read>, bool), String> {
@@ -464,61 +413,6 @@ fn open_source(source: &str) -> Result<(Box<dyn Read>, bool), String> {
             .map_err(|err| format!("Failed to open sample '{}': {}", source, err))?;
         Ok((Box::new(std::io::BufReader::new(file)), false))
     }
-}
-
-/// Decodes a WAV stream into `(channels, sample_rate, interleaved f32 samples)`.
-fn decode_wav<R: Read>(reader: R) -> Result<(usize, u32, Vec<f32>), String> {
-    let mut wav =
-        hound::WavReader::new(reader).map_err(|err| format!("Failed to decode WAV: {}", err))?;
-    let spec = wav.spec();
-    let channels = spec.channels.max(1) as usize;
-    let sample_rate = spec.sample_rate;
-    let samples = match spec.sample_format {
-        hound::SampleFormat::Float => wav
-            .samples::<f32>()
-            .map(|sample| sample.map_err(|err| err.to_string()))
-            .collect::<Result<Vec<f32>, String>>()?,
-        hound::SampleFormat::Int => {
-            let shift = spec.bits_per_sample.saturating_sub(1) as u32;
-            let scale = (1_i64 << shift) as f32;
-            wav.samples::<i32>()
-                .map(|sample| {
-                    sample
-                        .map(|value| (value as f32 / scale).clamp(-1.0, 1.0))
-                        .map_err(|err| err.to_string())
-                })
-                .collect::<Result<Vec<f32>, String>>()?
-        }
-    };
-    Ok((channels, sample_rate, samples))
-}
-
-/// Decodes a FLAC stream into `(channels, sample_rate, interleaved f32 samples)`,
-/// matching the normalization used for integer WAV so both formats share the
-/// downstream contract.
-#[cfg(not(target_arch = "wasm32"))]
-fn decode_flac<R: Read>(reader: R) -> Result<(usize, u32, Vec<f32>), String> {
-    let mut flac =
-        claxon::FlacReader::new(reader).map_err(|err| format!("Failed to decode FLAC: {}", err))?;
-    let info = flac.streaminfo();
-    let channels = info.channels.max(1) as usize;
-    let sample_rate = info.sample_rate;
-    let shift = info.bits_per_sample.saturating_sub(1);
-    let scale = (1_i64 << shift) as f32;
-    let samples = flac
-        .samples()
-        .map(|sample| {
-            sample
-                .map(|value| (value as f32 / scale).clamp(-1.0, 1.0))
-                .map_err(|err| err.to_string())
-        })
-        .collect::<Result<Vec<f32>, String>>()?;
-    Ok((channels, sample_rate, samples))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn decode_flac<R: Read>(_reader: R) -> Result<(usize, u32, Vec<f32>), String> {
-    Err("FLAC decoding is not available on wasm32".to_string())
 }
 
 fn resample_channel(input: &[f32], sample_rate: u32, target_sample_rate: u32) -> Vec<f32> {
