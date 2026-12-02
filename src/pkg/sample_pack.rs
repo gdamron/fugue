@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::manifest::Author;
 
+pub mod pinned;
+
 /// A sample-pack entry manifest (`samples.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
@@ -70,6 +72,16 @@ pub struct SampleFile {
     /// overlap (layered or round-robin chops are legitimate).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<SampleSlice>,
+
+    /// The SHA-256 of the file's bytes, as 64 lowercase hex digits. With
+    /// `size` on every file the pack is hash-pinned (see [`pinned`]), and a
+    /// copy fetched from anywhere is checked file by file before it is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+
+    /// The file's length in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 /// A named region of a sample file, addressed in frames.
@@ -204,6 +216,10 @@ pub enum SamplePackValidationError {
         path: String,
         name: String,
     },
+    /// A `sha256` that is not 64 lowercase hex digits.
+    InvalidSha256 {
+        path: String,
+    },
 }
 
 impl fmt::Display for SamplePackValidationError {
@@ -260,6 +276,9 @@ impl fmt::Display for SamplePackValidationError {
             }
             SamplePackValidationError::DuplicateSliceName { path, name } => {
                 write!(f, "`{path}`: duplicate slice name `{name}`")
+            }
+            SamplePackValidationError::InvalidSha256 { path } => {
+                write!(f, "`{path}`: sha256 must be 64 lowercase hex digits")
             }
         }
     }
@@ -322,6 +341,15 @@ pub fn validate(manifest: &SamplePackManifest) -> Result<(), SamplePackValidatio
                     path: file.path.clone(),
                 })
             }
+        }
+        if file
+            .sha256
+            .as_deref()
+            .is_some_and(|hash| !pinned::is_sha256_hex(hash))
+        {
+            return Err(SamplePackValidationError::InvalidSha256 {
+                path: file.path.clone(),
+            });
         }
         validate_slices(file)?;
     }

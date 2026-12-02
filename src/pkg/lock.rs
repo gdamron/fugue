@@ -96,6 +96,12 @@ pub struct LockedPackage {
     /// Resolved dependency edges as `id@version` strings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
+    /// Each installed file's `sha256:<hex>`, by its relative path, for a
+    /// package fetched file by file against a hash-pinned index (a sample
+    /// package from a package CDN). Empty, and left out, for every other
+    /// install; `integrity` covers the files either way.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
 }
 
 /// The parsed `fugue.lock.json`.
@@ -170,6 +176,7 @@ impl Lockfile {
                 lock.packages.insert(
                     id.clone(),
                     LockedPackage {
+                        files: Default::default(),
                         version,
                         kind,
                         source,
@@ -424,6 +431,21 @@ mod fs_ops {
         hash_dir(dir, None)
     }
 
+    /// [`compute_integrity`] and each file's own `sha256:<hex>`, by the
+    /// normalized relative path the integrity hashed it under, from one
+    /// read: what a lock entry's `files` records.
+    pub fn compute_file_hashes(
+        dir: &Path,
+    ) -> Result<(String, BTreeMap<String, String>), Box<dyn Error>> {
+        let mut files = BTreeMap::new();
+        let integrity = hash_dir(dir, Some(&mut files))?;
+        let files = files
+            .into_iter()
+            .map(|(path, hex)| (path, format!("sha256:{hex}")))
+            .collect();
+        Ok((integrity, files))
+    }
+
     /// [`compute_integrity`], also recording each file's own SHA-256 in
     /// `files` when given, from the same read.
     fn hash_dir(
@@ -496,7 +518,7 @@ mod fs_ops {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use fs_ops::{compute_integrity, integrity_files};
+pub use fs_ops::{compute_file_hashes, compute_integrity, integrity_files};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod frozen;
@@ -523,6 +545,7 @@ mod tests {
         lock.upsert(
             "fugue.demo.reverb",
             LockedPackage {
+                files: Default::default(),
                 version: "1.2.3".into(),
                 kind: "module".into(),
                 source: LockSource::Registry {
@@ -651,6 +674,7 @@ mod fs_tests {
         lock.upsert(
             "fugue.demo.x",
             LockedPackage {
+                files: Default::default(),
                 version: "1.0.0".into(),
                 kind: "module".into(),
                 source: LockSource::Local {
@@ -675,6 +699,7 @@ mod fs_tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(LOCKFILE_NAME);
         let entry = |version: &str| LockedPackage {
+            files: Default::default(),
             version: version.to_string(),
             kind: "development".into(),
             source: LockSource::Local {
@@ -714,6 +739,7 @@ mod fs_tests {
         lock.upsert(
             "fugue.demo.x",
             LockedPackage {
+                files: Default::default(),
                 version: "1.0.0".into(),
                 kind: "module".into(),
                 source: LockSource::Local {
@@ -741,6 +767,7 @@ mod fs_tests {
         lock.upsert(
             "fugue.demo.missing",
             LockedPackage {
+                files: Default::default(),
                 version: "2.0.0".into(),
                 kind: "module".into(),
                 source: LockSource::Local {

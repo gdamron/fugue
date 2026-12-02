@@ -368,6 +368,7 @@ fn changed_package_payload_is_rejected_against_recorded_integrity() {
     lock.upsert(
         "fugue.test.voice",
         pkg::LockedPackage {
+            files: Default::default(),
             version: "1.0.0".into(),
             kind: "development".into(),
             source: pkg::LockSource::Local {
@@ -421,6 +422,7 @@ fn authored_dependencies_use_highest_version_then_an_installed_lock_pin() {
     lock.upsert(
         "fugue.test.child",
         pkg::LockedPackage {
+            files: Default::default(),
             version: "1.0.0".into(),
             kind: "development".into(),
             source: pkg::LockSource::Local {

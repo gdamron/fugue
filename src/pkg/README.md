@@ -20,6 +20,7 @@ content, see [Musical content identity and resolution](CONTENT_IDENTITY.md).
 | `version`     | string                    | yes      | Semver.                                                                       |
 | `kind`        | string enum               | yes      | One of `module`, `development`, `invention`, `skill`, `agent`, `sample-pack`, `policy`. |
 | `license`     | string                    | yes      | SPDX identifier. Phase 1 does not look it up against the SPDX list.           |
+| `attribution` | string                    | no       | The credit the license asks to be shown with the content, one line. Listings show it beside the license. |
 | `authors`     | array of `{name, url?}`   | yes      | At least one entry; `name` must be non-empty.                                 |
 | `description` | string                    | no       | One-line summary.                                                             |
 | `homepage`    | string                    | no       | Project / docs URL.                                                           |

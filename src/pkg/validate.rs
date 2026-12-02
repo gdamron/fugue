@@ -62,6 +62,8 @@ pub enum ValidationError {
     InvalidId(String),
     InvalidVersion(String),
     EmptyLicense,
+    /// An `attribution` line that is blank or spans more than one line.
+    InvalidAttribution,
     EmptyTargets,
     EmptyAuthors,
     EmptyAuthorName,
@@ -108,6 +110,9 @@ impl fmt::Display for ValidationError {
                 )
             }
             ValidationError::EmptyLicense => write!(f, "license must not be empty"),
+            ValidationError::InvalidAttribution => {
+                write!(f, "attribution must be one line of text, not blank")
+            }
             ValidationError::EmptyTargets => write!(f, "targets must list at least one surface"),
             ValidationError::EmptyAuthors => write!(f, "authors must not be empty"),
             ValidationError::EmptyAuthorName => write!(f, "author name must not be empty"),
@@ -159,6 +164,11 @@ pub fn validate(manifest: &PackageManifest) -> Result<(), ValidationError> {
     }
     if manifest.license.trim().is_empty() {
         return Err(ValidationError::EmptyLicense);
+    }
+    if let Some(line) = &manifest.attribution {
+        if line.trim().is_empty() || line.contains(['\n', '\r']) {
+            return Err(ValidationError::InvalidAttribution);
+        }
     }
     if manifest.targets.is_empty() {
         return Err(ValidationError::EmptyTargets);

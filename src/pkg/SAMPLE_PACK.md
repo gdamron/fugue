@@ -34,6 +34,8 @@ defaults:
 | `sample_rate` | integer                 | no*      | This file's rate in Hz. Must be one of the pack's declared rates. *Required when the pack declares more than one rate; when it declares exactly one, files inherit it. |
 | `tags`        | object of string→string | no       | Merged over the pack-wide tags.                              |
 | `slices`      | array of slice objects  | no       | Slice points into this file (see below).                     |
+| `sha256`      | string                  | no*      | SHA-256 of the file's bytes, 64 lowercase hex digits. *Required, with `size`, on every file of a pack fetched from a package CDN (see "Hash-pinned packs"). |
+| `size`        | integer                 | no*      | The file's length in bytes.                                  |
 
 Effective per-file values resolve override-first: `license_for`,
 `attribution_for`, and `sample_rate_for` on `SamplePackManifest` implement
@@ -90,6 +92,32 @@ and is exercised by `tests/pkg_sample_pack_test.rs`, so it stays in sync
 with the validator. The first reference pack is `fugue.demo.808-kit` in
 the `fugue-packs` repository.
 
+## Hash-pinned packs
+
+A pack whose every file gives `sha256` and `size` is hash-pinned
+(`pinned::pinned`). Such a pack can be published as one npm package and
+fetched file by file from a package CDN, each file checked before it is used
+or kept, so the same version gives the same bytes wherever it plays. The
+package's `fugue.pkg.json` carries the `license` and, when the license asks
+for credit, an `attribution` line that listings and pages show beside it.
+
+`pinned::check` decides from the entry alone, before any audio is fetched,
+whether a pack may be fetched this way. It refuses:
+
+- a file without `sha256` or `size`;
+- a path that is not plain ASCII letters, digits, `.`, `_` and `-` in
+  `/`-separated segments, a segment starting or ending with `.`, or a
+  Windows device name (`con`, `nul`, `com1.wav` and the like);
+- a path naming `fugue.pkg.json`, `package.json` or the entry file itself,
+  under one of them, or naming one of the entry's folders;
+- two paths that are one file on a case-insensitive filesystem, a file that
+  is also another file's folder, or one folder spelled two ways (`samples/`
+  and `Samples/`);
+- more than 10,000 files, or more than 150 MB in all.
+
+`pinned::check_bytes` then checks each fetched file's size and SHA-256. Every
+refusal names the file.
+
 ## Validation summary
 
 `validate` rejects, in order of first failure:
@@ -102,3 +130,4 @@ the `fugue-packs` repository.
 - an empty `files` list, non-relative or duplicate paths
 - slices whose `end_frames` ≤ `start_frames`, empty slice names, or
   duplicate slice names within one file
+- a `sha256` that is not 64 lowercase hex digits

@@ -67,6 +67,7 @@ fn voice(packs: &Path, version: &str, asset: &str) -> ContentRef {
 
 fn entry(dir: &Path, id: &str, version: &str) -> LockedPackage {
     LockedPackage {
+        files: Default::default(),
         version: version.into(),
         kind: "sample-pack".into(),
         source: LockSource::Registry {

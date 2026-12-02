@@ -35,6 +35,7 @@ fn a_locked_policy_is_verified_by_its_content_hash() {
             integrity: fugue::compute_integrity(&dir).unwrap(),
             path: dir.clone(),
             dependencies: Vec::new(),
+            files: Default::default(),
         },
     );
     lock.verify(packs.path())

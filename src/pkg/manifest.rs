@@ -23,6 +23,12 @@ pub struct PackageManifest {
     /// SPDX license identifier.
     pub license: String,
 
+    /// The credit the license asks to be shown with the content, as one
+    /// line (`"Salamander Grand Piano V3 by Alexander Holm"`). Listings and
+    /// pages that play the package show it beside the license.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
+
     /// Manifest authors. At least one required.
     #[serde(default)]
     pub authors: Vec<Author>,

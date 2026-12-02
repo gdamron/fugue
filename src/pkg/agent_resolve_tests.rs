@@ -238,6 +238,7 @@ fn refuses_conflicting_requirements_for_one_policy() {
 fn locked(packs: &Path, id: &str, version: &str, kind: &str) -> LockedPackage {
     let dir = packs.join(id).join(version);
     LockedPackage {
+        files: Default::default(),
         version: version.into(),
         kind: kind.into(),
         source: LockSource::Registry {

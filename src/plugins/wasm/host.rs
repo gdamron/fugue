@@ -148,6 +148,7 @@ mod tests {
 
     fn manifest_with_caps(capabilities: Vec<String>) -> PackageManifest {
         PackageManifest {
+            attribution: None,
             id: "fugue.test.module".to_string(),
             version: "1.0.0".to_string(),
             kind: PackageKind::Module,
