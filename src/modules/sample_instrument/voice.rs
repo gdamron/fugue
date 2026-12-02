@@ -28,6 +28,10 @@ pub(crate) struct ZoneRuntime {
     pub root_freq: f32,
 }
 
+/// How well a zone fits a strike, smaller first: key distance, velocity
+/// fit, root distance.
+type ZoneRank = (i32, (f32, bool), i32);
+
 /// Resolves a note struck at `velocity` to its zone: a zone whose key
 /// range contains the note wins, otherwise the zone whose range lies
 /// nearest it. Among those, the zone whose velocity range best fits the
@@ -38,7 +42,7 @@ pub(crate) struct ZoneRuntime {
 pub(crate) fn resolve_zone(zones: &[ZoneRuntime], note: u8, velocity: f32) -> Option<usize> {
     let note = i32::from(note);
     let velocity = velocity.clamp(0.0, 1.0);
-    let mut best: Option<(usize, (i32, (f32, bool), i32))> = None;
+    let mut best: Option<(usize, ZoneRank)> = None;
     for (index, zone) in zones.iter().enumerate() {
         let low = i32::from(zone.key_low);
         let high = i32::from(zone.key_high);
