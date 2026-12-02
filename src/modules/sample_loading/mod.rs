@@ -315,15 +315,7 @@ pub(crate) fn load_cached_sample(
     }
 
     let sample = match bytes {
-        Some(bytes) => {
-            let size = Some(bytes.len() as u64);
-            let opened = (
-                Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read>,
-                false,
-                size,
-            );
-            decode_sample(source, opened, target_sample_rate)?
-        }
+        Some(bytes) => decode_sample(source, Opened::bytes(bytes), target_sample_rate)?,
         None => load_sample(source, target_sample_rate)?,
     };
     Ok(cache_loaded(key, Arc::new(sample)))
@@ -366,13 +358,32 @@ fn load_sample(source: &str, target_sample_rate: u32) -> Result<SampleData, Stri
     decode_sample(source, open_source(source)?, target_sample_rate)
 }
 
-/// An opened sample: its reader, whether it is remote, and its length in
-/// bytes when known.
-type Opened = (Box<dyn Read>, bool, Option<u64>);
+/// An opened sample.
+struct Opened {
+    reader: Box<dyn Read>,
+    /// Whether it was downloaded.
+    remote: bool,
+    /// Its length in bytes, when known before reading.
+    size: Option<u64>,
+}
+
+impl Opened {
+    fn bytes(bytes: impl AsRef<[u8]> + 'static) -> Self {
+        Self {
+            size: Some(bytes.as_ref().len() as u64),
+            reader: Box::new(std::io::Cursor::new(bytes)),
+            remote: false,
+        }
+    }
+}
 
 fn decode_sample(
     source: &str,
-    (reader, remote, size): Opened,
+    Opened {
+        reader,
+        remote,
+        size,
+    }: Opened,
     target_sample_rate: u32,
 ) -> Result<SampleData, String> {
     let data = SampleData::from_decoded(decode::decode(source, reader, size)?, target_sample_rate);
@@ -389,8 +400,7 @@ fn open_source(source: &str) -> Result<Opened, String> {
     // Only the browser engine is provided samples; native loads read files.
     #[cfg(any(test, target_arch = "wasm32"))]
     if let Some(bytes) = provided::bytes(source) {
-        let size = Some(bytes.len() as u64);
-        return Ok((Box::new(std::io::Cursor::new(bytes)), false, size));
+        return Ok(Opened::bytes(bytes));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -406,7 +416,11 @@ fn open_source(source: &str) -> Result<Opened, String> {
         if source.starts_with("https://") {
             let response = crate::http::get(source)
                 .map_err(|err| format!("Failed to download sample: {}", err))?;
-            return Ok((Box::new(response.into_body().into_reader()), true, None));
+            return Ok(Opened {
+                reader: Box::new(response.into_body().into_reader()),
+                remote: true,
+                size: None,
+            });
         }
 
         if source.starts_with("http://") {
@@ -418,7 +432,11 @@ fn open_source(source: &str) -> Result<Opened, String> {
         let file = std::fs::File::open(source)
             .map_err(|err| format!("Failed to open sample '{}': {}", source, err))?;
         let size = file.metadata().ok().map(|metadata| metadata.len());
-        Ok((Box::new(std::io::BufReader::new(file)), false, size))
+        Ok(Opened {
+            reader: Box::new(std::io::BufReader::new(file)),
+            remote: false,
+            size,
+        })
     }
 }
 

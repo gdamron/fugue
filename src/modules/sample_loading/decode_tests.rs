@@ -32,7 +32,7 @@ fn decoded(name: &str, bytes: Vec<u8>) -> Decoded {
     decode(name, Box::new(Cursor::new(bytes)), size).unwrap()
 }
 
-/// Each channel is held at exactly its length: nothing grew while decoding.
+/// Each channel is held at exactly its length, with no slack.
 fn assert_exact(channel: &[f32], capacity: usize, frames: usize) {
     assert_eq!(channel.len(), frames);
     assert_eq!(capacity, frames, "a channel holds no slack");
@@ -165,4 +165,16 @@ fn a_flac_decodes_into_channels_of_exact_size() {
     assert_exact(right, right.capacity(), 2000);
     assert_eq!(out.left[7], samples[14] as f32 / 32768.0);
     assert_eq!(right[7], samples[15] as f32 / 32768.0);
+}
+
+#[test]
+fn a_file_or_bytes_give_the_decoder_their_size() {
+    use crate::modules::sample_loading::{open_source, Opened};
+
+    let bytes = wav(2, 16, false, &[1, 2, 3, 4]);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), &bytes).unwrap();
+    let opened = open_source(file.path().to_str().unwrap()).unwrap();
+    assert_eq!(opened.size, Some(bytes.len() as u64));
+    assert_eq!(Opened::bytes(bytes.clone()).size, Some(bytes.len() as u64));
 }
