@@ -42,9 +42,9 @@ pub(super) fn decode(
     }
 }
 
-/// Frames a channel grows by at least, when its length was not reserved up
-/// front: a file that claims more than it holds costs at most this, or
-/// twice what it did hold.
+/// Frames a full channel grows by at least: one not reserved up front, or
+/// one whose header understated its length. A file that claims more than it
+/// holds costs at most this, or twice what it did hold.
 const FIRST_RESERVATION: usize = 1 << 20;
 
 /// How many times its own size a FLAC stream may claim to decode to and
@@ -59,7 +59,7 @@ const FLAC_MAX_EXPANSION: u64 = 8;
 /// input's `size`, otherwise none. A reservation made up front is never
 /// moved, which keeps a long stereo file from being copied as its two
 /// channels take turns growing.
-pub(super) fn reservation(
+fn reservation(
     frames: usize,
     channels: usize,
     bytes_per_sample: u64,
@@ -91,9 +91,9 @@ pub(super) fn split<E: Display>(
     let mut left = Vec::new();
     let mut right = (channels > 1).then(Vec::new);
     for channel in std::iter::once(&mut left).chain(right.as_mut()) {
-        channel
-            .try_reserve_exact(reserved)
-            .map_err(|_| format!("sample of {reserved} frames is too large to hold"))?;
+        // A length that cannot be reserved at once may still be more than
+        // arrives: grow toward it instead, refusing only what does arrive.
+        let _ = channel.try_reserve_exact(reserved);
     }
     let mut channel = 0;
     for sample in samples {
