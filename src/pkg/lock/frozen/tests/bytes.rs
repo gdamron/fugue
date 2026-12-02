@@ -61,11 +61,11 @@ fn a_governed_load_decodes_the_verified_bytes_not_an_earlier_decode_of_others() 
         // Ungoverned, other bytes at the locked path are decoded and cached.
         wav(&path, 0.5);
         let other = load_cached_sample(path.to_str().unwrap(), 48_000).unwrap();
-        assert_eq!(other.left[0], 0.5);
+        assert_eq!(other.frame_at(0).0, 0.5);
         wav(&path, 0.25);
         with_governing(lock, || {
             let (_, sample) = load_sample_source(&format!("{KIT}@1.0.0:a.wav"), 48_000).unwrap();
-            assert_eq!(sample.left[0], 0.25);
+            assert_eq!(sample.frame_at(0).0, 0.25);
         });
     });
 }

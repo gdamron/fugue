@@ -245,7 +245,7 @@ pub(super) struct BuiltControls {
 }
 
 /// Builds an instrument's controls from its zone specs, loading every
-/// sample here (decode, resample and loop scaling happen on this thread,
+/// sample here (decoding and loop scaling happen on this thread,
 /// under its build lock).
 pub(super) fn build(
     sample_rate: u32,

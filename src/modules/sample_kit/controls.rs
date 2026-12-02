@@ -176,7 +176,7 @@ pub(super) struct BuiltControls {
 }
 
 /// Builds a kit's controls from its slot specs, loading every sample here
-/// (decode and resample happen on this thread, under its build lock).
+/// (decoding happens on this thread, under its build lock).
 pub(super) fn build(sample_rate: u32, specs: Vec<SlotSpec>) -> Result<BuiltControls, String> {
     let slots = specs.len();
     if slots > MAX_SLOTS {

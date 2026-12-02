@@ -1,10 +1,11 @@
 //! Shared audio sample loading for sample-playback modules.
 //!
 //! Everything here runs off the audio thread: source resolution (package
-//! refs, paths, https URLs), WAV/FLAC decode, on-load sample-rate
-//! conversion, and the process-wide buffer cache. Modules keep only the
-//! resulting `Arc<SampleData>` and read it allocation-free in `process()`
-//! via [`SampleData::sample_at`] / [`SampleData::frame_at`].
+//! refs, paths, https URLs), WAV/FLAC decode, and the process-wide buffer
+//! cache. Modules keep only the resulting `Arc<SampleData>` and read it
+//! allocation-free in `process()` via [`SampleData::sample_at`] /
+//! [`SampleData::frame_at`], which convert a file at another rate than the
+//! engine's as they read.
 //!
 //! The [`elastic`] submodule adds a shared WSOLA reader for independent
 //! time-stretch and pitch-shift on top of the same buffers; its per-asset
@@ -20,6 +21,7 @@ mod decode;
 pub(crate) mod elastic;
 mod local;
 mod provided;
+mod store;
 
 #[cfg(test)]
 pub(crate) use asset::LOADS;
@@ -27,9 +29,17 @@ pub(crate) use asset::LOADS;
 pub(crate) use asset::{AssetLoader, SAMPLE_ASSET};
 
 #[cfg(test)]
+mod conversion_tests;
+#[cfg(test)]
 mod tests;
 
-/// A decoded stereo sample at the engine sample rate.
+/// A decoded sample, read as stereo at the engine sample rate.
+///
+/// It holds the file's frames as recorded: at the file's own rate, a 16-bit
+/// file as 16-bit integers (see [`store`]), and a mono file once, read on
+/// both sides. A file at another rate than the engine's is converted in each
+/// read, with the cubic kernel the reads share, so positions and lengths
+/// are in engine-rate frames throughout.
 ///
 /// # Ownership
 ///
@@ -40,8 +50,13 @@ mod tests;
 /// the audio thread. An asset payload ([`asset`]) carries the cache's `Arc`
 /// itself, and only the module's handle on it is retired.
 pub(crate) struct SampleData {
-    pub(crate) left: Vec<f32>,
-    pub(crate) right: Vec<f32>,
+    frames: store::Frames,
+    /// Length in engine-rate frames.
+    len: usize,
+    /// Whether the file is at the engine rate, so frames read as stored.
+    native: bool,
+    /// Source frames per engine-rate frame.
+    ratio: f64,
     source_sample_rate: u32,
     target_sample_rate: u32,
     /// Per-asset elastic (WSOLA) analysis, computed lazily by
@@ -51,15 +66,22 @@ pub(crate) struct SampleData {
 }
 
 impl SampleData {
-    fn new(
-        left: Vec<f32>,
-        right: Vec<f32>,
-        source_sample_rate: u32,
-        target_sample_rate: u32,
-    ) -> Self {
+    fn new(frames: store::Frames, source_sample_rate: u32, target_sample_rate: u32) -> Self {
+        let held = frames.len();
+        let native = source_sample_rate == target_sample_rate;
+        // The length a conversion of the whole file at load would have had.
+        let len = if native || held == 0 {
+            held
+        } else {
+            ((held as f64 * target_sample_rate as f64) / source_sample_rate as f64)
+                .round()
+                .max(1.0) as usize
+        };
         Self {
-            left,
-            right,
+            frames,
+            len,
+            native,
+            ratio: source_sample_rate as f64 / target_sample_rate as f64,
             source_sample_rate,
             target_sample_rate,
             elastic: OnceLock::new(),
@@ -68,15 +90,16 @@ impl SampleData {
 
     /// No sample: what a player holds before its first is written.
     pub(crate) fn empty(sample_rate: u32) -> Self {
-        Self::new(Vec::new(), Vec::new(), sample_rate, sample_rate)
+        Self::new(store::Frames::empty(), sample_rate, sample_rate)
     }
 
+    /// Length in engine-rate frames.
     pub(crate) fn len(&self) -> usize {
-        self.left.len().min(self.right.len())
+        self.len
     }
 
     /// Converts a frame address authored against the source file into this
-    /// buffer's (possibly resampled) frame domain.
+    /// buffer's engine-rate frame domain.
     pub(crate) fn scaled_frame(&self, frame: u64) -> Result<usize, String> {
         let source_rate = u128::from(self.source_sample_rate.max(1));
         let target_rate = u128::from(self.target_sample_rate);
@@ -84,22 +107,28 @@ impl SampleData {
         usize::try_from(scaled).map_err(|_| format!("sample frame {} is too large", frame))
     }
 
-    /// Reads both channels at fractional frame position `pos` using the shared
-    /// cubic interpolation kernel. Used for audio-rate pitched playback.
+    /// Reads both channels at fractional engine-rate frame position `pos`
+    /// using the shared cubic interpolation kernel. Used for audio-rate
+    /// pitched playback; the rate conversion is folded into the position.
     #[inline]
     pub(crate) fn sample_at(&self, pos: f64) -> (f32, f32) {
-        (
-            cubic_sample(&self.left, pos),
-            cubic_sample(&self.right, pos),
-        )
+        if self.native {
+            self.frames.cubic(pos)
+        } else {
+            self.frames.cubic_converted(pos, self.len, self.ratio)
+        }
     }
 
-    /// Reads both channels at integer frame `frame` with no interpolation.
-    /// Used for native-rate playback (the buffer is already at the engine
-    /// rate, so unity-speed playback needs no kernel).
+    /// Reads both channels at engine-rate frame `frame`: the stored frame for
+    /// a file at the engine rate, so unity-speed playback needs no kernel;
+    /// otherwise the cubic read a conversion of the whole file would make.
     #[inline]
     pub(crate) fn frame_at(&self, frame: usize) -> (f32, f32) {
-        (self.left[frame], self.right[frame])
+        if self.native {
+            self.frames.frame(frame)
+        } else {
+            self.frames.cubic(frame as f64 * self.ratio)
+        }
     }
 
     /// Per-asset elastic analysis, computed on first request and then shared
@@ -119,28 +148,13 @@ impl SampleData {
         self.elastic.get()
     }
 
-    /// A decoded file, at `target_sample_rate`: a mono file reads the same
-    /// on both sides.
+    /// A decoded file, read at `target_sample_rate`.
     fn from_decoded(decoded: decode::Decoded, target_sample_rate: u32) -> Self {
-        let decode::Decoded {
-            sample_rate,
-            left,
-            right,
-        } = decoded;
-        let right = right.unwrap_or_else(|| left.clone());
-        if sample_rate == target_sample_rate || left.is_empty() {
-            return Self::new(left, right, sample_rate, target_sample_rate);
-        }
-
-        Self::new(
-            resample_channel(&left, sample_rate, target_sample_rate),
-            resample_channel(&right, sample_rate, target_sample_rate),
-            sample_rate,
-            target_sample_rate,
-        )
+        Self::new(decoded.frames, decoded.sample_rate, target_sample_rate)
     }
 
-    /// Samples interleaved over `channels`, as a decoder would give them.
+    /// Float samples interleaved over `channels`, as a decoder would give
+    /// them.
     #[cfg(test)]
     pub(crate) fn from_interleaved(
         channels: usize,
@@ -148,18 +162,10 @@ impl SampleData {
         target_sample_rate: u32,
         samples: Vec<f32>,
     ) -> Self {
-        if channels == 0 {
-            return Self::new(Vec::new(), Vec::new(), sample_rate, target_sample_rate);
-        }
-        let frames = samples.len().div_ceil(channels);
+        let frames = samples.len().div_ceil(channels.max(1));
         let samples = samples.into_iter().map(Ok::<f32, String>);
-        let (left, right) = decode::split(samples, channels, frames, frames).expect("in memory");
-        let decoded = decode::Decoded {
-            sample_rate,
-            left,
-            right,
-        };
-        Self::from_decoded(decoded, target_sample_rate)
+        let split = decode::split(samples, channels, frames, frames).expect("in memory");
+        Self::new(decode::float_frames(split), sample_rate, target_sample_rate)
     }
 }
 
@@ -203,7 +209,7 @@ pub(crate) fn check_entry_fields(
 
 /// Package refs (`id@requirement:file`) resolve through the installed package
 /// cache; any other string loads unchanged as a path or https URL. Note the
-/// resample cache below is keyed by the resolved path, so two spellings of
+/// sample cache below is keyed by the resolved path, so two spellings of
 /// the same sample share one buffer.
 pub(crate) fn resolve_source(source: &str) -> Result<String, String> {
     let Some(reference) = crate::pkg::PackageAudioRef::parse(source) else {
@@ -253,7 +259,7 @@ pub(crate) fn provide_package_sample(
     }
 }
 
-/// Resolves, decodes, resamples, and caches a sample outside the audio thread.
+/// Resolves, decodes and caches a sample outside the audio thread.
 /// Returns the concrete source path as well so package-aware callers can load
 /// metadata adjacent to the resolved asset.
 pub(crate) fn load_sample_source(
@@ -265,9 +271,9 @@ pub(crate) fn load_sample_source(
     Ok((resolved, sample))
 }
 
-/// Process-wide cache of decoded + resampled buffers, keyed by the resolved
+/// Process-wide cache of decoded buffers, keyed by the resolved
 /// source string, the target (engine) sample rate and, for a file inside a
-/// package's source checkout, the SHA-256 of its bytes. Decode/resample happens
+/// package's source checkout, the SHA-256 of its bytes. Decoding happens
 /// off the audio thread, so a `Mutex` here is fine; the audio thread only ever
 /// touches the resulting `Arc<SampleData>`. Deduplicates work and memory when
 /// several players reference the same asset at the same rate.
@@ -293,7 +299,7 @@ pub(crate) fn hold_sample_cache() -> impl Sized {
     sample_cache().lock().unwrap()
 }
 
-/// Returns the resampled buffer for `(source, target_sample_rate)`, decoding it
+/// Returns the buffer for `(source, target_sample_rate)`, decoding it
 /// (and caching) only on a miss. A decode error leaves the cache untouched.
 ///
 /// The cache keeps every buffer it returns (a source-checkout revision until a
@@ -438,49 +444,4 @@ fn open_source(source: &str) -> Result<Opened, String> {
             size,
         })
     }
-}
-
-fn resample_channel(input: &[f32], sample_rate: u32, target_sample_rate: u32) -> Vec<f32> {
-    if input.is_empty() {
-        return Vec::new();
-    }
-
-    let target_len = ((input.len() as f64 * target_sample_rate as f64) / sample_rate as f64)
-        .round()
-        .max(1.0) as usize;
-    let ratio = sample_rate as f64 / target_sample_rate as f64;
-    let mut output = Vec::with_capacity(target_len);
-
-    for index in 0..target_len {
-        let source_pos = index as f64 * ratio;
-        output.push(cubic_sample(input, source_pos));
-    }
-
-    output
-}
-
-/// 4-point (Catmull-Rom) cubic Hermite interpolation between `y1` and `y2`,
-/// where `t` is the fractional position in `[0, 1)`.
-#[inline]
-fn cubic_hermite(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
-    let c0 = y1;
-    let c1 = 0.5 * (y2 - y0);
-    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-    ((c3 * t + c2) * t + c1) * t + c0
-}
-
-/// Reads `input` at fractional position `pos`, using the four samples
-/// surrounding `pos` with edge-clamped neighbours. Allocation-free; the shared
-/// kernel for both on-load sample-rate conversion and audio-rate pitch.
-#[inline]
-pub(crate) fn cubic_sample(input: &[f32], pos: f64) -> f32 {
-    let n = input.len();
-    if n == 0 {
-        return 0.0;
-    }
-    let base = pos.floor() as isize;
-    let frac = (pos - base as f64) as f32;
-    let at = |i: isize| input[i.clamp(0, n as isize - 1) as usize];
-    cubic_hermite(at(base - 1), at(base), at(base + 1), at(base + 2), frac)
 }

@@ -1,4 +1,5 @@
-//! Decoding a WAV or FLAC stream into its channels, at the file's own rate.
+//! Decoding a WAV or FLAC stream into its channels, at the file's own rate
+//! and, for a 16-bit or 8-bit file, as 16-bit integers (see [`store`]).
 //!
 //! The decoders write each sample straight into its channel, so a load holds
 //! no interleaved copy and no buffer that grew past what the audio needs.
@@ -7,12 +8,14 @@
 use std::fmt::Display;
 use std::io::Read;
 
+use super::store::{self, Channels, Frames};
+
 /// A decoded file at its own rate: its first channel and, for a file of two
-/// or more channels, its second. Further channels are not kept.
+/// or more channels, its second. Further channels are not kept, and a mono
+/// file is held once.
 pub(super) struct Decoded {
     pub(super) sample_rate: u32,
-    pub(super) left: Vec<f32>,
-    pub(super) right: Option<Vec<f32>>,
+    pub(super) frames: Frames,
 }
 
 /// Audio container formats the loaders can decode.
@@ -36,10 +39,15 @@ pub(super) fn decode(
     let filled = read_magic(&mut reader, &mut magic)?;
     let format = detect_format(source, &magic[..filled])?;
     let reader = std::io::Cursor::new(magic[..filled].to_vec()).chain(reader);
-    match format {
-        AudioFormat::Wav => decode_wav(reader, size),
-        AudioFormat::Flac => decode_flac(reader, size),
+    let decoded = match format {
+        AudioFormat::Wav => decode_wav(reader, size)?,
+        AudioFormat::Flac => decode_flac(reader, size)?,
+    };
+    // Reads convert from the file's rate, so a file must have one.
+    if decoded.sample_rate == 0 {
+        return Err("sample has a sample rate of 0".to_string());
     }
+    Ok(decoded)
 }
 
 /// Frames a full channel grows by at least: one not reserved up front, or
@@ -81,12 +89,12 @@ fn reservation(
 /// than what has been read, so a truthful header ends with no slack. A
 /// trailing partial frame without a second sample reads its first on both
 /// sides, as a mono frame does.
-pub(super) fn split<E: Display>(
-    samples: impl Iterator<Item = Result<f32, E>>,
+pub(super) fn split<T: Copy, E: Display>(
+    samples: impl Iterator<Item = Result<T, E>>,
     channels: usize,
     frames: usize,
     reserved: usize,
-) -> Result<(Vec<f32>, Option<Vec<f32>>), String> {
+) -> Result<(Vec<T>, Option<Vec<T>>), String> {
     let channels = channels.max(1);
     let mut left = Vec::new();
     let mut right = (channels > 1).then(Vec::new);
@@ -193,20 +201,21 @@ fn decode_wav<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String> 
     let frames = (wav.len() as usize).div_ceil(channels);
     let bytes_per_sample = u64::from(spec.bits_per_sample).div_ceil(8);
     let reserved = reservation(frames, channels, bytes_per_sample, size, 1);
-    let (left, right) = match spec.sample_format {
-        hound::SampleFormat::Float => split(wav.samples::<f32>(), channels, frames, reserved)?,
-        hound::SampleFormat::Int => {
-            let scale = int_scale(u32::from(spec.bits_per_sample));
-            let samples = wav
-                .samples::<i32>()
-                .map(|sample| sample.map(|value| (value as f32 / scale).clamp(-1.0, 1.0)));
-            split(samples, channels, frames, reserved)?
+    let frames = match spec.sample_format {
+        hound::SampleFormat::Float => {
+            float_frames(split(wav.samples::<f32>(), channels, frames, reserved)?)
         }
+        hound::SampleFormat::Int => int_frames(
+            wav.samples::<i32>(),
+            spec.bits_per_sample.into(),
+            channels,
+            frames,
+            reserved,
+        )?,
     };
     Ok(Decoded {
         sample_rate: spec.sample_rate,
-        left,
-        right,
+        frames,
     })
 }
 
@@ -226,21 +235,46 @@ fn decode_flac<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String>
         .unwrap_or(0);
     let bytes_per_sample = u64::from(info.bits_per_sample).div_ceil(8);
     let reserved = reservation(frames, channels, bytes_per_sample, size, FLAC_MAX_EXPANSION);
-    let scale = int_scale(info.bits_per_sample);
-    let samples = flac
-        .samples()
-        .map(|sample| sample.map(|value| (value as f32 / scale).clamp(-1.0, 1.0)));
-    let (left, right) = split(samples, channels, frames, reserved)?;
+    let frames = int_frames(
+        flac.samples(),
+        info.bits_per_sample,
+        channels,
+        frames,
+        reserved,
+    )?;
     Ok(Decoded {
         sample_rate: info.sample_rate,
-        left,
-        right,
+        frames,
     })
 }
 
 #[cfg(target_arch = "wasm32")]
 fn decode_flac<R: Read>(_reader: R, _size: Option<u64>) -> Result<Decoded, String> {
     Err("FLAC decoding is not available on wasm32".to_string())
+}
+
+/// Splits integer samples `bits` deep into frames: held as 16-bit
+/// integers when [`store::holds_as_i16`], otherwise scaled to `-1.0..=1.0`.
+fn int_frames<E: Display>(
+    samples: impl Iterator<Item = Result<i32, E>>,
+    bits: u32,
+    channels: usize,
+    frames: usize,
+    reserved: usize,
+) -> Result<Frames, String> {
+    if store::holds_as_i16(bits) {
+        let samples = samples.map(|sample| sample.map(|value| store::to_i16(value, bits)));
+        let (left, right) = split(samples, channels, frames, reserved)?;
+        return Ok(Frames::I16(Channels::new(left, right)));
+    }
+    let scale = int_scale(bits);
+    let samples = samples.map(|sample| sample.map(|value| (value as f32 / scale).clamp(-1.0, 1.0)));
+    Ok(float_frames(split(samples, channels, frames, reserved)?))
+}
+
+/// Float channels as held.
+pub(super) fn float_frames((left, right): (Vec<f32>, Option<Vec<f32>>)) -> Frames {
+    Frames::F32(Channels::new(left, right))
 }
 
 /// The divisor that maps a `bits`-deep integer sample to `-1.0..=1.0`.
