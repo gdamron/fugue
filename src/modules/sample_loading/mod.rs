@@ -398,6 +398,15 @@ fn decode_sample(
         let location = if remote { "URL" } else { "file" };
         return Err(format!("Decoded empty sample from {}", location));
     }
+    // Reads index engine-rate frames as `isize`: a file at a very low rate
+    // could otherwise claim more of them than a 32-bit target can index.
+    if data.len() > isize::MAX as usize {
+        return Err(format!(
+            "sample is too long at {} Hz: {} frames",
+            target_sample_rate,
+            data.len()
+        ));
+    }
 
     Ok(data)
 }
