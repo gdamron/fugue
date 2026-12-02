@@ -103,3 +103,19 @@ fn a_mono_file_reads_the_same_on_both_sides_at_any_rate() {
         }
     }
 }
+
+#[test]
+fn a_read_at_the_end_of_the_longest_length_does_not_overflow() {
+    let held = super::store::Frames::F32(super::store::Channels::new(
+        channel(64, 7),
+        Some(channel(64, 8)),
+    ));
+    let len = isize::MAX as usize;
+    let ratio = 64.0 / len as f64;
+    for pos in [len as f64 - 1.0, len as f64 - 0.5, len as f64 * 2.0] {
+        let (left, right) = held.cubic_converted(pos, len, ratio);
+        assert!(left.is_finite() && right.is_finite(), "at {pos}");
+        let (left, right) = held.cubic(pos);
+        assert!(left.is_finite() && right.is_finite(), "at {pos}");
+    }
+}

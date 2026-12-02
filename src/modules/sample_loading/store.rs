@@ -86,7 +86,7 @@ impl<T: Held> Channels<T> {
         let frac = (pos - base as f64) as f32;
         let last = n as isize - 1;
         let at = |i: isize| i.clamp(0, last) as usize;
-        let taps = [at(base - 1), at(base), at(base + 1), at(base + 2)];
+        let taps = taps(base).map(at);
         let read = |channel: &[T]| {
             let [y0, y1, y2, y3] = taps.map(|i| channel[i].value());
             cubic_hermite(y0, y1, y2, y3, frac)
@@ -112,7 +112,7 @@ impl<T: Held> Channels<T> {
         let frac = (pos - base as f64) as f32;
         let last = len as isize - 1;
         let at = |i: isize| self.cubic(i.clamp(0, last) as f64 * ratio);
-        let [y0, y1, y2, y3] = [at(base - 1), at(base), at(base + 1), at(base + 2)];
+        let [y0, y1, y2, y3] = taps(base).map(at);
         let left = cubic_hermite(y0.0, y1.0, y2.0, y3.0, frac);
         let right = if self.right.is_some() {
             cubic_hermite(y0.1, y1.1, y2.1, y3.1, frac)
@@ -163,6 +163,19 @@ impl Frames {
             Self::I16(channels) => channels.cubic_converted(pos, len, ratio),
         }
     }
+}
+
+/// The four frames a cubic read at `base` uses. The offsets saturate, so a
+/// position at the far end of the longest length a sample may have cannot
+/// overflow before the taps are clamped to the sample.
+#[inline]
+fn taps(base: isize) -> [isize; 4] {
+    [
+        base.saturating_sub(1),
+        base,
+        base.saturating_add(1),
+        base.saturating_add(2),
+    ]
 }
 
 /// 4-point (Catmull-Rom) cubic Hermite interpolation between `y1` and `y2`,
