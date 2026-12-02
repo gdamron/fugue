@@ -32,12 +32,16 @@ use crate::modules::sample_loading::{AssetLoader, SampleData};
 use crate::payload::{Payload, Shared};
 use crate::ControlValue;
 
+use super::velocity::VelocityRange;
+
 /// One keymap zone as authored in config: a sample, the note it was
-/// recorded at, the key range it covers, and an optional sustain loop.
+/// recorded at, the key and velocity ranges it covers, and an optional
+/// sustain loop.
 pub struct ZoneSpec {
     pub root_note: u8,
     pub key_low: u8,
     pub key_high: u8,
+    pub velocity: VelocityRange,
     pub asset: String,
     pub level: f32,
     pub loop_spec: Option<LoopSpec>,
