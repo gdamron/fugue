@@ -121,6 +121,27 @@ fn paths_that_fold_together_collide() {
     let error = check(&manifest, "samples.json").expect_err("a file is another's folder");
     assert!(matches!(error, PinError::Collision { .. }), "{error}");
     assert!(error.to_string().contains("samples/kick"), "{error}");
+    // One folder spelled two ways would merge on a case-insensitive
+    // filesystem, and its files would hash differently there.
+    let manifest = pack(json!([
+        file("samples/a.wav", KICK),
+        file("Samples/b.wav", b"y")
+    ]));
+    assert_eq!(
+        check(&manifest, "samples.json"),
+        Err(PinError::Collision {
+            path: "samples".into(),
+            other: "Samples".into()
+        })
+    );
+    let manifest = pack(json!([
+        file("kit/Low/a.wav", KICK),
+        file("kit/low/b.wav", b"y")
+    ]));
+    assert!(matches!(
+        check(&manifest, "samples.json"),
+        Err(PinError::Collision { .. })
+    ));
 }
 
 #[test]

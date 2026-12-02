@@ -8,7 +8,7 @@
 //! on a case-insensitive filesystem, and the whole within the size a package
 //! CDN serves. [`check_bytes`] then checks each fetched file.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{SampleFile, SamplePackManifest};
@@ -35,8 +35,9 @@ pub enum PinError {
     UnsafePath { path: String },
     /// A path that names a file every package holds for itself.
     ReservedPath { path: String },
-    /// Two paths that are the same file on a case-insensitive filesystem, or
-    /// a file that is also another file's folder.
+    /// Two paths that are the same file on a case-insensitive filesystem, a
+    /// file that is also another file's folder, or one folder spelled two
+    /// ways.
     Collision { path: String, other: String },
     /// More files than [`MAX_FILES`].
     TooManyFiles { count: usize },
@@ -73,7 +74,7 @@ impl fmt::Display for PinError {
             }
             PinError::Collision { path, other } => write!(
                 f,
-                "`{path}` and `{other}` would be the same file on a case-insensitive filesystem"
+                "`{path}` and `{other}` would be the same path on a case-insensitive filesystem"
             ),
             PinError::TooManyFiles { count } => write!(
                 f,
@@ -142,13 +143,28 @@ pub fn check(manifest: &SamplePackManifest, entry_path: &str) -> Result<(), PinE
         }
         total = total.saturating_add(size);
     }
-    // A file may not also be the folder of another.
+    // A file may not also be the folder of another, and a folder is spelled
+    // one way: a case-insensitive filesystem would merge `samples/` and
+    // `Samples/`, so the same files would hash differently there.
+    let mut folders: BTreeMap<String, &str> = BTreeMap::new();
     for file in &manifest.files {
-        let lower = file.path.to_ascii_lowercase();
-        let mut parent = lower.as_str();
+        let mut parent = file.path.as_str();
         while let Some((folder, _)) = parent.rsplit_once('/') {
-            if folded.contains(folder) {
+            let lower = folder.to_ascii_lowercase();
+            if folded.contains(&lower) {
                 return Err(collision(manifest, folder));
+            }
+            match folders.get(&lower) {
+                Some(spelled) if *spelled != folder => {
+                    return Err(PinError::Collision {
+                        path: (*spelled).into(),
+                        other: folder.into(),
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    folders.insert(lower, folder);
+                }
             }
             parent = folder;
         }

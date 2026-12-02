@@ -108,8 +108,9 @@ whether a pack may be fetched this way. It refuses:
 - a path that is not plain ASCII letters, digits, `.`, `_` and `-` in
   `/`-separated segments, or a segment starting with `.`;
 - a path naming `fugue.pkg.json`, `package.json` or the entry file itself;
-- two paths that are one file on a case-insensitive filesystem, or a file
-  that is also another file's folder;
+- two paths that are one file on a case-insensitive filesystem, a file that
+  is also another file's folder, or one folder spelled two ways (`samples/`
+  and `Samples/`);
 - more than 10,000 files, or more than 150 MB in all.
 
 `pinned::check_bytes` then checks each fetched file's size and SHA-256. Every
