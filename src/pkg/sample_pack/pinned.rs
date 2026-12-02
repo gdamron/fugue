@@ -11,7 +11,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::{SampleFile, SamplePackManifest};
+#[cfg(not(target_arch = "wasm32"))]
+use super::SampleFile;
+use super::SamplePackManifest;
 
 /// The most files a pinned pack may list.
 pub const MAX_FILES: usize = 10_000;
