@@ -36,7 +36,9 @@
 //!   with different ranges are dynamics: a note plays the zone whose
 //!   range holds its velocity, the higher zone on a shared boundary, and
 //!   the nearest range when none holds it. A sounding note keeps the
-//!   recording it started with. Matching loudness across dynamics is the
+//!   recording it started with: a key struck again that lands on the same
+//!   zone retriggers that zone's voice, and one that lands on another zone
+//!   gets its own voice. Matching loudness across dynamics is the
 //!   zones' `level`s.
 //! - `asset` (required), `level` (default 1), `loop`: the sample, its
 //!   level and its sustain loop.
