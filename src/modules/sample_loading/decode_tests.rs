@@ -93,10 +93,21 @@ fn a_trailing_partial_frame_reads_its_first_sample_on_both_sides() {
 }
 
 #[test]
-fn a_header_length_that_cannot_be_held_is_refused() {
-    let samples = std::iter::empty::<Result<f32, String>>();
-    let err = split(samples, 2, usize::MAX).unwrap_err();
-    assert!(err.contains("too large"), "{err}");
+fn a_header_claiming_more_frames_than_arrive_reserves_only_what_arrived() {
+    let samples = (0..10).map(|i| Ok::<f32, String>(i as f32));
+    let (left, right) = split(samples, 2, 1 << 40).unwrap();
+    assert_eq!(left.len(), 5);
+    assert_eq!(left.capacity(), 5, "the claimed length is never reserved");
+    assert_eq!(right.unwrap().capacity(), 5);
+}
+
+#[test]
+fn a_long_file_with_a_truthful_header_ends_at_exactly_its_length() {
+    let frames = 3 * super::FIRST_RESERVATION + 17;
+    let samples = (0..frames).map(|i| Ok::<f32, String>(i as f32));
+    let (left, _) = split(samples, 1, frames).unwrap();
+    assert_eq!(left.len(), frames);
+    assert_eq!(left.capacity(), frames);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
