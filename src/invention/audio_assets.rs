@@ -306,6 +306,7 @@ mod non_wasm {
             lockfile.upsert(
                 resolved.id.clone(),
                 LockedPackage {
+                    files: Default::default(),
                     source: LockSource::Registry {
                         id: resolved.id,
                         version: version.clone(),

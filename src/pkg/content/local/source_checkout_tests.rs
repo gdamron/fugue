@@ -137,6 +137,7 @@ fn lockfile_verification_hashes_the_checkout_bytes() {
     lock.upsert(
         "fugue.instruments.piano",
         pkg::LockedPackage {
+            files: Default::default(),
             version: "2026.10.2".into(),
             kind: "development".into(),
             source: pkg::LockSource::Registry {
@@ -261,6 +262,7 @@ fn a_receipt_left_from_an_install_does_not_judge_a_checkout() {
     let (_temp, roots) = checkout("=2026.10.2", "2026.10.2");
     let receipt = ContentReceipt {
         package: pkg::LockedPackage {
+            files: Default::default(),
             version: "2026.10.2".into(),
             kind: "development".into(),
             source: pkg::LockSource::Registry {

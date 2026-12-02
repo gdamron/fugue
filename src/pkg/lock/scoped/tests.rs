@@ -9,6 +9,7 @@ fn install(packs: &Path, id: &str, dependencies: &[&str]) -> LockedPackage {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("sample.wav"), id).unwrap();
     LockedPackage {
+        files: Default::default(),
         version: "1.0.0".into(),
         kind: "sample-pack".into(),
         source: LockSource::Registry {

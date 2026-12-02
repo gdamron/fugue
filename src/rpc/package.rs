@@ -114,6 +114,13 @@ pub struct PackageInfo {
     /// Manifest description, truncated to [`MAX_PACKAGE_SUMMARY_BYTES`].
     #[serde(default)]
     pub summary: String,
+    /// The manifest's SPDX license. Absent for the built-in module types.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// The manifest's attribution line, the credit its license asks to be
+    /// shown with the content, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
     /// Exact reference for `describe_development`, `describe_example`, and
     /// `developments[].ref`. Present for development and invention packages.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -137,6 +144,8 @@ impl PackageInfo {
             kind: PackageKind::Module,
             source: PackageSource::BuiltIn,
             summary: "Module types compiled into this Fugue build.".to_string(),
+            license: None,
+            attribution: None,
             content_ref: None,
             dependencies: Vec::new(),
             module_types,

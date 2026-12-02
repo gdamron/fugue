@@ -60,7 +60,7 @@ pub use agent_resolve::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use layout::is_source_checkout;
 #[cfg(not(target_arch = "wasm32"))]
-pub use lock::compute_integrity;
+pub use lock::{compute_file_hashes, compute_integrity};
 #[cfg(not(target_arch = "wasm32"))]
 pub use package_file::PackageFileError;
 #[cfg(not(target_arch = "wasm32"))]

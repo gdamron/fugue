@@ -96,6 +96,7 @@ fn a_locked_compressed_document_is_verified_by_its_bytes_on_disk() {
     lock.upsert(
         "fugue.test.voice",
         pkg::LockedPackage {
+            files: Default::default(),
             version: "1.0.0".into(),
             kind: "development".into(),
             source: pkg::LockSource::Local {

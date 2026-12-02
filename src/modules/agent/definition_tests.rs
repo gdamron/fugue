@@ -395,6 +395,7 @@ fn a_governing_lock_picks_the_locked_packages_and_a_reload_under_it_rebuilds() {
         };
         let integrity = compute_integrity(&dir).unwrap();
         let locked = LockedPackage {
+            files: Default::default(),
             version: version.into(),
             kind: kind.into(),
             source,

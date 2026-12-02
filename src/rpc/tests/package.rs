@@ -144,6 +144,7 @@ fn local_list_reports_bundled_provenance_and_diagnostics() {
     install(temp.path(), "fugue.test.voice", "1.0.0", "development", "");
     let receipt = ContentReceipt {
         package: LockedPackage {
+            files: Default::default(),
             version: "1.0.0".into(),
             kind: "development".into(),
             source: LockSource::Local { path: "/x".into() },

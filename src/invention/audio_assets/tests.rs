@@ -128,6 +128,7 @@ fn locked_version_pins_and_keeps_recorded_integrity() {
         lock.upsert(
             "fugue.drums.808",
             crate::pkg::LockedPackage {
+                files: Default::default(),
                 version: "1.2.0".into(),
                 kind: "sample-pack".into(),
                 source: crate::pkg::LockSource::Registry {

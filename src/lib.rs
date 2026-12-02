@@ -132,7 +132,7 @@ pub use pkg::{AudioAssetRef, PackageAudioRef};
 
 // Re-export lockfile types
 #[cfg(not(target_arch = "wasm32"))]
-pub use pkg::compute_integrity;
+pub use pkg::{compute_file_hashes, compute_integrity};
 pub use pkg::{LockError, LockSource, LockedPackage, Lockfile, LOCKFILE_NAME, LOCKFILE_VERSION};
 
 #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
