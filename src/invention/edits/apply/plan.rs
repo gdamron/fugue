@@ -30,7 +30,7 @@ use crate::ModuleRegistry;
 /// came back identical. The plan carries no control updates: the batch's
 /// own writes ([`EditedCandidate::final_writes`]) are the only ones a commit
 /// makes, so a value is never written twice.
-pub(super) fn plan_edits(
+pub(crate) fn plan_edits(
     state: &RuntimeState,
     candidate: &EditedCandidate,
     registry: &ModuleRegistry,

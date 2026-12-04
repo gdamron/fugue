@@ -274,7 +274,7 @@ pub(super) fn plan_builds(plan: &ReloadPlan, id: &str) -> bool {
 }
 
 /// The report's structural part, from the plan.
-fn report_for(plan: &ReloadPlan, edit_count: usize) -> ApplyEditsReport {
+pub(crate) fn report_for(plan: &ReloadPlan, edit_count: usize) -> ApplyEditsReport {
     let ids = |specs: &[ModuleSpec]| specs.iter().map(|spec| spec.id.clone()).collect();
     ApplyEditsReport {
         edit_count,

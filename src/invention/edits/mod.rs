@@ -23,7 +23,8 @@
 
 mod apply;
 pub(crate) use apply::{
-    borrowed, build_failed, check_offline, graph_refusal, saved_in, write_built, GraphFacts,
+    borrowed, build_failed, check_offline, graph_refusal, only_presentation, plan_edits,
+    refuse_development_moves, refuse_mixed, report_for, saved_in, write_built, GraphFacts,
 };
 mod candidate;
 pub(crate) mod refusals;

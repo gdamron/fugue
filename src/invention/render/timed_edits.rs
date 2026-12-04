@@ -13,12 +13,12 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use super::batch::{apply_all, batch_refusal, builds_module, check_ops};
+use super::batch::{apply_all, batch_refusal, builds_module, check_names};
 use super::RenderEngine;
 use crate::audio_thread::ControlLock;
 use crate::control_request::RequestId;
 use crate::invention::audio_assets;
-use crate::invention::edits::EditedCandidate;
+use crate::invention::edits::{refuse_mixed, EditedCandidate};
 use crate::invention::graph::SignalGraph;
 use crate::invention::publish::{queue_offline, QueueRefused, LEDGER_CAPACITY};
 use crate::invention::runtime::control_timing::ttl_samples;
@@ -60,13 +60,14 @@ impl RenderEngine {
         when: &EditWhen,
         ttl_ms: Option<u64>,
     ) -> Result<RequestStatus, RpcError> {
+        refuse_mixed(edits, true)?;
         check_edit_batch(edits)?;
         let time = edit_time(when, None)?;
         // What landed and applied is recorded before the batch is planned.
         self.settle_timed_writes();
-        check_ops(edits)?;
+        check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
-        let candidate = self.checked_writes(edits)?;
+        let candidate = self.checked_batch(edits, false)?;
         let mut built = self.build_added(edits, candidate.as_ref())?;
         let writes = (candidate.as_ref()).map_or_else(Vec::new, |c| kept_writes(edits, c));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);

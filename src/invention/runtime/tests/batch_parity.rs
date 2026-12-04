@@ -171,7 +171,7 @@ fn both_engines_report_a_swap_alike_and_leave_the_same_document() {
         let live = running.apply_edits(&edits).unwrap();
         let offline = engine.apply_edits(&edits).unwrap();
         assert!(!live.swapped.is_empty(), "{batch}");
-        assert_eq!(offline.swapped, live.swapped, "{batch}");
+        assert_eq!(offline.batch.swapped, live.swapped, "{batch}");
         let document = running.document().unwrap();
         assert_eq!(engine.document(), Some(document.clone()), "{batch}");
         let osc = document

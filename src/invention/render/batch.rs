@@ -22,9 +22,11 @@
 //!
 //! A batch with a `set_control` is first checked as the daemon checks one,
 //! on a copy of the render's retained document (see `batch_writes`). The
-//! presentation operations (`move_modules`, `name_modules`) are refused,
-//! and a batch without a `set_control` ignores an `add_module`'s `name`: a
-//! host that shows the document writes those itself.
+//! presentation operations (`move_modules`, `name_modules`) are checked in
+//! their turn and change no module; here, and for an `add_module`'s
+//! `name`, the document's presentation is left as it was unless the batch
+//! is planned (see `planned`). A move inside a development is refused: the
+//! render keeps no development's own document.
 
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::edits::refusals::{
@@ -32,10 +34,11 @@ use crate::invention::edits::refusals::{
     refused_config, unknown_module, unknown_module_type, Refusal,
 };
 use crate::invention::edits::{build_failed, graph_refusal, write_built, EditedCandidate};
+use crate::invention::edits::{only_presentation, refuse_mixed};
 use crate::invention::publish::{edge, BuiltModule, GraphChange};
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
-    check_edit_batch, EditFailure, EditOp, RpcError, RpcErrorCode, StructuralEdit, SwappedModule,
+    check_edit_batch, ApplyEditsReport, EditFailure, RpcError, StructuralEdit, SwappedModule,
 };
 use crate::RuntimeConnectionInfo;
 
@@ -55,9 +58,10 @@ impl RenderEngine {
     /// `connect` must name existing modules and ports and a connection not
     /// yet made, a `disconnect` existing modules and a connection that is;
     /// a `set_control` must name an existing module, a control it has and
-    /// a value it takes. Such a refusal carries the edit's index, op and
-    /// reason. A presentation operation is refused for the whole batch,
-    /// with no edit detail, as an oversized batch is.
+    /// a value it takes; a `move_modules` or `name_modules` must name
+    /// existing modules. Such a refusal carries the edit's index, op and
+    /// reason. A batch too large, or one that mixes a move inside a
+    /// development with other edits, is refused whole, with no edit detail.
     ///
     /// A `set_control` sets the control's starting value, as the daemon's
     /// does: a module the batch adds or rebuilds is built with it, a module
@@ -67,14 +71,38 @@ impl RenderEngine {
     /// config as that document now has it, for a host that keeps its own
     /// copy of the document; a write that passed every check but failed
     /// when made is listed in `controls_failed`, the batch committed.
+    ///
+    /// It plans nothing beyond the change: the report's structural part
+    /// is left empty and the document's layout and names as they were (see
+    /// [`Self::apply_edits_planned`], which does both as the daemon does).
     pub fn apply_edits(&self, edits: &[StructuralEdit]) -> Result<RenderEditsReport, RpcError> {
+        self.apply_batch(edits, false)
+    }
+
+    /// [`Self::apply_edits`], `planned` or not (see
+    /// [`Self::apply_edits_planned`]).
+    pub(super) fn apply_batch(
+        &self,
+        edits: &[StructuralEdit],
+        planned: bool,
+    ) -> Result<RenderEditsReport, RpcError> {
+        if only_presentation(edits) {
+            return self.present(edits, planned);
+        }
+        refuse_mixed(edits, false)?;
         check_edit_batch(edits)?;
         // Timed writes that applied are recorded before the batch's.
         self.settle_timed_writes();
-        check_ops(edits)?;
+        check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
-        let candidate = self.checked_writes(edits)?;
-        let mut built = self.build_added(edits, candidate.as_ref())?;
+        let writes = (edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
+        let candidate = self.checked_batch(edits, planned)?;
+        // Planned against the graph as it is, before the change.
+        let structure = match (&candidate, planned) {
+            (Some(candidate), true) => Some(self.plan(candidate, edits.len())?),
+            _ => None,
+        };
+        let mut built = self.build_added(edits, candidate.as_ref().filter(|_| writes))?;
         let mut failure = None;
         let mut swapped = Vec::new();
         let committed = self.edit(graph, |change| {
@@ -88,10 +116,22 @@ impl RenderEngine {
                 let contested = std::mem::take(&mut committed.contested);
                 self.follow_up(committed);
                 let mut report = match candidate {
-                    Some(candidate) => self.commit_writes(edits, candidate, &contested),
+                    Some(candidate) if writes => self.commit_writes(edits, candidate, &contested),
+                    Some(candidate) => {
+                        self.retain(candidate.document);
+                        RenderEditsReport::default()
+                    }
                     None => RenderEditsReport::default(),
                 };
-                report.swapped = swapped;
+                if let Some(structure) = structure {
+                    report.batch = ApplyEditsReport {
+                        controls_written: report.batch.controls_written,
+                        controls_failed: report.batch.controls_failed,
+                        ..structure
+                    };
+                }
+                report.batch.edit_count = edits.len();
+                report.batch.swapped = swapped;
                 Ok(report)
             }
             (Err(error), failure) => Err(batch_refusal(error, failure)),
@@ -144,30 +184,11 @@ impl RenderEngine {
     }
 }
 
-/// Refuses `edits` whole, with no edit detail, when one is an operation an
-/// offline render does not apply, after checking each edit's names.
-pub(super) fn check_ops(edits: &[StructuralEdit]) -> Result<(), RpcError> {
+/// Refuses the first edit whose names or positions cannot be used, with
+/// its index, as the daemon checks each edit before applying any.
+pub(super) fn check_names(edits: &[StructuralEdit]) -> Result<(), RpcError> {
     for (index, edit) in edits.iter().enumerate() {
         edit.check_names(index).map_err(RpcError::invalid_edit)?;
-        if !matches!(
-            edit.op(),
-            EditOp::AddModule
-                | EditOp::RemoveModule
-                | EditOp::SwapModule
-                | EditOp::Connect
-                | EditOp::Disconnect
-                | EditOp::SetControl
-        ) {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
-                format!(
-                    "edit {index} ({}) refused: an offline render applies only add_module, \
-                     remove_module, swap_module, connect, disconnect and set_control; \
-                     nothing was applied",
-                    edit.op()
-                ),
-            ));
-        }
     }
     Ok(())
 }
@@ -316,8 +337,17 @@ fn apply_one(
         // Checked with the candidate, and written once the change commits
         // or as its module was built.
         StructuralEdit::SetControl { .. } => {}
-        // Refused before the change began.
-        _ => unreachable!("presentation edits never reach the change"),
+        // The document's alone: each module named must exist here.
+        StructuralEdit::MoveModules { positions, .. } => {
+            if let Some(id) = positions.keys().find(|id| !change.contains(id)) {
+                return Err(unknown_module(id));
+            }
+        }
+        StructuralEdit::NameModules { names } => {
+            if let Some(id) = names.keys().find(|id| !change.contains(id)) {
+                return Err(unknown_module(id));
+            }
+        }
     }
     Ok(())
 }
