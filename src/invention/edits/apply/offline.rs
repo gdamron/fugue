@@ -1,4 +1,4 @@
-//! An offline render's batch with `set_control` edits, checked as the
+//! An offline render's batch, checked on a copy of a document as the
 //! daemon checks one.
 
 use super::facts::{GraphFacts, LiveFacts};
@@ -7,8 +7,9 @@ use crate::invention::edits::apply_to_candidate;
 use crate::invention::format::Invention;
 use crate::rpc::{check_edit_batch, RpcError, StructuralEdit};
 
-/// Applies `edits` to a copy of `document`, an offline render's retained
-/// document, checked against `graph`, the render's modules and registry, as
+/// Applies `edits` to a copy of `document` (an offline render's retained
+/// document, or one it is handed), checked against `graph`, the render's
+/// modules and registry, as
 /// the daemon checks a batch before it plans one: each edit in order on the
 /// candidate, every control write made on a throwaway copy of its module,
 /// and each control's final value against the directory the batch leaves.

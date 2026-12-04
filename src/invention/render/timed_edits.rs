@@ -48,7 +48,9 @@ impl RenderEngine {
     /// are recorded in the document as they apply; those to modules it adds
     /// or rebuilds are made as they are built.
     ///
-    /// While it waits, any other edit or batch cancels it, as does an
+    /// While it waits, any other edit or batch cancels it (a batch of
+    /// `move_modules` and `name_modules` alone, which changes no module,
+    /// does not, as on the daemon), as does an
     /// authored write to a module it rebuilds or removes, or loading or
     /// resetting the render; pausing keeps it. An authored write to a
     /// control it writes as it lands is kept over it: the author's value
