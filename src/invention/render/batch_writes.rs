@@ -17,6 +17,7 @@ use super::RenderEngine;
 use crate::invention::audio_assets;
 use crate::invention::edits::{check_offline, EditedCandidate, GraphFacts};
 use crate::invention::publish::Contested;
+use crate::invention::reload::LoadedDevelopments;
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
     truncate_on_char_boundary, ApplyEditsReport, ControlWriteFailure, RpcError, RpcErrorCode,
@@ -65,20 +66,29 @@ impl RenderEngine {
         {
             return Ok(None);
         }
-        let document = self.state.lock().unwrap().document();
+        // The document and the developments read together, under one lock.
+        let (document, developments) = {
+            let state = self.state.lock().unwrap();
+            (state.document(), state.developments.loaded().clone())
+        };
         let document = document.ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::Unsupported,
                 "the render keeps no authored document to edit; nothing was applied",
             )
         })?;
-        check_offline(&document, edits, self.graph_facts()).map(Some)
+        check_offline(&document, edits, self.facts_with(developments)).map(Some)
     }
 
     /// What a batch is checked against: the render's registry, modules,
     /// controls and developments as they are now.
     pub(super) fn graph_facts(&self) -> GraphFacts {
         let developments = self.state.lock().unwrap().developments.loaded().clone();
+        self.facts_with(developments)
+    }
+
+    /// [`Self::graph_facts`] with `developments` already read.
+    fn facts_with(&self, developments: Arc<LoadedDevelopments>) -> GraphFacts {
         GraphFacts {
             registry: Arc::new(self.registry.clone()),
             sample_rate: self.sample_rate,
