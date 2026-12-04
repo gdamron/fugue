@@ -181,7 +181,9 @@ fn a_type_too_large_to_list_whole_is_unavailable_and_the_catalog_lists_the_rest(
     let details = catalog.details.as_deref().unwrap();
     assert!(matches!(
         &details[0],
-        ModuleTypeDetail::Unavailable { type_name, error }
+        ModuleTypeDetail::Unavailable {
+            type_name, error, ..
+        }
             if type_name == "huge_bank" && error.code == RpcErrorCode::ResponseTooLarge
     ));
     assert!(matches!(&details[1], ModuleTypeDetail::Available { .. }));

@@ -23,13 +23,16 @@ pub fn module_type_entries(list: &ModuleTypeList) -> Vec<Entry> {
     (list.details.iter().flatten())
         .map(|detail| match detail {
             ModuleTypeDetail::Available { info } => module_type_entry(info),
-            ModuleTypeDetail::Unavailable { type_name, error } => unread_type_entry(
+            ModuleTypeDetail::Unavailable {
                 type_name,
-                &format!(
-                    "Needs a config to describe; with its defaults: {}",
-                    error.message
-                ),
-            ),
+                error,
+                about,
+            } => {
+                let needs = "Needs a config to describe; with its defaults:";
+                let lead = about.as_ref().map(|about| format!("{about} "));
+                let why = format!("{}{needs} {}", lead.unwrap_or_default(), error.message);
+                unread_type_entry(type_name, &why)
+            }
         })
         .collect()
 }
@@ -51,11 +54,21 @@ pub(super) fn unread_type_entry(type_name: &str, why: &str) -> Entry {
 fn module_type_entry(info: &ModuleTypeInfo) -> Entry {
     let name = &info.type_name;
     let label = (info.label.clone()).unwrap_or_else(|| tidy_key(name));
-    let mut when = format!("A {} module", label.to_lowercase());
-    if info.is_sink {
-        when.push_str(" that sends the piece's sound out");
-    }
-    when.push('.');
+    // What the type does to the sound, when it says; else what it is.
+    let mut when = info.about.clone().unwrap_or_else(|| {
+        let label = label.to_lowercase();
+        let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) {
+            "An"
+        } else {
+            "A"
+        };
+        let sink = if info.is_sink {
+            " that sends the piece's sound out"
+        } else {
+            ""
+        };
+        format!("{article} {label} module{sink}.")
+    });
     let controls: Vec<&str> = (info.controls.iter())
         .filter(|meta| !meta.read_only)
         .map(|meta| meta.key.as_str())

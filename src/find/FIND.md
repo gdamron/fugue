@@ -82,8 +82,12 @@ The same index and query always give the same answer.
 
 A control card's `what` names the control, its module (as the piece names
 it) and the module's type; its `when` holds the control's description, its
-current value and its range or choices. A module type's `when` names its
-controls. A package of a kind this build does not know is listed like any
+current value and its range or choices. A module type's `when` leads with
+the type's one plain sentence on what it does to the sound ("Puts a sound in
+a room or a hall, from a small close space to a vast, distant wash."), then
+names its controls; the sentence's words find the card as its other prose
+does. A type without one, as a development a piece registers, says what it
+is ("A pad module."). A package of a kind this build does not know is listed like any
 other. Searching every kind, a package listed after the development or
 example it holds is left out, as the same thing twice; asking for packages
 lists it.
