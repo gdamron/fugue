@@ -270,19 +270,30 @@ fn an_oversized_batch_is_refused() {
 }
 
 #[test]
-fn presentation_edits_are_refused_before_anything_changes() {
+fn a_presentation_edit_naming_a_module_not_there_refuses_the_batch() {
     let engine = loaded();
     let before = shape(&engine);
     let batch = r#"[
         {"op":"add_module","id":"osc2","module_type":"oscillator"},
+        {"op":"remove_module","id":"osc"},
         {"op":"name_modules","names":{"osc":"Lead"}}]"#;
     let error = engine.apply_edits(&edits(batch)).unwrap_err();
-    assert!(
-        error.message.starts_with("edit 1 (name_modules) refused"),
-        "{}",
-        error.message
-    );
+    let edit = error.edit.as_ref().expect("the edit to blame");
+    assert_eq!((edit.index, edit.op), (2, EditOp::NameModules));
+    assert_eq!(edit.reason, EditFailureReason::UnknownModule);
     assert_eq!(shape(&engine), before);
+}
+
+#[test]
+fn presentation_edits_apply_with_a_structural_batch() {
+    let engine = loaded();
+    let batch = r#"[
+        {"op":"add_module","id":"osc2","module_type":"oscillator","name":"Pad"},
+        {"op":"move_modules","positions":{"osc2":{"x":1,"y":2}}},
+        {"op":"name_modules","names":{"osc":"Lead"}}]"#;
+    let report = engine.apply_edits(&edits(batch)).unwrap();
+    assert_eq!(report.batch.edit_count, 3);
+    assert!(shape(&engine).0.contains(&"osc2".to_string()));
 }
 
 #[test]

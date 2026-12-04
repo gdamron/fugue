@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 use crate::{ControlValue, RenderEngine};
 
 mod difference;
+mod edits;
 mod inspection;
 mod notes;
 mod preview;
@@ -214,15 +215,20 @@ impl WasmFugueEngine {
     #[wasm_bindgen(js_name = applyEdits)]
     /// Applies a JSON array of `apply_edits` operations (`add_module`,
     /// `remove_module`, `swap_module`, `connect`, `disconnect`,
-    /// `set_control`) to the loaded graph as one change, or refuses them all
-    /// with nothing changed.
+    /// `set_control`, `move_modules`, `name_modules`) to the loaded graph as
+    /// one change, or refuses them all with nothing changed. Moves and
+    /// names are checked, not made: they change no module, and
+    /// [`applyEditsPlanned`](Self::apply_edits_planned) makes them in the
+    /// engine's document.
     ///
     /// Returns the batch's report as JSON text (see [`RenderEditsReport`]):
-    /// `controls_written`, `controls_failed` when a write failed as it was
-    /// made, `configs`, each written module's config as the engine's
-    /// document now holds it, for a host that keeps its own copy, and
-    /// `swapped` when the batch swapped a module: each swap's edit index,
-    /// module and the connections it removed, as the daemon reports them.
+    /// `edit_count`, `controls_written`, `controls_failed` when a write
+    /// failed as it was made, `configs`, each written module's config as the
+    /// engine's document now holds it, for a host that keeps its own copy,
+    /// and `swapped` when the batch swapped a module: each swap's edit
+    /// index, module and the connections it removed, as the daemon reports
+    /// them. The structural fields (`added`, `removed`, `rebuilt` and the
+    /// counts) are left empty: only a planned batch fills them.
     ///
     /// A refusal throws the daemon's error as JSON text: `code`, `message`
     /// and, when one edit is to blame, `edit` with its `index`, `op` and
@@ -233,13 +239,7 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEditsReport`]: crate::RenderEditsReport
     pub fn apply_edits(&self, edits_json: &str) -> Result<String, JsValue> {
-        let edits: Vec<crate::rpc::StructuralEdit> =
-            serde_json::from_str(edits_json).map_err(|err| {
-                rpc_error_value(&crate::rpc::RpcError::new(
-                    crate::rpc::RpcErrorCode::InvalidRequest,
-                    format!("invalid edits JSON: {err}; nothing was applied"),
-                ))
-            })?;
+        let edits = edits::parse_edits(edits_json)?;
         let report = (self.inner.apply_edits(&edits)).map_err(|err| rpc_error_value(&err))?;
         serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
     }

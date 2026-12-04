@@ -534,12 +534,27 @@ A refused batch emits no events.
 
 ## On an offline render
 
-`RenderEngine::apply_edits` (the browser engine's `applyEdits`) takes
-`add_module`, `remove_module`, `swap_module`, `connect`, `disconnect` and
-`set_control`, with the checks, refusals and order above, all or none. Its
-report carries `swapped` as the daemon's does, connections and all. It refuses
-`move_modules` and `name_modules` for the whole batch, with no edit detail.
-It has no revisions, tickets, `when` or events.
+`RenderEngine::apply_edits` (the browser engine's `applyEdits`) takes every
+op, with the checks, refusals and order above, all or none. A `move_modules`
+or `name_modules` is checked (each module it names must exist at that point
+in the batch) and changes no module; on this path the render's document keeps
+its layout and names. The report carries `edit_count`, `swapped` as the
+daemon's does, connections and all, and the control fields below, and leaves
+the structural part (`added`, `removed`, `rebuilt`, the connection counts and
+`untouched`) empty: it plans nothing beyond the change, so it can run between
+renders. It has no revisions, tickets or events.
+
+`RenderEngine::apply_edits_planned` (`applyEditsPlanned`) also plans the
+batch as the daemon plans one, at the cost of a copy of the document and a
+plan on the calling thread, never one that renders: its report is the
+daemon's, field for field, and the render retains the batch's document as
+the daemon retains its own, moves and names included.
+`RenderEngine::edited_document` (`editDocument`) applies a batch to a
+document it is handed, as the daemon applies one to its retained document,
+checked against the render's modules, controls and registry, and changes
+nothing. A render refuses a move inside a development: `unknown_development`
+for one the piece lacks, as the daemon does, and `read_only_development` for
+one it has, since it keeps no development's own document.
 
 A batch with a `set_control` is checked as the daemon checks it, on a copy of
 the render's retained document, and its values become the modules' starting

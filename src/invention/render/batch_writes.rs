@@ -17,36 +17,32 @@ use super::RenderEngine;
 use crate::invention::audio_assets;
 use crate::invention::edits::{check_offline, EditedCandidate, GraphFacts};
 use crate::invention::publish::Contested;
+use crate::invention::reload::LoadedDevelopments;
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
-    truncate_on_char_boundary, ControlWriteFailure, RpcError, RpcErrorCode, StructuralEdit,
-    SwappedModule, WrittenControl, MODULE_ERROR_BYTES,
+    truncate_on_char_boundary, ApplyEditsReport, ControlWriteFailure, RpcError, RpcErrorCode,
+    StructuralEdit, WrittenControl, MODULE_ERROR_BYTES,
 };
 
-/// What a committed batch on an offline render wrote: the control fields
-/// of the daemon's `ApplyEditsReport`, by the same names and meanings, and
-/// the configs a host needs to keep its own copy of the document.
+/// What a committed batch on an offline render did: the daemon's
+/// [`ApplyEditsReport`], by the same names and meanings, and the configs a
+/// host needs to keep its own copy of the document.
+///
+/// [`RenderEngine::apply_edits`] fills the report's control fields and
+/// `swapped` and leaves its structural part (`added`, `removed`, `rebuilt`
+/// and the counts) empty, planning nothing beyond the change itself;
+/// [`RenderEngine::apply_edits_planned`] plans and fills all of it, as the
+/// daemon does.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RenderEditsReport {
-    /// Each distinct control the batch's `set_control` edits wrote, once,
-    /// in first-written order, for modules that exist after the batch.
-    pub controls_written: Vec<WrittenControl>,
-    /// Writes that passed every check but failed when made (a sample that
-    /// did not load, say). The batch is committed all the same: the module
-    /// keeps the value it had, and the document what it held. Omitted when
-    /// empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub controls_failed: Vec<ControlWriteFailure>,
+    #[serde(flatten)]
+    pub batch: ApplyEditsReport,
     /// The config of each module a `set_control` wrote, once, in
     /// first-written order, as the render's retained document now holds
     /// it: the written values are its starting values. Empty for a batch
     /// without a `set_control`.
     pub configs: Vec<AuthoredConfig>,
-    /// Each `swap_module` edit, in batch order, with the connections it
-    /// removed, as the daemon's report lists them. Omitted when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub swapped: Vec<SwappedModule>,
 }
 
 /// One module's config as the render's retained document holds it.
@@ -59,15 +55,18 @@ pub struct AuthoredConfig {
 
 impl RenderEngine {
     /// The batch checked as the daemon checks it, with its control writes,
-    /// when it has a `set_control`; `None`, checking nothing more, when it
-    /// has none. Changes nothing.
-    pub(super) fn checked_writes(
+    /// when it has a `set_control` or `always`; `None`, checking nothing
+    /// more, otherwise. Changes nothing.
+    pub(super) fn checked_batch(
         &self,
         edits: &[StructuralEdit],
+        always: bool,
     ) -> Result<Option<EditedCandidate>, RpcError> {
-        if !(edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. })) {
+        if !always && !(edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }))
+        {
             return Ok(None);
         }
+        // The document and the developments read together, under one lock.
         let (document, developments) = {
             let state = self.state.lock().unwrap();
             (state.document(), state.developments.loaded().clone())
@@ -78,14 +77,25 @@ impl RenderEngine {
                 "the render keeps no authored document to edit; nothing was applied",
             )
         })?;
-        let graph = GraphFacts {
+        check_offline(&document, edits, self.facts_with(developments)).map(Some)
+    }
+
+    /// What a batch is checked against: the render's registry, modules,
+    /// controls and developments as they are now.
+    pub(super) fn graph_facts(&self) -> GraphFacts {
+        let developments = self.state.lock().unwrap().developments.loaded().clone();
+        self.facts_with(developments)
+    }
+
+    /// [`Self::graph_facts`] with `developments` already read.
+    fn facts_with(&self, developments: Arc<LoadedDevelopments>) -> GraphFacts {
+        GraphFacts {
             registry: Arc::new(self.registry.clone()),
             sample_rate: self.sample_rate,
             ports: self.module_ports.lock().unwrap().clone(),
             surfaces: self.control_surfaces.lock().unwrap().clone(),
             developments,
-        };
-        check_offline(&document, edits, graph).map(Some)
+        }
     }
 
     /// Makes the checked batch's writes once its graph change committed, as
@@ -143,7 +153,10 @@ impl RenderEngine {
             }
             let Some(Some(mut error)) = last.get(&control).cloned() else {
                 let named = WrittenControl::new(&write.module_id, &write.key);
-                report.controls_written.push(named.clamped(written.clamped));
+                report
+                    .batch
+                    .controls_written
+                    .push(named.clamped(written.clamped));
                 continue;
             };
             if let Ok(actual) = snapshot.get_control(control.0, control.1) {
@@ -151,7 +164,7 @@ impl RenderEngine {
                 state.restore_authored_control(previous.as_ref(), control, &actual);
             }
             truncate_on_char_boundary(&mut error, MODULE_ERROR_BYTES);
-            report.controls_failed.push(ControlWriteFailure {
+            report.batch.controls_failed.push(ControlWriteFailure {
                 edit_index: written.edit_index,
                 module_id: write.module_id.clone(),
                 key: write.key.clone(),

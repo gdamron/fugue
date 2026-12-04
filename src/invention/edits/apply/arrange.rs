@@ -70,7 +70,7 @@ impl Arrangement {
 
 /// The batch-level refusal for a move inside a development made with a
 /// structural edit, or timed: it applies at once, with moves and names.
-pub(super) fn refuse_mixed(edits: &[StructuralEdit], timed: bool) -> Result<(), RpcError> {
+pub(crate) fn refuse_mixed(edits: &[StructuralEdit], timed: bool) -> Result<(), RpcError> {
     if !edits.iter().any(|edit| edit.development().is_some()) {
         return Ok(());
     }
@@ -80,6 +80,39 @@ pub(super) fn refuse_mixed(edits: &[StructuralEdit], timed: bool) -> Result<(), 
             "a move inside a development applies at once, in a batch of move_modules and \
              name_modules alone{}; nothing was applied",
             if timed { ", never timed" } else { "" }
+        ),
+    ))
+}
+
+/// Refuses the first move inside a development in `edits`, for an engine
+/// that keeps no development's own document to save one in: a development
+/// `loaded` lacks as the daemon refuses it (`unknown_development`), and
+/// one it has as never written here, its arrangement as it is.
+pub(crate) fn refuse_development_moves(
+    edits: &[StructuralEdit],
+    loaded: &LoadedDevelopments,
+) -> Result<(), RpcError> {
+    let Some((index, path)) = (edits.iter().enumerate())
+        .find_map(|(index, edit)| edit.development().map(|path| (index, path)))
+    else {
+        return Ok(());
+    };
+    let reason = match loaded.find(path) {
+        Err(error) => {
+            return Err(refused(
+                index,
+                EditFailureReason::UnknownDevelopment,
+                error.message,
+            ))
+        }
+        Ok(_) => "this engine keeps no development's own document",
+    };
+    Err(refused(
+        index,
+        EditFailureReason::ReadOnlyDevelopment,
+        format!(
+            "development '{}' is never written here: {reason}; its arrangement stays as it is",
+            path.join("/")
         ),
     ))
 }

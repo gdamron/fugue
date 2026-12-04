@@ -25,14 +25,15 @@
 //! reload is.
 
 mod arrange;
-pub(crate) use arrange::{borrowed, saved_in};
+pub(crate) use arrange::{borrowed, refuse_development_moves, refuse_mixed, saved_in};
 mod commit;
-pub(crate) use commit::write_built;
+pub(crate) use commit::{report_for, write_built};
 mod facts;
 pub(crate) use facts::GraphFacts;
 mod offline;
 pub(crate) use offline::check_offline;
 mod plan;
+pub(crate) use plan::plan_edits;
 #[cfg(test)]
 mod tests;
 mod timed;
@@ -201,7 +202,7 @@ fn validation_probe(document: &Invention, candidate: &EditedCandidate) -> Invent
 
 /// Whether every edit in a non-empty batch is a `move_modules` or a
 /// `name_modules`, which change the document's presentation alone.
-fn only_presentation(edits: &[StructuralEdit]) -> bool {
+pub(crate) fn only_presentation(edits: &[StructuralEdit]) -> bool {
     !edits.is_empty()
         && (edits.iter()).all(|edit| {
             matches!(

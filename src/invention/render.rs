@@ -26,6 +26,7 @@ mod levels;
 mod notes;
 mod options;
 mod pause;
+mod planned;
 mod replay;
 mod timed_edits;
 mod timed_writes;
@@ -553,6 +554,8 @@ mod end_tests;
 mod flush_tests;
 #[cfg(test)]
 mod levels_tests;
+#[cfg(test)]
+mod planned_tests;
 #[cfg(test)]
 mod remap_tests;
 #[cfg(test)]

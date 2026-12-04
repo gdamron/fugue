@@ -60,7 +60,7 @@ fn a_module_removed_and_added_again_is_built_with_the_batch_value() {
     let read = engine.get_control("osc", "waveform").unwrap();
     assert_eq!(read, ControlValue::String("square".into()));
     assert_eq!(config(&engine, "osc")["waveform"], "square");
-    assert_eq!(report.controls_written.len(), 1);
+    assert_eq!(report.batch.controls_written.len(), 1);
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn an_edit_batch_holds_a_write_as_a_front_door_does() {
         {"op":"set_control","module_id":"mix","key":"level.0","value":"0.7"},
         {"op":"set_control","module_id":"osc","key":"waveform","value":"Square"}]"#;
     let report = engine.apply_edits(&edits(batch)).unwrap();
-    let clamped: Vec<_> = (report.controls_written.iter())
+    let clamped: Vec<_> = (report.batch.controls_written.iter())
         .map(|written| (written.key.as_str(), written.clamped))
         .collect();
     assert_eq!(
