@@ -4,8 +4,9 @@
 //! and views, the module types, developments, examples and packages the
 //! daemon knows, and the loaded piece's controls. [`Index::find`] ranks the
 //! cards for a query by plain lexical matching over their names, labels,
-//! descriptions and key words, widened by one table of musical synonyms
-//! ([`synonyms`]). It is deterministic, needs no model and no network, and
+//! descriptions and key words, widened by a table of musical synonyms
+//! ([`synonyms`]) and one of everyday words for a mood or an activity
+//! ([`everyday`]). It is deterministic, needs no model and no network, and
 //! bounds its answer in bytes, saying how many more matched when it stops.
 //!
 //! [`Gather`] reads the daemon's side of the index through the existing
@@ -20,6 +21,7 @@ use serde_json::Value;
 use crate::rpc::{RpcError, RpcErrorCode};
 
 mod entries;
+pub mod everyday;
 mod gather;
 mod rank;
 pub mod synonyms;
@@ -188,7 +190,7 @@ pub struct FindAnswer {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more: usize,
     /// What the reader should know: no piece is loaded, a source could not
-    /// be read, why the list stopped.
+    /// be read, why the list stopped, where to start when nothing matched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// When nothing matched: the nearest words the index holds, and the
@@ -201,7 +203,8 @@ pub struct FindAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct Nearest {
-    /// Words in the index spelled closest to the query's.
+    /// Words in the index spelled close to the query's; empty when none
+    /// is.
     pub terms: Vec<String>,
     /// Kinds the query matches without its kind filter; empty, and still
     /// present, when it matches none.
@@ -223,6 +226,9 @@ pub struct Index {
     notes_dropped: usize,
     left_out: Vec<(FindKind, String)>,
 }
+
+/// Where a search that matched nothing of any kind sends its reader.
+const WHERE_TO_START: &str = "To start from something, list_examples lists pieces to play and list_developments lists instruments to build with.";
 
 /// The most notes an index keeps; the rest are counted.
 const MAX_NOTES: usize = 8;
@@ -338,6 +344,10 @@ impl Index {
         if matches.is_empty() {
             answer.nearest = Some(self.nearest(query, &ranked));
             answer.notes.push("Nothing matched.".into());
+            // A query that matched another kind is sent there by `nearest`.
+            if ranked.is_empty() {
+                answer.notes.push(WHERE_TO_START.into());
+            }
             return Ok(answer);
         }
         self.fill(&mut answer, &matches, limit, query.kind.is_none());
@@ -411,5 +421,7 @@ fn serialized_len(value: &impl Serialize) -> usize {
     serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
 }
 
+#[cfg(test)]
+mod everyday_tests;
 #[cfg(test)]
 mod tests;
