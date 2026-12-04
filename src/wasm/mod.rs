@@ -382,6 +382,22 @@ impl WasmFugueEngine {
     }
 }
 
+/// Rust access to the engine a wrapper drives. A crate that links this module
+/// into its own WebAssembly build can take a `FugueEngine` from JavaScript by
+/// reference and work on the same `RenderEngine` the page plays, with no JSON
+/// between them. Not exported to JavaScript.
+impl WasmFugueEngine {
+    /// The render engine this wrapper drives.
+    pub fn engine(&self) -> &RenderEngine {
+        &self.inner
+    }
+
+    /// The render engine this wrapper drives, to change.
+    pub fn engine_mut(&mut self) -> &mut RenderEngine {
+        &mut self.inner
+    }
+}
+
 fn to_js_error(error: Box<dyn std::error::Error>) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
