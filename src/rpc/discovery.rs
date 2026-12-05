@@ -602,7 +602,7 @@ mod tests {
             registered: Arc::new(Mutex::new(Default::default())),
             loaded: Default::default(),
             held_starts: Default::default(),
-            events: Default::default(),
+            probed: Default::default(),
         };
         registry.register_boxed("recorder_development", Arc::new(factory));
         let result = registry

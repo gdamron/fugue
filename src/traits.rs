@@ -169,6 +169,7 @@ pub enum ControlKind {
 ///     key: "attack".to_string(),
 ///     description: "Attack time in seconds".to_string(),
 ///     default: ControlValue::Number(0.01),
+///     declared_default: None,
 ///     kind: ControlKind::Number { min: 0.0, max: 10.0, hints: NumberHints::default() },
 ///     read_only: false,
 ///     event: false,
@@ -184,11 +185,30 @@ pub struct ControlMeta {
     pub key: String,
     /// Human-readable description
     pub description: String,
-    /// Default value. A module description or control listing leaves it
-    /// out where the value is too large to carry and names the control in
-    /// `values_omitted`; read without it, it is an empty text.
+    /// Default value: for a running control (one a module holds, listed or
+    /// described), the value it holds (a development's exposed control, other
+    /// than a payload, the value it was built at); for a control described
+    /// from its type alone, the value it starts at. A module description or
+    /// control listing leaves it out where the value is too large to carry
+    /// and names the control in `values_omitted`; read without it, it is an
+    /// empty text. The declared default is `declared_default` where given,
+    /// else this; [`ControlMeta::declared`] reads it so.
     #[serde(default = "left_out_default")]
     pub default: ControlValue,
+    /// The declared default: the value the control's type starts it at
+    /// when a piece leaves it out (for a development, the value its
+    /// definition starts it at), given only where it differs from
+    /// `default`, so a control holding it serializes as before. The
+    /// declared default is this where given, else `default`;
+    /// [`ControlMeta::declared`] reads it so.
+    ///
+    /// Some controls declare none, and give none here: a payload (which no
+    /// single value holds), text a reader or its host holds (a prompt, a
+    /// status), and a read-only control (only its module writes it). For
+    /// those, the rule above reads the value held: a client offering a
+    /// reset needs its own rule for them, and a read-only control has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_default: Option<ControlValue>,
     /// Value constraints and editor hints
     pub kind: ControlKind,
     /// Whether only the module writes it, as it plays (a clock's position):
@@ -990,6 +1010,8 @@ pub fn validate_port(port: &str, valid_ports: &[&str], port_type: &str) -> Resul
 
 #[cfg(test)]
 mod config_fidelity_tests;
+#[cfg(test)]
+mod declared_default_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

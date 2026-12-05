@@ -14,6 +14,7 @@ impl ControlMeta {
             key: key.into(),
             description: description.into(),
             default: ControlValue::Number(0.0),
+            declared_default: None,
             kind: ControlKind::Number {
                 min: 0.0,
                 max: 1.0,
@@ -25,6 +26,14 @@ impl ControlMeta {
             option_labels: Default::default(),
             widget: None,
         }
+    }
+
+    /// The value its type starts the control at when a piece leaves it out:
+    /// [`Self::declared_default`] where given, else [`Self::default`] (see
+    /// both fields). For a control that declares none (a payload, text a
+    /// host holds, a read-only control) this is the value it holds.
+    pub fn declared(&self) -> &ControlValue {
+        self.declared_default.as_ref().unwrap_or(&self.default)
     }
 
     /// Sets the range (min, max) for this control, keeping its hints.
@@ -86,6 +95,7 @@ impl ControlMeta {
             key: key.into(),
             description: description.into(),
             default: ControlValue::Bool(default),
+            declared_default: None,
             kind: ControlKind::Bool,
             read_only: false,
             event: false,
@@ -101,6 +111,7 @@ impl ControlMeta {
             key: key.into(),
             description: description.into(),
             default: ControlValue::String(String::new()),
+            declared_default: None,
             kind: ControlKind::String { options: None },
             read_only: false,
             event: false,

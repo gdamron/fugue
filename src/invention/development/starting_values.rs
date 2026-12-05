@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+use super::control_surface::Started;
+use super::probe::{declared_starts, event_names};
 use super::ranges::{self, Ranges};
 use super::{DevelopmentFactory, DevelopmentModule, InventionBuilder};
 use crate::invention::authored_document;
@@ -41,7 +43,7 @@ type Fold<'a> = &'a dyn Fn(&str, &str, ControlValue) -> Option<ControlValue>;
 /// values in `config`, assembling its definition once. An event (a key an
 /// alias fires) is no value to start at, so it is never folded: an inner
 /// module may read its key as config (a sample player's `play` as its
-/// start state), or fire it as it builds (see [`event_names`]); events its
+/// start state), or fire it as it builds (see `probe`); events its
 /// modules cannot name beforehand are found on the built surface, in a
 /// second build without them. A value an inner module refuses as config
 /// is left out, as its live write would be refused, and the rest start in
@@ -57,8 +59,10 @@ pub(super) fn build_started(
     sample_rate: u32,
     config: &Value,
 ) -> Result<(Built, Vec<String>), Box<dyn Error>> {
-    let assemble = |definition: Invention| assemble(factory, sample_rate, definition);
-    let as_written = || assemble(factory.definition.clone()).map(|built| (built, Vec::new()));
+    let assemble = |definition: Invention, folded: &[String]| {
+        assemble(factory, sample_rate, definition, folded)
+    };
+    let as_written = || assemble(factory.definition.clone(), &[]).map(|built| (built, Vec::new()));
     let keys: Vec<&str> = (config.as_object().into_iter().flatten())
         .map(|(key, _)| key.as_str())
         .collect();
@@ -80,7 +84,7 @@ pub(super) fn build_started(
     let Some((started, folded)) = with_starting_values(factory, config, &skip, as_given) else {
         return as_written();
     };
-    if let Ok(built) = assemble(started) {
+    if let Ok(built) = assemble(started, &folded) {
         // Events its modules could not say beforehand are found as they
         // were before: on the built surface, building again without them.
         let fired: Vec<&str> = match events {
@@ -94,7 +98,7 @@ pub(super) fn build_started(
         }
         skip = fired;
         return match with_starting_values(factory, config, &skip, as_given) {
-            Some((started, folded)) => match assemble(started) {
+            Some((started, folded)) => match assemble(started, &folded) {
                 Ok(built) => Ok((built, folded)),
                 Err(_) => as_written(),
             },
@@ -107,7 +111,7 @@ pub(super) fn build_started(
         // The values each module takes, when they differ from those it
         // refused, may build where those did not.
         Some((started, folded)) if !refuses_alike(&started, factory, config, &skip) => {
-            match assemble(started) {
+            match assemble(started, &folded) {
                 Ok(built) => Ok((built, folded)),
                 Err(_) => as_written(),
             }
@@ -130,77 +134,6 @@ fn refuses_alike(
     })
 }
 
-/// The exposed controls of `factory`'s development an alias of which fires
-/// an event, found once per factory without building its definition: an
-/// alias into a nested development asks that development's factory, and
-/// one into any other module asks that module, built on its own at the
-/// definition's config to validate, as a document is before it loads. A
-/// module that cannot be built on its own at the definition's config (an
-/// asset only its instances name, say) cannot say: then `None`, and its
-/// instances find their events on the built surface instead.
-pub(super) fn event_names(
-    factory: &DevelopmentFactory,
-    sample_rate: u32,
-) -> &Option<HashSet<String>> {
-    factory
-        .events
-        .get_or_init(|| find_events(factory, sample_rate))
-}
-
-fn find_events(factory: &DevelopmentFactory, sample_rate: u32) -> Option<HashSet<String>> {
-    let definition = &factory.definition;
-    let mut events = HashSet::new();
-    if definition.controls.is_empty() {
-        return Some(events);
-    }
-    // The registry its modules build from: its own, unless it declares
-    // developments of its own.
-    let scoped;
-    let registry = match definition.developments.is_empty() {
-        true => &factory.registry,
-        false => {
-            let registered = factory.registered.lock().unwrap().clone();
-            let built = InventionBuilder::with_registry_and_registered(
-                sample_rate,
-                factory.registry.for_validation(),
-                Arc::new(Mutex::new(registered)),
-                factory.loaded.clone(),
-            )
-            .register_developments_only(definition);
-            scoped = built.ok()?;
-            &scoped
-        }
-    };
-    let mut probes: HashMap<&str, Option<Option<ControlSurfaceInstance>>> = HashMap::new();
-    for alias in &definition.controls {
-        let Some(spec) = (definition.modules.iter()).find(|spec| spec.id == alias.module) else {
-            continue;
-        };
-        let fires = match registry.development(&spec.module_type) {
-            Some(nested) => event_names(nested, sample_rate)
-                .as_ref()?
-                .contains(&alias.control),
-            None => {
-                let probed = probes.entry(spec.id.as_str()).or_insert_with(|| {
-                    let (built, _) = load_warnings::collected(|| {
-                        registry.probe(&spec.module_type, sample_rate, &spec.config)
-                    });
-                    built.map(|built| built.control_surface)
-                });
-                // A module with no surface fires nothing.
-                let surface = probed.as_ref()?;
-                (surface.as_ref()).is_some_and(|surface| {
-                    (surface.declaration(&alias.control)).is_some_and(|found| found.decl.event)
-                })
-            }
-        };
-        if fires {
-            events.insert(alias.name.clone());
-        }
-    }
-    Some(events)
-}
-
 #[cfg(test)]
 thread_local! {
     /// How many times this thread has built a development's definition.
@@ -211,11 +144,14 @@ thread_local! {
 /// [`load_warnings`]).
 pub(super) type Built = (DevelopmentModule, ControlSurfaceInstance, Vec<Warning>);
 
-/// `factory`'s development built from `definition`, one of its own.
+/// `factory`'s development built from `definition`, one of its own, with
+/// the keys of an instance's config `folded` into it (whose declared
+/// defaults its definition then says, see `probe`).
 fn assemble(
     factory: &DevelopmentFactory,
     sample_rate: u32,
     definition: Invention,
+    folded: &[String],
 ) -> Result<Built, Box<dyn Error>> {
     let builder = InventionBuilder::with_registry_and_registered(
         sample_rate,
@@ -230,7 +166,12 @@ fn assemble(
     let (built, _) = load_warnings::collected(|| builder.build(definition));
     let (runtime, _handles) = built?;
     let warnings = std::mem::take(&mut runtime.state.lock().unwrap().load_warnings);
-    let (module, surface) = DevelopmentModule::new(&factory.name, runtime, &factory.definition)?;
+    let started = Started {
+        folded,
+        starts: (!folded.is_empty()).then(|| declared_starts(factory, sample_rate)),
+    };
+    let (module, surface) =
+        DevelopmentModule::started(&factory.name, runtime, &factory.definition, &started)?;
     Ok((module, surface, warnings))
 }
 

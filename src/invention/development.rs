@@ -25,6 +25,8 @@ mod config;
 mod control_surface;
 mod declared_controls;
 #[cfg(test)]
+mod declared_default_tests;
+#[cfg(test)]
 mod declared_tests;
 #[cfg(test)]
 mod exact_tests;
@@ -45,6 +47,7 @@ mod lost_tests;
 mod order_tests;
 #[cfg(test)]
 mod payload_tests;
+mod probe;
 mod process;
 #[cfg(test)]
 mod ramp_tests;
@@ -67,7 +70,7 @@ use compiled_graph::{
     enclosure_of, module_indexes_slice, routes_of, unique_port_names, CompiledDevelopmentGraph,
     ExternalInputRoute, ExternalOutputRoute, Grouping,
 };
-use control_surface::DevelopmentControlSurface;
+use control_surface::{DevelopmentControlSurface, Started};
 use declared_controls::{enclose, DevelopmentControls};
 use retarget::{apply_reordered, InnerOrder};
 
@@ -84,11 +87,11 @@ pub(crate) struct DevelopmentFactory {
     /// found once, by building the definition, and shared by the factories
     /// rebuilt from this one.
     pub(crate) held_starts: Arc<OnceLock<Vec<(String, f32)>>>,
-    /// The exposed controls an alias of which fires an event, or `None`
-    /// when its modules cannot say (see `starting_values::event_names`):
-    /// found once, without building the definition, and shared by the
-    /// factories rebuilt from this one.
-    pub(crate) events: Arc<OnceLock<Option<HashSet<String>>>>,
+    /// What its definition says of its exposed controls (which fire an
+    /// event, the value each starts at): found once, without building the
+    /// definition, and shared by the factories rebuilt from this one (see
+    /// `probe`).
+    pub(crate) probed: Arc<OnceLock<probe::Probed>>,
 }
 
 impl DevelopmentFactory {
@@ -105,7 +108,7 @@ impl DevelopmentFactory {
             registered: Arc::new(Mutex::new(registered)),
             loaded: self.loaded.clone(),
             held_starts: self.held_starts.clone(),
-            events: self.events.clone(),
+            probed: self.probed.clone(),
         }
     }
 }
@@ -213,10 +216,22 @@ pub(crate) struct DevelopmentModule {
 }
 
 impl DevelopmentModule {
+    #[cfg(test)]
     fn new(
         name: &str,
         runtime: InventionRuntime,
         definition: &Invention,
+    ) -> Result<(Self, Arc<dyn ControlSurface + Send + Sync>), Box<dyn std::error::Error>> {
+        Self::started(name, runtime, definition, &Started::default())
+    }
+
+    /// The development `runtime` builds, with what an instance's config
+    /// `started` its exposed controls at apart from `definition`.
+    fn started(
+        name: &str,
+        runtime: InventionRuntime,
+        definition: &Invention,
+        started: &Started,
     ) -> Result<(Self, Arc<dyn ControlSurface + Send + Sync>), Box<dyn std::error::Error>> {
         for input in &definition.inputs {
             let module = runtime
@@ -284,6 +299,7 @@ impl DevelopmentModule {
             runtime.control_surfaces.clone(),
             declared,
             order,
+            started,
         )?);
 
         let mut input_routes: Vec<Vec<ExternalInputRoute>> =
