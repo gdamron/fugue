@@ -47,7 +47,7 @@ impl AssetLoader {
 
     /// Resolves `asset` (a package ref, path or https URL) and loads it at
     /// the engine rate through the sample cache, which keeps the buffer
-    /// (see [`SampleData`]). Control thread: may read, decode and resample.
+    /// (see [`SampleData`]). Control thread: may read and decode.
     pub(crate) fn load(&self, asset: &str) -> Result<Arc<SampleData>, String> {
         #[cfg(test)]
         LOADS.with(|loads| loads.borrow_mut().push(asset.to_string()));
