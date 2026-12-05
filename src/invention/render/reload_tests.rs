@@ -416,30 +416,68 @@ fn a_voice_added_and_wired_carries_its_wire_and_no_order() {
 }
 
 #[test]
-fn a_change_made_twice_or_out_of_turn_is_refused() {
+fn a_module_rebuilt_from_a_changed_asset_keeps_its_reference_in_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let levels = dir.path().join("levels.json");
+    std::fs::write(&levels, "[0.5, 0.5]").unwrap();
+    let piece = dir.path().join("piece.json");
+    let text = serde_json::json!({
+        "version": "1.0.0",
+        "assets": { "levels": { "path": "levels.json" } },
+        "modules": [
+            { "id": "osc", "type": "oscillator" },
+            { "id": "mix", "type": "mixer", "config": { "channel_count": 2, "levels": { "$asset": "levels" } } },
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": [
+            { "from": "osc", "from_port": "audio", "to": "mix", "to_port": "audio.0" },
+            { "from": "mix", "from_port": "audio_left", "to": "dac", "to_port": "audio" }
+        ]
+    });
+    std::fs::write(&piece, text.to_string()).unwrap();
+    let read = || Invention::from_file(piece.to_str().unwrap()).unwrap();
     let load = || {
         let mut engine = RenderEngine::new(SAMPLE_RATE);
-        engine.load_invention(developed(330.0, 440.0)).unwrap();
+        engine.load_invention(read()).unwrap();
         engine
     };
-    let (mut checked, mut playing, mut twin) = (load(), load(), load());
-    // A redefinition rebuilds its instance and leaves the graph as it was.
-    let first = checked.reload(developed(495.0, 440.0)).unwrap().change;
-    let second = checked.reload(developed(660.0, 440.0)).unwrap().change;
-    let drifted = |refused: ReloadError| {
-        matches!(
-            refused,
-            ReloadError::Apply(GraphCommandError::TopologyMoved)
+    let (mut checked, mut playing) = (load(), load());
+    // A new level: the mixer changes, its authored spec as it was.
+    std::fs::write(&levels, "[0.25, 0.5]").unwrap();
+    let Reloaded { report, change } = checked.reload(read()).unwrap();
+    assert_eq!(report.swapped, ["mix"]);
+    assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
+    assert_eq!(playing.document(), checked.document());
+    let mix = &playing.document().unwrap().modules[1];
+    assert_eq!(
+        mix.config["levels"],
+        serde_json::json!({ "$asset": "levels" })
+    );
+    assert!(same(&render(&mut checked, 20), &render(&mut playing, 20)));
+}
+
+/// What a write that fails keeps: the spec the document held for the module
+/// it wrote, and every other part of the patched document.
+#[test]
+fn a_write_that_fails_keeps_the_spec_the_document_held() {
+    use crate::invention::reload::change::{before, DocumentPatch};
+    let (old, mut new) = (doc(DOC), retuned());
+    new.modules[0].config["frequency"] = 550.0.into();
+    let patch = DocumentPatch::between(Some(&old), &new, &[]);
+    let write = |id: &str| {
+        (
+            id.to_string(),
+            "frequency".to_string(),
+            ControlValue::Number(1.0),
         )
     };
-    // Out of turn: the second before the first.
-    assert!(drifted(playing.apply_reload(carried(&second)).unwrap_err()));
-    playing.apply_reload(carried(&first)).unwrap();
-    twin.apply_reload(carried(&first)).unwrap();
-    // Twice: the first again.
-    assert!(drifted(playing.apply_reload(carried(&first)).unwrap_err()));
-    assert!(same(&render(&mut playing, 50), &render(&mut twin, 50)));
-    assert_eq!(playing.document(), twin.document());
-    playing.apply_reload(carried(&second)).unwrap();
-    assert_eq!(playing.document(), checked.document());
+    // Only a module both changed and written is held.
+    assert!(patch.held(Some(&old), &[write("dac")]).is_empty());
+    let held = patch.held(Some(&old), &[write("right")]);
+    assert_eq!(held, [old.modules[1].clone()]);
+    let mut patched = Some(old.clone());
+    patch.apply(&mut patched);
+    let kept = before(patched.as_ref().unwrap(), held);
+    assert_eq!(kept.modules[0], new.modules[0]);
+    assert_eq!(kept.modules[1], old.modules[1]);
 }

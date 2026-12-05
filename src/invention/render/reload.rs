@@ -74,8 +74,7 @@ impl RenderEngine {
             let built: Vec<_> = plan.added.iter().chain(&plan.swapped).collect();
             let document = (state.document.as_ref(), &validated.document);
             let patch = DocumentPatch::between(document.0, document.1, &built);
-            let from = (Digest::topology(&state), patch.held_digest(document.0));
-            (from, developments, patch)
+            (Digest::topology(&state), developments, patch)
         };
         let built = self.build(&validated.registry, &plan)?;
         let refreshed = std::mem::take(&mut plan.refreshed_configs);
@@ -124,11 +123,12 @@ impl RenderEngine {
     /// from the whole document, as the planning render loaded them (a
     /// definition in a file is read again).
     ///
-    /// When this render's graph is not the one `change` was planned
-    /// against (its modules, their types and connections), or its document
-    /// does not hold what the planning render's held of what the change
-    /// rewrites (a change made twice, or out of turn), the two have
-    /// drifted: it is refused as
+    /// Changes are made once each, in the order the planning render made
+    /// them: a change made twice, or out of turn, on a graph it leaves as
+    /// it was (a module rebuilt in place) is not told apart. When this
+    /// render's graph is not the one `change` was planned against (its
+    /// modules, their types and connections), the two have drifted: it is
+    /// refused as
     /// [`ReloadError::Apply`]`(`[`GraphCommandError::TopologyMoved`]`)`
     /// before anything is built, and this render plays on as it was. Its
     /// control writes are made and checked here: one that fails here is
@@ -144,8 +144,7 @@ impl RenderEngine {
         let (whole, definitions, replaced) = {
             let state = self.state.lock().unwrap();
             let document = state.document.as_ref();
-            let drifted = Digest::topology(&state) != change.from.0
-                || patch.held_digest(document) != change.from.1
+            let drifted = Digest::topology(&state) != change.from
                 || (document.is_none() && !patch.is_whole());
             if drifted {
                 return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));

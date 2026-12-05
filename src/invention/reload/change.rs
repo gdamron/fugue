@@ -35,9 +35,8 @@ pub struct Reloaded {
 /// the planning engine's to fill.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReloadChange {
-    /// The graph it was planned against ([`Digest::topology`]), and what
-    /// the document held of what it changes ([`DocumentPatch::held_digest`]).
-    pub(crate) from: (Digest, Digest),
+    /// The graph it was planned against ([`Digest::topology`]).
+    pub(crate) from: Digest,
     /// The modules it adds and those it rebuilds, as built (assets
     /// resolved).
     pub(crate) added: Vec<ModuleSpec>,
@@ -64,11 +63,10 @@ pub struct ReloadChange {
 }
 
 impl ReloadChange {
-    /// `plan`, made against the graph `from` and the document that held
-    /// `held`, with the document's patch.
+    /// `plan`, made against the graph `from`, with the document's patch.
     pub(crate) fn of(
         plan: &ReloadPlan,
-        from: (Digest, Digest),
+        from: Digest,
         document: DocumentPatch,
         (developments, dropped, unplaced): (bool, Vec<String>, Vec<String>),
     ) -> Self {

@@ -1,15 +1,13 @@
-//! Digests a reload's change names what it was planned against by: the
-//! graph (its modules' ids and types and its connections) and the specs of
-//! what it changes. Each is computed by a fixed algorithm (64-bit FNV-1a),
-//! so two builds of the engine agree on it, and sums the digests of its
-//! items where their order does not count.
+//! The digest a reload's change names the graph it was planned against by:
+//! its modules' ids and types and its connections, by a fixed algorithm
+//! (64-bit FNV-1a), so two builds of the engine agree on it, summing the
+//! digests of its items so that their order does not count.
 
 use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
 use crate::invention::state::RuntimeState;
-use crate::ModuleSpec;
 
 /// A 64-bit digest, carried as hexadecimal text, which JSON carries whole.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,47 +67,6 @@ impl Digest {
             })
         });
         Self::of_items(modules.chain(connections))
-    }
-}
-
-/// Writes `spec` to `hasher`: its id, type, name and config, a config's
-/// keys whatever their order.
-pub(super) fn spec(hasher: &mut Fnv, spec: &ModuleSpec) {
-    text(hasher, &spec.id);
-    text(hasher, &spec.module_type);
-    text(hasher, spec.name.as_deref().unwrap_or("\u{0}"));
-    value(hasher, &spec.config);
-}
-
-fn value(hasher: &mut Fnv, value: &serde_json::Value) {
-    use serde_json::Value;
-    match value {
-        Value::Null => hasher.write_u8(0),
-        Value::Bool(flag) => hasher.write_u8(if *flag { 2 } else { 1 }),
-        Value::Number(number) => {
-            hasher.write_u8(3);
-            // An integer and a float of the same value write alike.
-            hasher.write_u64(number.as_f64().unwrap_or(f64::NAN).to_bits());
-        }
-        Value::String(string) => {
-            hasher.write_u8(4);
-            text(hasher, string);
-        }
-        Value::Array(items) => {
-            hasher.write_u8(5);
-            hasher.write_u64(items.len() as u64);
-            items.iter().for_each(|item| self::value(hasher, item));
-        }
-        Value::Object(entries) => {
-            hasher.write_u8(6);
-            let entries = entries.iter().map(|(key, entry)| {
-                item(|h| {
-                    text(h, key);
-                    self::value(h, entry);
-                })
-            });
-            hasher.write_u64(entries.fold(0, u64::wrapping_add));
-        }
     }
 }
 

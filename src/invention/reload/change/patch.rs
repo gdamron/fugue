@@ -3,12 +3,10 @@
 //! than reading the new one whole.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::Hasher;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::digest::{self, item, text, Digest};
 use crate::invention::format::Connection;
 use crate::{ControlValue, Invention, ModuleSpec};
 
@@ -125,35 +123,6 @@ impl DocumentPatch {
     /// Whether it gives a whole document, needing none to patch.
     pub(crate) fn is_whole(&self) -> bool {
         self.order.is_some() && self.connections.is_some() && self.fields.is_some()
-    }
-
-    /// What `document` holds of what it changes: the spec of each module
-    /// it writes (or that there is none) and, when it replaces them, the
-    /// other fields. Two engines whose digests differ would not end on the
-    /// same document. Reads only what it changes.
-    pub(crate) fn held_digest(&self, document: Option<&Invention>) -> Digest {
-        let Some(document) = document else {
-            return Digest::default();
-        };
-        let ids = (self.modules.iter().map(|spec| spec.id.as_str()))
-            .chain(self.built.iter().map(String::as_str));
-        let specs = ids.map(|id| {
-            item(|h| {
-                text(h, id);
-                match document.modules.iter().find(|spec| spec.id == id) {
-                    Some(spec) => digest::spec(h, spec),
-                    None => h.write_u8(0),
-                }
-            })
-        });
-        let fields = (self.fields.is_some()).then(|| {
-            item(|h| {
-                let fields = serde_json::to_vec(&fields_of(document)).unwrap_or_default();
-                h.write_u8(1);
-                h.write(&fields);
-            })
-        });
-        Digest::of_items(specs.chain(fields))
     }
 
     /// The specs `document` holds for the modules it changes that

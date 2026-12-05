@@ -263,7 +263,12 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     for schedule in packed.written {
         schedule.record();
     }
-    let mut committed = commit_mirrors(graph, &previous, prepared, (&surfaces, &ports, &state));
+    let mut committed = commit_mirrors(
+        graph,
+        (&previous, false),
+        prepared,
+        (&surfaces, &ports, &state),
+    );
     let built = std::mem::take(&mut committed.handles);
     if let Some(handles) = handles.upgrade() {
         let mut handles = handles.lock().unwrap();
