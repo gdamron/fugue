@@ -142,9 +142,10 @@ pub(super) fn submit_offline_chain(
 /// the control, or no request can wait (a write then cancels the edit, as
 /// it is reconciled). The copy of an `authored` value is recorded in the
 /// document once it applies, after the edit's change, as a live graph
-/// records it; one replaced, expired or refused is not. Each copy holds a slot until the render takes it, so
-/// a host writing many times between two renders can run out of room, and
-/// the write then cancels the edit, as on a live graph whose queue fills.
+/// records it; one replaced, expired or refused is not. Each copy holds a
+/// slot until the render takes it, so a host writing many times between
+/// two renders can run out of room, and the write then cancels the edit,
+/// as on a live graph whose queue fills.
 pub(crate) fn keep_offline_authored(
     locked: &mut SignalGraph,
     (module_id, key): (&str, &str),
