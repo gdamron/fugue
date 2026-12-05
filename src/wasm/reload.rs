@@ -14,16 +14,17 @@ impl WasmFugueEngine {
     /// Reloads `json` (invention JSON) into the loaded graph as the live
     /// engine reloads a document (see [`RenderEngine::reload`]): unchanged
     /// modules keep their state, and nothing changes when it is refused.
-    /// Returns JSON text `{"report": report, "change": change}`: the report
-    /// (`added`, `removed`, `swapped`, `controls_updated`,
-    /// `connections_added`, `connections_removed`, `unchanged`, and
-    /// `controls_failed` and `warnings` when not empty), and the change, to
-    /// pass as JSON text to another engine's `applyReload`. It builds the
-    /// whole document once to validate it: never call it on an
-    /// AudioWorklet's thread. A refusal throws JSON text: `{"invalid":
-    /// reason}` for a document that does not validate, or `{"apply":
-    /// error}` with the daemon's error (`code`, `message`) for a difference
-    /// that cannot be made.
+    /// Returns the report (`added`, `removed`, `swapped`,
+    /// `controls_updated`, `connections_added`, `connections_removed`,
+    /// `unchanged`, and `controls_failed` and `warnings` when not empty) as
+    /// JSON text. It builds the whole document once to validate it: never
+    /// call it on an AudioWorklet's thread. A refusal throws JSON text:
+    /// `{"invalid": reason}` for a document that does not validate, or
+    /// `{"apply": error}` with the daemon's error (`code`, `message`) for a
+    /// difference that cannot be made.
+    ///
+    /// The JSON text is `{"report": report, "change": change}`, the change
+    /// to pass as text to another engine's `applyReload`.
     ///
     /// [`RenderEngine::reload`]: crate::RenderEngine::reload
     pub fn reload_invention(&mut self, json: &str) -> Result<String, JsValue> {

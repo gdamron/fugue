@@ -250,7 +250,7 @@ fn a_render_told_the_change_restores_what_the_document_leaves_out() {
     render(&mut playing, 10);
     let Reloaded { report, change } = checked.reload(doc(&implicit)).unwrap();
     assert_eq!(report.controls_updated, ["right.frequency"]);
-    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
     for engine in [&checked, &playing] {
         let value = engine.get_control("right", "frequency").unwrap();
         assert_ne!(value, ControlValue::Number(300.0));
@@ -330,14 +330,14 @@ fn a_render_told_the_change_keeps_or_loads_the_developments_as_the_document_says
     let held = playing.registry.clone();
     let retuned = developed(330.0, 550.0);
     let Reloaded { report, change } = checked.reload(retuned).unwrap();
-    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
     assert!(Arc::ptr_eq(&held, &playing.registry));
     assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
     // Another definition: loaded and registered, its instance rebuilt.
     let redefined = developed(495.0, 550.0);
     let Reloaded { report, change } = checked.reload(redefined).unwrap();
     assert_eq!(report.swapped, ["voice"]);
-    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
     assert!(!Arc::ptr_eq(&held, &playing.registry));
     assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
     assert_eq!(playing.document(), checked.document());
@@ -385,4 +385,61 @@ fn a_change_carries_only_what_changed_and_patches_the_document_in_place() {
     }
     assert_eq!(playing.document(), checked.document());
     assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+}
+
+#[test]
+fn a_voice_added_and_wired_carries_its_wire_and_no_order() {
+    let (mut checked, mut playing) = (loaded(), loaded());
+    let mut document: serde_json::Value = serde_json::from_str(DOC).unwrap();
+    let voice = r#"{ "id": "third", "type": "oscillator", "config": { "frequency": 330.0 } }"#;
+    document["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::from_str(voice).unwrap());
+    let wire = r#"{ "from": "third", "from_port": "audio", "to": "dac", "to_port": "audio_left" }"#;
+    (document["connections"].as_array_mut().unwrap()).push(serde_json::from_str(wire).unwrap());
+    let mut document: Invention = serde_json::from_value(document).unwrap();
+    document.source_path = Some("pieces/two-voices.json".into());
+    let Reloaded { report, change } = checked.reload(document).unwrap();
+    let text = serde_json::to_value(&change).unwrap();
+    let patch = &text["document"];
+    let whole = ["order", "connections", "modules"].map(|field| patch.get(field));
+    assert_eq!(whole, [None; 3], "{text}");
+    assert_eq!(
+        patch["wires_added"].as_array().map(Vec::len),
+        Some(1),
+        "{text}"
+    );
+    assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
+    assert_eq!(playing.document(), checked.document());
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+}
+
+#[test]
+fn a_change_made_twice_or_out_of_turn_is_refused() {
+    let load = || {
+        let mut engine = RenderEngine::new(SAMPLE_RATE);
+        engine.load_invention(developed(330.0, 440.0)).unwrap();
+        engine
+    };
+    let (mut checked, mut playing, mut twin) = (load(), load(), load());
+    // A redefinition rebuilds its instance and leaves the graph as it was.
+    let first = checked.reload(developed(495.0, 440.0)).unwrap().change;
+    let second = checked.reload(developed(660.0, 440.0)).unwrap().change;
+    let drifted = |refused: ReloadError| {
+        matches!(
+            refused,
+            ReloadError::Apply(GraphCommandError::TopologyMoved)
+        )
+    };
+    // Out of turn: the second before the first.
+    assert!(drifted(playing.apply_reload(carried(&second)).unwrap_err()));
+    playing.apply_reload(carried(&first)).unwrap();
+    twin.apply_reload(carried(&first)).unwrap();
+    // Twice: the first again.
+    assert!(drifted(playing.apply_reload(carried(&first)).unwrap_err()));
+    assert!(same(&render(&mut playing, 50), &render(&mut twin, 50)));
+    assert_eq!(playing.document(), twin.document());
+    playing.apply_reload(carried(&second)).unwrap();
+    assert_eq!(playing.document(), checked.document());
 }

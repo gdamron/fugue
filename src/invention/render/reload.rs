@@ -20,7 +20,7 @@
 use super::RenderEngine;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::publish::{edit_offline_adopting, BuiltModule, Committed, GraphChange};
-use crate::invention::reload::change::{before, DocumentPatch, Topology};
+use crate::invention::reload::change::{before, Digest, DocumentPatch};
 use crate::invention::reload::commit::{
     keep_failed, planned_report, stage, validate_control_updates, write_updates, Adopted,
 };
@@ -66,17 +66,16 @@ impl RenderEngine {
             governed: false,
         };
         let mut plan = document::plan(&running, &validated)?;
-        // The graph and document it is planned against: the change carries
-        // the document the commit adopts. The writes that fail are each
-        // render's own to keep.
+        // The graph and document it is planned against; the writes that
+        // fail are each render's own to keep.
         let (from, developments, patch) = {
             let state = self.state.lock().unwrap();
-            let held = state.developments.loaded();
-            let developments = **held != **validated.definitions.loaded();
+            let developments = state.developments.loaded() != validated.definitions.loaded();
             let built: Vec<_> = plan.added.iter().chain(&plan.swapped).collect();
             let document = (state.document.as_ref(), &validated.document);
             let patch = DocumentPatch::between(document.0, document.1, &built);
-            (Topology::of(&state), developments, patch)
+            let from = (Digest::topology(&state), patch.held_digest(document.0));
+            (from, developments, patch)
         };
         let built = self.build(&validated.registry, &plan)?;
         let refreshed = std::mem::take(&mut plan.refreshed_configs);
@@ -98,7 +97,9 @@ impl RenderEngine {
         );
         let mut previous = None;
         let adopt = |state: &mut RuntimeState| previous = adopted.adopt(state);
-        let (committed, control_updates, warnings) = self.commit(&graph, &plan, built, adopt)?;
+        let updates = plan.control_updates.clone();
+        let (committed, control_updates, warnings) =
+            self.commit(&graph, &plan, updates, built, adopt)?;
         self.registry = registry;
 
         plan.refreshed_configs = refreshed;
@@ -114,48 +115,55 @@ impl RenderEngine {
     /// Makes `change`, which [`Self::reload`] returned on another render
     /// holding the same graph, as that reload made it there: nothing is
     /// parsed, validated or diffed, and nothing is built but the modules it
-    /// adds or rebuilds, so its cost follows the size of the change, not of
-    /// the document, and a host may call it between two renders on the
+    /// adds or rebuilds. Beside the commit, which compiles the graph as an
+    /// edit batch's does, its work follows the size of the change, not of
+    /// the document, so a host may call it between two renders on the
     /// thread that renders. The retained document is patched in place, so
     /// a later edit, authored write or reset sees the reloaded one. Only a
     /// change to the document's development definitions loads them again,
-    /// from the whole document.
+    /// from the whole document, as the planning render loaded them (a
+    /// definition in a file is read again).
     ///
     /// When this render's graph is not the one `change` was planned
-    /// against (its modules, their types and connections), the two have
+    /// against (its modules, their types and connections), or its document
+    /// does not hold what the planning render's held of what the change
+    /// rewrites (a change made twice, or out of turn), the two have
     /// drifted: it is refused as
     /// [`ReloadError::Apply`]`(`[`GraphCommandError::TopologyMoved`]`)`
     /// before anything is built, and this render plays on as it was. Its
     /// control writes are made and checked here: one that fails here is
     /// reported failed and its module keeps its value, as on a reload.
+    /// Written values are not compared: a value written on this render
+    /// alone stays until a write or a reload's own update replaces it.
     pub fn apply_reload(&mut self, mut change: ReloadChange) -> Result<ReloadReport, ReloadError> {
         let graph = self.loaded().map_err(ReloadError::Apply)?.clone();
         self.settle_timed_writes();
         let mut plan = change.take_plan();
         let mut patch = std::mem::take(&mut change.document);
         patch.rejoin(plan.added.iter().chain(&plan.swapped));
-        let (held, definitions, replaced) = {
+        let (whole, definitions, replaced) = {
             let state = self.state.lock().unwrap();
-            let drifted = Topology::of(&state) != change.from
-                || (state.document.is_none() && !patch.is_whole());
+            let document = state.document.as_ref();
+            let drifted = Digest::topology(&state) != change.from.0
+                || patch.held_digest(document) != change.from.1
+                || (document.is_none() && !patch.is_whole());
             if drifted {
                 return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));
             }
             // Only a change to the developments reads the whole document.
-            let held = change.developments.then(|| state.document.clone());
-            let replaced = patch.held(state.document.as_ref());
+            let whole = change.developments.then(|| state.document.clone());
+            let replaced = patch.held(document, &plan.control_updates);
             let definitions = state.developments.with_dropped(change.dropped.clone());
-            (held, definitions, replaced)
+            (whole, definitions, replaced)
         };
         let mut patch = Some(patch);
         let refreshed = std::mem::take(&mut plan.refreshed_configs);
-        let (adopted, registry) = match held {
+        let (adopted, registry) = match whole {
             None => (Adopted::new(None, Some(definitions), None, refreshed), None),
             Some(mut document) => {
-                patch
-                    .take()
-                    .into_iter()
-                    .for_each(|patch| patch.apply(&mut document));
+                if let Some(patch) = patch.take() {
+                    patch.apply(&mut document);
+                }
                 let document = document.expect("a whole patch makes a document");
                 let (registry, definitions) = self.redefined(&document, change.dropped.clone())?;
                 let adopted = Adopted::new(
@@ -177,7 +185,9 @@ impl RenderEngine {
                 patch.apply(&mut state.document);
             }
         };
-        let (committed, control_updates, warnings) = self.commit(&graph, &plan, built, adopt)?;
+        let updates = std::mem::take(&mut plan.control_updates);
+        let (committed, control_updates, warnings) =
+            self.commit(&graph, &plan, updates, built, adopt)?;
         if let Some(registry) = registry {
             self.registry = registry;
         }
@@ -232,21 +242,21 @@ impl RenderEngine {
     }
 
     /// Makes `plan` with the modules `built` for it in one commit that
-    /// calls `adopt` in the same step. Returns the commit, the control
-    /// updates checked against the graph it leaves, and the builds'
-    /// warnings.
+    /// calls `adopt` in the same step, and `updates`, its control updates.
+    /// Returns the commit, the updates checked against the graph it leaves,
+    /// and the builds' warnings.
     #[allow(clippy::type_complexity)]
     fn commit(
         &self,
         graph: &Arc<std::sync::Mutex<crate::invention::graph::SignalGraph>>,
         plan: &ReloadPlan,
+        updates: Vec<(String, String, ControlValue)>,
         (swapped, added): (Vec<BuiltModule>, Vec<BuiltModule>),
         adopt: impl FnOnce(&mut RuntimeState),
     ) -> Result<(Committed, Vec<(String, String, ControlValue)>, Vec<String>), ReloadError> {
         let warnings = (swapped.iter().chain(&added))
             .flat_map(|module| module.warnings.iter().cloned())
             .collect();
-        let updates = plan.control_updates.clone();
         let mut control_updates = Vec::new();
         let mirrors = (&self.control_surfaces, &*self.module_ports, &*self.state);
         let settle = || self.settle_timed_writes();
