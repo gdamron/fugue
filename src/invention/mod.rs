@@ -68,7 +68,7 @@ pub use notes::{
 };
 pub use orchestration::{OrchestrationRuntime, RuntimeController, RuntimeSnapshot};
 pub use preview::{NotePreview, DEFAULT_BARS, MAX_BARS, PREVIEW_SAMPLE_RATE};
-pub use reload::{DevelopmentDefinitions, ReloadError, ReloadReport};
+pub use reload::{DevelopmentDefinitions, ReloadChange, ReloadError, ReloadReport, Reloaded};
 pub use render::{
     AuthoredConfig, CodeModuleRuntimeInfo, OfflineLevels, RenderEditsReport, RenderEngine,
     ViewReading,

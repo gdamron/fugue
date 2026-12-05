@@ -1,10 +1,17 @@
 //! A reload on an offline render: it plays as the live engine's reload of
 //! the same document plays, sample for sample; modules it leaves keep their
-//! state; and a document it cannot make changes nothing.
+//! state; and a render told what another render's reload did makes the
+//! same change, or refuses with nothing changed when the two have drifted.
+
+use std::sync::Arc;
 
 use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
+use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
-use crate::{Invention, InventionBuilder, ReloadError, RenderEngine};
+use crate::{
+    ControlValue, ControlWriteIntent, Invention, InventionBuilder, ReloadChange, ReloadError,
+    Reloaded, RenderEngine,
+};
 
 /// The device's callback size, which is also the graph's block size.
 const BLOCK: usize = 64;
@@ -103,9 +110,9 @@ fn a_reload_plays_as_the_live_engines_reload_plays() {
 
     let mut engine = loaded();
     let mut offline = render(&mut engine, 100);
-    assert_eq!(engine.reload(retuned()).unwrap(), live_retuned);
+    assert_eq!(engine.reload(retuned()).unwrap().report, live_retuned);
     offline.extend(render(&mut engine, 100));
-    assert_eq!(engine.reload(rebuilt()).unwrap(), live_rebuilt);
+    assert_eq!(engine.reload(rebuilt()).unwrap().report, live_rebuilt);
     offline.extend(render(&mut engine, 100));
 
     assert_eq!(live_retuned.controls_updated, ["right.frequency"]);
@@ -132,6 +139,11 @@ fn a_reload_plays_as_the_live_engines_reload_plays() {
     assert_eq!(engine.document(), Some(settled(rebuilt())));
 }
 
+/// `change` as another engine reads it, carried as JSON text.
+fn carried(change: &ReloadChange) -> ReloadChange {
+    serde_json::from_str(&serde_json::to_string(change).unwrap()).unwrap()
+}
+
 /// `document` as an engine retains it once loaded.
 fn settled(mut document: Invention) -> Invention {
     document.settle_presentation();
@@ -145,7 +157,7 @@ fn a_starting_value_reload_leaves_every_other_module_as_it_was() {
     let before = render(&mut kept, 200);
     assert!(same(&render(&mut reloaded, 200), &before));
 
-    let report = reloaded.reload(retuned()).unwrap();
+    let report = reloaded.reload(retuned()).unwrap().report;
     assert_eq!(report.unchanged, 3, "{report:?}");
     assert!(
         report.swapped.is_empty() && report.added.is_empty(),
@@ -167,6 +179,42 @@ fn a_starting_value_reload_leaves_every_other_module_as_it_was() {
 }
 
 #[test]
+fn a_render_told_the_change_makes_it_as_the_render_that_checked_it() {
+    for document in [retuned(), rebuilt()] {
+        let (mut checked, mut playing) = (loaded(), loaded());
+        assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+        let Reloaded { report, change } = checked.reload(document).unwrap();
+        assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
+        assert!(same(&render(&mut checked, 100), &render(&mut playing, 100)));
+        assert_eq!(playing.document(), checked.document());
+    }
+}
+
+#[test]
+fn a_drifted_render_refuses_the_change_and_plays_on() {
+    let (mut checked, mut drifted, mut twin) = (loaded(), loaded(), loaded());
+    // A module only one of the two holds.
+    let extra = r#"[{"op":"add_module","id":"extra","module_type":"oscillator"}]"#;
+    for engine in [&drifted, &twin] {
+        engine
+            .apply_edits(&serde_json::from_str::<Vec<_>>(extra).unwrap())
+            .unwrap();
+    }
+    assert!(same(&render(&mut drifted, 50), &render(&mut twin, 50)));
+    let change = checked.reload(rebuilt()).unwrap().change;
+    let refused = drifted.apply_reload(change).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            ReloadError::Apply(GraphCommandError::TopologyMoved)
+        ),
+        "{refused}"
+    );
+    assert!(same(&render(&mut drifted, 100), &render(&mut twin, 100)));
+    assert_eq!(drifted.document(), twin.document());
+}
+
+#[test]
 fn a_document_that_does_not_build_changes_nothing() {
     let (mut engine, mut twin) = (loaded(), loaded());
     render(&mut engine, 20);
@@ -180,6 +228,34 @@ fn a_document_that_does_not_build_changes_nothing() {
     assert!(matches!(refused, ReloadError::Invalid(_)), "{refused}");
     assert!(same(&render(&mut engine, 50), &render(&mut twin, 50)));
     assert_eq!(engine.document(), twin.document());
+}
+
+#[test]
+fn a_render_told_the_change_restores_what_the_document_leaves_out() {
+    // The right voice's frequency is left to its default, and written
+    // since: reloading the document restores the default by a write, built
+    // alone on the render that did not build the document whole.
+    let implicit = DOC.replace(", \"frequency\": 220.0", "");
+    let load = || {
+        let mut engine = RenderEngine::new(SAMPLE_RATE);
+        engine.load_json(&implicit).unwrap();
+        let write = ControlValue::Number(300.0);
+        (engine.snapshot())
+            .set_control_with_intent("right", "frequency", write, ControlWriteIntent::Author)
+            .unwrap();
+        engine
+    };
+    let (mut checked, mut playing) = (load(), load());
+    render(&mut checked, 10);
+    render(&mut playing, 10);
+    let Reloaded { report, change } = checked.reload(doc(&implicit)).unwrap();
+    assert_eq!(report.controls_updated, ["right.frequency"]);
+    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    for engine in [&checked, &playing] {
+        let value = engine.get_control("right", "frequency").unwrap();
+        assert_ne!(value, ControlValue::Number(300.0));
+    }
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
 }
 
 #[test]
@@ -215,4 +291,98 @@ fn a_reload_cancels_a_timed_edit_waiting_as_the_live_engine_does() {
     assert_eq!(status.state, RequestState::Cancelled);
     assert!(same(&offline, &live), "the swap never plays on either");
     assert_eq!(engine.document(), Some(settled(retuned())));
+}
+
+/// A voice made by a development, on the right, beside a plain one.
+fn developed(voice_frequency: f64, left_frequency: f64) -> Invention {
+    doc(&format!(
+        r#"{{
+        "version": "1.0.0",
+        "developments": [{{ "name": "tone", "definition": {{
+            "version": "1.0.0",
+            "modules": [{{ "id": "osc", "type": "oscillator", "config": {{ "frequency": {voice_frequency:.1} }} }}],
+            "connections": [],
+            "outputs": [{{ "name": "audio", "from": "osc", "from_port": "audio" }}]
+        }} }}],
+        "modules": [
+            {{ "id": "voice", "type": "tone" }},
+            {{ "id": "left", "type": "oscillator", "config": {{ "frequency": {left_frequency:.1} }} }},
+            {{ "id": "dac", "type": "dac" }}
+        ],
+        "connections": [
+            {{ "from": "left", "from_port": "audio", "to": "dac", "to_port": "audio_left" }},
+            {{ "from": "voice", "from_port": "audio", "to": "dac", "to_port": "audio_right" }}
+        ]
+    }}"#
+    ))
+}
+
+#[test]
+fn a_render_told_the_change_keeps_or_loads_the_developments_as_the_document_says() {
+    let load = || {
+        let mut engine = RenderEngine::new(SAMPLE_RATE);
+        engine.load_invention(developed(330.0, 440.0)).unwrap();
+        engine
+    };
+    let (mut checked, mut playing) = (load(), load());
+    assert!(same(&render(&mut checked, 20), &render(&mut playing, 20)));
+    // The same developments: the registry the render holds is kept.
+    let held = playing.registry.clone();
+    let retuned = developed(330.0, 550.0);
+    let Reloaded { report, change } = checked.reload(retuned).unwrap();
+    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    assert!(Arc::ptr_eq(&held, &playing.registry));
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+    // Another definition: loaded and registered, its instance rebuilt.
+    let redefined = developed(495.0, 550.0);
+    let Reloaded { report, change } = checked.reload(redefined).unwrap();
+    assert_eq!(report.swapped, ["voice"]);
+    assert_eq!(playing.apply_reload(change).unwrap(), report);
+    assert!(!Arc::ptr_eq(&held, &playing.registry));
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+    assert_eq!(playing.document(), checked.document());
+}
+
+#[test]
+fn a_change_carries_only_what_changed_and_patches_the_document_in_place() {
+    let (mut checked, mut playing) = (loaded(), loaded());
+    render(&mut checked, 10);
+    render(&mut playing, 10);
+    // Nothing changed: the change names no module and no document field.
+    let unchanged = checked.reload(doc(DOC)).unwrap().change;
+    let text = serde_json::to_value(&unchanged).unwrap();
+    assert_eq!(text["document"], serde_json::json!({}), "{text}");
+    assert_eq!(text["added"], serde_json::json!([]), "{text}");
+    playing.apply_reload(carried(&unchanged)).unwrap();
+    // A title, a module removed, another added before the rest, and the
+    // wires that follow: the patched document is the reloaded one.
+    let mut document: serde_json::Value = serde_json::from_str(DOC).unwrap();
+    document["title"] = "Two voices, one left".into();
+    let modules = document["modules"].as_array_mut().unwrap();
+    modules.remove(1);
+    let tone = r#"{ "id": "low", "type": "oscillator", "config": { "frequency": 110.0 } }"#;
+    modules.insert(0, serde_json::from_str(tone).unwrap());
+    document["connections"][1]["from"] = "low".into();
+    let reloaded = checked
+        .reload(serde_json::from_value(document).unwrap())
+        .unwrap();
+    let text = serde_json::to_value(&reloaded.change).unwrap();
+    // The new module's spec is carried once, as the module it builds.
+    let document = &text["document"];
+    assert_eq!(document["built"], serde_json::json!(["low"]), "{text}");
+    assert_eq!(document.get("modules"), None, "{text}");
+    assert_eq!(
+        playing.apply_reload(carried(&reloaded.change)).unwrap(),
+        reloaded.report
+    );
+    assert_eq!(playing.document(), checked.document());
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
+    // An edit after it sees the reloaded document on both.
+    let edit = r#"[{"op":"set_control","module_id":"low","key":"frequency","value":130.0}]"#;
+    for engine in [&checked, &playing] {
+        let edit: Vec<StructuralEdit> = serde_json::from_str(edit).unwrap();
+        engine.apply_edits(&edit).unwrap();
+    }
+    assert_eq!(playing.document(), checked.document());
+    assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
 }
