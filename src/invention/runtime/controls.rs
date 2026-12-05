@@ -1,7 +1,6 @@
 //! Control reads and writes on a running invention.
 
 use super::{GraphCommandError, RunningInvention};
-use crate::control_request::Writer;
 use crate::{ControlMeta, ControlValue};
 
 impl RunningInvention {
@@ -27,41 +26,6 @@ impl RunningInvention {
             }
         }
         result
-    }
-
-    /// The config kind a reload reads `key` of `module_id` as, when the
-    /// running module declares it as a control.
-    pub(crate) fn control_kind(
-        &self,
-        module_id: &str,
-        key: &str,
-    ) -> Option<crate::module_config::ConfigKind> {
-        let surfaces = self.control_surfaces.lock().unwrap();
-        let declaration = surfaces.get(module_id)?.declaration(key)?;
-        Some(declaration.decl.kind.config_kind())
-    }
-
-    /// Whether `key` of `module_id` is one of the running module's event
-    /// controls, which fire rather than hold a value.
-    pub(crate) fn is_event_control(&self, module_id: &str, key: &str) -> bool {
-        let surfaces = self.control_surfaces.lock().unwrap();
-        (surfaces
-            .get(module_id)
-            .and_then(|surface| surface.declaration(key)))
-        .is_some_and(|declared| declared.decl.event)
-    }
-
-    /// Whether a reload can write `key` of `module_id` as a control: one
-    /// the module reads back and clients write. A read-only control (a
-    /// mixer's `channel_count`) changes only as its module is rebuilt.
-    pub(crate) fn reload_writes(&self, module_id: &str, key: &str) -> bool {
-        let surfaces = self.control_surfaces.lock().unwrap();
-        let Some(surface) = surfaces.get(module_id) else {
-            return false;
-        };
-        let read_only = (surface.declaration(key))
-            .is_some_and(|declared| declared.decl.writer == Writer::Telemetry);
-        surface.get_control(key).is_ok() && !read_only && !surface.refuses_writes(key)
     }
 
     /// Gets the current value of a module control.

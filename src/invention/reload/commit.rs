@@ -7,11 +7,15 @@
 //! both; other whole-graph edits can reuse them.
 
 use super::{ControlFailure, DevelopmentDefinitions, ReloadPlan, ReloadReport};
-use crate::invention::publish::{edge, BuiltModule, GraphChange, PreparedChange};
+use crate::invention::orchestration::RuntimeSnapshot;
+use crate::invention::publish::{
+    edge, BuiltModule, Contested, GraphChange, PreparedChange, SurfaceMap,
+};
 use crate::invention::runtime::{GraphCommandError, RunningInvention};
+use crate::invention::state::RuntimeState;
 use crate::rpc::{truncate_on_char_boundary, MODULE_ERROR_BYTES};
 use crate::{ControlValue, Invention, ModuleRegistry};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A plan prepared off the audio thread, ready to commit.
 pub(crate) struct PreparedCommit {
@@ -60,7 +64,7 @@ impl RunningInvention {
     pub(crate) fn prepare_plan(
         &self,
         base_generation: u64,
-        plan: ReloadPlan,
+        mut plan: ReloadPlan,
         document: Option<Invention>,
         adopt: Option<(Arc<ModuleRegistry>, DevelopmentDefinitions)>,
     ) -> Result<PreparedCommit, GraphCommandError> {
@@ -100,22 +104,10 @@ impl RunningInvention {
             .iter()
             .map(|(id, key, value)| (id.as_str(), key.as_str(), value));
         let change = self.stage_plan(base_generation, &plan, swapped, added, writes)?;
-        let control_updates = validate_control_updates(&change, plan.control_updates)?;
+        let updates = std::mem::take(&mut plan.control_updates);
+        let control_updates = validate_control_updates(&change.surfaces, updates)?;
 
-        let report = ReloadReport {
-            added: plan.added.iter().map(|spec| spec.id.clone()).collect(),
-            removed: plan.removed,
-            swapped: plan.swapped.iter().map(|spec| spec.id.clone()).collect(),
-            controls_updated: control_updates
-                .iter()
-                .map(|(module_id, key, _)| format!("{module_id}.{key}"))
-                .collect(),
-            controls_failed: Vec::new(),
-            connections_added: plan.added_connections.len(),
-            connections_removed: plan.removed_connections.len(),
-            unchanged: plan.unchanged.len(),
-            warnings,
-        };
+        let report = planned_report(&plan, &control_updates, warnings);
         Ok(PreparedCommit {
             change,
             document,
@@ -152,29 +144,7 @@ impl RunningInvention {
         if change.base_generation != base_generation {
             return Err(GraphCommandError::TopologyMoved);
         }
-        for conn in &plan.removed_connections {
-            change.disconnect(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port));
-        }
-        // A swap keeps the module's connections whose ports it still has.
-        for (spec, module) in plan.swapped.iter().zip(swapped) {
-            change.upsert(&spec.id, module);
-        }
-        for module_id in &plan.removed {
-            change.remove(module_id);
-        }
-        for (spec, module) in plan.added.iter().zip(added) {
-            change.upsert(&spec.id, module);
-        }
-        for conn in &plan.added_connections {
-            change.connect(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port))?;
-        }
-        let mut written = Vec::new();
-        for (id, key, value) in writes {
-            if let ("schedule", Ok(json)) = (key, value.as_string()) {
-                change.reschedule(id, json);
-            }
-            written.push((id.to_owned(), key.to_owned()));
-        }
+        let written = stage(&mut change, plan, swapped, added, writes)?;
         let mut prepared = change.prepare()?;
         prepared.writes = written;
         Ok(prepared)
@@ -214,44 +184,18 @@ impl RunningInvention {
             mut report,
         } = prepared;
         let (registry, definitions) = adopt.unzip();
-        let replacing = registry.as_deref().map(crate::registry::ReplacingKeys::of);
-        let audio = registry
-            .clone()
-            .map(crate::invention::audio_assets::AudioControls::of);
+        let adopted = Adopted::new(registry.as_ref(), definitions, document, refreshed_configs);
         // The document as it was before the commit, when the commit replaced
         // it, or the one it kept; read back only should a write fail when
         // made. `None` when there was none: a failing control is then left
         // unauthored, to its default.
-        let (mut previous, replaces) = (None, document.is_some());
+        let (mut previous, replaces) = (None, adopted.document.is_some());
         // Authored writes wait until the carried values are written, as an
         // edit batch's do (see `commit_edits`).
         let live = self.live.clone();
         let authoring = live.authoring();
         let committed = self.live.commit_adopting(change, registry, |state| {
-            if let Some(replacing) = replacing {
-                state.replacing = replacing;
-            }
-            if let Some(audio) = audio {
-                state.audio = audio;
-            }
-            // Every module's config is the document's now, unchanged or
-            // refreshed: none holds a write made since.
-            if document.is_some() {
-                state.written_since.clear();
-            }
-            for (module_id, config) in refreshed_configs {
-                if let Some(info) = state.modules.get_mut(&module_id) {
-                    info.config = config;
-                }
-            }
-            if let Some(document) = document {
-                previous = state.document.replace(document);
-            }
-            // With the document they were loaded from, so a reader never
-            // sees one without the other.
-            if let Some(definitions) = definitions {
-                state.developments = definitions;
-            }
+            previous = adopted.adopt(state);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 state.built_under = built_under;
@@ -259,79 +203,229 @@ impl RunningInvention {
         })?;
 
         let snapshot = self.snapshot();
-        let mut kept = Vec::new();
-        for (module_id, key, value) in control_updates {
-            // Quiet: carrying authored values into the rebuilt graph is
-            // reconstruction, not a live agent-initiated change. The reload's
-            // snapshot already conveys the new state, so emitting a
-            // `ControlChanged` per carried value would be redundant and would
-            // misattribute the reload as a conducting gesture. Unrecorded:
-            // the retained document already holds the authored value, and
-            // the value is already coerced. Recorded as it applies, though,
-            // if a timed write contests it.
-            let contested = &committed.contested;
-            let written = snapshot.set_control_committed((&module_id, &key), value, contested);
-            if let Err(error) = written {
-                // The topology is already published; the module keeps its
-                // previous value rather than failing a change that landed.
-                let label = format!("{module_id}.{key}");
-                report.controls_updated.retain(|updated| *updated != label);
-                // An event (a clock's reset on reload) fires; it holds no
-                // value for the document to keep.
-                let event = snapshot.is_event(&module_id, &key);
-                if let (false, Ok(actual)) = (event, self.get_control(&module_id, &key)) {
-                    kept.push((module_id.clone(), key.clone(), actual));
-                }
-                let mut error = match error {
-                    GraphCommandError::ControlError(message) => message,
-                    other => other.to_string(),
-                };
-                truncate_on_char_boundary(&mut error, MODULE_ERROR_BYTES);
-                report.controls_failed.push(ControlFailure {
-                    module_id,
-                    key,
-                    error,
-                });
-            }
-        }
+        let read = |module_id: &str, key: &str| self.get_control(module_id, key);
+        let kept = write_updates(
+            &snapshot,
+            &read,
+            control_updates,
+            &committed.contested,
+            &mut report,
+        );
         drop(authoring);
-        if !kept.is_empty() {
-            // Per key, so an edit landing since the commit keeps its own
-            // changes to the document.
-            let mut state = self.state.lock().unwrap();
-            if !replaces {
-                previous = state.document.clone();
-            }
-            for (module_id, key, actual) in &kept {
-                let control = (module_id.as_str(), key.as_str());
-                state.restore_authored_control(previous.as_ref(), control, actual);
-            }
-        }
-        // The old document drops here, off the publisher's lock.
-        drop(previous);
-
+        keep_failed(&self.state, kept, previous, replaces);
         self.follow_up(committed);
         Ok(report)
     }
 }
 
+/// What a committed reload's engine state takes in the same step as its
+/// graph: the new registry's keys, the document and its definitions, and
+/// the configs of the modules whose change it made as control updates.
+pub(crate) struct Adopted {
+    replacing: Option<crate::registry::ReplacingKeys>,
+    audio: Option<crate::invention::audio_assets::AudioControls>,
+    definitions: Option<DevelopmentDefinitions>,
+    pub(crate) document: Option<Invention>,
+    refreshed_configs: Vec<(String, serde_json::Value)>,
+}
+
+impl Adopted {
+    pub(crate) fn new(
+        registry: Option<&Arc<ModuleRegistry>>,
+        definitions: Option<DevelopmentDefinitions>,
+        document: Option<Invention>,
+        refreshed_configs: Vec<(String, serde_json::Value)>,
+    ) -> Self {
+        Self {
+            replacing: registry.map(|registry| crate::registry::ReplacingKeys::of(registry)),
+            audio: (registry.cloned()).map(crate::invention::audio_assets::AudioControls::of),
+            definitions,
+            document,
+            refreshed_configs,
+        }
+    }
+
+    /// Makes `state` hold it, and returns the document it replaced.
+    pub(crate) fn adopt(self, state: &mut RuntimeState) -> Option<Invention> {
+        if let Some(replacing) = self.replacing {
+            state.replacing = replacing;
+        }
+        if let Some(audio) = self.audio {
+            state.audio = audio;
+        }
+        // Every module's config is the document's now, unchanged or
+        // refreshed: none holds a write made since.
+        if self.document.is_some() {
+            state.written_since.clear();
+        }
+        for (module_id, config) in self.refreshed_configs {
+            if let Some(info) = state.modules.get_mut(&module_id) {
+                info.config = config;
+            }
+        }
+        let previous = self
+            .document
+            .and_then(|document| state.document.replace(document));
+        // With the document they were loaded from, so a reader never
+        // sees one without the other.
+        if let Some(definitions) = self.definitions {
+            state.developments = definitions;
+        }
+        previous
+    }
+}
+
+/// Makes `plan`'s structural changes in `change`, begun against the graph
+/// it was planned from: `swapped` and `added` are the modules built for
+/// `plan.swapped` and `plan.added`, in the same order. `writes` names the
+/// control updates its caller makes once the change commits, so a
+/// surviving scheduler whose target the plan rebuilds or removes
+/// re-resolves the schedule written to it (see
+/// [`GraphChange::reschedule`]); they are returned as `(module, key)`.
+pub(crate) fn stage<'a>(
+    change: &mut GraphChange,
+    plan: &ReloadPlan,
+    swapped: Vec<BuiltModule>,
+    added: Vec<BuiltModule>,
+    writes: impl IntoIterator<Item = (&'a str, &'a str, &'a ControlValue)>,
+) -> Result<Vec<(String, String)>, GraphCommandError> {
+    for conn in &plan.removed_connections {
+        change.disconnect(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port));
+    }
+    // A swap keeps the module's connections whose ports it still has.
+    for (spec, module) in plan.swapped.iter().zip(swapped) {
+        change.upsert(&spec.id, module);
+    }
+    for module_id in &plan.removed {
+        change.remove(module_id);
+    }
+    for (spec, module) in plan.added.iter().zip(added) {
+        change.upsert(&spec.id, module);
+    }
+    for conn in &plan.added_connections {
+        change.connect(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port))?;
+    }
+    let mut written = Vec::new();
+    for (id, key, value) in writes {
+        if let ("schedule", Ok(json)) = (key, value.as_string()) {
+            change.reschedule(id, json);
+        }
+        written.push((id.to_owned(), key.to_owned()));
+    }
+    Ok(written)
+}
+
+/// What a reload that `plan` makes reports before it commits: the
+/// controls it updates are `control_updates`, already validated, and
+/// `warnings` what building its modules set aside.
+pub(crate) fn planned_report(
+    plan: &ReloadPlan,
+    control_updates: &[(String, String, ControlValue)],
+    warnings: Vec<String>,
+) -> ReloadReport {
+    ReloadReport {
+        added: plan.added.iter().map(|spec| spec.id.clone()).collect(),
+        removed: plan.removed.clone(),
+        swapped: plan.swapped.iter().map(|spec| spec.id.clone()).collect(),
+        controls_updated: control_updates
+            .iter()
+            .map(|(module_id, key, _)| format!("{module_id}.{key}"))
+            .collect(),
+        controls_failed: Vec::new(),
+        connections_added: plan.added_connections.len(),
+        connections_removed: plan.removed_connections.len(),
+        unchanged: plan.unchanged.len(),
+        warnings,
+    }
+}
+
+/// Writes a committed reload's validated `control_updates` on the modules
+/// it kept, through `snapshot`, quietly and unrecorded: carrying authored
+/// values into the rebuilt graph is reconstruction, not a live change, and
+/// the retained document already holds each value. Recorded as it applies,
+/// though, if a timed write `contested` it. A write that fails when made
+/// leaves the module its previous value: it moves from `report`'s
+/// `controls_updated` to its `controls_failed`, and is returned with the
+/// value the module keeps (`read`), for [`keep_failed`].
+pub(crate) fn write_updates(
+    snapshot: &RuntimeSnapshot,
+    read: &dyn Fn(&str, &str) -> Result<ControlValue, GraphCommandError>,
+    control_updates: Vec<(String, String, ControlValue)>,
+    contested: &Contested,
+    report: &mut ReloadReport,
+) -> Vec<(String, String, ControlValue)> {
+    let mut kept = Vec::new();
+    for (module_id, key, value) in control_updates {
+        let written = snapshot.set_control_committed((&module_id, &key), value, contested);
+        if let Err(error) = written {
+            // The topology is already published; the module keeps its
+            // previous value rather than failing a change that landed.
+            let label = format!("{module_id}.{key}");
+            report.controls_updated.retain(|updated| *updated != label);
+            // An event (a clock's reset on reload) fires; it holds no
+            // value for the document to keep.
+            let event = snapshot.is_event(&module_id, &key);
+            if let (false, Ok(actual)) = (event, read(&module_id, &key)) {
+                kept.push((module_id.clone(), key.clone(), actual));
+            }
+            let mut error = match error {
+                GraphCommandError::ControlError(message) => message,
+                other => other.to_string(),
+            };
+            truncate_on_char_boundary(&mut error, MODULE_ERROR_BYTES);
+            report.controls_failed.push(ControlFailure {
+                module_id,
+                key,
+                error,
+            });
+        }
+    }
+    kept
+}
+
+/// Keeps in `state`'s retained document, for each control in `kept`, what
+/// it authored for the control before the reload (`previous`, the document
+/// the reload replaced when it `replaces` one), so the next reload tries
+/// the write again (see `RuntimeState::restore_authored_control`). Per
+/// key, so an edit landing since the commit keeps its own changes.
+pub(crate) fn keep_failed(
+    state: &Mutex<RuntimeState>,
+    kept: Vec<(String, String, ControlValue)>,
+    mut previous: Option<Invention>,
+    replaces: bool,
+) {
+    if !kept.is_empty() {
+        let mut state = state.lock().unwrap();
+        if !replaces {
+            previous = state.document.clone();
+        }
+        for (module_id, key, actual) in &kept {
+            let control = (module_id.as_str(), key.as_str());
+            state.restore_authored_control(previous.as_ref(), control, actual);
+        }
+    }
+    // The old document drops here, off the publisher's lock.
+    drop(previous);
+}
+
 /// Coerces each control update to its control's kind and validates it
-/// against the directory `change` leaves, failing on the first refusal.
-fn validate_control_updates(
-    change: &PreparedChange,
+/// against `surfaces`, the directory a change leaves, failing on the first
+/// refusal.
+pub(crate) fn validate_control_updates(
+    surfaces: &SurfaceMap,
     updates: Vec<(String, String, ControlValue)>,
 ) -> Result<Vec<(String, String, ControlValue)>, GraphCommandError> {
     updates
         .into_iter()
         .map(|(module_id, key, value)| {
-            let surface = change.surfaces.get(&module_id).ok_or_else(|| {
+            let surface = surfaces.get(&module_id).ok_or_else(|| {
                 GraphCommandError::ControlError(format!(
                     "{module_id}.{key}: module has no controls"
                 ))
             })?;
             let value = surface.coerce_value(&key, value);
             surface
-                .validate_control(&key, &value, &change.surfaces)
+                .validate_control(&key, &value, surfaces)
                 .map_err(|error| {
                     GraphCommandError::ControlError(format!("{module_id}.{key}: {error}"))
                 })?;

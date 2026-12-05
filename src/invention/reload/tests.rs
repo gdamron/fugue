@@ -10,7 +10,9 @@ use crate::invention::format::ModuleSpec;
 use crate::invention::manual_backend::Settled;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
 use crate::modules::NullBackend;
-use crate::ControlValue;
+use crate::{ControlValue, ModuleRegistry};
+use indexmap::IndexMap;
+use std::collections::HashSet;
 
 mod authored;
 mod clock;

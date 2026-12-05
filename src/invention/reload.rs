@@ -11,20 +11,17 @@
 //! diff keep their phase and state, and the audio stream stays alive
 //! throughout.
 
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::sync::Arc;
 
-use crate::{Invention, ModuleRegistry};
+use crate::Invention;
 
-use super::builder::{resolve_invention_assets, InventionBuilder};
-use super::runtime::{ControlSurfaceInstance, GraphCommandError, RunningInvention};
+use super::runtime::{GraphCommandError, RunningInvention};
 
 pub use developments::DevelopmentDefinitions;
 pub(crate) use developments::{
     changed_development_types, inline_definition_mut, DevelopmentHome, LoadedDevelopments,
 };
+pub(crate) use document::ValidatedDocument;
 pub(crate) use plan::{plan_reload, scalar_control_value, Implicit, ReloadPlan};
 
 /// What a successful diff-applied reload did to the running graph.
@@ -97,27 +94,6 @@ impl std::error::Error for ReloadError {}
 /// plans and prepares its document when other edits keep changing the graph
 /// underneath it.
 pub(crate) const RELOAD_ATTEMPTS: usize = 3;
-
-/// A new document that passed a full validation build, with what the
-/// running invention adopts if the reload commits.
-pub(crate) struct ValidatedDocument {
-    /// The document as authored (assets unresolved), to retain.
-    pub(crate) document: Invention,
-    /// The document with assets resolved, to diff.
-    pub(crate) resolved: Invention,
-    /// The registry with the document's development factories registered.
-    pub(crate) registry: Arc<ModuleRegistry>,
-    /// The document's development definitions as loaded.
-    pub(crate) definitions: DevelopmentDefinitions,
-    /// The control surfaces of the validation build, by module id: what a
-    /// fresh build of the document starts each control at, for a reload to
-    /// restore what the document leaves implicit (see [`Implicit`]).
-    pub(crate) fresh: Arc<std::sync::Mutex<IndexMap<String, ControlSurfaceInstance>>>,
-    /// The layout entries, main clock and names the document's settling
-    /// dropped (see [`Invention::settle_presentation`]), for the reload's
-    /// report.
-    pub(crate) unplaced: Vec<String>,
-}
 
 impl RunningInvention {
     /// Reloads a new invention document into the running graph without
@@ -211,141 +187,32 @@ impl RunningInvention {
     }
 
     /// Validates a new document with a full throwaway build against the
-    /// pristine base registry, so a development removed from the document is
-    /// an error exactly as on a cold load. The build is in validation mode,
-    /// so nothing it builds activates an output: a recorder that is already
-    /// running is not built again over the file it is writing. Changes
-    /// nothing.
+    /// pristine base registry (see [`document::validate`]). Changes nothing.
     pub(crate) fn validate_document(
         &self,
-        mut invention: Invention,
+        invention: Invention,
     ) -> Result<ValidatedDocument, ReloadError> {
-        // The retained document drops a layout entry placing no module of
-        // it, a module this reload removes included, a main clock naming
-        // none of its clocks, and a name that cannot name a module.
-        let mut unplaced = invention.settle_presentation();
-        let mut document = invention.clone();
-        let invalid = |error: Box<dyn std::error::Error>| ReloadError::Invalid(error.to_string());
-        let (resolved, loaded) =
-            resolve_invention_assets(invention, None, None).map_err(invalid)?;
-        // And an override that no longer places a module of a development
-        // it borrows: one the new package version no longer has, say.
-        let (definitions, overridden) =
-            DevelopmentDefinitions::of(loaded.clone()).settling(&mut document);
-        unplaced.extend(overridden);
-
-        // The built runtime is discarded but for its control surfaces.
-        let (built, _) =
-            InventionBuilder::with_registry(self.sample_rate, self.base_registry.for_validation())
-                .with_loaded(loaded.clone())
-                .build(resolved.clone())
-                .map_err(invalid)?;
-        let fresh = built.control_surfaces.clone();
-        drop(built);
-        // What the reload adopts: the document's development factories,
-        // registered live from the same loaded definitions.
-        let registry: ModuleRegistry =
-            InventionBuilder::with_registry(self.sample_rate, self.base_registry.clone())
-                .with_loaded(loaded)
-                .register_developments_only(&resolved)
-                .map_err(invalid)?;
-
-        Ok(ValidatedDocument {
-            document,
-            resolved,
-            registry: Arc::new(registry),
-            definitions,
-            fresh,
-            unplaced,
-        })
+        document::validate(invention, self.sample_rate, &self.base_registry)
     }
 
-    /// Diffs a validated document against the current topology.
+    /// Diffs a validated document against the current topology (see
+    /// [`document::plan`]).
     pub(crate) fn plan_document(
         &self,
         validated: &ValidatedDocument,
     ) -> Result<ReloadPlan, ReloadError> {
-        let changed_types = changed_development_types(&self.definitions(), &validated.definitions);
-        // The modules and the lock they were built under, read together.
-        #[cfg(not(target_arch = "wasm32"))]
-        let (current_modules, current_connections, written, built_under) = {
-            let state = self.state.lock().unwrap();
-            let (modules, connections) = (state.modules.clone(), state.connections.clone());
-            let written = state.written_since.clone();
-            (modules, connections, written, state.built_under.clone())
+        let running = document::Running {
+            state: &self.state,
+            surfaces: &self.control_surfaces,
         };
-        #[cfg(target_arch = "wasm32")]
-        let (current_modules, current_connections, written) = {
-            let state = self.state.lock().unwrap();
-            let written = state.written_since.clone();
-            (state.modules.clone(), state.connections.clone(), written)
-        };
-        // A development instance is not restored: its config is applied as
-        // it binds, after a validation build reads it, and one key may set
-        // several inner controls to different values.
-        let developments: HashSet<&str> = (validated.resolved.modules.iter())
-            .filter(|spec| {
-                validated
-                    .definitions
-                    .loaded
-                    .get(&spec.module_type)
-                    .is_some()
-            })
-            .map(|spec| spec.id.as_str())
-            .collect();
-        let fresh = |module_id: &str, key: &str| {
-            if developments.contains(module_id) {
-                return None;
-            }
-            let surfaces = validated.fresh.lock().unwrap();
-            config_diff::fresh_value(surfaces.get(module_id)?.as_ref(), key)
-        };
-        let mut plan = plan_reload(
-            &current_modules,
-            &current_connections,
-            &validated.resolved,
-            &changed_types,
-            |module_type| {
-                let registry = &validated.registry;
-                let keys = registry.config_keys(module_type);
-                (keys, registry.reload_keys(module_type))
-            },
-            |module_id, key| self.control_kind(module_id, key),
-            |module_id, key| self.is_event_control(module_id, key),
-            |module_id, key| self.reload_writes(module_id, key),
-            Some(Implicit {
-                written: &written,
-                fresh: &fresh,
-            }),
-        )
-        .map_err(ReloadError::Invalid)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
-        // A kept module's reload writes (a clock that resets on reload)
-        // land after its config's, so they act on the new values. Only a
-        // reload makes them: an edit batch keeps the clock's position, and
-        // a module inside a development is not reached (its spec is the
-        // development's).
-        for spec in &validated.resolved.modules {
-            if !plan.unchanged.contains(&spec.id) {
-                continue;
-            }
-            let writes = validated
-                .registry
-                .writes_on_reload(&spec.module_type, &spec.config);
-            plan.control_updates.extend(
-                writes
-                    .into_iter()
-                    .map(|(key, value)| (spec.id.clone(), key.to_string(), value)),
-            );
-        }
-        Ok(plan)
+        document::plan(&running, validated)
     }
 }
 
 pub(crate) mod commit;
 mod config_diff;
 mod developments;
+pub(crate) mod document;
 mod plan;
 mod timed;
 
