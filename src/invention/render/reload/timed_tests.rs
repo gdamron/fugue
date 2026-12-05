@@ -154,6 +154,46 @@ fn what_changed_while_it_waited_is_carried_over_as_the_live_engine_carries_it() 
     assert_eq!(document.modules[3].name.as_deref(), Some("Out"));
 }
 
+/// A kept write plays on over a timed write made after it, as on the live
+/// engine, and the document holds what plays.
+#[test]
+fn a_kept_write_is_recorded_as_its_copy_plays_on() {
+    let (mut running, pump) = daemon();
+    let (mut engine, planner) = (engine(), engine());
+    render(&mut engine, LEAD_IN);
+    daemon_render(&pump, LEAD_IN);
+    running
+        .reload_at(retuned_and_added(), &next_bar(), None)
+        .unwrap();
+    let change = planner.plan_reload(retuned_and_added()).unwrap();
+    engine.apply_reload_at(change, &next_bar(), None).unwrap();
+    let soon = ControlWrite {
+        timing: crate::rpc::ControlTiming {
+            when: Some(crate::rpc::ControlWhen::AfterSamples { samples: 64 }),
+            ttl_ms: None,
+        },
+        ..author("osc", "frequency", 600.0)
+    };
+    for write in [author("osc", "frequency", 500.0), soon] {
+        assert!(running
+            .write_controls(std::slice::from_ref(&write))
+            .error
+            .is_none());
+        engine.write_controls(&[write]).unwrap();
+    }
+    assert_eq!(render(&mut engine, AFTER), daemon_render(&pump, AFTER));
+    assert_eq!(
+        engine.get_control("osc", "frequency").unwrap(),
+        500.0.into()
+    );
+    let document = engine.document().unwrap();
+    assert_eq!(
+        document.modules[1].config["frequency"].as_f64(),
+        Some(500.0)
+    );
+    assert_eq!(Some(document), running.document());
+}
+
 #[test]
 fn it_is_refused_with_nothing_queued_as_the_live_engine_refuses_it() {
     let (mut running, _pump) = daemon();

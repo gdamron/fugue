@@ -188,9 +188,8 @@ fn refuse_timed(locked: &SignalGraph, changes: bool) -> Result<(), GraphCommandE
 type Write = (String, String, ControlValue);
 
 /// What a timed reload adopts as it lands, in place of the document's own
-/// steps, given the controls (`module.key`) it kept an authored write to
-/// rather than write as it landed (see `keep_offline_authored`).
-pub(crate) type OfflineRetain = Box<dyn FnOnce(&mut RuntimeState, &[String]) + Send>;
+/// steps.
+pub(crate) type OfflineRetain = Box<dyn FnOnce(&mut RuntimeState) + Send>;
 
 /// When a timed edit lands, how long it may wait, and what it resolved to.
 type TimedParts<'a> = (EditTime<'a>, (When, Option<LoggedBeat>), Option<u64>);
@@ -306,11 +305,7 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
         (&surfaces, &ports, &state),
     );
     if let Some(retain) = retain {
-        let status = (locked.offline.as_ref()).and_then(|offline| offline.edits.ledger.status(id));
-        retain(
-            &mut state.lock().unwrap(),
-            &status.map(|status| status.kept).unwrap_or_default(),
-        );
+        retain(&mut state.lock().unwrap());
     }
     let built = std::mem::take(&mut committed.handles);
     if let Some(handles) = handles.upgrade() {

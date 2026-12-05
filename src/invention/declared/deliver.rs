@@ -349,7 +349,9 @@ impl DeclaredSurface {
                         if let (Ok(true), Some(key)) = (&applied, authored.filter(|_| !event)) {
                             let standing = (options.source, options.priority, options.ttl);
                             let control = (module_id.as_str(), key);
-                            let write = (index, value);
+                            let authored =
+                                options.authored.map(|authoring| authoring.value.clone());
+                            let write = (index, value, authored);
                             safe = keep_offline_authored(&mut graph, control, write, standing);
                         }
                         applied

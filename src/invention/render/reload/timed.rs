@@ -99,10 +99,10 @@ impl RenderEngine {
     /// one is patched, a module moved or named while it waited keeps where
     /// it was moved and what it was called unless the reload moves or names
     /// it, and an authored write recorded while it waited, to a module it
-    /// keeps and a control it does not update, or one it updates that the
-    /// write was kept over, is recorded again on top (of the latest few
-    /// dozen such writes; an older one plays on, but the document holds
-    /// the reload's value). A write made on this render after the change
+    /// keeps and a control it does not update, is recorded again on top (of
+    /// the latest few dozen such writes; an older one plays on, but the
+    /// document holds the reload's value), and one to a control it updates
+    /// that the write was kept over is recorded as its copy plays on. A write made on this render after the change
     /// was planned and before it is queued is not: the document holds the
     /// planner's values for the modules the change touches, as after
     /// [`Self::apply_reload`]. While it waits, any other edit, batch or
@@ -149,8 +149,7 @@ impl RenderEngine {
             stopped,
             since: (epoch, origin),
         };
-        let retain: OfflineRetain =
-            Box::new(move |state: &mut RuntimeState, kept: &[String]| landing.adopt(state, kept));
+        let retain: OfflineRetain = Box::new(move |state: &mut RuntimeState| landing.adopt(state));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);
         let targets = (
             &self.control_surfaces,
@@ -197,9 +196,10 @@ impl Landing {
     /// Makes `state` hold the reload as it lands: its configs and
     /// document, with what changed while it waited carried over, as the
     /// live engine's timed reload retains its document. An authored write
-    /// to a control it updates that it `kept` (`module.key`) rather than
-    /// write as it landed plays on, so the document holds it too.
-    fn adopt(self, state: &mut RuntimeState, kept: &[String]) {
+    /// kept over a control it updates is not among them: its copy plays on
+    /// after it lands, and is recorded as it applies (see
+    /// `keep_offline_authored`).
+    fn adopt(self, state: &mut RuntimeState) {
         let (epoch, origin) = self.since;
         // The writes recorded while it waited, which its document lacks.
         let waited = state.authored_epoch.saturating_sub(epoch);
@@ -215,11 +215,7 @@ impl Landing {
         patch_document(state, self.patch, self.presentation.as_deref());
         let replaced = |module_id: &str, key: &str| {
             let updated = |(id, updated): &(String, String)| id == module_id && updated == key;
-            self.stopped.iter().any(|id| id == module_id)
-                || (self.updated.iter().any(updated)
-                    && !kept
-                        .iter()
-                        .any(|control| *control == format!("{module_id}.{key}")))
+            self.stopped.iter().any(|id| id == module_id) || self.updated.iter().any(updated)
         };
         for (module_id, key, value) in since {
             if replaced(&module_id, &key) {
