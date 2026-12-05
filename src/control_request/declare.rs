@@ -537,7 +537,10 @@ impl ControlTable {
 
     /// Every declared control as clients list it, each with `current(index)`
     /// as its default (what describe shows: the value it holds now), or its
-    /// declared default when `current` has none.
+    /// declared default when `current` has none; the declared default is
+    /// also given apart, when it differs from that (a payload, or text a
+    /// reader holds, declares none). Runs on the control thread, as a
+    /// module is listed or described.
     pub(crate) fn metas(
         &self,
         current: impl Fn(ControlIndex) -> Option<ControlValue>,
@@ -558,9 +561,15 @@ impl ControlTable {
                     }
                 }
                 let kind = decl.listed_kind();
+                let declared = self.value(index, decl.default);
                 let default = current(index)
-                    .or_else(|| self.value(index, decl.default))
+                    .or_else(|| declared.clone())
                     .unwrap_or_else(|| ControlValue::String(String::new()));
+                // Text a reader holds (a payload shown as text) declares no
+                // value of its own, as a payload declares none.
+                let declared_default = declared
+                    .filter(|_| decl.reader.is_none())
+                    .filter(|declared| *declared != default);
                 let key = self.key(index)?;
                 Some(ControlMeta {
                     label: decl.listed_label(&key, position),
@@ -569,6 +578,7 @@ impl ControlTable {
                     key,
                     description: decl.description.to_string(),
                     default,
+                    declared_default,
                     kind,
                     read_only: decl.writer == Writer::Telemetry,
                     event: decl.event,

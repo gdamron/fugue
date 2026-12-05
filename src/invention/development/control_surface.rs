@@ -14,6 +14,32 @@ pub(super) struct AliasedControl {
     pub(super) key: String,
 }
 
+/// What an instance's config started a development's exposed controls at
+/// apart from its definition: the keys folded into its inner modules
+/// before the build (see `starting_values`), and the value its definition
+/// starts each exposed control at (see `probe`), found only when some are.
+/// A key the config did not fold starts as the definition does, so it
+/// holds its declared default as built.
+#[derive(Default)]
+pub(super) struct Started<'a> {
+    pub(super) folded: &'a [String],
+    pub(super) starts: Option<&'a HashMap<String, ControlValue>>,
+}
+
+impl Started<'_> {
+    /// The declared default of exposed control `key`, whose alias lists
+    /// `source`: none when the config did not fold it (it holds its
+    /// declared default as built); else its definition's start, or, where
+    /// the definition cannot say, the declared default of the alias.
+    fn declared(&self, key: &str, source: &ControlMeta) -> Option<ControlValue> {
+        if !self.folded.iter().any(|folded| folded == key) {
+            return None;
+        }
+        let start = self.starts.and_then(|starts| starts.get(key));
+        Some(start.unwrap_or_else(|| source.declared()).clone())
+    }
+}
+
 /// The control surface a development exposes to its outer document.
 ///
 /// The development's internal runtime is consumed when the development is
@@ -57,6 +83,7 @@ impl DevelopmentControlSurface {
         directory: SurfaceDirectory,
         declared: Option<DeclaredSurface>,
         order: InnerOrder,
+        started: &Started,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let surfaces = directory.lock().unwrap().clone();
         let mut controls = Vec::with_capacity(definition.controls.len());
@@ -78,11 +105,20 @@ impl DevelopmentControlSurface {
                 })?;
 
             let range = ranges.get(&control.name)?;
+            let default = super::ranges::held(source.default.clone(), range);
+            let payload = (declared.as_ref()).is_some_and(|d| d.is_payload(&control.name));
+            let declared_default = match payload {
+                true => None,
+                false => started.declared(&control.name, &source),
+            }
+            .map(|declared| super::ranges::held(declared, range))
+            .filter(|declared| *declared != default);
             controls.push(AliasedControl {
                 meta: ControlMeta {
                     key: control.name.clone(),
                     description: source.description,
-                    default: super::ranges::held(source.default, range),
+                    default,
+                    declared_default,
                     kind: super::ranges::listed(source.kind, range),
                     read_only: source.read_only,
                     event: source.event,
