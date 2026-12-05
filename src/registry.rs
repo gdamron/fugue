@@ -228,6 +228,17 @@ impl ModuleRegistry {
         (self.factories.get(type_id)).map_or(crate::TypeLabels::NONE, |f| f.labels())
     }
 
+    /// One plain sentence on what a builtin type does to the sound (see
+    /// [`modules::about`](crate::modules::about)); none for a development
+    /// or an unknown type.
+    pub fn about(&self, type_id: &str) -> Option<&'static str> {
+        let factory = self.factories.get(type_id)?;
+        if factory.development().is_some() {
+            return None;
+        }
+        crate::modules::about::of(type_id)
+    }
+
     /// The stored notes a type declares (see [`ModuleFactory::stored_notes`]);
     /// none for an unknown type.
     pub fn stored_notes(&self, type_id: &str) -> Option<crate::StoredNotes> {

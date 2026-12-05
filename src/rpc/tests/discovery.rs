@@ -16,7 +16,7 @@ fn full_discovery_exposes_metadata_or_an_explicit_error() {
     .unwrap();
     let entries = catalog.details.unwrap();
     assert!(
-        matches!(&entries[0], ModuleTypeDetail::Unavailable { type_name, error } if type_name == "audio_file_sink" && error.code == RpcErrorCode::ModuleBuildFailed)
+        matches!(&entries[0], ModuleTypeDetail::Unavailable { type_name, error, .. } if type_name == "audio_file_sink" && error.code == RpcErrorCode::ModuleBuildFailed)
     );
     match &entries[1] {
         ModuleTypeDetail::Available { info } => {
@@ -90,6 +90,38 @@ fn full_discovery_lists_the_labels_a_type_declares_where_they_say_more() {
     for field in ["label", "option_labels", "widget"] {
         assert!(bypass.get(field).is_none(), "{field}: {bypass}");
     }
+}
+
+#[test]
+fn a_description_of_a_type_carries_its_sentence_and_a_running_module_does_not() {
+    let registry = ModuleRegistry::default();
+    let reverb = registry.about("reverb").map(str::to_string);
+    assert!(reverb.is_some());
+    assert_eq!(full_detail(&["reverb"])[0].about, reverb);
+    // A type that needs a config to describe still says what it is for.
+    let query = ModuleTypeQuery {
+        types: Some(vec!["audio_file_sink".into()]),
+        detail: TypeDetail::Full,
+    };
+    let catalog =
+        ModuleTypeList::from_registry(&registry, 44_100, RegistryScope::Builtins, &query).unwrap();
+    let wire = serde_json::to_value(&catalog.details.unwrap()[0]).unwrap();
+    assert_eq!(wire["status"], "unavailable");
+    assert_eq!(wire["about"], registry.about("audio_file_sink").unwrap());
+
+    let query = DescribeModuleQuery {
+        module_type: Some("reverb".into()),
+        ..Default::default()
+    };
+    let described =
+        ModuleDescription::from_registry(&registry, 44_100, RegistryScope::Builtins, &query)
+            .unwrap();
+    assert_eq!(described.info.about, reverb);
+    // A listing from before the sentence still reads.
+    let mut older = serde_json::to_value(&described.info).unwrap();
+    older.as_object_mut().unwrap().remove("about");
+    let read: ModuleTypeInfo = serde_json::from_value(older).unwrap();
+    assert_eq!(read.about, None);
 }
 
 #[test]
