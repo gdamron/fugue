@@ -35,7 +35,7 @@ use crate::invention::edits::refusals::{
 };
 use crate::invention::edits::{build_failed, graph_refusal, write_built, EditedCandidate};
 use crate::invention::edits::{only_presentation, refuse_mixed};
-use crate::invention::publish::{edge, BuiltModule, GraphChange};
+use crate::invention::publish::{edge, BuiltModule, CancelCause, GraphChange};
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
     check_edit_batch, ApplyEditsReport, EditFailure, RpcError, StructuralEdit, SwappedModule,
@@ -113,6 +113,9 @@ impl RenderEngine {
         drop(built);
         match (committed, failure) {
             (Ok(mut committed), _) => {
+                // A batch committed cancels a timed edit waiting, even one
+                // that changes no structure, as a live batch's commit does.
+                (graph.lock().unwrap()).cancel_offline_edit(|| CancelCause::Commit);
                 let contested = std::mem::take(&mut committed.contested);
                 self.follow_up(committed);
                 let mut report = match candidate {

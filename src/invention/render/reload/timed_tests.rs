@@ -251,7 +251,7 @@ fn an_edit_or_a_write_to_a_module_it_rebuilds_cancels_it_and_its_time_can_run_ou
     let mut engine = engine();
     let planner = self::engine();
     render(&mut engine, LEAD_IN);
-    let cancellers: [&dyn Fn(&mut crate::RenderEngine); 2] = [
+    let cancellers: [&dyn Fn(&mut crate::RenderEngine); 3] = [
         &|engine| {
             engine
                 .write_controls(&[author("osc", "frequency", 330.0)])
@@ -259,6 +259,12 @@ fn an_edit_or_a_write_to_a_module_it_rebuilds_cancels_it_and_its_time_can_run_ou
                 .unwrap()
         },
         &|engine| engine.reload(retuned()).map(drop).unwrap(),
+        // A batch of writes alone, as a live batch's commit cancels it.
+        &|engine| {
+            let writes = r#"[{"op":"set_control","module_id":"clock","key":"bpm","value":480.0}]"#;
+            let writes: Vec<StructuralEdit> = serde_json::from_str(writes).unwrap();
+            engine.apply_edits(&writes).map(drop).unwrap()
+        },
     ];
     for cancel in cancellers {
         let change = planner.plan_reload(rebuilt()).unwrap();
