@@ -34,11 +34,13 @@ pub(super) struct OfflineChained {
 /// reasons (see `LiveGraph::resolve_chain`), so that nothing is queued, when
 /// a module keeps its controls outside the request queue (an undeclared
 /// control), a value does not fit its control, or fewer requests can wait
-/// than there are writes.
+/// than there are writes. Each is recorded in the document as it applies
+/// unless the edit adopts a document that holds it (`!recorded`), as a
+/// reload's does.
 pub(super) fn resolve_offline_chain(
     locked: &SignalGraph,
     surfaces: &SurfaceDirectory,
-    writes: &[(String, String, ControlValue)],
+    (writes, recorded): (&[(String, String, ControlValue)], bool),
 ) -> Result<Vec<OfflineChained>, GraphCommandError> {
     let control = GraphCommandError::ControlError;
     if writes.is_empty() {
@@ -88,7 +90,7 @@ pub(super) fn resolve_offline_chain(
             when: When::Now,
             beat: None,
             // As the edit names it, never an event.
-            authored: (!write.event).then(|| value.clone()),
+            authored: (recorded && !write.event).then(|| value.clone()),
             generation,
             announced: false,
         };
@@ -138,13 +140,16 @@ pub(super) fn submit_offline_chain(
 /// landing and replaces any copy before it. Returns the edit it is kept
 /// over, or `None` with nothing queued when none waits, it does not write
 /// the control, or no request can wait (a write then cancels the edit, as
-/// it is reconciled). Each copy holds a slot until the render takes it, so
-/// a host writing many times between two renders can run out of room, and
-/// the write then cancels the edit, as on a live graph whose queue fills.
+/// it is reconciled). The copy of an `authored` value is recorded in the
+/// document once it applies, after the edit's change, as a live graph
+/// records it; one replaced, expired or refused is not. Each copy holds a
+/// slot until the render takes it, so a host writing many times between
+/// two renders can run out of room, and the write then cancels the edit,
+/// as on a live graph whose queue fills.
 pub(crate) fn keep_offline_authored(
     locked: &mut SignalGraph,
     (module_id, key): (&str, &str),
-    (index, raw): (ControlIndex, RtValue),
+    (index, raw, authored): (ControlIndex, RtValue, Option<ControlValue>),
     (source, priority, ttl): (Source, i16, Option<u64>),
 ) -> Option<RequestId> {
     let target = ControlTarget {
@@ -169,7 +174,18 @@ pub(crate) fn keep_offline_authored(
     copy.priority = priority;
     copy.ttl = ttl;
     copy.when = When::Condition(Condition::kept_applied(edit));
-    offline.sender.submit(copy).ok()?;
+    let when = copy.when;
+    let id = offline.sender.submit(copy).ok()?;
+    let write = OfflineWrite {
+        module_id: module_id.to_string(),
+        key: key.to_string(),
+        when,
+        beat: None,
+        authored,
+        generation: target.generation,
+        announced: false,
+    };
+    offline.submitted(id, write);
     offline
         .edits
         .ledger

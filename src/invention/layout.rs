@@ -22,7 +22,7 @@ use super::format::Invention;
 
 /// The layouts of a document's inline developments, nested by name; see
 /// [`Invention::inline_layouts`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InlineLayouts(Vec<(String, Layout, InlineLayouts)>);
 
 /// The arrangement of an invention's own top-level modules.
@@ -161,23 +161,33 @@ impl Invention {
         current: &Invention,
         base: Option<&InlineLayouts>,
     ) {
+        self.carry_inline_layouts(&current.inline_layouts(), base);
+    }
+
+    /// [`Self::carry_development_layouts`] from `current`, the retained
+    /// document's inline layouts (see [`Self::inline_layouts`]).
+    pub(crate) fn carry_inline_layouts(
+        &mut self,
+        current: &InlineLayouts,
+        base: Option<&InlineLayouts>,
+    ) {
         for spec in &mut self.developments {
             let Some(definition) = spec.definition.as_deref_mut() else {
                 continue;
             };
-            let same = (current.developments.iter()).find(|other| other.name == spec.name);
-            let Some(retained) = same.and_then(|other| other.definition.as_deref()) else {
+            let same = (current.0.iter()).find(|(name, ..)| name == &spec.name);
+            let Some((_, retained, retained_inner)) = same else {
                 continue;
             };
             let was = base.map(|base| base.0.iter().find(|(name, ..)| name == &spec.name));
             match was {
                 Some(Some((_, layout, _))) if *layout != definition.layout => {}
                 Some(None) => {}
-                _ => definition.layout = retained.layout.clone(),
+                _ => definition.layout = retained.clone(),
             }
             let empty = InlineLayouts::default();
             let inner = was.map(|was| was.map_or(&empty, |(_, _, inner)| inner));
-            definition.carry_development_layouts(retained, inner);
+            definition.carry_inline_layouts(retained_inner, inner);
         }
     }
 

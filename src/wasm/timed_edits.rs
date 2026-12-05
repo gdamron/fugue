@@ -66,7 +66,7 @@ impl WasmFugueEngine {
 }
 
 /// `json`, the argument `what`, read, or the daemon's `invalid_request`.
-fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, JsValue> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, JsValue> {
     serde_json::from_str(json).map_err(|err| {
         rpc_error_value(&RpcError::new(
             RpcErrorCode::InvalidRequest,
@@ -77,7 +77,7 @@ fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, Js
 
 /// `ms`, a ttl, as the daemon reads one: a whole number of milliseconds,
 /// 0 or more, or its `invalid_request`.
-fn whole_ms(ms: f64) -> Result<u64, JsValue> {
+pub(super) fn whole_ms(ms: f64) -> Result<u64, JsValue> {
     if ms.is_finite() && ms >= 0.0 && ms.fract() == 0.0 && ms <= u64::MAX as f64 {
         return Ok(ms as u64);
     }

@@ -144,7 +144,12 @@ impl OfflineRequests {
         let on_sample = (self.waiting.values())
             .filter(|write| matches!(write.when, When::AtSample(_)))
             .count();
-        (on_sample, self.waiting.len())
+        // A copy kept over a timed edit (see `keep_offline_authored`) is
+        // the edit's, as on a live graph, not a timed write.
+        let copies = (self.waiting.values())
+            .filter(|write| matches!(write.when, When::Condition(c) if c.kept_over().is_some()))
+            .count();
+        (on_sample, self.waiting.len() - copies)
     }
 
     /// Receives what the drain settled since the last call, keeping the

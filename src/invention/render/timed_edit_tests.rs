@@ -149,6 +149,29 @@ fn its_status_moves_from_queued_to_adopted_and_the_document_follows() {
     assert!(connected.iter().any(|c| c.from == "low" && c.to == "dac"));
 }
 
+/// A batch of writes alone cancels it too, as a live batch's commit does.
+#[test]
+fn a_batch_of_writes_alone_cancels_it_as_on_the_daemon() {
+    let (mut running, pump) = daemon();
+    let mut engine = engine();
+    render(&mut engine, LEAD_IN);
+    daemon_render(&pump, LEAD_IN);
+    let daemon_queued = running
+        .apply_edits_at(&edits(SWAP), &next_bar(), None)
+        .unwrap();
+    let queued = engine
+        .apply_edits_at(&edits(SWAP), &next_bar(), None)
+        .unwrap();
+    let writes = r#"[{"op":"set_control","module_id":"osc","key":"frequency","value":300.0}]"#;
+    running.apply_edits(&edits(writes)).unwrap();
+    engine.apply_edits(&edits(writes)).unwrap();
+    let cancelled = engine.request_status(&queued.id).unwrap();
+    assert_eq!(cancelled.state, RequestState::Cancelled);
+    let daemon_cancelled = running.request_status(&daemon_queued.id).unwrap();
+    assert_eq!(unnumbered(cancelled), unnumbered(daemon_cancelled));
+    assert_eq!(render(&mut engine, AFTER), daemon_render(&pump, AFTER));
+}
+
 #[test]
 fn a_later_edit_cancels_it_and_it_never_plays() {
     let mut engine = engine();

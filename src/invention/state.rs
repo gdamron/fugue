@@ -196,6 +196,13 @@ impl AuthoredLog {
             .filter(|&count| count <= self.0.len())?;
         Some(self.0.iter().skip(self.0.len() - count).cloned().collect())
     }
+
+    /// The last `count` recorded, oldest first, or all it keeps when that
+    /// is fewer.
+    pub(crate) fn latest(&self, count: u64) -> Vec<(String, String, ControlValue)> {
+        let count = usize::try_from(count).map_or(self.0.len(), |count| count.min(self.0.len()));
+        self.0.iter().skip(self.0.len() - count).cloned().collect()
+    }
 }
 
 impl RuntimeState {

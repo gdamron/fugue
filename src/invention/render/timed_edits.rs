@@ -154,7 +154,10 @@ fn kept_writes(
 }
 
 /// Timed request `id`'s status on the render `graph`.
-fn status_of(graph: &std::sync::Mutex<SignalGraph>, id: RequestId) -> Option<RequestStatus> {
+pub(super) fn status_of(
+    graph: &std::sync::Mutex<SignalGraph>,
+    id: RequestId,
+) -> Option<RequestStatus> {
     let locked = graph.lock().unwrap();
     let status = locked.offline.as_ref()?.edits.ledger.status(id);
     status.map(wire_status)
