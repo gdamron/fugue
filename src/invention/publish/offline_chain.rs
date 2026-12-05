@@ -34,11 +34,13 @@ pub(super) struct OfflineChained {
 /// reasons (see `LiveGraph::resolve_chain`), so that nothing is queued, when
 /// a module keeps its controls outside the request queue (an undeclared
 /// control), a value does not fit its control, or fewer requests can wait
-/// than there are writes.
+/// than there are writes. Each is recorded in the document as it applies
+/// unless the edit adopts a document that holds it (`!recorded`), as a
+/// reload's does.
 pub(super) fn resolve_offline_chain(
     locked: &SignalGraph,
     surfaces: &SurfaceDirectory,
-    writes: &[(String, String, ControlValue)],
+    (writes, recorded): (&[(String, String, ControlValue)], bool),
 ) -> Result<Vec<OfflineChained>, GraphCommandError> {
     let control = GraphCommandError::ControlError;
     if writes.is_empty() {
@@ -88,7 +90,7 @@ pub(super) fn resolve_offline_chain(
             when: When::Now,
             beat: None,
             // As the edit names it, never an event.
-            authored: (!write.event).then(|| value.clone()),
+            authored: (recorded && !write.event).then(|| value.clone()),
             generation,
             announced: false,
         };

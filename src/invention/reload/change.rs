@@ -13,6 +13,8 @@ pub(crate) use digest::Digest;
 pub(crate) use patch::{before, DocumentPatch};
 
 use super::{ReloadPlan, ReloadReport};
+use crate::invention::layout::InlineLayouts;
+use crate::invention::names::PresentationChanges;
 use crate::invention::state::RuntimeConnectionInfo;
 use crate::{ControlValue, ModuleSpec};
 
@@ -60,6 +62,12 @@ pub struct ReloadChange {
     pub(crate) dropped: Vec<String>,
     /// The retained document's patch.
     pub(crate) document: DocumentPatch,
+    /// What a timed reload changes of the layout and names, and the inline
+    /// developments' layouts it was planned against, to make again on the
+    /// document as it stands when it lands (see
+    /// [`RenderEngine::plan_reload`](crate::RenderEngine::plan_reload)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) presentation: Option<Box<(PresentationChanges, InlineLayouts)>>,
 }
 
 impl ReloadChange {
@@ -84,6 +92,7 @@ impl ReloadChange {
             developments,
             dropped,
             document,
+            presentation: None,
         }
     }
 

@@ -12,8 +12,12 @@
 //! costs nothing audible, so a name does not raise the document's
 //! `minimum_core_version`.
 
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
 use super::format::Invention;
-use super::layout::{Layout, LayoutChange};
+use super::layout::{InlineLayouts, Layout, LayoutChange};
 
 /// The longest module name, in UTF-8 bytes.
 pub const MAX_MODULE_NAME_BYTES: usize = 256;
@@ -57,7 +61,7 @@ fn breaks_the_line(c: char) -> bool {
 /// The presentation changes an edit batch or a reload makes: where modules
 /// sit and what they are called. Made again on the retained document as it
 /// stands when the change lands (see [`Invention::carry_presentation`]).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PresentationChanges {
     pub(crate) layout: Vec<LayoutChange>,
     /// The layout's changes to its overrides, by key.
@@ -84,6 +88,16 @@ impl PresentationChanges {
     }
 }
 
+/// A document's presentation as it stood (see [`Invention::presented`]):
+/// its layout, what it called each module it named, and its inline
+/// developments' layouts.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Presented {
+    layout: Layout,
+    names: Vec<(String, String)>,
+    inline: InlineLayouts,
+}
+
 fn name_of<'a>(document: &'a Invention, id: &str) -> Option<&'a str> {
     (document.modules.iter())
         .find(|spec| spec.id == id)
@@ -102,9 +116,46 @@ impl Invention {
         current: &Invention,
         changes: &PresentationChanges,
     ) {
-        self.carry_layout(&current.layout, &changes.layout, &changes.overrides);
+        self.carry_presentation_with(&current.layout, |id| name_of(current, id), changes);
+    }
+
+    /// [`Self::carry_presentation`] and [`Self::carry_inline_layouts`] from
+    /// `current`, the retained document's presentation as this document
+    /// replaces it, with `changes` on top, `base` the inline layouts of the
+    /// document they were made against.
+    pub(crate) fn carry_presented(
+        &mut self,
+        current: &Presented,
+        (changes, base): (&PresentationChanges, &InlineLayouts),
+    ) {
+        let names: HashMap<&str, &str> = (current.names.iter())
+            .map(|(id, name)| (id.as_str(), name.as_str()))
+            .collect();
+        let name = |id: &str| names.get(id).copied();
+        self.carry_presentation_with(&current.layout, name, changes);
+        self.carry_inline_layouts(&current.inline, Some(base));
+    }
+
+    /// The presentation it has as it stands, to carry onto a document
+    /// replacing it later without keeping this one whole.
+    pub(crate) fn presented(&self) -> Presented {
+        let named = |spec: &crate::ModuleSpec| Some((spec.id.clone(), spec.name.clone()?));
+        Presented {
+            layout: self.layout.clone(),
+            names: self.modules.iter().filter_map(named).collect(),
+            inline: self.inline_layouts(),
+        }
+    }
+
+    fn carry_presentation_with<'a>(
+        &mut self,
+        layout: &Layout,
+        name: impl Fn(&str) -> Option<&'a str>,
+        changes: &PresentationChanges,
+    ) {
+        self.carry_layout(layout, &changes.layout, &changes.overrides);
         for spec in &mut self.modules {
-            spec.name = name_of(current, &spec.id).map(str::to_string);
+            spec.name = name(&spec.id).map(str::to_string);
         }
         for (id, name) in &changes.names {
             if let Some(spec) = self.modules.iter_mut().find(|spec| &spec.id == id) {

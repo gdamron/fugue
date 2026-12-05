@@ -3,7 +3,9 @@
 //! changes to modules it keeps chained to the landing (see
 //! `publish::timed_chain`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use indexmap::IndexMap;
 
 use super::commit::PreparedCommit;
 use super::{ReloadError, ReloadPlan, RELOAD_ATTEMPTS};
@@ -15,10 +17,14 @@ use crate::invention::names::PresentationChanges;
 use crate::invention::publish::EditTime;
 use crate::invention::reload::DevelopmentDefinitions;
 use crate::invention::runtime::timed::edit_time;
-use crate::invention::runtime::{GraphCommandError, RunningInvention};
+use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, RunningInvention};
 use crate::invention::state::RuntimeState;
 use crate::rpc::{EditWhen, RequestStatus};
 use crate::Invention;
+
+/// Why a timed reload that changes a development's definition is refused.
+pub(crate) const TIMED_DEFINITIONS: &str = "A timed reload cannot change a development's \
+     definition yet: reload untimed, or keep the definitions as they are";
 
 impl RunningInvention {
     /// [`Self::reload`], landing `when` rather than at once, unless
@@ -56,16 +62,18 @@ impl RunningInvention {
         // definitions must build what the running ones do; they are adopted
         // (presentation and all) as it lands. A new registry is not yet.
         if validated.definitions.loaded != self.definitions().loaded {
-            let message = "A timed reload cannot change a development's definition yet: \
-                           reload untimed, or keep the definitions as they are";
-            return Err(ReloadError::Invalid(message.to_string()));
+            return Err(ReloadError::Invalid(TIMED_DEFINITIONS.to_string()));
         }
         let mut attempt = 1;
         loop {
             let base = self.live.generation();
             let authored = self.live.authored_epoch();
             let mut plan = self.plan_document(&validated)?;
-            self.rebuild_unchained(&mut plan, &validated.resolved);
+            let running = Unchained {
+                state: &self.state,
+                control_surfaces: &self.control_surfaces,
+            };
+            running.rebuild_unchained(&mut plan, &validated.resolved);
             let document = Some(validated.document.clone());
             // What the reload changes of the layout and names as they stand
             // now, made again on them as they stand when it lands.
@@ -90,14 +98,23 @@ impl RunningInvention {
             }
         }
     }
+}
 
+/// What a timed reload's plan is checked against: the running state and
+/// control surfaces, a running invention's or a render's.
+pub(crate) struct Unchained<'a> {
+    pub(crate) state: &'a Mutex<RuntimeState>,
+    pub(crate) control_surfaces: &'a Mutex<IndexMap<String, ControlSurfaceInstance>>,
+}
+
+impl Unchained<'_> {
     /// Rebuilds, rather than writes as it lands, a module `plan` keeps
     /// whose write no condition can chain to the landing: a payload (a
     /// melody's whole scale), or a key the document removes from a module
     /// whose controls are outside the request queue. Its new spec, built
     /// now, plays that key as a fresh build does from the sample the
     /// reload lands on.
-    fn rebuild_unchained(&self, plan: &mut ReloadPlan, document: &Invention) {
+    pub(crate) fn rebuild_unchained(&self, plan: &mut ReloadPlan, document: &Invention) {
         let stated = |config: &serde_json::Value, key: &str| config.get(key).is_some();
         let removed: Vec<(String, String)> = {
             let state = self.state.lock().unwrap();
@@ -139,7 +156,9 @@ impl RunningInvention {
             plan.swapped.push(spec);
         }
     }
+}
 
+impl RunningInvention {
     /// Queues `prepared`, whose document, as it lands, takes the layout and
     /// names the retained document then has with `presentation` made on
     /// top: a module moved or named while it waits, and not moved or named

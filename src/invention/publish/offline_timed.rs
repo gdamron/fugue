@@ -52,6 +52,9 @@ pub(crate) struct OfflineAdoption {
     ports: Weak<Mutex<IndexMap<String, ModulePorts>>>,
     state: Weak<Mutex<RuntimeState>>,
     handles: Weak<Mutex<InventionHandles>>,
+    /// What a reload adopts as it lands, in place of the document's own
+    /// steps: its document and the configs it refreshes.
+    retain: Option<OfflineRetain>,
 }
 
 impl OfflineAdoption {
@@ -107,6 +110,21 @@ pub(crate) fn queue_offline(
     writes: &[(String, String, ControlValue)],
     edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
 ) -> Result<RequestId, QueueRefused> {
+    let edit = |change: &mut GraphChange| edit(change).map(|()| writes.to_vec());
+    queue_offline_adopting(graph, targets, (time, ttl), None, edit)
+}
+
+/// [`queue_offline`] for a change whose `edit` returns its writes, checked
+/// against the graph it leaves, and, given `retain`, adopts it as it lands
+/// in place of the document's own steps, as a live graph's timed reload
+/// retains its document (see `LiveGraph::commit_built_when`).
+pub(crate) fn queue_offline_adopting(
+    graph: &Arc<Mutex<SignalGraph>>,
+    targets: OfflineTargets<'_>,
+    (time, ttl): (EditTime<'_>, Option<u64>),
+    retain: Option<OfflineRetain>,
+    edit: impl FnOnce(&mut GraphChange) -> Result<Vec<Write>, GraphCommandError>,
+) -> Result<RequestId, QueueRefused> {
     let (surfaces, _, state, _) = targets;
     let mut locked = graph.lock().unwrap();
     // Not retried: its one caller, the render engine, settles first, and
@@ -116,6 +134,8 @@ pub(crate) fn queue_offline(
         return Err(QueueRefused::Queue(GraphCommandError::TopologyMoved));
     }
     let running = TopologyMirror::of(&locked.modules, &locked.edges);
+    let mut writes = Vec::new();
+    let edit = |change: &mut GraphChange| edit(change).map(|staged| writes = staged);
     let (prepared, discarded) = prepare_offline(&mut locked, surfaces, edit);
     let mut prepared = match prepared {
         Ok(prepared) => prepared,
@@ -131,6 +151,8 @@ pub(crate) fn queue_offline(
     let followed = |prepared: &OfflinePrepared| {
         refuse_followed(&state.lock().unwrap(), &running, &prepared.prepared)
     };
+    // A change adopting its own document has its writes in it.
+    let writes = (&writes[..], retain.is_none());
     let queued = (prepared.as_ref().map_or(Ok(()), followed))
         .and_then(|()| edit_when(&running, time))
         .and_then(|resolved| Ok((resolved, resolve_offline_chain(&locked, surfaces, writes)?)))
@@ -140,7 +162,7 @@ pub(crate) fn queue_offline(
             submit(
                 &mut locked,
                 &mut prepared,
-                (parts, chain),
+                (parts, chain, retain),
                 targets,
                 &mut unsent,
             )
@@ -162,6 +184,14 @@ fn refuse_timed(locked: &SignalGraph, changes: bool) -> Result<(), GraphCommandE
     }
 }
 
+/// A control write a timed edit makes to a module it keeps as it lands.
+type Write = (String, String, ControlValue);
+
+/// What a timed reload adopts as it lands, in place of the document's own
+/// steps, given the controls (`module.key`) it kept an authored write to
+/// rather than write as it landed (see `keep_offline_authored`).
+pub(crate) type OfflineRetain = Box<dyn FnOnce(&mut RuntimeState, &[String]) + Send>;
+
 /// When a timed edit lands, how long it may wait, and what it resolved to.
 type TimedParts<'a> = (EditTime<'a>, (When, Option<LoggedBeat>), Option<u64>);
 
@@ -172,7 +202,11 @@ type TimedParts<'a> = (EditTime<'a>, (When, Option<LoggedBeat>), Option<u64>);
 fn submit(
     locked: &mut SignalGraph,
     prepared: &mut Option<OfflinePrepared>,
-    ((time, (when, beat), ttl), chain): (TimedParts<'_>, Vec<OfflineChained>),
+    ((time, (when, beat), ttl), chain, retain): (
+        TimedParts<'_>,
+        Vec<OfflineChained>,
+        Option<OfflineRetain>,
+    ),
     (surfaces, ports, state, handles): OfflineTargets<'_>,
     unsent: &mut Option<(Request, PreparedChange, Packed)>,
 ) -> Result<RequestId, GraphCommandError> {
@@ -218,6 +252,7 @@ fn submit(
         ports: Arc::downgrade(ports),
         state: Arc::downgrade(state),
         handles: Arc::downgrade(handles),
+        retain,
     };
     let sample = match time {
         EditTime::AtSample(sample) => Some(sample),
@@ -250,6 +285,7 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
         ports,
         state,
         handles,
+        retain,
     } = adoption;
     let (Some(surfaces), Some(ports), Some(state)) =
         (surfaces.upgrade(), ports.upgrade(), state.upgrade())
@@ -265,10 +301,17 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     }
     let mut committed = commit_mirrors(
         graph,
-        (&previous, false),
+        (&previous, retain.is_some()),
         prepared,
         (&surfaces, &ports, &state),
     );
+    if let Some(retain) = retain {
+        let status = (locked.offline.as_ref()).and_then(|offline| offline.edits.ledger.status(id));
+        retain(
+            &mut state.lock().unwrap(),
+            &status.map(|status| status.kept).unwrap_or_default(),
+        );
+    }
     let built = std::mem::take(&mut committed.handles);
     if let Some(handles) = handles.upgrade() {
         let mut handles = handles.lock().unwrap();

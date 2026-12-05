@@ -17,6 +17,8 @@
 //! second with [`RenderEngine::apply_reload`], which reads only what
 //! changed.
 
+mod timed;
+
 use super::RenderEngine;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::publish::{edit_offline_adopting, BuiltModule, Committed, GraphChange};
@@ -178,12 +180,13 @@ impl RenderEngine {
         };
         let built = self.build(registry.as_ref().unwrap_or(&self.registry), &plan)?;
         let mut previous = None;
+        let presentation = change.presentation.take();
         let adopt = |state: &mut RuntimeState| {
             previous = adopted.adopt(state);
             if let Some(patch) = patch {
                 // Every module's config is the document's now.
                 state.written_since.clear();
-                patch.apply(&mut state.document);
+                timed::patch_document(state, patch, presentation.as_deref());
             }
         };
         let updates = std::mem::take(&mut plan.control_updates);

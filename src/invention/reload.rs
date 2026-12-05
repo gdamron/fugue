@@ -217,7 +217,7 @@ mod config_diff;
 mod developments;
 pub(crate) mod document;
 mod plan;
-mod timed;
+pub(crate) mod timed;
 
 #[cfg(test)]
 mod tests;
