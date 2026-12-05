@@ -481,3 +481,20 @@ fn a_write_that_fails_keeps_the_spec_the_document_held() {
     assert_eq!(kept.modules[0], new.modules[0]);
     assert_eq!(kept.modules[1], old.modules[1]);
 }
+
+/// A module the change removes leaves no place behind in a document that
+/// alone placed it.
+#[test]
+fn a_removed_module_takes_its_place_out_of_the_document() {
+    use crate::invention::{layout::Position, reload::change::DocumentPatch};
+    let (mut placed, mut new) = (doc(DOC), doc(DOC));
+    new.modules.remove(1);
+    new.connections.remove(1);
+    let patch = DocumentPatch::between(Some(&placed), &new, &[]);
+    let layout = &mut placed.layout.modules;
+    layout.insert("right".into(), Position { x: 1.0, y: 2.0 });
+    placed.main_clock = Some("right".into());
+    let mut patched = Some(placed);
+    patch.apply(&mut patched);
+    assert_eq!(patched, Some(new));
+}

@@ -185,6 +185,11 @@ impl DocumentPatch {
                     .is_some_and(|rank| !rank.contains_key(id.as_str()))
         };
         document.modules.retain(|spec| !gone(&spec.id));
+        // What only this document placed of a module removed goes with it.
+        for id in &removed {
+            document.layout.modules.remove(id);
+            document.main_clock.take_if(|clock| clock == id);
+        }
         let mut new = HashMap::new();
         for spec in modules {
             if added.contains(&spec.id) {

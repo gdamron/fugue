@@ -118,7 +118,9 @@ impl RenderEngine {
     /// edit batch's does, its work follows the size of the change, not of
     /// the document, so a host may call it between two renders on the
     /// thread that renders. The retained document is patched in place, so
-    /// a later edit, authored write or reset sees the reloaded one. Only a
+    /// a later edit, authored write or reset sees the reloaded one (where
+    /// the change respecifies a module, the planner's values, though one
+    /// written on this render alone plays until written again). Only a
     /// change to the document's development definitions loads them again,
     /// from the whole document, as the planning render loaded them (a
     /// definition in a file is read again).

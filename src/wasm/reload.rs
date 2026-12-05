@@ -16,8 +16,8 @@ impl WasmFugueEngine {
     /// modules keep their state, and nothing changes when it is refused.
     /// Returns the report (`added`, `removed`, `swapped`,
     /// `controls_updated`, `connections_added`, `connections_removed`,
-    /// `unchanged`, and `controls_failed` and `warnings` when not empty) in
-    /// JSON text, as `report`. It builds the whole document once to validate it: never
+    /// `unchanged`, and `controls_failed` and `warnings` when not empty) as
+    /// `report`. It builds the whole document once to validate it: never
     /// call it on an AudioWorklet's thread. A refusal throws JSON text:
     /// `{"invalid": reason}` for a document that does not validate, or
     /// `{"apply": error}` with the daemon's error (`code`, `message`) for a
@@ -41,12 +41,15 @@ impl WasmFugueEngine {
     /// change, and nothing built but the modules it adds or rebuilds, so it
     /// may run between two renders on an AudioWorklet's thread, as
     /// `applyEdits` does; a change to the piece's developments also loads
-    /// and registers them there. Returns the report as `reloadInvention`
-    /// does. Refused with nothing built or changed when this engine holds
-    /// another graph than the change was made against: it throws `{"apply":
-    /// error}` with the daemon's code for a change the graph moved under
-    /// (`internal`) and the message "the graph changed while this change
-    /// was prepared; nothing was applied".
+    /// and registers them there. Returns the report alone, in JSON text,
+    /// as `reloadInvention` gives it under `report`. Each change is made
+    /// once, in the order the other engine made them: one made twice or out
+    /// of turn on a graph it leaves as it was is not told apart. Refused
+    /// with nothing built or changed when this engine holds another graph
+    /// than the change was made against: it throws `{"apply": error}` with
+    /// the daemon's code for a change the graph moved under (`internal`)
+    /// and the message "the graph changed while this change was prepared;
+    /// nothing was applied".
     ///
     /// [`RenderEngine::apply_reload`]: crate::RenderEngine::apply_reload
     pub fn apply_reload(&mut self, change_json: &str) -> Result<String, JsValue> {
