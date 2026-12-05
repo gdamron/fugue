@@ -21,6 +21,7 @@ use crate::invention::declared::offline_route;
 use crate::invention::graph::{Publication, SignalGraph};
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::rebind::{self, Packed};
+use crate::invention::publish::CancelCause;
 use crate::invention::publish::{connection_info, Committed};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
@@ -50,15 +51,37 @@ pub(crate) type OfflineMirrors<'a> = (
 pub(crate) fn edit_offline(
     graph: &Arc<Mutex<SignalGraph>>,
     mirrors: OfflineMirrors<'_>,
+    timing: (bool, &dyn Fn()),
+    edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
+) -> Result<Committed, GraphCommandError> {
+    edit_offline_adopting(graph, mirrors, timing, edit, None::<fn(&mut RuntimeState)>)
+}
+
+/// [`edit_offline`], with `adopt`, when given, run on the runtime state in
+/// the same step as the change commits, under the graph's lock, as a live
+/// commit adopts a reload's document (see `Publisher::commit_adopting`):
+/// no other edit commits between the two. It runs, and a timed edit
+/// waiting is cancelled, even when the change makes no structural change,
+/// as a live commit that adopts cancels one.
+pub(crate) fn edit_offline_adopting(
+    graph: &Arc<Mutex<SignalGraph>>,
+    mirrors: OfflineMirrors<'_>,
     (landing, settle): (bool, &dyn Fn()),
     edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
+    adopt: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Result<Committed, GraphCommandError> {
     let (directory, module_ports, state) = mirrors;
     let mut locked = lock_adopted(graph, settle)?;
     let (prepared, discarded) = prepare_offline(&mut locked, directory, edit);
     let prepared = match prepared {
         Ok(Some(prepared)) => prepared,
-        Ok(None) => return Ok(Committed::default()),
+        Ok(None) => {
+            if let Some(adopt) = adopt {
+                locked.cancel_offline_edit(|| CancelCause::Commit);
+                adopt(&mut state.lock().unwrap());
+            }
+            return Ok(Committed::default());
+        }
         Err(error) => {
             drop(locked);
             drop(discarded);
@@ -76,6 +99,9 @@ pub(crate) fn edit_offline(
         schedule.record();
     }
     let committed = commit_mirrors(graph, &previous, prepared, (directory, module_ports, state));
+    if let Some(adopt) = adopt {
+        adopt(&mut state.lock().unwrap());
+    }
     drop(locked);
     // What the change displaced drops off the lock.
     drop(publication);

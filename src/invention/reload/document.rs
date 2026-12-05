@@ -94,6 +94,12 @@ pub(crate) fn validate(
 pub(crate) struct Running<'a> {
     pub(crate) state: &'a Mutex<RuntimeState>,
     pub(crate) surfaces: &'a Mutex<IndexMap<String, ControlSurfaceInstance>>,
+    /// Whether a module built under another package lock than the one
+    /// governing now is rebuilt (see `governed`): on the live engine,
+    /// which adopts the lock with the reload. A render builds as an edit
+    /// batch builds there, under no lock of its own.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) governed: bool,
 }
 
 impl Running<'_> {
@@ -183,7 +189,9 @@ pub(crate) fn plan(
     )
     .map_err(ReloadError::Invalid)?;
     #[cfg(not(target_arch = "wasm32"))]
-    super::governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
+    if running.governed {
+        super::governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
+    }
     // A kept module's reload writes (a clock that resets on reload)
     // land after its config's, so they act on the new values. Only a
     // reload makes them: an edit batch keeps the clock's position, and

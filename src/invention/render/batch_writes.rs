@@ -90,7 +90,7 @@ impl RenderEngine {
     /// [`Self::graph_facts`] with `developments` already read.
     fn facts_with(&self, developments: Arc<LoadedDevelopments>) -> GraphFacts {
         GraphFacts {
-            registry: Arc::new(self.registry.clone()),
+            registry: self.registry.clone(),
             sample_rate: self.sample_rate,
             ports: self.module_ports.lock().unwrap().clone(),
             surfaces: self.control_surfaces.lock().unwrap().clone(),

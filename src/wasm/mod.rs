@@ -10,6 +10,7 @@ mod edits;
 mod inspection;
 mod notes;
 mod preview;
+mod reload;
 mod revision;
 mod timed;
 mod timed_edits;
