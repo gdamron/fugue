@@ -30,7 +30,8 @@ impl Started<'_> {
     /// The declared default of exposed control `key`, whose alias lists
     /// `source`: none when the config did not fold it (it holds its
     /// declared default as built); else its definition's start, or, where
-    /// the definition cannot say, the declared default of the alias.
+    /// the probe found none (the definition leaves it to a module that
+    /// cannot be built alone), the declared default of the alias's type.
     fn declared(&self, key: &str, source: &ControlMeta) -> Option<ControlValue> {
         if !self.folded.iter().any(|folded| folded == key) {
             return None;

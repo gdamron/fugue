@@ -30,7 +30,8 @@ impl ControlMeta {
 
     /// The value its type starts the control at when a piece leaves it out:
     /// [`Self::declared_default`] where given, else [`Self::default`] (see
-    /// both fields).
+    /// both fields). For a control that declares none (a payload, text a
+    /// host holds, a read-only control) this is the value it holds.
     pub fn declared(&self) -> &ControlValue {
         self.declared_default.as_ref().unwrap_or(&self.default)
     }

@@ -122,7 +122,10 @@ fn probe(factory: &DevelopmentFactory, sample_rate: u32) -> Probed {
                     built.map(|built| built.control_surface)
                 });
                 match probed {
-                    None => (None, None),
+                    // A module that cannot be built alone starts the control
+                    // at what the definition writes for it, else (left out
+                    // here) at its type's declared default.
+                    None => (None, spec.config.get(&alias.control).and_then(json_scalar)),
                     // A module with no surface fires nothing and starts
                     // nothing.
                     Some(surface) => (
@@ -136,6 +139,8 @@ fn probe(factory: &DevelopmentFactory, sample_rate: u32) -> Probed {
                 }
             }
         };
+        // A module that cannot say leaves the events unknown, but the probe
+        // goes on: the starts of the other aliases are still found.
         match fires {
             None => found.events = None,
             Some(true) => {

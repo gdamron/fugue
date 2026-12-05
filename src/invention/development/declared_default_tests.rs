@@ -91,10 +91,11 @@ fn a_configured_instance_declares_its_definitions_starts_found_once_per_type() {
 
 #[test]
 fn a_nested_development_declares_what_its_outer_definition_starts_it_at() {
-    let (engine, _) = loaded(json!([
+    let (engine, probed) = loaded(json!([
         { "id": "set", "type": "outer", "config": { "attack": 0.7, "release": 0.8 } },
         { "id": "plain", "type": "outer" }
     ]));
+    assert_eq!(probed, 2, "one probe each for outer and the pad it holds");
     // The outer definition configures its pad's attack to 0.4; it leaves
     // the release to the pad, whose definition leaves it to the ADSR.
     assert_eq!(
@@ -106,4 +107,32 @@ fn a_nested_development_declares_what_its_outer_definition_starts_it_at() {
         (number(0.8), Some(number(0.2)))
     );
     assert_eq!(listed(&engine, "plain", "attack"), (number(0.4), None));
+}
+
+#[test]
+fn a_definition_start_outside_the_exposed_range_is_declared_within_it() {
+    let piece = json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "short", "definition": {
+            "version": "1.0.0",
+            "modules": [{ "id": "env", "type": "adsr", "config": { "attack": 0.3 } }],
+            "connections": [],
+            "outputs": [{ "name": "out", "from": "env", "from_port": "envelope" }],
+            "controls": [{ "name": "attack", "module": "env", "control": "attack",
+                           "range": { "min": 0.0, "max": 0.2 } }]
+        } }],
+        "modules": [
+            { "id": "a", "type": "short", "config": { "attack": 0.1 } },
+            { "id": "b", "type": "short" }
+        ],
+        "connections": []
+    });
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&piece.to_string()).unwrap();
+    // The definition starts it at 0.3, held to the range it exposes.
+    assert_eq!(
+        listed(&engine, "a", "attack"),
+        (number(0.1), Some(number(0.2)))
+    );
+    assert_eq!(listed(&engine, "b", "attack"), (number(0.2), None));
 }
