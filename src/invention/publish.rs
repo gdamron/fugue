@@ -69,7 +69,8 @@ pub(crate) use authored::APPLY_WAIT;
 #[cfg(test)]
 pub(crate) use change::MirrorModule;
 pub(crate) use change::{
-    edit_offline, kept_by_swap, BuiltModule, GraphChange, PreparedChange, TopologyMirror,
+    edit_offline, kept_by_swap, BuiltModule, GraphChange, PreparedChange, SurfaceMap,
+    TopologyMirror,
 };
 pub(crate) use contested::Contested;
 pub(crate) use offline_chain::keep_offline_authored;
