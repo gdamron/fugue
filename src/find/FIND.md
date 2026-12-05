@@ -1,14 +1,16 @@
 # Finding what Fugue offers
 
 An agent asks in a few key words ("reverb", "make it brighter", "edit a
-note", "render a preview", "what can I pin") and gets back a short ranked
+note", "render a preview", "what can I pin"), or in the words of the person
+it is helping ("something calm for a rainy afternoon"), and gets back a
+short ranked
 list of cards, each saying what a thing is, when to use it and the exact
 call or document fragment that uses it. One search covers a host's tools
 and views, the module types, developments, examples and packages the daemon
 knows, and the loaded piece's own controls. A new module, view or package
 adds a card to the index; it adds nothing to a session's tool listing.
 
-`fugue::find` holds the index, the ranking and the synonym table. A host
+`fugue::find` holds the index, the ranking and the two word tables. A host
 builds an index per search: `Gather` reads the daemon's side through the
 discovery reads the daemon already answers, and the host adds the cards for
 its own tools and views. Fyug's MCP server offers the search as its `find`
@@ -52,10 +54,15 @@ refused as an invalid request. A query that matches nothing is an answer.
   every answer fits the byte cap. A host that
   leaves a kind out of its index (`Index::leave_out`) says so, and why,
   when a query asks for that kind or matches nothing: `fyug find` holds no
-  tools or views, which only the MCP `find` tool searches.
+  tools or views, which only the MCP `find` tool searches. A query that
+  matches nothing says so. One that matches nothing of any kind also says
+  where to start: `list_examples` for pieces to play and
+  `list_developments` for instruments to build with. One that matches only
+  other kinds than the one it asked for is sent to them by `nearest`.
 - `nearest`: only when nothing matched. `terms` are up to five words the
-  index holds that are spelled closest to the query's (when none is spelled
-  close, the closest three); `kinds` are the kinds the query matches
+  index holds that are spelled close to the query's ("revreb" gets
+  "reverb"), and an empty list when none is: words that only happen to be
+  the least far are not offered. `kinds` are the kinds the query matches
   without its `kind` filter (an empty list when it matches none). A host
   leaves out each kind for one reason, cut like a note.
 
@@ -86,13 +93,13 @@ lists it.
 Matching is lexical. Words split at anything but a letter or digit and at
 a lowercase letter followed by a capital, are lowercased and made singular
 by their ending ("notes" is "note"), and common words that carry no meaning
-for a search ("make", "it", "the", "add") are dropped from the query, unless
-it holds nothing else. Each word of the
+for a search ("make", "it", "the", "add", "something", "music") are dropped
+from the query, unless it holds nothing else. Each word of the
 query is matched against each card's words, weighted by where the card
 holds it: its name most, then `what`, then its key words (a module type's
 control keys, labels, choices and ports; a control's module and choices),
 then `when` and longer prose (a module type's control descriptions). A word that starts another (three letters or more)
-matches it at a lower weight, and so does a word the synonym table widens
+matches it at a lower weight, and so does a word a word table widens
 the query word to. Rare words count more than common ones. A card that
 matches more of the query's words ranks ahead of one that matches fewer,
 whatever their weights, and a query
@@ -105,7 +112,42 @@ module type, tool, view, development, example, package), then by name.
 each row pairs words a musician might use ("brighter", "echo", "faster")
 with Fugue's words for them ("cutoff", "delay", "bpm"). Add a row, or a word
 to one, when a musical request misses what it means, and keep Fugue's words
-to ones the index holds. There is no learned model and no network access.
+to ones the index holds. A dropped word is dropped from a card's prose too,
+so a word that leaned on one needs a row of its own: "sheet music" reaches a
+score through "sheet".
+
+## Everyday words
+
+`fugue::find::everyday::EVERYDAY` is the table for someone who does not
+speak music: each row pairs words for a mood, an activity or a texture
+("calm", "focus", "rain", "spooky", "bouncy") with what a piece that feels
+that way is built from ("pad", "vibraphone", "reverb", "noise"). A query
+word in a row searches for those too, weighted as a musical synonym is, so
+"something calm for a rainy afternoon" finds a reverb, a pad, a vibraphone
+and the noise to shape into rain.
+
+A row gives each word once, in its plain form. A query word with no row in
+either table is read as the everyday word it is a form of, by its ending
+alone (`-y`, `-er`, `-est`, `-ier`, `-iest`, `-ily`, `-ing`, `-ed`, `-ly`,
+with a doubled letter or a dropped `e` put right): "rainy" searches as
+"rain" does, "calmer" as "calm", "relaxing" as "relax", "sleepier" as
+"sleep". Musical synonyms list their own forms and are never guessed at,
+so a musician's request ranks as it did.
+
+An everyday word says how a piece should feel, not which tool to call. In a
+host's tool or view card a row leads nowhere, and the word itself counts for
+half of what it does elsewhere: "help me focus while I work" leads with the
+pad, the vibraphone and the reverb, and lists the tools that read what the
+person pointed at (`get_focus`, `set_focus`) after them. Asked for by name
+("get focus") or by kind, those tools lead.
+
+Add a word when a plain request misses. Leave out a word the musical table
+holds, and an everyday verb that requests for help are full of ("work",
+"think", "read"): it would send "how does the filter work" to a pad. Keep
+what a row leads to to words a card holds; a test checks each against the
+builtin module types and the bundled instruments, so no row is dead.
+
+There is no learned model and no network access.
 
 ## What the daemon is asked
 
