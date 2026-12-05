@@ -27,6 +27,9 @@ mod notes;
 mod options;
 mod pause;
 mod planned;
+mod reload;
+#[cfg(test)]
+mod reload_tests;
 mod replay;
 mod timed_edits;
 mod timed_writes;
@@ -45,7 +48,7 @@ pub use view_reading::ViewReading;
 pub struct RenderEngine {
     sample_rate: u32,
     graph: Option<Arc<Mutex<SignalGraph>>>,
-    registry: ModuleRegistry,
+    registry: Arc<ModuleRegistry>,
     state: Arc<Mutex<RuntimeState>>,
     control_surfaces: Arc<Mutex<IndexMap<String, ControlSurfaceInstance>>>,
     module_ports: Arc<Mutex<IndexMap<String, ModulePorts>>>,
@@ -78,7 +81,7 @@ impl RenderEngine {
         Self {
             sample_rate,
             graph: None,
-            registry: ModuleRegistry::default(),
+            registry: Arc::default(),
             state: Arc::new(Mutex::new(RuntimeState {
                 sample_rate,
                 ..RuntimeState::default()
@@ -131,7 +134,7 @@ impl RenderEngine {
     pub fn controller(&self) -> Option<RuntimeController> {
         Some(RuntimeController {
             snapshot: self.snapshot(),
-            registry: Some(self.registry.clone()),
+            registry: Some((*self.registry).clone()),
             sample_rate: self.sample_rate,
             graph: Some(self.graph.as_ref()?.clone()),
             live: None,
@@ -219,7 +222,7 @@ impl RenderEngine {
         }
         let replay = {
             let surfaces = self.control_surfaces.lock().unwrap();
-            let build = (&self.registry, self.sample_rate);
+            let build = (&*self.registry, self.sample_rate);
             replay::Replay::resolve(log, &surfaces, build)?
         };
         if let Some(graph) = &self.graph {
@@ -488,7 +491,7 @@ impl RenderEngine {
         super::declared::bind_offline(&graph, &runtime.control_surfaces);
         self.graph = Some(graph);
         self.clamp_counts = levels::ClampCounts::default();
-        self.registry = runtime.registry;
+        self.registry = Arc::new(runtime.registry);
         self.state = runtime.state;
         // Adopt the runtime's directory (rather than copying its contents)
         // so schedulers attached at build time keep resolving against the

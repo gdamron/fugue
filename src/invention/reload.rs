@@ -204,6 +204,7 @@ impl RunningInvention {
         let running = document::Running {
             state: &self.state,
             surfaces: &self.control_surfaces,
+            governed: true,
         };
         document::plan(&running, validated)
     }

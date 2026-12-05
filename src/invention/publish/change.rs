@@ -375,6 +375,12 @@ impl GraphChange {
         Ok(())
     }
 
+    /// The control surfaces of the working topology, by module id: the
+    /// directory the change leaves once it commits.
+    pub(crate) fn surfaces(&self) -> &SurfaceMap {
+        &self.surfaces
+    }
+
     /// Whether the working topology has the connection `edge`.
     pub(crate) fn has_edge(&self, edge: &RoutingConnection) -> bool {
         self.mirror.edges.iter().any(|e| same_edge(e, edge))
@@ -669,8 +675,8 @@ mod offline;
 mod order;
 mod ramp_room;
 mod rebind;
-pub(crate) use offline::edit_offline;
 pub(super) use offline::{commit_mirrors, prepare_offline, OfflinePrepared};
+pub(crate) use offline::{edit_offline, edit_offline_adopting};
 pub(crate) use rebind::Rescheduling;
 #[cfg(test)]
 mod tests;
