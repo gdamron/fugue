@@ -1,0 +1,104 @@
+//! A reload's change, planned on one engine and made on another holding the
+//! same graph: what to build, remove and rewire, the control updates, the
+//! configs the change refreshes, and the retained document's patch, with
+//! what it was planned against. Making it reads nothing of the new
+//! document but what changed.
+
+mod digest;
+mod patch;
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) use digest::Digest;
+pub(crate) use patch::{before, DocumentPatch};
+
+use super::{ReloadPlan, ReloadReport};
+use crate::invention::state::RuntimeConnectionInfo;
+use crate::{ControlValue, ModuleSpec};
+
+/// A reload made on a render: its report, and its change, for another
+/// render holding the same graph to make (see
+/// [`RenderEngine::apply_reload`](crate::RenderEngine::apply_reload)).
+#[derive(Debug, Clone)]
+pub struct Reloaded {
+    /// What the reload changed, as the live reload reports it.
+    pub report: ReloadReport,
+    /// The change it made, for another render to make.
+    pub change: ReloadChange,
+}
+
+/// A reload's change to a graph, planned against it on one engine (see
+/// [`RenderEngine::reload`](crate::RenderEngine::reload)), to make on
+/// another holding the same graph (see
+/// [`RenderEngine::apply_reload`](crate::RenderEngine::apply_reload)).
+/// Its serialized form is for carrying it between the two; its fields are
+/// the planning engine's to fill.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReloadChange {
+    /// The graph it was planned against ([`Digest::topology`]).
+    pub(crate) from: Digest,
+    /// The modules it adds and those it rebuilds, as built (assets
+    /// resolved).
+    pub(crate) added: Vec<ModuleSpec>,
+    pub(crate) swapped: Vec<ModuleSpec>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) connections_added: Vec<RuntimeConnectionInfo>,
+    pub(crate) connections_removed: Vec<RuntimeConnectionInfo>,
+    /// Control writes to the modules it keeps, in order, before checking.
+    pub(crate) control_updates: Vec<(String, String, ControlValue)>,
+    /// The configs (assets resolved) of the modules it keeps whose change
+    /// it makes by control updates.
+    pub(crate) refreshed: Vec<(String, serde_json::Value)>,
+    /// How many modules it leaves as they are.
+    pub(crate) unchanged: usize,
+    /// What settling the document set aside, for the report.
+    pub(crate) unplaced: Vec<String>,
+    /// The document's development definitions changed: the engine making
+    /// it loads them from the patched document.
+    pub(crate) developments: bool,
+    /// The overrides the document's settling dropped, by key.
+    pub(crate) dropped: Vec<String>,
+    /// The retained document's patch.
+    pub(crate) document: DocumentPatch,
+}
+
+impl ReloadChange {
+    /// `plan`, made against the graph `from`, with the document's patch.
+    pub(crate) fn of(
+        plan: &ReloadPlan,
+        from: Digest,
+        document: DocumentPatch,
+        (developments, dropped, unplaced): (bool, Vec<String>, Vec<String>),
+    ) -> Self {
+        Self {
+            from,
+            added: plan.added.clone(),
+            swapped: plan.swapped.clone(),
+            removed: plan.removed.clone(),
+            connections_added: plan.added_connections.clone(),
+            connections_removed: plan.removed_connections.clone(),
+            control_updates: plan.control_updates.clone(),
+            refreshed: plan.refreshed_configs.clone(),
+            unchanged: plan.unchanged.len(),
+            unplaced,
+            developments,
+            dropped,
+            document,
+        }
+    }
+
+    /// The plan it makes, taken out of it. Its `unchanged` names no
+    /// module: only its count is reported.
+    pub(crate) fn take_plan(&mut self) -> ReloadPlan {
+        ReloadPlan {
+            added: std::mem::take(&mut self.added),
+            removed: std::mem::take(&mut self.removed),
+            swapped: std::mem::take(&mut self.swapped),
+            control_updates: std::mem::take(&mut self.control_updates),
+            refreshed_configs: std::mem::take(&mut self.refreshed),
+            removed_connections: std::mem::take(&mut self.connections_removed),
+            added_connections: std::mem::take(&mut self.connections_added),
+            unchanged: Vec::new(),
+        }
+    }
+}

@@ -17,6 +17,7 @@ use crate::Invention;
 
 use super::runtime::{GraphCommandError, RunningInvention};
 
+pub use change::{ReloadChange, Reloaded};
 pub use developments::DevelopmentDefinitions;
 pub(crate) use developments::{
     changed_development_types, inline_definition_mut, DevelopmentHome, LoadedDevelopments,
@@ -210,6 +211,7 @@ impl RunningInvention {
     }
 }
 
+pub(crate) mod change;
 pub(crate) mod commit;
 mod config_diff;
 mod developments;

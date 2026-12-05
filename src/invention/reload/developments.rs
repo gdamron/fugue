@@ -50,6 +50,15 @@ impl DevelopmentDefinitions {
         }
     }
 
+    /// These definitions, with `dropped` as the overrides the latest load
+    /// or reload dropped.
+    pub(crate) fn with_dropped(&self, dropped: Vec<String>) -> Self {
+        Self {
+            loaded: self.loaded.clone(),
+            dropped: Arc::new(dropped),
+        }
+    }
+
     /// These definitions, settling `document` (the piece's, retained): the
     /// overrides it drops are kept for the view, and returned as warnings.
     pub(crate) fn settling(mut self, document: &mut Invention) -> (Self, Vec<String>) {

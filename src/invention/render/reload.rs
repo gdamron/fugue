@@ -10,9 +10,17 @@
 //! document, its definitions and registry in the same step (see
 //! [`edit_offline_adopting`]), and write the plan's control updates.
 //! Anything refused before the commit changes nothing.
+//!
+//! A host running two renders of one piece, one off its audio thread that
+//! answers and one on it that plays, reloads the first with
+//! [`RenderEngine::reload`] and makes the [`ReloadChange`] it returns on the
+//! second with [`RenderEngine::apply_reload`], which reads only what
+//! changed.
 
 use super::RenderEngine;
+use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::publish::{edit_offline_adopting, BuiltModule, Committed, GraphChange};
+use crate::invention::reload::change::{before, Digest, DocumentPatch};
 use crate::invention::reload::commit::{
     keep_failed, planned_report, stage, validate_control_updates, write_updates, Adopted,
 };
@@ -20,7 +28,10 @@ use crate::invention::reload::document::{self, Running, ValidatedDocument};
 use crate::invention::reload::ReloadPlan;
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
-use crate::{ControlValue, Invention, ModuleRegistry, ModuleSpec, ReloadError, ReloadReport};
+use crate::{
+    ControlValue, DevelopmentDefinitions, Invention, ModuleRegistry, ModuleSpec, ReloadChange,
+    ReloadError, ReloadReport, Reloaded,
+};
 use std::sync::Arc;
 
 impl RenderEngine {
@@ -40,8 +51,9 @@ impl RenderEngine {
     /// their registry. [`Self::reset`] still loads the invention last
     /// loaded. It validates and plans on the calling thread: call it from
     /// a thread that may take the time of a whole build, never one that
-    /// renders.
-    pub fn reload(&mut self, invention: Invention) -> Result<ReloadReport, ReloadError> {
+    /// renders. Returns the report and the change, for another render
+    /// holding the same graph to make with [`Self::apply_reload`].
+    pub fn reload(&mut self, invention: Invention) -> Result<Reloaded, ReloadError> {
         let graph = self.loaded().map_err(ReloadError::Apply)?.clone();
         // A render's loads build from the built-in types.
         let validated =
@@ -54,6 +66,16 @@ impl RenderEngine {
             governed: false,
         };
         let mut plan = document::plan(&running, &validated)?;
+        // The graph and document it is planned against; the writes that
+        // fail are each render's own to keep.
+        let (from, developments, patch) = {
+            let state = self.state.lock().unwrap();
+            let developments = state.developments.loaded() != validated.definitions.loaded();
+            let built: Vec<_> = plan.added.iter().chain(&plan.swapped).collect();
+            let document = (state.document.as_ref(), &validated.document);
+            let patch = DocumentPatch::between(document.0, document.1, &built);
+            (Digest::topology(&state), developments, patch)
+        };
         let built = self.build(&validated.registry, &plan)?;
         let refreshed = std::mem::take(&mut plan.refreshed_configs);
         let ValidatedDocument {
@@ -63,25 +85,144 @@ impl RenderEngine {
             unplaced,
             ..
         } = validated;
+        let dropped = definitions.dropped().to_vec();
         // Adopted in the same step as the change, as the live reload adopts
         // its document: no edit commits between the two.
         let adopted = Adopted::new(
             Some(&registry),
             Some(definitions),
             Some(document),
-            refreshed,
+            refreshed.clone(),
         );
         let mut previous = None;
         let adopt = |state: &mut RuntimeState| previous = adopted.adopt(state);
-        let (committed, control_updates, warnings) = self.commit(&graph, &plan, built, adopt)?;
+        let updates = plan.control_updates.clone();
+        let (committed, control_updates, warnings) =
+            self.commit(&graph, &plan, updates, built, adopt)?;
         self.registry = registry;
 
+        plan.refreshed_configs = refreshed;
+        let change = ReloadChange::of(&plan, from, patch, (developments, dropped, unplaced));
         let mut report = planned_report(&plan, &control_updates, warnings);
         let kept = self.write(control_updates, &committed, &mut report);
         keep_failed(&self.state, kept, previous, true);
         self.follow_up(committed);
-        report.warnings.extend(unplaced);
+        report.warnings.extend(change.unplaced.iter().cloned());
+        Ok(Reloaded { report, change })
+    }
+
+    /// Makes `change`, which [`Self::reload`] returned on another render
+    /// holding the same graph, as that reload made it there: nothing is
+    /// parsed, validated or diffed, and nothing is built but the modules it
+    /// adds or rebuilds. Beside the commit, which compiles the graph as an
+    /// edit batch's does, its work follows the size of the change, not of
+    /// the document, so a host may call it between two renders on the
+    /// thread that renders. The retained document is patched in place, so
+    /// a later edit, authored write or reset sees the reloaded one (where
+    /// the change respecifies a module, the planner's values, though one
+    /// written on this render alone plays until written again). Only a
+    /// change to the document's development definitions loads them again,
+    /// from the whole document, as the planning render loaded them (a
+    /// definition in a file is read again).
+    ///
+    /// Changes are made once each, in the order the planning render made
+    /// them: a change made twice, or out of turn, on a graph it leaves as
+    /// it was (a module rebuilt in place) is not told apart. When this
+    /// render's graph is not the one `change` was planned against (its
+    /// modules, their types and connections), the two have drifted: it is
+    /// refused as
+    /// [`ReloadError::Apply`]`(`[`GraphCommandError::TopologyMoved`]`)`
+    /// before anything is built, and this render plays on as it was. Its
+    /// control writes are made and checked here: one that fails here is
+    /// reported failed and its module keeps its value, as on a reload.
+    /// Written values are not compared: a value written on this render
+    /// alone stays until a write or a reload's own update replaces it.
+    pub fn apply_reload(&mut self, mut change: ReloadChange) -> Result<ReloadReport, ReloadError> {
+        let graph = self.loaded().map_err(ReloadError::Apply)?.clone();
+        self.settle_timed_writes();
+        let mut plan = change.take_plan();
+        let mut patch = std::mem::take(&mut change.document);
+        patch.rejoin(plan.added.iter().chain(&plan.swapped));
+        let (whole, definitions, replaced) = {
+            let state = self.state.lock().unwrap();
+            let document = state.document.as_ref();
+            let drifted = Digest::topology(&state) != change.from
+                || (document.is_none() && !patch.is_whole());
+            if drifted {
+                return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));
+            }
+            // Only a change to the developments reads the whole document.
+            let whole = change.developments.then(|| state.document.clone());
+            let replaced = patch.held(document, &plan.control_updates);
+            let definitions = state.developments.with_dropped(change.dropped.clone());
+            (whole, definitions, replaced)
+        };
+        let mut patch = Some(patch);
+        let refreshed = std::mem::take(&mut plan.refreshed_configs);
+        let (adopted, registry) = match whole {
+            None => (Adopted::new(None, Some(definitions), None, refreshed), None),
+            Some(mut document) => {
+                if let Some(patch) = patch.take() {
+                    patch.apply(&mut document);
+                }
+                let document = document.expect("a whole patch makes a document");
+                let (registry, definitions) = self.redefined(&document, change.dropped.clone())?;
+                let adopted = Adopted::new(
+                    Some(&registry),
+                    Some(definitions),
+                    Some(document),
+                    refreshed,
+                );
+                (adopted, Some(registry))
+            }
+        };
+        let built = self.build(registry.as_ref().unwrap_or(&self.registry), &plan)?;
+        let mut previous = None;
+        let adopt = |state: &mut RuntimeState| {
+            previous = adopted.adopt(state);
+            if let Some(patch) = patch {
+                // Every module's config is the document's now.
+                state.written_since.clear();
+                patch.apply(&mut state.document);
+            }
+        };
+        let updates = std::mem::take(&mut plan.control_updates);
+        let (committed, control_updates, warnings) =
+            self.commit(&graph, &plan, updates, built, adopt)?;
+        if let Some(registry) = registry {
+            self.registry = registry;
+        }
+
+        let mut report = planned_report(&plan, &control_updates, warnings);
+        report.unchanged = change.unchanged;
+        let kept = self.write(control_updates, &committed, &mut report);
+        if previous.is_none() && !kept.is_empty() {
+            // What the document held before, only for a write that failed.
+            let state = self.state.lock().unwrap();
+            previous = state.document.as_ref().map(|now| before(now, replaced));
+        }
+        keep_failed(&self.state, kept, previous, true);
+        self.follow_up(committed);
+        report.warnings.extend(change.unplaced);
         Ok(report)
+    }
+
+    /// The registry and definitions of `document`, whose development
+    /// definitions changed: loaded and registered on the built-in types.
+    fn redefined(
+        &self,
+        document: &Invention,
+        dropped: Vec<String>,
+    ) -> Result<(Arc<ModuleRegistry>, DevelopmentDefinitions), ReloadError> {
+        let invalid = |error: Box<dyn std::error::Error>| ReloadError::Invalid(error.to_string());
+        let (resolved, loaded) =
+            resolve_invention_assets(document.clone(), None, None).map_err(invalid)?;
+        let definitions = DevelopmentDefinitions::of(loaded.clone()).with_dropped(dropped);
+        let registry = InventionBuilder::with_registry(self.sample_rate, ModuleRegistry::default())
+            .with_loaded(loaded)
+            .register_developments_only(&resolved)
+            .map_err(invalid)?;
+        Ok((Arc::new(registry), definitions))
     }
 
     /// The modules `plan` rebuilds and adds, built from `registry` before
@@ -102,21 +243,21 @@ impl RenderEngine {
     }
 
     /// Makes `plan` with the modules `built` for it in one commit that
-    /// calls `adopt` in the same step. Returns the commit, the control
-    /// updates checked against the graph it leaves, and the builds'
-    /// warnings.
+    /// calls `adopt` in the same step, and `updates`, its control updates.
+    /// Returns the commit, the updates checked against the graph it leaves,
+    /// and the builds' warnings.
     #[allow(clippy::type_complexity)]
     fn commit(
         &self,
         graph: &Arc<std::sync::Mutex<crate::invention::graph::SignalGraph>>,
         plan: &ReloadPlan,
+        updates: Vec<(String, String, ControlValue)>,
         (swapped, added): (Vec<BuiltModule>, Vec<BuiltModule>),
         adopt: impl FnOnce(&mut RuntimeState),
     ) -> Result<(Committed, Vec<(String, String, ControlValue)>, Vec<String>), ReloadError> {
         let warnings = (swapped.iter().chain(&added))
             .flat_map(|module| module.warnings.iter().cloned())
             .collect();
-        let updates = plan.control_updates.clone();
         let mut control_updates = Vec::new();
         let mirrors = (&self.control_surfaces, &*self.module_ports, &*self.state);
         let settle = || self.settle_timed_writes();

@@ -98,7 +98,8 @@ pub(crate) fn edit_offline_adopting(
     for schedule in packed.written {
         schedule.record();
     }
-    let committed = commit_mirrors(graph, &previous, prepared, (directory, module_ports, state));
+    let adopting = (&previous[..], adopt.is_some());
+    let committed = commit_mirrors(graph, adopting, prepared, (directory, module_ports, state));
     if let Some(adopt) = adopt {
         adopt(&mut state.lock().unwrap());
     }
@@ -199,10 +200,11 @@ pub(crate) fn prepare_offline(
 /// place of the modules `previous` lists, as `LiveGraph::commit_mirrors`
 /// does for a published change: surfaces of removed and replaced modules
 /// retire, built modules' surfaces route to the graph, and the module
-/// ports and runtime state follow the new topology.
+/// ports and runtime state follow the new topology, the retained document
+/// too unless `adopting` (the commit then adopts a document of its own).
 pub(in crate::invention::publish) fn commit_mirrors(
     graph: &Arc<Mutex<SignalGraph>>,
-    previous: &[String],
+    (previous, adopting): (&[String], bool),
     prepared: PreparedChange,
     (directory, module_ports, state): OfflineMirrors<'_>,
 ) -> Committed {
@@ -246,13 +248,17 @@ pub(in crate::invention::publish) fn commit_mirrors(
             state.modules.shift_remove(id);
             state.written_since.forget(id);
             state.performed.forget(id);
-            state.document_remove_module(id);
+            if !adopting {
+                state.document_remove_module(id);
+            }
         }
         for (id, module) in &built {
             state.modules.insert(id.clone(), module.info.clone());
             state.written_since.forget(id);
             state.performed.forget(id);
-            state.document_upsert_module(id, &module.info.module_type, &module.info.config);
+            if !adopting {
+                state.document_upsert_module(id, &module.info.module_type, &module.info.config);
+            }
         }
         state.connections = mirror.edges.iter().map(connection_info).collect();
     }
