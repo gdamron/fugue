@@ -105,9 +105,10 @@ impl RenderEngine {
     /// that the write was kept over is recorded as its copy plays on. A
     /// write made on this render after the change was planned and before it
     /// is queued is not: the document holds the planner's values for the
-    /// modules the change touches, as after [`Self::apply_reload`]. While it waits, any other edit, batch or
-    /// reload cancels it, as does an authored write to a module it rebuilds
-    /// or removes, or loading or resetting the render.
+    /// modules the change touches, as after [`Self::apply_reload`]. While it
+    /// waits, any other edit, batch or reload cancels it, as does an
+    /// authored write to a module it rebuilds or removes, or loading or
+    /// resetting the render.
     pub fn apply_reload_at(
         &self,
         mut change: ReloadChange,
