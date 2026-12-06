@@ -52,6 +52,7 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     ("control_scheduler", &[], &["clock", "reset"]),
+    ("curve", &[], &["value"]),
     ("dac", &["audio", "audio_left", "audio_right"], &[]),
     ("delay", &["audio"], &["time_mod", "bpm"]),
     ("divisi", &[], &["frequency", "gate", "velocity"]),

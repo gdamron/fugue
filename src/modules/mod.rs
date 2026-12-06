@@ -34,6 +34,7 @@ pub mod clock;
 pub mod code;
 pub mod contour;
 pub mod control_scheduler;
+pub mod curve;
 pub mod dac;
 pub mod delay;
 pub mod divisi;
@@ -87,6 +88,7 @@ pub use control_scheduler::{
 };
 
 // Deprecated type alias for backward compatibility
+pub use curve::{Curve, CurveFactory};
 #[cfg(not(target_arch = "wasm32"))]
 pub use dac::OUTPUT_DEVICE_ENV;
 #[allow(deprecated)]
