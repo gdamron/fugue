@@ -19,11 +19,11 @@ pub(crate) struct DevelopmentFactory {
     /// The developments `definition` declares, as loaded with the outermost
     /// document: nested developments build from these, never from disk again.
     pub(crate) loaded: Arc<LoadedDevelopments>,
-    /// Each ranged control `definition` starts outside its range, with the
-    /// value it starts at instead (see `definition_starts::with_held_starts`):
-    /// found once, by building the definition, and shared by the factories
+    /// Where `definition` starts each ranged control it starts outside its
+    /// range, and each mapped control (see `definition_starts`): found
+    /// once, by building the definition, and shared by the factories
     /// rebuilt from this one.
-    pub(crate) held_starts: Arc<OnceLock<Vec<(String, f32)>>>,
+    pub(crate) held_starts: Arc<OnceLock<definition_starts::DefinitionStarts>>,
     /// What its definition says of its exposed controls (which fire an
     /// event, the value each starts at): found once, without building the
     /// definition, and shared by the factories rebuilt from this one (see

@@ -13,7 +13,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use super::ranges::{held, Ranges};
+use super::entries::entry_map;
+use super::listing::in_name_terms;
+use super::ranges::Ranges;
 use super::{DevelopmentFactory, InventionBuilder};
 use crate::invention::load_warnings;
 use crate::invention::runtime::ControlSurfaceInstance;
@@ -150,11 +152,13 @@ fn probe(factory: &DevelopmentFactory, sample_rate: u32) -> Probed {
             }
             Some(false) => {}
         }
+        // In the name's terms: mapped back when its entry maps it.
         if let Some(start) = start {
             let range = ranges.get(&alias.name).ok().flatten();
+            let map = entry_map(&factory.name, alias, range).ok().flatten();
             (found.starts)
                 .entry(alias.name.clone())
-                .or_insert_with(|| held(start, range));
+                .or_insert_with(|| in_name_terms(start, map, range));
         }
     }
     found
