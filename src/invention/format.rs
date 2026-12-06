@@ -206,8 +206,17 @@ pub struct DevelopmentControl {
     /// receives the exposed value unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_range: Option<ControlRange>,
-    /// `linear` or `log`: how the entry's `target_range` map runs (`log`:
-    /// equal travel gives equal ratios). Kept as written so the loader
+    /// What the name is, listed in place of its first target's description.
+    /// Any entry of a fanned-out name may declare it; several must agree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The unit the name's value is in, listed in place of its first
+    /// target's. Any entry may declare it; several must agree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// `linear` or `log`. On an entry with a `target_range`, how that
+    /// entry's map runs (`log`: equal travel gives equal ratios); on one
+    /// without, the name's display scale. Kept as written so the loader
     /// refuses any other word by the development's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<String>,

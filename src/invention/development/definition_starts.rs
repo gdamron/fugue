@@ -92,7 +92,7 @@ pub(super) fn definition_starts(
 fn find(factory: &DevelopmentFactory, sample_rate: u32) -> Option<DefinitionStarts> {
     let definition = &factory.definition;
     let declared = Ranges::of(&factory.name, definition);
-    let named = Entries::of(definition);
+    let named = Entries::of(&factory.name, definition);
     let mut ranged: Vec<(&str, (f32, f32))> = Vec::new();
     let mut seen = HashSet::new();
     for control in &definition.controls {

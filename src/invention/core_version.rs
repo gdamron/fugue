@@ -30,7 +30,7 @@ impl CoreVersion {
     pub const DEVELOPMENT_CONTROL_RANGES: CoreVersion = CoreVersion::new(2026, 11, 0);
 
     /// The core that first reads a development control entry's
-    /// `target_range` and `scale`.
+    /// `target_range`, `description`, `unit` and `scale`.
     pub const DEVELOPMENT_CONTROL_MAPS: CoreVersion = CoreVersion::new(2026, 12, 0);
 
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
@@ -136,7 +136,12 @@ impl Invention {
             .any(|control| control.range.is_some())
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_RANGES);
         let maps = (self.controls.iter())
-            .any(|control| control.target_range.is_some() || control.scale.is_some())
+            .any(|control| {
+                control.target_range.is_some()
+                    || control.description.is_some()
+                    || control.unit.is_some()
+                    || control.scale.is_some()
+            })
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_MAPS);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())

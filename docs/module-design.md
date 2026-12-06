@@ -180,12 +180,14 @@ the value its first entry's map gives its target's own start, unless the
 instance configures one.
 
 A mapped control lists nothing borrowed from a mapped first entry's target,
-whose units it no longer shares. A `target_range` must lie within its inner
-control's range and reach a continuous number (not a whole number, choice,
-toggle, event or payload), and a log map needs both ends above zero; a
-definition asking otherwise is refused at load, naming the development, the
-control and the entry. Saving `target_range` or `scale` writes
-`"minimum_core_version": "2026.12.0"` or higher.
+whose units it no longer shares: declare `description` and `unit` on any
+entry of its name (several must agree). `scale` on an unmapped entry is the
+name's display scale. A `target_range` must lie within its inner control's
+range and reach a continuous number (not a whole number, choice, toggle,
+event or payload), and a log map needs both ends above zero; a definition
+asking otherwise is refused at load, naming the development, the control and
+the entry. Saving any of these fields writes `"minimum_core_version":
+"2026.12.0"` or higher.
 
 Formats that feed modules use the modules' names. A `fugue.score.v1` step has
 `velocity` and `gate_length`, and the score has `root_note`, as the sequencers

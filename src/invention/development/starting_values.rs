@@ -290,7 +290,7 @@ fn with_starting_values(
     let empty = serde_json::Map::new();
     let values = config.as_object().unwrap_or(&empty);
     let declared = Ranges::of(development, definition);
-    let named = Entries::of(definition);
+    let named = Entries::of(development, definition);
     let mut built = definition.clone();
     let mut folded = Vec::new();
     let mut exposed = Vec::new();
