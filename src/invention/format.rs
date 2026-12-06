@@ -199,12 +199,24 @@ pub struct DevelopmentControl {
     /// must agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<ControlRange>,
-    /// The bounds the document wrote a `range` without, as "`min`", "`max`"
-    /// or both. Never saved: a development with a control holding one
-    /// does not load.
+    /// Where the name's `range` lands in the inner control, in its units:
+    /// a write is mapped ends to ends, `min` to `min` and `max` to `max`
+    /// (`min` above `max` runs the other way), linearly unless `scale` says
+    /// `log`. The name must declare a `range`; an entry without one
+    /// receives the exposed value unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_range: Option<ControlRange>,
+    /// `linear` or `log`: how the entry's `target_range` map runs (`log`:
+    /// equal travel gives equal ratios). Kept as written so the loader
+    /// refuses any other word by the development's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<String>,
+    /// The field (`range` or `target_range`) and the bounds the document
+    /// wrote it without, as "`min`", "`max`" or both. Never saved: a
+    /// development with a control holding one does not load.
     #[serde(skip)]
     #[cfg_attr(feature = "rpc-schema", schemars(skip))]
-    pub range_missing: Option<&'static str>,
+    pub range_missing: Option<(&'static str, &'static str)>,
 }
 
 /// A number control's range, from `min` to `max`, kept as written so a

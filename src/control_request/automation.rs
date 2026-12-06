@@ -40,6 +40,7 @@ use super::declare::{integer_domain, DeclKind};
 use super::event::EventCounter;
 use super::hold::frame_zero;
 use super::request::{ControlIndex, RtValue};
+use super::target_map::TargetMap;
 use crate::Module;
 
 mod events;
@@ -242,7 +243,15 @@ pub(crate) struct Automation {
     /// order the writes are made (a bank-wide key and a per-voice key, last
     /// write wins), and reads it back from there. `None` for a module's own
     /// control.
+    ///
+    /// When any alias maps what it is written (see [`Self::map`]), the
+    /// development's control keeps the value written in its own cell and
+    /// reads back, and ramps on, from there: no alias holds it.
     pub(crate) aliases: Option<Arc<[Automation]>>,
+    /// An alias of a development's control reached over a `target_range`:
+    /// each number written to it is mapped into the inner control's units
+    /// first (see [`TargetMap`]). `None` everywhere else.
+    pub(crate) map: Option<TargetMap>,
 }
 
 impl Automation {
@@ -255,6 +264,10 @@ impl Automation {
     /// the control (every alias, for a development), and it was dropped.
     #[inline]
     pub(crate) fn write_number(&self, value: f32) -> bool {
+        let value = match &self.map {
+            Some(map) => map.forward(value),
+            None => value,
+        };
         let value = match self.kind {
             DeclKind::Number { .. } => {
                 let value = match (self.whole, &self.aliases) {
@@ -321,6 +334,13 @@ impl Automation {
             .fold(own, |latest, alias| latest.max(alias.begun()))
     }
 
+    /// Whether this is a development's control an alias of which maps
+    /// what it is written (see [`Self::aliases`]).
+    #[inline]
+    fn mapped(&self) -> bool {
+        (self.aliases.iter().flat_map(|aliases| aliases.iter())).any(|alias| alias.map.is_some())
+    }
+
     fn write(&self, value: Option<RtValue>) -> bool {
         match (value, &self.aliases) {
             (None, _) => {
@@ -329,15 +349,23 @@ impl Automation {
             }
             // Checked against the development's own kind first, which every
             // alias takes all of: each then holds it as its own kind does.
-            (Some(value), Some(aliases)) => aliases.iter().fold(false, |through, alias| {
-                let alias_through = match value {
-                    RtValue::F32(number) => alias.write_number(number),
-                    RtValue::I32(whole) => alias.write_number(whole as f32),
-                    RtValue::Bool(flag) => alias.write_bool(flag),
-                    _ => alias.write(None),
-                };
-                through | alias_through
-            }),
+            (Some(value), Some(aliases)) => {
+                let through = aliases.iter().fold(false, |through, alias| {
+                    let alias_through = match value {
+                        RtValue::F32(number) => alias.write_number(number),
+                        RtValue::I32(whole) => alias.write_number(whole as f32),
+                        RtValue::Bool(flag) => alias.write_bool(flag),
+                        _ => alias.write(None),
+                    };
+                    through | alias_through
+                });
+                // A mapped control keeps what it was written, as no alias
+                // holds it (see `aliases`).
+                if through && self.mapped() {
+                    self.cells.publish(self.index, value);
+                }
+                through
+            }
             (Some(_), None) if self.cells.holds.holds_off_automation(self.index) => {
                 self.cells.automation.overridden.record();
                 false
@@ -351,11 +379,14 @@ impl Automation {
 
     /// The control's value as automation last left it: its latest write
     /// this block, else what it holds. A ramp starts from here. A
-    /// development's control reads its first alias, whichever key wrote it.
+    /// development's control reads its first alias, whichever key wrote it,
+    /// unless it maps what it writes: then its own value.
     #[inline]
     pub(crate) fn current(&self) -> Option<f32> {
         if let Some(aliases) = &self.aliases {
-            return aliases.first()?.current();
+            if !self.mapped() {
+                return aliases.first()?.current();
+            }
         }
         let value = self
             .cells

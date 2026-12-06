@@ -206,6 +206,7 @@ impl ControlSurface for DeclaredSurface {
             event: decl.event,
             whole: decl.whole,
             aliases: None,
+            map: None,
         })
     }
 }

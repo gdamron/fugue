@@ -39,6 +39,7 @@ mod request;
 mod sender;
 mod staged;
 mod table;
+mod target_map;
 mod timeline;
 mod transport;
 mod watch;
@@ -107,6 +108,7 @@ pub(crate) use staged::{
 pub(crate) use table::{
     most_ramps, table_ramps, BeatTable, Counted, Player, TableEntry, TableTarget, TableValue,
 };
+pub(crate) use target_map::{MapScale, TargetMap};
 pub(crate) use timeline::{first_sample_reaching, Timeline, BEFORE_START};
 pub(crate) use transport::Transport;
 #[cfg(test)]
