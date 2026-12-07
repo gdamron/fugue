@@ -160,6 +160,15 @@ fn a_config_that_cannot_work_is_refused_naming_the_module_and_the_key() {
             json!({ "points": [[0, -3.0e38], [1e-30, 3.0e38]] }),
             "'points[1]'",
         ),
+        // A run too wide to subtract, flat or not.
+        (
+            json!({ "points": [[-3.0e38, 0], [3.0e38, 0]] }),
+            "'points[1]'",
+        ),
+        (
+            json!({ "points": [[-3.0e38, 0], [3.0e38, 1]] }),
+            "'points[1]'",
+        ),
         (json!({ "axis": "log" }), "'axis'"),
         (json!({ "axis": 3 }), "'axis'"),
         (json!({ "axis": "Pitch" }), "'axis'"),
