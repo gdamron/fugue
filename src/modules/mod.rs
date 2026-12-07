@@ -87,8 +87,9 @@ pub use control_scheduler::{
     ControlScheduler, ControlSchedulerControls, ScheduleEntry, ScheduleValue,
 };
 
-// Deprecated type alias for backward compatibility
 pub use curve::{Curve, CurveFactory};
+
+// Deprecated type alias for backward compatibility
 #[cfg(not(target_arch = "wasm32"))]
 pub use dac::OUTPUT_DEVICE_ENV;
 #[allow(deprecated)]

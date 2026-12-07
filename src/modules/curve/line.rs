@@ -37,8 +37,9 @@ impl Line {
         for (index, pair) in points.windows(2).enumerate() {
             let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
             let slope = (f64::from(y1) - f64::from(y0)) / (f64::from(x1) - f64::from(x0));
-            if !(slope as f32).is_finite() {
-                let expected = "two points whose slope is a finite number".to_string();
+            // A run that overflows would make `x - x0` overflow on a read.
+            if !((x1 - x0).is_finite() && (slope as f32).is_finite()) {
+                let expected = "two points whose run and slope are finite numbers".to_string();
                 let got = format!("({x0}, {y0}) then ({x1}, {y1})");
                 return Err((index + 1, NumberRefusal { expected, got }));
             }
@@ -96,7 +97,7 @@ fn read_points(reader: &ConfigReader, value: &Value) -> Result<Vec<(f32, f32)>, 
     let pairs = value.as_array().map_or(0, Vec::len);
     if !value.is_array() || !(MIN_POINTS..=MAX_POINTS).contains(&pairs) {
         let got = match value.as_array() {
-            Some(pairs) => format!("{} points", pairs.len()),
+            Some(pairs) => format!("a list of {}", pairs.len()),
             None => value.to_string(),
         };
         let expected =

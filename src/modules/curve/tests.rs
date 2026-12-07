@@ -1,23 +1,21 @@
 use serde_json::{json, Value};
 
 use super::*;
+use crate::factory::GraphModule;
 use crate::ModuleRegistry;
 
-fn build(config: Value) -> Result<Curve, String> {
+/// A module built as the registry builds it, so the factory's reading of
+/// the config is under test, not a copy of it.
+fn build(config: Value) -> Result<GraphModule, String> {
     let built = ModuleRegistry::default()
         .build(TYPE_ID, 48_000, &config)
         .map_err(|error| error.to_string())?;
     assert!(built.control_surface.is_none(), "a curve has no controls");
-    let line = read_line(&ConfigReader::new(TYPE_ID, &config)).map_err(|e| e.to_string())?;
-    let axis = match config["axis"].as_str() {
-        Some("pitch") => Axis::Pitch,
-        _ => Axis::Linear,
-    };
-    Ok(Curve::new(line, axis))
+    Ok(built.module)
 }
 
 /// The output for each of `inputs`, run in blocks as the graph does.
-fn run(curve: &mut Curve, inputs: &[f32]) -> Vec<f32> {
+fn run(curve: &mut dyn Module, inputs: &[f32]) -> Vec<f32> {
     let mut out = Vec::new();
     for chunk in inputs.chunks(MAX_BLOCK) {
         curve.input_block_mut(0)[..chunk.len()].copy_from_slice(chunk);
@@ -28,7 +26,7 @@ fn run(curve: &mut Curve, inputs: &[f32]) -> Vec<f32> {
 }
 
 fn map(config: Value, inputs: &[f32]) -> Vec<f32> {
-    run(&mut build(config).unwrap(), inputs)
+    run(build(config).unwrap().module_mut(), inputs)
 }
 
 #[test]
@@ -130,8 +128,9 @@ fn an_input_that_is_not_a_frequency_gives_the_first_points_value() {
 
 #[test]
 fn the_output_is_always_finite() {
-    let wide = json!({ "points": [[-3.0e38, -3.0e38], [3.0e38, 3.0e38]] });
-    let inputs = [-3.4e38, -1e38, 0.0, 1e38, 3.4e38, f32::NAN, f32::INFINITY];
+    // A rise that overflows partway along must not reach a sink.
+    let wide = json!({ "points": [[-1, -3.0e38], [1, 3.0e38]] });
+    let inputs = [-2.0, -0.999, 0.0, 0.999, 2.0, f32::NAN, f32::INFINITY];
     assert!(map(wide, &inputs).iter().all(|y| y.is_finite()));
 }
 
@@ -200,7 +199,8 @@ fn points_may_be_written_as_whole_numbers_or_floats_and_be_far_from_the_origin()
 
 #[test]
 fn ports_are_named_value_and_an_unknown_port_is_refused() {
-    let mut curve = build(json!({})).unwrap();
+    let mut built = build(json!({})).unwrap();
+    let curve = built.module_mut();
     assert_eq!(
         (curve.inputs(), curve.outputs()),
         (&["value"][..], &["value"][..])

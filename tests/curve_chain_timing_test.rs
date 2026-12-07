@@ -21,10 +21,14 @@ const LINEAR_LIMIT: Duration = Duration::from_secs(8);
 /// The most it may take with the pitch axis, a first guess.
 const PITCH_LIMIT: Duration = Duration::from_secs(16);
 
-/// A sine through `CHAIN` curves of eight points each. Every curve keeps a
-/// moving signal moving, so each reads a different segment every few
-/// samples: the chain runs between 100 and 1000, read as Hz by the pitch
-/// axis, and a last curve brings it back to a tone for the output.
+/// A sine lifted into 100 to 1000 and sent through `CHAIN` curves, then
+/// brought back to a tone for the output.
+///
+/// Each curve zigzags between 100 and 1000 over eight evenly spaced points,
+/// so it stretches whatever it is given: the signal never settles on a
+/// value, and every curve in the chain reads a different segment every few
+/// samples. The pitch axis reads the 100 to 1000 as Hz (notes 36 to 96 span
+/// about 65 to 2093 Hz) and stretches too.
 fn chain(axis: &str) -> Invention {
     let (low, high) = if axis == "pitch" {
         (36.0, 96.0)
@@ -33,20 +37,16 @@ fn chain(axis: &str) -> Invention {
     };
     let points: Vec<_> = (0..8)
         .map(|n| {
-            let t = f64::from(n) / 7.0;
-            let wobble = if n % 2 == 0 { 0.0 } else { 0.05 };
             json!([
-                low + (high - low) * t,
-                100.0 + 900.0 * (t + wobble).min(1.0)
+                low + (high - low) * f64::from(n) / 7.0,
+                if n % 2 == 0 { 100.0 } else { 1000.0 }
             ])
         })
         .collect();
-    let (first_low, first_high) = (-1.0, 1.0);
     let mut modules = vec![
         json!({ "id": "tone", "type": "oscillator", "config": { "waveform": "sine", "frequency": 110.0 } }),
         json!({ "id": "dac", "type": "dac" }),
-        json!({ "id": "c0", "type": "curve", "config": {
-            "points": [[first_low, 100.0], [first_high, 1000.0]] } }),
+        json!({ "id": "c0", "type": "curve", "config": { "points": [[-1, 100], [1, 1000]] } }),
     ];
     let mut connections =
         vec![json!({ "from": "tone", "from_port": "audio", "to": "c0", "to_port": "value" })];
@@ -57,7 +57,7 @@ fn chain(axis: &str) -> Invention {
         connections.push(json!({ "from": from, "from_port": "value", "to": format!("c{n}"), "to_port": "value" }));
     }
     modules.push(json!({ "id": "out", "type": "curve",
-                         "config": { "points": [[100.0, -0.5], [1000.0, 0.5]] } }));
+                         "config": { "points": [[100, -0.5], [1000, 0.5]] } }));
     connections.push(json!({ "from": format!("c{}", CHAIN - 1), "from_port": "value", "to": "out", "to_port": "value" }));
     connections
         .push(json!({ "from": "out", "from_port": "value", "to": "dac", "to_port": "audio" }));
