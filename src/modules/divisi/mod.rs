@@ -15,9 +15,19 @@
 //! voice. Stealing a voice whose gate is still high forces its gate low for
 //! one sample so the downstream envelope retriggers.
 //!
+//! With `reuse_pitch` on, a note goes instead to the voice last given its
+//! pitch (within one cent), so a key struck twice hits the same voice again,
+//! with whatever state it still holds: a string still moving, a resonator, a
+//! sample tail. A pitch no voice holds takes the voice struck longest ago,
+//! voices never struck first in index order. A reuse counts as a strike. A
+//! note at a frequency of zero or less, or one that is not a number, never
+//! matches a voice.
+//!
 //! # Configuration
 //! - `voice_count`: Pool size, 1..=16 (default 1)
 //! - `steal`: Voice-steal policy; only `"oldest"` (the default) exists today
+//! - `reuse_pitch`: Send a repeated pitch back to the voice last given it
+//!   (default false; `null` reads as absent)
 //!
 //! # Inputs
 //! - `frequency`: Note pitch, latched per voice at note-on
@@ -67,6 +77,11 @@ pub struct DivisiFactory;
 
 const TYPE_ID: &str = "divisi";
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
+const REUSE_PITCH: ConfigKey = ConfigKey::boolean("reuse_pitch");
+
+/// One cent as a frequency ratio (2^(1/1200)): two pitches within it of each
+/// other are the same note.
+const CENT: f32 = 1.000_577_8;
 
 impl ModuleFactory for DivisiFactory {
     fn type_id(&self) -> &'static str {
@@ -74,7 +89,7 @@ impl ModuleFactory for DivisiFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        const { &[VOICE_COUNT, ConfigKey::text("steal")] }
+        const { &[VOICE_COUNT, ConfigKey::text("steal"), REUSE_PITCH] }
     }
 
     fn build(
@@ -82,9 +97,9 @@ impl ModuleFactory for DivisiFactory {
         _sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let voices = ConfigReader::new(TYPE_ID, config)
-            .int::<usize>(&VOICE_COUNT)?
-            .unwrap_or(1);
+        let reader = ConfigReader::new(TYPE_ID, config);
+        let voices = reader.int::<usize>(&VOICE_COUNT)?.unwrap_or(1);
+        let reuse_pitch = reader.boolean(&REUSE_PITCH)?.unwrap_or(false);
 
         if let Some(steal) = config.get("steal") {
             match steal.as_str() {
@@ -94,7 +109,9 @@ impl ModuleFactory for DivisiFactory {
         }
 
         Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(Divisi::new(voices))),
+            module: GraphModule::Module(Box::new(
+                Divisi::new(voices).with_pitch_reuse(reuse_pitch),
+            )),
             handles: Vec::new(),
             control_surface: None,
             sink: None,
@@ -121,6 +138,13 @@ pub struct Divisi {
     /// Voice holding the most recent note-on (receives the gate-off).
     active: usize,
     last_gate_in: f32,
+    /// Whether a note goes to the voice last given its pitch (`reuse_pitch`).
+    reuse_pitch: bool,
+    /// Strikes so far, counting reuses; stamps `struck_at`.
+    strikes: u64,
+    /// Per voice, the strike that last claimed it; 0 for a voice never
+    /// struck, which holds no pitch.
+    struck_at: [u64; MAX_VOICES],
 }
 
 impl Divisi {
@@ -143,7 +167,46 @@ impl Divisi {
             cursor: 0,
             active: 0,
             last_gate_in: 0.0,
+            reuse_pitch: false,
+            strikes: 0,
+            struck_at: [0; MAX_VOICES],
         }
+    }
+
+    /// Sets whether a note goes to the voice last given its pitch rather
+    /// than the next voice in turn.
+    pub fn with_pitch_reuse(mut self, reuse_pitch: bool) -> Self {
+        self.reuse_pitch = reuse_pitch;
+        self
+    }
+
+    /// The voice for a note at `frequency` under `reuse_pitch`: the voice
+    /// last given that pitch (the most recently struck of those within one
+    /// cent), else the voice struck longest ago (never-struck voices first,
+    /// lowest index first). Counts the strike.
+    fn claim_by_pitch(&mut self, frequency: f32) -> usize {
+        let mut matched: Option<usize> = None;
+        let mut oldest = 0;
+        for v in 0..self.voices {
+            let stamp = self.struck_at[v];
+            let held = self.latched_frequency[v];
+            // A voice never struck holds no pitch, whatever it latched.
+            let same_note = stamp != 0
+                && frequency > 0.0
+                && held > 0.0
+                && frequency <= held * CENT
+                && held <= frequency * CENT;
+            if same_note && matched.is_none_or(|m| stamp > self.struck_at[m]) {
+                matched = Some(v);
+            }
+            if stamp < self.struck_at[oldest] {
+                oldest = v;
+            }
+        }
+        let v = matched.unwrap_or(oldest);
+        self.strikes += 1;
+        self.struck_at[v] = self.strikes;
+        v
     }
 
     #[inline]
@@ -188,9 +251,15 @@ impl Module for Divisi {
         for i in 0..frames {
             let gate_in = self.gate_in[i];
             if gate_in > 0.5 && last <= 0.5 {
-                // Note-on: claim the least recently allocated voice.
-                let v = self.cursor;
-                self.cursor = (self.cursor + 1) % self.voices;
+                // Note-on: claim the voice for this note.
+                let v = if self.reuse_pitch {
+                    self.claim_by_pitch(self.frequency_in[i])
+                } else {
+                    // The least recently allocated voice.
+                    let v = self.cursor;
+                    self.cursor = (self.cursor + 1) % self.voices;
+                    v
+                };
                 self.active = v;
 
                 let frequency = self.frequency_in[i];
@@ -277,137 +346,4 @@ impl Module for Divisi {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strike(divisi: &mut Divisi, frequency: f32, velocity: f32, on: usize, off: usize) {
-        divisi.set_input("frequency", frequency).unwrap();
-        divisi.set_input("velocity", velocity).unwrap();
-        divisi.set_input("gate", 1.0).unwrap();
-        for _ in 0..on {
-            divisi.process(1);
-        }
-        divisi.set_input("gate", 0.0).unwrap();
-        for _ in 0..off {
-            divisi.process(1);
-        }
-    }
-
-    #[test]
-    fn allocates_round_robin_and_latches() {
-        let mut divisi = Divisi::new(3);
-        strike(&mut divisi, 220.0, 0.5, 4, 2);
-        strike(&mut divisi, 330.0, 0.7, 4, 2);
-
-        // Voice 1 keeps its latched pitch/level after its gate ended.
-        assert_eq!(divisi.get_output("frequency.0").unwrap(), 220.0);
-        assert_eq!(divisi.get_output("velocity.0").unwrap(), 0.5);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 0.0);
-        // Voice 2 got the second note.
-        assert_eq!(divisi.get_output("frequency.1").unwrap(), 330.0);
-        assert_eq!(divisi.get_output("velocity.1").unwrap(), 0.7);
-        // Voice 3 untouched.
-        assert_eq!(divisi.get_output("frequency.2").unwrap(), 0.0);
-    }
-
-    #[test]
-    fn gate_routes_to_current_voice() {
-        let mut divisi = Divisi::new(2);
-        divisi.set_input("frequency", 220.0).unwrap();
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
-        assert_eq!(divisi.get_output("gate.1").unwrap(), 0.0);
-
-        divisi.set_input("gate", 0.0).unwrap();
-        divisi.process(1);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 0.0);
-    }
-
-    #[test]
-    fn steal_oldest_wraps_and_dips_still_gated_voice() {
-        let mut divisi = Divisi::new(2);
-        // Two held notes exhaust the pool (release each so the line is mono,
-        // but keep voice 1's gate high by re-striking without a gate-off:
-        // instead, exhaust with gate-offs, then verify wrap order).
-        strike(&mut divisi, 100.0, 1.0, 2, 1);
-        strike(&mut divisi, 200.0, 1.0, 2, 1);
-        strike(&mut divisi, 300.0, 1.0, 2, 1);
-        // Third note wrapped onto voice 1.
-        assert_eq!(divisi.get_output("frequency.0").unwrap(), 300.0);
-        assert_eq!(divisi.get_output("frequency.1").unwrap(), 200.0);
-
-        // Steal a voice whose gate is still high: voice 2 is next; hold a
-        // note (no gate-off), then strike again twice to wrap onto it.
-        divisi.set_input("frequency", 400.0).unwrap();
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1); // voice 2, gate high
-        assert_eq!(divisi.get_output("gate.1").unwrap(), 1.0);
-        divisi.set_input("gate", 0.0).unwrap();
-        divisi.process(1);
-        divisi.set_input("frequency", 500.0).unwrap();
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1); // voice 1 again
-                           // Voice 1's gate is still high; the next strike steals it mid-gate.
-        divisi.set_input("gate", 0.0).unwrap();
-        divisi.process(1);
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1); // voice 2
-        divisi.set_input("gate", 0.0).unwrap();
-        divisi.process(1);
-        divisi.set_input("gate", 1.0).unwrap();
-        // This strike lands on voice 1 — currently un-gated, plain rise.
-        divisi.process(1);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
-    }
-
-    #[test]
-    fn stealing_gated_voice_emits_one_sample_dip() {
-        let mut divisi = Divisi::new(1);
-        divisi.set_input("frequency", 220.0).unwrap();
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
-
-        // Re-strike the single voice while its gate is still high: the pool
-        // wraps onto it and must dip for exactly one sample.
-        divisi.set_input("gate", 0.0).unwrap();
-        divisi.process(1);
-        divisi.set_input("gate", 1.0).unwrap();
-        divisi.process(1);
-        assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
-    }
-
-    #[test]
-    fn outputs_count_from_zero_and_the_old_names_are_gone() {
-        let divisi = Divisi::new(2);
-        assert_eq!(
-            divisi.outputs(),
-            [
-                "frequency.0",
-                "frequency.1",
-                "gate.0",
-                "gate.1",
-                "velocity.0",
-                "velocity.1"
-            ]
-        );
-        for old in ["frequency1", "gate2", "velocity1", "gate.2"] {
-            assert!(divisi.get_output(old).is_err(), "{old}");
-        }
-    }
-
-    #[test]
-    fn rejects_out_of_range_voices_config() {
-        let factory = DivisiFactory;
-        assert!(factory
-            .build(48_000, &serde_json::json!({ "voice_count": 0 }))
-            .is_err());
-        assert!(factory
-            .build(48_000, &serde_json::json!({ "voice_count": 99 }))
-            .is_err());
-        assert!(factory
-            .build(48_000, &serde_json::json!({ "steal": "newest" }))
-            .is_err());
-    }
-}
+mod tests;

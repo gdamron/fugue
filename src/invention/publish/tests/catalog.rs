@@ -293,6 +293,19 @@ fn exercise_in(mut rig: Rig, type_id: &str, config: &serde_json::Value) -> Resul
         subject.rig.live.write_input(SUBJECT, port, 0.5).unwrap();
     }
     subject.clean_blocks("input writes", 2)?;
+    if type_id == "divisi" {
+        // Notes that reach the allocator: its gate must rise and fall, and
+        // a pitch repeat, for the voice a reused pitch returns to.
+        for (frequency, gate) in [(440.0, 1.0), (440.0, 0.0), (660.0, 1.0), (660.0, 0.0)]
+            .into_iter()
+            .chain([(440.0, 1.0), (440.0, 0.0)])
+        {
+            let live = &subject.rig.live;
+            live.write_input(SUBJECT, "frequency", frequency).unwrap();
+            live.write_input(SUBJECT, "gate", gate).unwrap();
+            subject.clean_block(&format!("note, gate {gate} at {frequency}"))?;
+        }
+    }
     reached.allocated = subject.allocated;
     Ok(reached)
 }
@@ -342,6 +355,11 @@ fn configs(registry: &ModuleRegistry) -> Vec<(String, serde_json::Value)> {
             // The pitch axis reads a frequency through a logarithm.
             let pitch = serde_json::json!({ "axis": "pitch", "points": [[36, 0], [96, 1]] });
             configs.push((type_id.to_string(), pitch));
+        }
+        if type_id == "divisi" {
+            // Notes go to the voice last given their pitch.
+            let reuse = serde_json::json!({ "voice_count": 4, "reuse_pitch": true });
+            configs.push((type_id.to_string(), reuse));
         }
         if type_id == "sample_slicer" {
             // Its controls exist only in elastic mode.
