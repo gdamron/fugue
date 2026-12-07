@@ -327,11 +327,12 @@ impl Default for ModuleRegistry {
     fn default() -> Self {
         use crate::modules::{
             AdsrFactory, AgentFactory, AudioFileSinkFactory, CellSequencerFactory, ChanceFactory,
-            ClockFactory, CodeFactory, ControlSchedulerFactory, DacFactory, DelayFactory,
-            DivisiFactory, DriveFactory, FilterFactory, FollowerFactory, GainCurveFactory,
-            GainFactory, LfoFactory, LimiterFactory, MelodyFactory, MixerFactory, NoiseFactory,
-            OscillatorFactory, ReverbFactory, SampleInstrumentFactory, SampleKitFactory,
-            SamplePlayerFactory, SampleSlicerFactory, StepSequencerFactory, VcaFactory,
+            ClockFactory, CodeFactory, ControlSchedulerFactory, CurveFactory, DacFactory,
+            DelayFactory, DivisiFactory, DriveFactory, FilterFactory, FollowerFactory,
+            GainCurveFactory, GainFactory, LfoFactory, LimiterFactory, MelodyFactory, MixerFactory,
+            NoiseFactory, OscillatorFactory, ReverbFactory, SampleInstrumentFactory,
+            SampleKitFactory, SamplePlayerFactory, SampleSlicerFactory, StepSequencerFactory,
+            VcaFactory,
         };
 
         let mut reg = Self::new();
@@ -354,6 +355,7 @@ impl Default for ModuleRegistry {
         reg.register(GainFactory);
         reg.register(FollowerFactory);
         reg.register(GainCurveFactory);
+        reg.register(CurveFactory);
         reg.register(crate::modules::MacroOscillatorFactory);
         reg.register(crate::modules::ContourFactory);
         reg.register(crate::modules::ResonatorFactory);

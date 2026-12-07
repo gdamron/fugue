@@ -34,6 +34,7 @@ pub mod clock;
 pub mod code;
 pub mod contour;
 pub mod control_scheduler;
+pub mod curve;
 pub mod dac;
 pub mod delay;
 pub mod divisi;
@@ -85,6 +86,8 @@ pub use contour::{Contour, ContourFactory};
 pub use control_scheduler::{
     ControlScheduler, ControlSchedulerControls, ScheduleEntry, ScheduleValue,
 };
+
+pub use curve::{Curve, CurveFactory};
 
 // Deprecated type alias for backward compatibility
 #[cfg(not(target_arch = "wasm32"))]

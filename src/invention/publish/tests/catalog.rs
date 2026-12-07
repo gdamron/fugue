@@ -338,6 +338,11 @@ fn configs(registry: &ModuleRegistry) -> Vec<(String, serde_json::Value)> {
                 serde_json::json!({ "min_time": 0.001 }),
             ));
         }
+        if type_id == "curve" {
+            // The pitch axis reads a frequency through a logarithm.
+            let pitch = serde_json::json!({ "axis": "pitch", "points": [[36, 0], [96, 1]] });
+            configs.push((type_id.to_string(), pitch));
+        }
         if type_id == "sample_slicer" {
             // Its controls exist only in elastic mode.
             let mut elastic = config.clone();
