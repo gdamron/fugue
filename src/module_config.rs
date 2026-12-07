@@ -197,7 +197,8 @@ macro_rules! config_int {
 
 config_int!(u8, u16, u32, u64, usize, i8, i16, i32, i64);
 
-/// Why a JSON value is not the number a key expects. Displays as
+/// Why a JSON value is not what a key expects: a number, or for a boolean
+/// key `true` or `false`. Displays as
 /// `expects {expected}, got {got}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumberRefusal {

@@ -20,7 +20,8 @@
 //! with whatever state it still holds: a string still moving, a resonator, a
 //! sample tail. A pitch no voice holds takes the voice struck longest ago,
 //! voices never struck first in index order. A reuse counts as a strike. A
-//! note at a frequency of zero or less never matches a voice.
+//! note at a frequency of zero or less, or one that is not a number, never
+//! matches a voice.
 //!
 //! # Configuration
 //! - `voice_count`: Pool size, 1..=16 (default 1)
