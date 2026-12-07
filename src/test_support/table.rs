@@ -78,6 +78,7 @@ pub(crate) fn number(value: f32) -> Automation {
         event: false,
         whole: false,
         aliases: None,
+        map: None,
     }
 }
 

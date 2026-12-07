@@ -146,6 +146,8 @@ fn development_with_inner_scheduler() -> crate::Invention {
         module: "sched".to_string(),
         control: "schedule".to_string(),
         range: None,
+        target_range: None,
+        scale: None,
         range_missing: None,
     });
     let mut root = blank(vec![module("lead", "pattern")]);

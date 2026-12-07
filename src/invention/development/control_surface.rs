@@ -1,9 +1,10 @@
 use super::*;
-use crate::control_request::{Automation, RtValue};
+use crate::control_request::{Automation, RtValue, TargetMap};
 use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
 use crate::modules::control_scheduler::SurfaceDirectory;
 use std::sync::PoisonError;
 
+use super::entries::{entry_map, Entries};
 use super::listing::{listing, Started};
 use super::ranges::Ranges;
 use super::retarget::InnerOrder;
@@ -12,6 +13,26 @@ pub(super) struct AliasedControl {
     pub(super) meta: ControlMeta,
     pub(super) module_id: String,
     pub(super) key: String,
+    /// How the name's value lands in this entry's control, when the entry
+    /// declares a `target_range` (see `entries`).
+    map: Option<TargetMap>,
+    /// The name's range, when an entry of it maps it: the name then keeps
+    /// its own value, which no inner control holds.
+    mapped: Option<(f32, f32)>,
+}
+
+impl AliasedControl {
+    /// What this entry is handed of `value`, a value of its name: held
+    /// within the name's range and mapped when the entry maps it, else
+    /// `value` as is.
+    fn handed(&self, value: ControlValue) -> ControlValue {
+        match (self.map, self.mapped, &value) {
+            (Some(map), Some((min, max)), ControlValue::Number(number)) => {
+                ControlValue::Number(map.forward(number.max(min).min(max)))
+            }
+            _ => value,
+        }
+    }
 }
 
 /// The control surface a development exposes to its outer document.
@@ -62,6 +83,7 @@ impl DevelopmentControlSurface {
         let surfaces = directory.lock().unwrap().clone();
         let mut controls = Vec::with_capacity(definition.controls.len());
         let ranges = Ranges::of(name, definition);
+        let named = Entries::of(definition);
 
         for control in &definition.controls {
             let surface = surfaces
@@ -79,11 +101,15 @@ impl DevelopmentControlSurface {
                 })?;
 
             let range = ranges.get(&control.name)?;
+            let map = entry_map(name, control, range)?;
             let payload = (declared.as_ref()).is_some_and(|d| d.is_payload(&control.name));
+            let meta = listing(control, source, range, payload, started);
             controls.push(AliasedControl {
-                meta: listing(control, source, range, payload, started),
+                meta,
                 module_id: control.module.clone(),
                 key: control.control.clone(),
+                map,
+                mapped: range.filter(|_| named.mapped(&control.name)),
             });
         }
 
@@ -95,6 +121,12 @@ impl DevelopmentControlSurface {
             order,
             writing: Mutex::new(()),
         })
+    }
+
+    /// The range of `key`, when an entry of it maps it (see `entries`).
+    fn mapped(&self, key: &str) -> Option<(f32, f32)> {
+        let entry = self.controls.iter().find(|entry| entry.meta.key == key)?;
+        entry.mapped
     }
 
     /// The declared part, when `key` is one of its controls.
@@ -167,8 +199,9 @@ impl ControlSurface for DevelopmentControlSurface {
         // Until the development runs, a declared control's writes wait in
         // its own cells; after, its first alias holds what was applied.
         // A payload key is read back from what it was last written as.
+        // A mapped key reads its own value, which no alias holds.
         if let Some(declared) = self.declared(key) {
-            if declared.is_building() || declared.is_payload(key) {
+            if declared.is_building() || declared.is_payload(key) || self.mapped(key).is_some() {
                 return declared.get_control(key);
             }
         }
@@ -256,7 +289,7 @@ impl ControlSurface for DevelopmentControlSurface {
                 .surfaces
                 .get(&control.module_id)
                 .ok_or_else(|| format!("Unknown control module: {}", control.module_id))?;
-            surface.set_undeclared(&control.key, value.clone())?;
+            surface.set_undeclared(&control.key, control.handed(value.clone()))?;
             found = true;
         }
         // A payload written through an outer development reads back as
@@ -331,9 +364,12 @@ impl ControlSurface for DevelopmentControlSurface {
             .iter()
             .filter(|entry| entry.meta.key == key)
             .map(|control| {
-                self.surfaces
-                    .get(&control.module_id)?
-                    .automation(&control.key)
+                let alias = self.surfaces.get(&control.module_id)?;
+                let alias = alias.automation(&control.key)?;
+                Some(Automation {
+                    map: control.map,
+                    ..alias
+                })
             })
             .collect::<Option<Vec<_>>>()?;
         automation.event |= aliases.iter().any(|alias| alias.event);
@@ -350,8 +386,11 @@ impl ControlSurface for DevelopmentControlSurface {
 
     /// The range every inner control `key` aliases holds, when they all
     /// hold the same one; `None` otherwise, as each alias then clamps a
-    /// write for itself.
+    /// write for itself. A mapped key holds its own range.
     fn held_range(&self, key: &str) -> Option<(f32, f32)> {
+        if let Some(range) = self.mapped(key) {
+            return Some(range);
+        }
         let mut ranges = (self.controls.iter())
             .filter(|entry| entry.meta.key == key)
             .map(|entry| {
@@ -381,7 +420,9 @@ impl ControlSurface for DevelopmentControlSurface {
                 .surfaces
                 .get(&control.module_id)
                 .ok_or_else(|| format!("Unknown control module: {}", control.module_id))?;
-            surface.validate_control(&control.key, value, &self.surfaces)?;
+            // A mapped entry is asked about the value it would be handed.
+            let handed = control.handed(value.clone());
+            surface.validate_control(&control.key, &handed, &self.surfaces)?;
             found = true;
         }
         if found {

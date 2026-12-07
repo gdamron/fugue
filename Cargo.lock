@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "fugue"
-version = "2026.11.0"
+version = "2026.12.0"
 dependencies = [
  "base64 0.23.1",
  "boa_engine",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "fugue-ffi"
-version = "2026.11.0"
+version = "2026.12.0"
 dependencies = [
  "fugue",
 ]

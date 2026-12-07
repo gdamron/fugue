@@ -168,6 +168,22 @@ nearest end.
 Saving a document with a range writes `"minimum_core_version": "2026.11.0"`
 or higher, so an older core refuses it rather than dropping the range.
 
+One gesture can move several inner settings, each over its own span and
+direction. Give the name a `range` (what the player sees, such as 0 to 1)
+and an entry a `"target_range": { "min": 4000, "max": 400 }` in its inner
+control's units: a write lands there mapped, ends to ends, so `brightness`
+can open one filter while closing another. `"scale": "log"` on that entry
+maps by ratio (equal travel, equal musical steps), and the default is
+linear. An entry without a `target_range` takes the value unchanged. The
+control keeps and reads back its own value, never a target's.
+
+A `target_range` must lie within its inner control's range and reach a
+continuous number (not a whole number, choice, toggle, event or payload),
+and a log map needs both ends above zero; a definition asking otherwise is
+refused at load, naming the development, the control and the entry. Saving
+`target_range` or `scale` writes `"minimum_core_version": "2026.12.0"` or
+higher.
+
 Formats that feed modules use the modules' names. A `fugue.score.v1` step has
 `velocity` and `gate_length`, and the score has `root_note`, as the sequencers
 do

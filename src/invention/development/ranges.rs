@@ -18,8 +18,9 @@ use crate::{ControlKind, ControlValue, Invention};
 enum Declared {
     /// One range, which every entry declaring one agrees on.
     Range((f32, f32)),
-    /// The first range declared and the first one differing from it.
-    Differing((f32, f32), (f32, f32)),
+    /// The first range declared, the first one differing from it, and the
+    /// entry declaring that one, as `module.control`.
+    Differing((f32, f32), (f32, f32), String),
 }
 
 /// The ranges a development's exposed controls declare, found in one pass
@@ -48,7 +49,8 @@ impl<'a> Ranges<'a> {
                 Entry::Occupied(mut occupied) => {
                     if let Declared::Range(first) = *occupied.get() {
                         if first != range {
-                            occupied.insert(Declared::Differing(first, range));
+                            let entry = format!("{}.{}", control.module, control.control);
+                            occupied.insert(Declared::Differing(first, range, entry));
                         }
                     }
                 }
@@ -66,9 +68,9 @@ impl<'a> Ranges<'a> {
         match self.declared.get(name) {
             None => Ok(None),
             Some(Declared::Range(range)) => Ok(Some(*range)),
-            Some(Declared::Differing(first, other)) => Err(format!(
-                "Development '{}' control '{name}': its entries declare different \
-                 ranges, {} to {} and {} to {}",
+            Some(Declared::Differing(first, other, entry)) => Err(format!(
+                "Development '{}' control '{name}' entry '{entry}': its entries declare \
+                 different ranges, {} to {} and {} to {}",
                 self.development, first.0, first.1, other.0, other.1
             )),
         }

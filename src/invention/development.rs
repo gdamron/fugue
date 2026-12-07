@@ -28,6 +28,7 @@ mod declared_default_tests;
 #[cfg(test)]
 mod declared_tests;
 mod definition_starts;
+mod entries;
 #[cfg(test)]
 mod exact_tests;
 mod factory;
@@ -45,6 +46,8 @@ mod kit_fan_out_tests;
 mod listing;
 #[cfg(test)]
 mod lost_tests;
+#[cfg(test)]
+mod mapped_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

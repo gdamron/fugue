@@ -29,6 +29,10 @@ impl CoreVersion {
     /// The core that first reads a development control's `range`.
     pub const DEVELOPMENT_CONTROL_RANGES: CoreVersion = CoreVersion::new(2026, 11, 0);
 
+    /// The core that first reads a development control entry's
+    /// `target_range` and `scale`.
+    pub const DEVELOPMENT_CONTROL_MAPS: CoreVersion = CoreVersion::new(2026, 12, 0);
+
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
     }
@@ -131,10 +135,13 @@ impl Invention {
         let ranges = (self.controls.iter())
             .any(|control| control.range.is_some())
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_RANGES);
+        let maps = (self.controls.iter())
+            .any(|control| control.target_range.is_some() || control.scale.is_some())
+            .then_some(CoreVersion::DEVELOPMENT_CONTROL_MAPS);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())
             .filter_map(Invention::features_minimum_core);
-        ranges.into_iter().chain(definitions).max()
+        ranges.into_iter().chain(maps).chain(definitions).max()
     }
 
     /// Raises `minimum_core_version`, here and in each inline development
@@ -202,6 +209,7 @@ mod tests {
         // Saving writes these; a core that wrote one newer than itself
         // would refuse its own saves.
         assert!(CoreVersion::DEVELOPMENT_CONTROL_RANGES <= CoreVersion::running());
+        assert!(CoreVersion::DEVELOPMENT_CONTROL_MAPS <= CoreVersion::running());
     }
 
     #[test]

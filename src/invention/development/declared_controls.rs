@@ -29,13 +29,14 @@ use indexmap::IndexMap;
 
 use crate::control_request::{
     apply_declared, take_automation, ControlCells, ControlDecl, ControlIndex, ControlTable,
-    DeclKind, Refusal, RtValue,
+    DeclKind, Refusal, RtValue, TargetMap,
 };
 use crate::invention::declared::{DeclaredSurface, Route};
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::payload::{Payload, Retired};
 
 use super::alias_values::{convert, reach, takes_all};
+use super::entries::{self, entry_map, Entries};
 use super::fan_out::apply_fanned_out;
 use super::ranges::{self, Ranges};
 use crate::{GraphModule, Invention};
@@ -54,6 +55,10 @@ pub(super) struct DevelopmentControls {
     /// `ranges`), which it holds each write within before its aliases
     /// take it.
     ranges: Vec<Option<(f32, f32)>>,
+    /// Per declared control, in table order: whether an alias maps it (see
+    /// `entries`), so it keeps its own value in its cell rather than read
+    /// it from its first alias.
+    mapped: Vec<bool>,
 }
 
 /// One inner declared control an exposed key reaches.
@@ -70,14 +75,32 @@ struct Alias {
     /// For a choice reached by a choice: each of the key's options as this
     /// alias numbers it, by name (`None` where it has no such option).
     choices: Box<[Option<u32>]>,
+    /// How the key's value lands in it, when its entry declares a
+    /// `target_range` (see `entries`).
+    map: Option<TargetMap>,
+}
+
+impl Alias {
+    /// The key's `value` as this alias is handed it: mapped into its units
+    /// when its entry maps the key.
+    #[inline]
+    fn handed(&self, value: RtValue) -> RtValue {
+        match (self.map, value) {
+            (Some(map), RtValue::F32(number)) => RtValue::F32(map.forward(number)),
+            (Some(map), RtValue::I32(whole)) => RtValue::F32(map.forward(whole as f32)),
+            _ => value,
+        }
+    }
 }
 
 impl DevelopmentControls {
     /// Declares every exposed key with a declared alias, or `None` when no
     /// alias is declared. Also returns the development surface's declared
     /// part, sharing the cells. Fails when a later declared alias of a key
-    /// would refuse a value its first takes (see the module docs), or a
-    /// key's declared range does not narrow every alias (see `ranges`).
+    /// would refuse a value its first takes (see the module docs), a
+    /// key's declared range does not narrow every unmapped alias (see
+    /// `ranges`), or an entry's map cannot work (see `entries`). A mapped
+    /// key starts where its first alias's map puts that alias's start.
     pub(super) fn new(
         development: &str,
         definition: &Invention,
@@ -88,7 +111,9 @@ impl DevelopmentControls {
         let mut current = Vec::new();
         let mut aliases: Vec<Vec<Alias>> = Vec::new();
         let mut ranges: Vec<Option<(f32, f32)>> = Vec::new();
+        let mut mapped = Vec::new();
         let declared = Ranges::of(development, definition);
+        let named = Entries::of(definition);
         // Where each key's declaration sits in `decls`.
         let mut positions: HashMap<&str, usize> = HashMap::new();
         // Each key's first declared alias, for the build error.
@@ -96,12 +121,17 @@ impl DevelopmentControls {
         // Whether an event alias's module plays every event written.
         let mut queued = false;
         for control in &definition.controls {
+            let range = declared.get(&control.name)?;
+            let map = entry_map(development, control, range)?;
+            let alias = format!("{}.{}", control.module, control.control);
             let Some(found) = surfaces
                 .get(&control.module)
                 .and_then(|surface| surface.declaration(&control.control))
             else {
-                if let Some(range) = declared.get(&control.name)? {
-                    let alias = format!("{}.{}", control.module, control.control);
+                if map.is_some() {
+                    return Err(entries::undeclared(development, &control.name, &alias));
+                }
+                if let Some(range) = range {
                     return Err(ranges::undeclared(
                         development,
                         &control.name,
@@ -111,10 +141,14 @@ impl DevelopmentControls {
                 }
                 continue;
             };
-            let range = declared.get(&control.name)?;
-            if let Some(range) = range {
-                let alias = format!("{}.{}", control.module, control.control);
-                ranges::check(development, &control.name, range, &alias, &found.decl)?;
+            match (map, range) {
+                (Some(_), _) => {
+                    entries::check_target(development, &control.name, &alias, control, &found.decl)?
+                }
+                (None, Some(range)) => {
+                    ranges::check(development, &control.name, range, &alias, &found.decl)?
+                }
+                (None, None) => {}
             }
             let module = *module_indexes
                 .get(&control.module)
@@ -142,13 +176,9 @@ impl DevelopmentControls {
                             DeclKind::Integer { .. } => found.decl.clamp,
                             _ => None,
                         },
-                        // Its declared default, held within its range.
-                        default: match (range, found.decl.default) {
-                            (Some((min, max)), RtValue::F32(number)) => {
-                                RtValue::F32(number.max(min).min(max))
-                            }
-                            (_, default) => default,
-                        },
+                        // Its declared default, mapped back from its first
+                        // alias's and held within its range.
+                        default: exposed(found.decl.default, map, range),
                         // A key lists itself, whatever count its alias's
                         // module lists it below.
                         listed_below: None,
@@ -167,7 +197,23 @@ impl DevelopmentControls {
                             .filter(|_| control.name == control.control && !found.decl.indexed),
                         ..found.decl.clone()
                     });
-                    current.push(found.current);
+                    // A key mapped by its first entry is in other units than
+                    // that alias: it shows none of its hints (see `listing`).
+                    if named
+                        .get(&control.name)
+                        .is_some_and(|name| name.first_mapped)
+                    {
+                        let decl = decls.last_mut().expect("just declared");
+                        decl.description = Cow::Borrowed("");
+                        decl.unit = "";
+                        (decl.scale, decl.step, decl.precision, decl.format) =
+                            (None, None, None, None);
+                    }
+                    current.push(match named.mapped(&control.name) {
+                        true => exposed(found.current, map, range),
+                        false => found.current,
+                    });
+                    mapped.push(named.mapped(&control.name));
                     aliases.push(Vec::new());
                     ranges.push(range);
                     firsts.push(format!("{}.{}", control.module, control.control));
@@ -205,6 +251,7 @@ impl DevelopmentControls {
                 kind,
                 clamp: found.decl.clamp,
                 choices,
+                map,
             });
         }
         if decls.is_empty() {
@@ -245,6 +292,7 @@ impl DevelopmentControls {
             cells,
             aliases,
             ranges,
+            mapped,
         };
         Ok(Some((controls, surface)))
     }
@@ -264,8 +312,9 @@ impl DevelopmentControls {
 
     /// Applies `value`, held within the range `control` declares, to every
     /// declared alias of `control` in turn, each as its own kind holds it,
-    /// publishing each inner control's new value.
-    /// Returns what the first alias then holds. A value an alias cannot
+    /// each mapped into its units when its entry maps the key, publishing
+    /// each inner control's new value. Returns what the first alias then
+    /// holds, or for a mapped key the value it was written, held. A value an alias cannot
     /// hold, or an alias whose module is gone, is refused before any alias
     /// changes; past that, an alias's own refusal (a module refusing what
     /// its declaration takes) is returned, and every other alias still
@@ -293,7 +342,7 @@ impl DevelopmentControls {
             }
             if alias
                 .kind
-                .and_then(|kind| convert(value, kind, alias.clamp, &alias.choices))
+                .and_then(|kind| convert(alias.handed(value), kind, alias.clamp, &alias.choices))
                 .is_none()
             {
                 return Err(Refusal::Invalid);
@@ -311,7 +360,7 @@ impl DevelopmentControls {
             take_automation(module);
             let converted = alias
                 .kind
-                .and_then(|kind| convert(value, kind, alias.clamp, &alias.choices));
+                .and_then(|kind| convert(alias.handed(value), kind, alias.clamp, &alias.choices));
             let result = converted.ok_or(Refusal::Invalid).and_then(|value| {
                 apply_declared(module, alias.index, value)?;
                 let (_, cells) = module.declared().ok_or(Refusal::Unsupported)?;
@@ -322,8 +371,10 @@ impl DevelopmentControls {
             }
             first.get_or_insert(result);
         }
+        let mapped = self.mapped.get(usize::from(control.0)) == Some(&true);
         match (refused, first) {
             (Some(refusal), _) => Err(refusal),
+            (None, Some(_)) if mapped => Ok(value),
             (None, Some(applied)) => applied,
             (None, None) => Err(Refusal::Unsupported),
         }
@@ -356,12 +407,16 @@ impl DevelopmentControls {
 
     /// Where `control` stands through its first alias, to the leaf (see
     /// [`crate::Module::alias_value`]): that alias's pending automation,
-    /// else its value. Audio thread.
+    /// else its value. A mapped key reads its own: a write staged on it,
+    /// else what it was last written. Audio thread.
     pub(super) fn alias_value(
         &self,
         modules: &[GraphModule],
         control: ControlIndex,
     ) -> Option<RtValue> {
+        if self.mapped.get(usize::from(control.0)) == Some(&true) {
+            return self.cells.current(control);
+        }
         let alias = self.aliases.get(usize::from(control.0))?.first()?;
         let module = modules.get(alias.module)?.module();
         if let Some(value) = module.alias_value(alias.index) {
@@ -401,6 +456,20 @@ impl DevelopmentControls {
             1 => apply(0, payload),
             count => apply_fanned_out(count, payload, apply),
         }
+    }
+}
+
+/// `value`, what a key's first alias holds, as the key holds it: mapped
+/// back through that alias's map, when it has one, and held within the
+/// key's range.
+fn exposed(value: RtValue, map: Option<TargetMap>, range: Option<(f32, f32)>) -> RtValue {
+    let value = match (map, value) {
+        (Some(map), RtValue::F32(number)) => RtValue::F32(map.inverse(number)),
+        (_, value) => value,
+    };
+    match (range, value) {
+        (Some((min, max)), RtValue::F32(number)) => RtValue::F32(number.max(min).min(max)),
+        (_, value) => value,
     }
 }
 

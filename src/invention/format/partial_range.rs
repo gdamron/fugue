@@ -33,35 +33,53 @@ impl<'de> Deserialize<'de> for DevelopmentControl {
             module: String,
             control: String,
             range: Option<written::ControlRange>,
+            // Defaulted, so the array form of an entry written before
+            // these existed still parses.
+            #[serde(default)]
+            target_range: Option<written::ControlRange>,
+            #[serde(default)]
+            scale: Option<String>,
         }
         let Written {
             name,
             module,
             control,
             range,
+            target_range,
+            scale,
         } = Written::deserialize(deserializer)?;
-        let (range, range_missing) = match range {
-            None => (None, None),
-            Some(written::ControlRange {
-                min: Some(min),
-                max: Some(max),
-            }) => (Some(ControlRange { min, max }), None),
-            Some(written::ControlRange { min, max }) => {
-                let missing = match (min, max) {
-                    (None, None) => "`min` and `max`",
-                    (None, Some(_)) => "`min`",
-                    _ => "`max`",
-                };
-                (None, Some(missing))
-            }
-        };
+        let (range, missing) = whole(range);
+        let (target_range, target_missing) = whole(target_range);
+        let range_missing = (missing.map(|missing| ("range", missing)))
+            .or(target_missing.map(|missing| ("target_range", missing)));
         Ok(Self {
             name,
             module,
             control,
             range,
+            target_range,
+            scale,
             range_missing,
         })
+    }
+}
+
+/// A range as written, when it has both bounds; else the bounds it lacks.
+fn whole(range: Option<written::ControlRange>) -> (Option<ControlRange>, Option<&'static str>) {
+    match range {
+        None => (None, None),
+        Some(written::ControlRange {
+            min: Some(min),
+            max: Some(max),
+        }) => (Some(ControlRange { min, max }), None),
+        Some(written::ControlRange { min, max }) => {
+            let missing = match (min, max) {
+                (None, None) => "`min` and `max`",
+                (None, Some(_)) => "`min`",
+                _ => "`max`",
+            };
+            (None, Some(missing))
+        }
     }
 }
 
@@ -75,8 +93,8 @@ pub(crate) fn refuse_partial_ranges(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match (definition.controls.iter()).find_map(|control| Some((control, control.range_missing?))) {
         None => Ok(()),
-        Some((control, missing)) => Err(format!(
-            "{whose}control '{}': range is missing {missing}: \
+        Some((control, (field, missing))) => Err(format!(
+            "{whose}control '{}': {field} is missing {missing}: \
              a range needs both `min` and `max`",
             control.name
         )
