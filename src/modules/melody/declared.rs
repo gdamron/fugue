@@ -64,9 +64,8 @@ const DECLS: &[ControlDecl] = &[
         },
         RtValue::F32(UNSEEDED),
         "RNG seed: same seed, same melody; setting it (re)starts the stream. \
-         -1 is no seed: a stream from entropy, as a melody with no seed \
-         configured plays. Note: f32 controls carry ~24 bits of integer \
-         precision; use module config JSON for full 64-bit seeds.",
+         -1 is no seed (entropy), as with none configured. Controls hold 24 \
+         bits of integer: set a full 64-bit seed in config.",
     )
     // Only from below: the melody seeds from any number written.
     .clamped(UNSEEDED, f32::MAX)
