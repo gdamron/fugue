@@ -255,6 +255,9 @@ fn a_new_pitch_takes_the_voice_struck_longest_ago_never_one_just_reused() {
 fn a_pitch_more_than_a_cent_away_is_a_new_note() {
     let mut divisi = reusing(4);
     assert_eq!(voices_of(&mut divisi, &[C4, cents_above(C4, 5.0)]), [0, 1]);
+    // Below a held pitch counts the same as above it.
+    let mut divisi = reusing(4);
+    assert_eq!(voices_of(&mut divisi, &[cents_above(C4, 5.0), C4]), [0, 1]);
     // Within a cent of a voice's pitch, above or below, is the same note.
     let mut divisi = reusing(4);
     let near = [C4, cents_above(C4, 0.5), C4, cents_above(C4, -0.5), E4];
@@ -303,6 +306,11 @@ fn a_reused_voice_sees_the_gate_fall_and_rise_with_the_new_velocity() {
     };
     assert_eq!(output("gate.0"), [1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
     assert_eq!(output("velocity.0"), [0.4, 0.4, 0.4, 0.4, 0.9, 0.9]);
+    // The voice latched the reused note's own pitch.
+    assert_eq!(
+        output("frequency.0"),
+        [C4, C4, C4, C4, frequency[4], frequency[4]]
+    );
     // The other voice saw nothing.
     assert_eq!(output("gate.1"), [0.0; 6]);
 }

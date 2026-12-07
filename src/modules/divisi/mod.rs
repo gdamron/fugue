@@ -19,7 +19,8 @@
 //! pitch (within one cent), so a key struck twice hits the same voice again,
 //! with whatever state it still holds: a string still moving, a resonator, a
 //! sample tail. A pitch no voice holds takes the voice struck longest ago,
-//! voices never struck first in index order. A reuse counts as a strike.
+//! voices never struck first in index order. A reuse counts as a strike. A
+//! note at a frequency of zero or less never matches a voice.
 //!
 //! # Configuration
 //! - `voice_count`: Pool size, 1..=16 (default 1)
@@ -188,6 +189,7 @@ impl Divisi {
         for v in 0..self.voices {
             let stamp = self.struck_at[v];
             let held = self.latched_frequency[v];
+            // A voice never struck holds no pitch, whatever it latched.
             let same_note = stamp != 0
                 && frequency > 0.0
                 && held > 0.0
