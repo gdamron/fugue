@@ -136,8 +136,8 @@ const DECLS: &[ControlDecl] = &[
         },
         RtValue::F32(UNSEEDED),
         "RNG seed: same seed, same output; setting it restarts the stream. \
-         -1 is no seed: a stream from entropy. Note: f32 controls carry ~24 \
-         bits of integer precision; use module config JSON for full 64-bit seeds.",
+         -1 is no seed (entropy). Controls hold 24 bits of integer: set a \
+         full 64-bit seed in config.",
     )
     .clamped(UNSEEDED, f32::MAX)
     .whole(),
