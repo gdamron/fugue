@@ -116,7 +116,8 @@ impl DevelopmentControls {
         let mut ranges: Vec<Option<(f32, f32)>> = Vec::new();
         let mut mapped = Vec::new();
         let declared = Ranges::of(development, definition);
-        let named = Entries::of(definition);
+        let named = Entries::of(development, definition);
+        named.check()?;
         // Where each key's declaration sits in `decls`.
         let mut positions: HashMap<&str, usize> = HashMap::new();
         // Each key's first declared alias, for the build error.

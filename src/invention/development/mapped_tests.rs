@@ -3,7 +3,9 @@
 //! starts from the control's own value (`BeatHost::current`), a request
 //! applies mapped and acknowledges the control's value, automation writes
 //! each alias mapped and ramps on from the control's value, and a mapped
-//! control reaching another development's mapped control maps twice.
+//! control reaching another development's mapped control maps twice. A
+//! mapped control lists what its entries declare, and entries disagreeing
+//! on it are refused.
 
 use serde_json::json;
 
@@ -202,4 +204,75 @@ fn an_unmapped_entry_started_outside_the_range_starts_at_the_controls_start() {
     // with it.
     assert_eq!(number(&surface, "x"), 0.25);
     assert_eq!((number(&surface, "a"), number(&surface, "b")), (0.5, 0.25));
+}
+
+/// What `name` lists in `surface`.
+fn listed(surface: &ControlSurfaceInstance, name: &str) -> crate::ControlMeta {
+    let controls = surface.controls();
+    controls.into_iter().find(|meta| meta.key == name).unwrap()
+}
+
+#[test]
+fn a_mapped_control_lists_what_its_entries_declare_and_borrows_nothing() {
+    let (_, surface) = running_from(
+        factory(
+            "tones",
+            json!({
+                "version": "1.0.0",
+                "modules": [{ "id": "a", "type": "dial" }, { "id": "b", "type": "dial" }],
+                "connections": [],
+                "controls": [
+                    { "name": "tone", "module": "a", "control": "level",
+                      "range": { "min": 0, "max": 10 }, "target_range": { "min": 0, "max": 1 } },
+                    { "name": "tone", "module": "b", "control": "level",
+                      "target_range": { "min": 1, "max": 0 }, "unit": "steps",
+                      "description": "How bright it sounds" },
+                    { "name": "a", "module": "a", "control": "level",
+                      "range": { "min": 0.1, "max": 1 }, "scale": "log", "unit": "gain" }
+                ]
+            }),
+        ),
+        json!({}),
+    );
+    let tone = listed(&surface, "tone");
+    assert_eq!(tone.description, "How bright it sounds");
+    let crate::ControlKind::Number { min, max, hints } = tone.kind else {
+        panic!("tone lists a number");
+    };
+    assert_eq!(
+        (min, max, hints.unit.as_deref()),
+        (0.0, 10.0, Some("steps"))
+    );
+    assert_eq!(hints.scale, None);
+    // Unmapped: borrows its target's description, with its own display scale.
+    let a = listed(&surface, "a");
+    assert_eq!(a.description, "Output level");
+    let crate::ControlKind::Number { hints, .. } = a.kind else {
+        panic!("a lists a number");
+    };
+    assert_eq!(
+        (hints.unit.as_deref(), hints.scale),
+        (Some("gain"), Some(crate::ControlScale::Log))
+    );
+}
+
+#[test]
+fn entries_disagreeing_on_what_their_name_lists_are_refused_by_name() {
+    let units = refused(json!([
+        { "name": "tone", "module": "a", "control": "level", "unit": "dB" },
+        { "name": "tone", "module": "b", "control": "level", "unit": "Hz" }
+    ]));
+    assert!(
+        units.contains("'tones' control 'tone' entry 'b.level'"),
+        "{units}"
+    );
+    assert!(units.contains("different units"), "{units}");
+    let log = refused(json!([
+        { "name": "tone", "module": "a", "control": "level", "scale": "log" }
+    ]));
+    assert!(log.contains("entry 'a.level'"), "{log}");
+    assert!(
+        log.contains("log scale needs a range starting above zero"),
+        "{log}"
+    );
 }

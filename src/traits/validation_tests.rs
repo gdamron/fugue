@@ -147,6 +147,8 @@ fn development_with_inner_scheduler() -> crate::Invention {
         control: "schedule".to_string(),
         range: None,
         target_range: None,
+        description: None,
+        unit: None,
         scale: None,
         range_missing: None,
     });

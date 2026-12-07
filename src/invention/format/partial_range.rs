@@ -38,6 +38,10 @@ impl<'de> Deserialize<'de> for DevelopmentControl {
             #[serde(default)]
             target_range: Option<written::ControlRange>,
             #[serde(default)]
+            description: Option<String>,
+            #[serde(default)]
+            unit: Option<String>,
+            #[serde(default)]
             scale: Option<String>,
         }
         let Written {
@@ -46,6 +50,8 @@ impl<'de> Deserialize<'de> for DevelopmentControl {
             control,
             range,
             target_range,
+            description,
+            unit,
             scale,
         } = Written::deserialize(deserializer)?;
         let (range, missing) = whole(range);
@@ -58,6 +64,8 @@ impl<'de> Deserialize<'de> for DevelopmentControl {
             control,
             range,
             target_range,
+            description,
+            unit,
             scale,
             range_missing,
         })

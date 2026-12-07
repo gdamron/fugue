@@ -5,7 +5,7 @@ use crate::modules::control_scheduler::SurfaceDirectory;
 use std::sync::PoisonError;
 
 use super::entries::{entry_map, Entries};
-use super::listing::{listing, Started};
+use super::listing::{check_display, listing, Started};
 use super::ranges::Ranges;
 use super::retarget::InnerOrder;
 
@@ -83,7 +83,8 @@ impl DevelopmentControlSurface {
         let surfaces = directory.lock().unwrap().clone();
         let mut controls = Vec::with_capacity(definition.controls.len());
         let ranges = Ranges::of(name, definition);
-        let named = Entries::of(definition);
+        let named = Entries::of(name, definition);
+        named.check()?;
 
         for control in &definition.controls {
             let surface = surfaces
@@ -112,6 +113,16 @@ impl DevelopmentControlSurface {
                 mapped: range.filter(|_| named.mapped(&control.name)),
             });
         }
+        // Each entry with what its name lists: its first entry's listing.
+        let listed: Vec<_> = (definition.controls.iter())
+            .filter_map(|control| {
+                let first = controls
+                    .iter()
+                    .find(|aliased| aliased.meta.key == control.name)?;
+                Some((control, &first.meta))
+            })
+            .collect();
+        check_display(name, &listed)?;
 
         Ok(Self {
             controls,

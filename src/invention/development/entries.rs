@@ -1,38 +1,50 @@
-//! What a development's control entries declare beyond a range: a
-//! `target_range` that maps the name onto its inner control, and the
-//! `scale` that map runs by.
+//! What a development's control entries declare for their name beyond a
+//! range: a `target_range` that maps the name onto its inner control, and
+//! the `description`, `unit` and `scale` the name lists.
 //!
 //! A name's `range` is what the player sees. An entry with a `target_range`
 //! receives the name's value mapped, ends to ends, into its inner control's
 //! units, linearly or by ratio (`scale: "log"`, see [`TargetMap`]); an
 //! entry without one receives it unchanged. A name with a mapped entry
 //! keeps its value in its own cell, since no inner control holds it.
+//!
+//! What the name lists is its own where an entry declares it (several
+//! entries must agree), else borrowed from its first entry's target only
+//! when that entry is unmapped: a mapped first entry's target is in other
+//! units, so the name then has no unit or description, and a linear
+//! scale. `scale` on an unmapped entry is the name's display scale; on a
+//! mapped one it shapes only that entry's map.
 
 use std::collections::HashMap;
 
 use crate::control_request::{ControlDecl, DeclKind, MapScale, TargetMap};
 use crate::invention::DevelopmentControl;
-use crate::Invention;
+use crate::{ControlScale, Invention};
 
-/// Whether the entries of one name map it (see the module docs).
+/// What the entries of one name declare (see the module docs).
 #[derive(Default)]
-pub(super) struct Name {
+pub(super) struct Name<'a> {
+    pub(super) description: Option<&'a str>,
+    pub(super) unit: Option<&'a str>,
+    /// The display scale an unmapped entry declares.
+    pub(super) scale: Option<ControlScale>,
     /// Whether any entry has a `target_range`.
     pub(super) mapped: bool,
-    /// Whether its first entry has one: its inner control is then in other
-    /// units than the name.
+    /// Whether its first entry has one: the name then borrows nothing.
     pub(super) first_mapped: bool,
 }
 
-/// Whether each name of a development's definition is mapped, found in one
-/// pass.
+/// What each name of a development's definition declares, found in one
+/// pass, with the first flaw found among them.
 pub(super) struct Entries<'a> {
-    names: HashMap<&'a str, Name>,
+    names: HashMap<&'a str, Name<'a>>,
+    flaw: Option<String>,
 }
 
 impl<'a> Entries<'a> {
-    pub(super) fn of(definition: &'a Invention) -> Self {
-        let mut names: HashMap<&'a str, Name> = HashMap::new();
+    pub(super) fn of(development: &str, definition: &'a Invention) -> Self {
+        let mut names: HashMap<&'a str, Name<'a>> = HashMap::new();
+        let mut flaw = None;
         for control in &definition.controls {
             let first = !names.contains_key(control.name.as_str());
             let name = names.entry(&control.name).or_default();
@@ -41,17 +53,67 @@ impl<'a> Entries<'a> {
             if first {
                 name.first_mapped = mapped;
             }
+            let found = agree(
+                &mut name.description,
+                control.description.as_deref(),
+                "descriptions",
+            )
+            .and_then(|()| agree(&mut name.unit, control.unit.as_deref(), "units"))
+            .and_then(|()| match (mapped, control.scale.as_deref()) {
+                (false, Some(word)) => {
+                    let scale = match scale_of(word) {
+                        Some(MapScale::Log) => ControlScale::Log,
+                        _ => ControlScale::Linear,
+                    };
+                    agree(&mut name.scale, Some(scale), "scales")
+                }
+                _ => Ok(()),
+            });
+            let found = found.map_err(|what| {
+                format!(
+                    "Development '{development}' control '{}' entry '{}.{}': its \
+                     entries declare different {what}",
+                    control.name, control.module, control.control
+                )
+            });
+            if let (Err(why), None) = (found, &flaw) {
+                flaw = Some(why);
+            }
         }
-        Self { names }
+        Self { names, flaw }
     }
 
-    pub(super) fn get(&self, name: &str) -> Option<&Name> {
+    /// The first flaw among the names: entries disagreeing on what their
+    /// name lists.
+    pub(super) fn check(&self) -> Result<(), String> {
+        self.flaw.clone().map_or(Ok(()), Err)
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Name<'a>> {
         self.names.get(name)
     }
 
     /// Whether `name` has a mapped entry.
     pub(super) fn mapped(&self, name: &str) -> bool {
         self.get(name).is_some_and(|name| name.mapped)
+    }
+}
+
+/// Keeps `declared` in `held` when nothing is held yet, or refuses it
+/// (naming `what`) when it differs from what is.
+fn agree<T: PartialEq + Copy>(
+    held: &mut Option<T>,
+    declared: Option<T>,
+    what: &'static str,
+) -> Result<(), &'static str> {
+    match (held.as_ref(), declared) {
+        (_, None) => Ok(()),
+        (None, Some(declared)) => {
+            *held = Some(declared);
+            Ok(())
+        }
+        (Some(held), Some(declared)) if *held == declared => Ok(()),
+        _ => Err(what),
     }
 }
 
