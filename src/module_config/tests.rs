@@ -31,6 +31,27 @@ fn gain(config: Value) -> Result<Option<f32>, String> {
 }
 
 #[test]
+fn a_boolean_key_reads_true_and_false_and_refuses_anything_else() {
+    const FLAG: ConfigKey = ConfigKey::boolean("reuse_pitch");
+    let read = |config: Value| {
+        ConfigReader::new("divisi", &config)
+            .boolean(&FLAG)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(read(json!({})), Ok(None));
+    assert_eq!(read(json!({ "reuse_pitch": null })), Ok(None));
+    assert_eq!(read(json!({ "reuse_pitch": true })), Ok(Some(true)));
+    assert_eq!(read(json!({ "reuse_pitch": false })), Ok(Some(false)));
+    for value in [json!(1), json!(0), json!("true"), json!([]), json!({})] {
+        let error = read(json!({ "reuse_pitch": value.clone() })).unwrap_err();
+        assert!(
+            error.starts_with("divisi config 'reuse_pitch' expects true or false, got "),
+            "{value}: {error}"
+        );
+    }
+}
+
+#[test]
 fn an_integer_key_reads_integers_and_whole_floats() {
     assert_eq!(int_u8(json!({ "root_note": 72 })), Ok(Some(72)));
     assert_eq!(int_u8(json!({ "root_note": 72.0 })), Ok(Some(72)));
