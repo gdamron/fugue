@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+use super::definition_starts::{definition_starts, MappedStart};
+use super::entries::{entry_map, Entries};
 use super::listing::Started;
 use super::probe::{declared_starts, event_names};
 use super::ranges::{self, Ranges};
@@ -31,6 +33,7 @@ use super::{DevelopmentFactory, DevelopmentModule, InventionBuilder};
 use crate::invention::authored_document;
 use crate::invention::load_warnings::{self, Warning};
 use crate::invention::runtime::ControlSurfaceInstance;
+use crate::invention::DevelopmentControl;
 use crate::traits::exact_number::json_scalar;
 use crate::{ControlValue, Invention};
 
@@ -58,10 +61,14 @@ pub(super) fn build_started(
     sample_rate: u32,
     config: &Value,
 ) -> Result<(Built, Vec<String>), Box<dyn Error>> {
-    let assemble = |definition: Invention, folded: &[String]| {
-        assemble(factory, sample_rate, definition, folded)
+    let assemble = |starting: Starting| assemble(factory, sample_rate, starting);
+    let as_written = || {
+        let written = Starting::as_written(factory.definition.clone());
+        assemble(written).map(|built| (built, Vec::new()))
     };
-    let as_written = || assemble(factory.definition.clone(), &[]).map(|built| (built, Vec::new()));
+    let with_starting_values = |config, skip: &[&str], fold| {
+        with_starting_values(factory, sample_rate, config, skip, fold)
+    };
     let keys: Vec<&str> = (config.as_object().into_iter().flatten())
         .map(|(key, _)| key.as_str())
         .collect();
@@ -80,10 +87,11 @@ pub(super) fn build_started(
         None => Vec::new(),
     };
     let as_given: Fold = &|_, _, value| Some(value);
-    let Some((started, folded)) = with_starting_values(factory, config, &skip, as_given) else {
+    let Some(starting) = with_starting_values(config, &skip, as_given) else {
         return as_written();
     };
-    if let Ok(built) = assemble(started, &folded) {
+    let folded = starting.folded.clone();
+    if let Ok(built) = assemble(starting) {
         // Events its modules could not say beforehand are found as they
         // were before: on the built surface, building again without them.
         let fired: Vec<&str> = match events {
@@ -96,21 +104,27 @@ pub(super) fn build_started(
             return Ok((built, folded));
         }
         skip = fired;
-        return match with_starting_values(factory, config, &skip, as_given) {
-            Some((started, folded)) => match assemble(started, &folded) {
-                Ok(built) => Ok((built, folded)),
-                Err(_) => as_written(),
-            },
+        return match with_starting_values(config, &skip, as_given) {
+            Some(starting) => {
+                let folded = starting.folded.clone();
+                match assemble(starting) {
+                    Ok(built) => Ok((built, folded)),
+                    Err(_) => as_written(),
+                }
+            }
             None => as_written(),
         };
     }
     let accepted = accepted_by_reached(factory, sample_rate, config);
     let accepted: Fold = &|module, control, value| accepted(module, control, value);
-    match with_starting_values(factory, config, &skip, accepted) {
+    match with_starting_values(config, &skip, accepted) {
         // The values each module takes, when they differ from those it
         // refused, may build where those did not.
-        Some((started, folded)) if !refuses_alike(&started, factory, config, &skip) => {
-            match assemble(started, &folded) {
+        Some(starting)
+            if !refuses_alike(&starting.definition, factory, sample_rate, config, &skip) =>
+        {
+            let folded = starting.folded.clone();
+            match assemble(starting) {
                 Ok(built) => Ok((built, folded)),
                 Err(_) => as_written(),
             }
@@ -124,12 +138,14 @@ pub(super) fn build_started(
 fn refuses_alike(
     started: &Invention,
     factory: &DevelopmentFactory,
+    sample_rate: u32,
     config: &Value,
     skip: &[&str],
 ) -> bool {
     let as_given: Fold = &|_, _, value| Some(value);
-    with_starting_values(factory, config, skip, as_given).is_some_and(|(given, _)| {
-        (given.modules.iter().zip(&started.modules)).all(|(a, b)| a.config == b.config)
+    with_starting_values(factory, sample_rate, config, skip, as_given).is_some_and(|given| {
+        let modules = given.definition.modules.iter().zip(&started.modules);
+        modules.into_iter().all(|(a, b)| a.config == b.config)
     })
 }
 
@@ -143,15 +159,41 @@ thread_local! {
 /// [`load_warnings`]).
 pub(super) type Built = (DevelopmentModule, ControlSurfaceInstance, Vec<Warning>);
 
-/// `factory`'s development built from `definition`, one of its own, with
-/// the keys of an instance's config `folded` into it (whose declared
-/// defaults its definition then says, see `probe`).
+/// A definition with an instance's starting values folded in (see
+/// [`with_starting_values`]).
+struct Starting {
+    definition: Invention,
+    /// The keys of the instance's config folded in (whose declared
+    /// defaults its definition then says, see `probe`).
+    folded: Vec<String>,
+    /// The value each mapped control starts at, where its mapped entries
+    /// were started at it (see `entries`).
+    exposed: Vec<(String, f32)>,
+}
+
+impl Starting {
+    fn as_written(definition: Invention) -> Self {
+        Self {
+            definition,
+            folded: Vec::new(),
+            exposed: Vec::new(),
+        }
+    }
+}
+
+/// `factory`'s development built from `starting`'s definition, one of its
+/// own.
 fn assemble(
     factory: &DevelopmentFactory,
     sample_rate: u32,
-    definition: Invention,
-    folded: &[String],
+    starting: Starting,
 ) -> Result<Built, Box<dyn Error>> {
+    let Starting {
+        definition,
+        folded,
+        exposed,
+    } = starting;
+    let folded = folded.as_slice();
     let builder = InventionBuilder::with_registry_and_registered(
         sample_rate,
         factory.registry.clone(),
@@ -168,6 +210,7 @@ fn assemble(
     let started = Started {
         folded,
         starts: (!folded.is_empty()).then(|| declared_starts(factory, sample_rate)),
+        exposed: &exposed,
     };
     let (module, surface) =
         DevelopmentModule::started(&factory.name, runtime, &factory.definition, &started)?;
@@ -228,22 +271,41 @@ fn accepted_by_reached(
 /// `factory`'s definition with each scalar value of an instance's `config`,
 /// but those of the keys in `skip`, written into the config of every inner
 /// module its control reaches, under that control's key, as `fold` has
-/// that module take it, with the keys written that no other key of
-/// `config` shares a target with (a shared target holds whichever is
-/// written last, which the writes after the build decide); or `None` when
-/// no value reaches one. A value one of its modules refuses is written to none of
-/// them, as a live write to its control changes none of them.
+/// that module take it (mapped first for an entry with a `target_range`),
+/// with the keys written that no other key of `config` shares a target
+/// with (a shared target holds whichever is written last, which the writes
+/// after the build decide). A mapped control `config` leaves out starts
+/// its mapped entries where its definition starts it (see
+/// `definition_starts`). `None` when no value reaches a module. A value one
+/// of its modules refuses is written to none of them, as a live write to
+/// its control changes none of them.
 fn with_starting_values(
     factory: &DevelopmentFactory,
+    sample_rate: u32,
     config: &Value,
     skip: &[&str],
     fold: Fold,
-) -> Option<(Invention, Vec<String>)> {
+) -> Option<Starting> {
     let (development, definition) = (&factory.name, &factory.definition);
-    let values = config.as_object()?;
+    let empty = serde_json::Map::new();
+    let values = config.as_object().unwrap_or(&empty);
     let declared = Ranges::of(development, definition);
+    let named = Entries::of(definition);
     let mut built = definition.clone();
     let mut folded = Vec::new();
+    let mut exposed = Vec::new();
+    let mut write = |alias: &DevelopmentControl, value: &ControlValue| {
+        let keys_of = |module_type: &str| factory.registry.config_keys(module_type);
+        authored_document::write_control(&mut built, &alias.module, &alias.control, value, keys_of);
+    };
+    // Each entry's value: mapped when its entry maps the control.
+    let handed = |alias: &DevelopmentControl, range, value: ControlValue| match value {
+        ControlValue::Number(number) => match entry_map(development, alias, range) {
+            Ok(Some(map)) => ControlValue::Number(map.forward(number)),
+            _ => ControlValue::Number(number),
+        },
+        value => value,
+    };
     for (name, value) in values
         .iter()
         .filter(|(name, _)| !skip.contains(&name.as_str()))
@@ -258,38 +320,81 @@ fn with_starting_values(
         let aliases = (definition.controls.iter()).filter(|alias| alias.name == *name);
         let folds: Option<Vec<_>> = aliases
             .map(|alias| {
-                let folded = fold(&alias.module, &alias.control, value.clone())?;
+                let folded = fold(
+                    &alias.module,
+                    &alias.control,
+                    handed(alias, range, value.clone()),
+                )?;
                 Some((alias, folded))
             })
             .collect();
         for (alias, value) in folds.into_iter().flatten() {
-            let keys_of = |module_type: &str| factory.registry.config_keys(module_type);
-            authored_document::write_control(
-                &mut built,
-                &alias.module,
-                &alias.control,
-                &value,
-                keys_of,
-            );
+            write(alias, &value);
             if folded.last() != Some(name) {
                 folded.push(name.clone());
             }
         }
-    }
-    if folded.is_empty() {
-        return None;
+        if let (true, Ok(number)) = (folded.last() == Some(name), value.as_number()) {
+            if named.mapped(name) {
+                exposed.push((name.clone(), number));
+            }
+        }
     }
     let reaches = |name: &str, module: &str, control: &str| {
         (definition.controls.iter())
             .any(|alias| alias.name == name && alias.module == module && alias.control == control)
     };
+    // A mapped control left out starts its mapped entries where its
+    // definition starts it, and its unmapped entries too where one starts
+    // outside its range (see `MappedStart`); the rest start as their
+    // definition does. An entry whose inner control a configured key also
+    // reaches starts where that key puts it.
+    let starts = (definition_starts(factory, sample_rate).into_iter())
+        .flat_map(|starts| starts.mapped.iter())
+        .filter(|mapped| !values.contains_key(&mapped.name));
+    for MappedStart {
+        name,
+        start,
+        unmapped_outside,
+    } in starts
+    {
+        let range = declared.get(name).ok().flatten();
+        let configured = |alias: &DevelopmentControl| {
+            (values.keys())
+                .any(|other| other != name && reaches(other, &alias.module, &alias.control))
+        };
+        let mapped = (definition.controls.iter()).filter(|alias| {
+            alias.name == *name
+                && (alias.target_range.is_some() || *unmapped_outside)
+                && !configured(alias)
+        });
+        let folds: Option<Vec<_>> = mapped
+            .map(|alias| {
+                let value = handed(alias, range, ControlValue::Number(*start));
+                Some((alias, fold(&alias.module, &alias.control, value)?))
+            })
+            .collect();
+        if let Some(folds) = folds {
+            for (alias, value) in folds {
+                write(alias, &value);
+            }
+            exposed.push((name.clone(), *start));
+        }
+    }
+    if folded.is_empty() && exposed.is_empty() {
+        return None;
+    }
     folded.retain(|name| {
-        let shared = |alias: &&crate::invention::DevelopmentControl| {
+        let shared = |alias: &&DevelopmentControl| {
             values
                 .keys()
                 .any(|other| other != name && reaches(other, &alias.module, &alias.control))
         };
         !(definition.controls.iter()).any(|alias| alias.name == *name && shared(&alias))
     });
-    Some((built, folded))
+    Some(Starting {
+        definition: built,
+        folded,
+        exposed,
+    })
 }

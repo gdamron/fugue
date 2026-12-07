@@ -38,6 +38,7 @@ use crate::payload::{Payload, Retired};
 use super::alias_values::{convert, reach, takes_all};
 use super::entries::{self, entry_map, Entries};
 use super::fan_out::apply_fanned_out;
+use super::listing::Started;
 use super::ranges::{self, Ranges};
 use crate::{GraphModule, Invention};
 
@@ -100,12 +101,14 @@ impl DevelopmentControls {
     /// would refuse a value its first takes (see the module docs), a
     /// key's declared range does not narrow every unmapped alias (see
     /// `ranges`), or an entry's map cannot work (see `entries`). A mapped
-    /// key starts where its first alias's map puts that alias's start.
+    /// key starts at the value `started` gives it, else where its first
+    /// alias's map puts that alias's start.
     pub(super) fn new(
         development: &str,
         definition: &Invention,
         surfaces: &IndexMap<String, ControlSurfaceInstance>,
         module_indexes: &HashMap<String, usize>,
+        started: &Started,
     ) -> Result<Option<(Self, DeclaredSurface)>, String> {
         let mut decls: Vec<ControlDecl> = Vec::new();
         let mut current = Vec::new();
@@ -210,7 +213,10 @@ impl DevelopmentControls {
                             (None, None, None, None);
                     }
                     current.push(match named.mapped(&control.name) {
-                        true => exposed(found.current, map, range),
+                        true => (started.exposed.iter())
+                            .find(|(name, _)| *name == control.name)
+                            .map(|(_, start)| RtValue::F32(*start))
+                            .unwrap_or_else(|| exposed(found.current, map, range)),
                         false => found.current,
                     });
                     mapped.push(named.mapped(&control.name));

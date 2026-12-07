@@ -151,11 +151,16 @@ impl DevelopmentModule {
 
         let surfaces = runtime.control_surfaces.lock().unwrap().clone();
         enclose(&surfaces, &mut module_list);
-        let (controls, declared) =
-            match DevelopmentControls::new(name, definition, &surfaces, &module_indexes)? {
-                Some((controls, declared)) => (Some(controls), Some(declared)),
-                None => (None, None),
-            };
+        let (controls, declared) = match DevelopmentControls::new(
+            name,
+            definition,
+            &surfaces,
+            &module_indexes,
+            started,
+        )? {
+            Some((controls, declared)) => (Some(controls), Some(declared)),
+            None => (None, None),
+        };
         // The inner modules grouped by their routes, as the main graph
         // groups its own: each loop runs sample by sample, the rest a block
         // at a time (see `process`).

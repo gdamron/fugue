@@ -168,3 +168,23 @@ fn a_value_refused_inside_a_nested_development_is_reported_once_per_development(
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].starts_with("module 'v': development 'voice' control 'level'"));
 }
+
+#[test]
+fn a_configured_value_starts_where_a_mapped_control_reaching_it_is_left_out() {
+    // `bright`, left out, would start the vca where its map puts the vca's
+    // own start; the configured `level` on the same vca starts it instead.
+    let invention = development(
+        &[(
+            json!({ "id": "vca", "type": "vca", "config": { "level": 0.5 } }),
+            "audio",
+            "audio",
+        )],
+        json!([
+            { "name": "level", "module": "vca", "control": "level" },
+            { "name": "bright", "module": "vca", "control": "level",
+              "range": { "min": 0, "max": 1 }, "target_range": { "min": 1, "max": 0.25 } }
+        ]),
+        json!({ "level": 0.9 }),
+    );
+    assert_steady(&render(&invention, 1_024), 0.9);
+}

@@ -55,12 +55,10 @@ fn number(surface: &ControlSurfaceInstance, key: &str) -> f32 {
 
 #[test]
 fn a_request_applies_mapped_and_a_ramp_starts_from_the_controls_own_value() {
-    let (graph, surface) = running_from(tones(), json!({}));
+    let (graph, surface) = running_from(tones(), json!({ "tone": 2.5 }));
     let mut graph = graph.lock().unwrap();
     let tone = target(&graph, "tone");
-    let module = graph.modules["pair"].module_mut();
-    apply_declared(module, tone.control, RtValue::F32(2.5)).unwrap();
-    // Applied mapped, and a request ramp starts from 2.5, not 0.25.
+    // Started mapped, and a request ramp starts from 2.5, not 0.25.
     assert_eq!((number(&surface, "a"), number(&surface, "b")), (0.25, 0.75));
     assert_eq!(BeatHost::current(&mut *graph, &tone), Some(2.5));
     let module = graph.modules["pair"].module_mut();
@@ -87,9 +85,8 @@ fn a_request_applies_mapped_and_a_ramp_starts_from_the_controls_own_value() {
 
 #[test]
 fn automation_writes_each_alias_mapped_and_ramps_on_from_the_controls_value() {
-    let (graph, surface) = running_from(tones(), json!({}));
+    let (graph, surface) = running_from(tones(), json!({ "tone": 5.0 }));
     let automation = surface.automation("tone").unwrap();
-    assert!(automation.write_number(5.0));
     assert_eq!(automation.current(), Some(5.0));
     assert!(automation.write_number(2.0));
     // Kept by the control at once, as no alias holds it.
@@ -125,18 +122,12 @@ fn a_mapped_control_onto_another_developments_mapped_control_maps_twice() {
             { "name": "a", "module": "n", "control": "a" }
         ]
     });
-    let (graph, surface) = running_from(factory("outer", outer), json!({}));
+    let (graph, surface) = running_from(factory("outer", outer), json!({ "bright": 0.25 }));
     let mut graph = graph.lock().unwrap();
-    let bright = target(&graph, "bright");
-    apply_declared(
-        graph.modules["pair"].module_mut(),
-        bright.control,
-        RtValue::F32(0.25),
-    )
-    .unwrap();
     assert_eq!(number(&surface, "bright"), 0.25);
     assert_eq!(number(&surface, "tone"), 7.5);
     assert_eq!(number(&surface, "a"), 0.75);
+    let bright = target(&graph, "bright");
     apply_declared(
         graph.modules["pair"].module_mut(),
         bright.control,
@@ -182,4 +173,33 @@ fn a_target_range_spanning_nothing_or_differing_ranges_are_refused_by_entry() {
         ranges.contains("'tones' control 'tone' entry 'b.level'"),
         "{ranges}"
     );
+}
+
+#[test]
+fn an_unmapped_entry_started_outside_the_range_starts_at_the_controls_start() {
+    let (_, surface) = running_from(
+        factory(
+            "levels",
+            json!({
+                "version": "1.0.0",
+                "modules": [
+                    { "id": "a", "type": "vca", "config": { "level": 0.5 } },
+                    { "id": "b", "type": "vca" }
+                ],
+                "connections": [],
+                "controls": [
+                    { "name": "x", "module": "a", "control": "level",
+                      "range": { "min": 0, "max": 0.5 }, "target_range": { "min": 0, "max": 1 } },
+                    { "name": "x", "module": "b", "control": "level" },
+                    { "name": "a", "module": "a", "control": "level" },
+                    { "name": "b", "module": "b", "control": "level" }
+                ]
+            }),
+        ),
+        json!({}),
+    );
+    // `a` starts at 0.5, so `x` at 0.25, and `b` (at 1, outside 0 to 0.5)
+    // with it.
+    assert_eq!(number(&surface, "x"), 0.25);
+    assert_eq!((number(&surface, "a"), number(&surface, "b")), (0.5, 0.25));
 }

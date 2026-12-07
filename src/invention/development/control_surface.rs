@@ -103,7 +103,7 @@ impl DevelopmentControlSurface {
             let range = ranges.get(&control.name)?;
             let map = entry_map(name, control, range)?;
             let payload = (declared.as_ref()).is_some_and(|d| d.is_payload(&control.name));
-            let meta = listing(control, source, range, payload, started);
+            let meta = listing(control, source, (range, map), &named, payload, started);
             controls.push(AliasedControl {
                 meta,
                 module_id: control.module.clone(),
