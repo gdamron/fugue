@@ -25,9 +25,6 @@ pub(super) struct Line {
     ys: Box<[f32]>,
     /// The rise over each segment's run, so a read costs one multiply.
     slopes: Box<[f32]>,
-    /// The segment the last read fell in. A signal moves a little between
-    /// samples, so the next read starts here.
-    segment: usize,
 }
 
 impl Line {
@@ -49,7 +46,6 @@ impl Line {
             xs: points.iter().map(|point| point.0).collect(),
             ys: points.iter().map(|point| point.1).collect(),
             slopes: slopes.into_boxed_slice(),
-            segment: 0,
         })
     }
 
@@ -57,7 +53,7 @@ impl Line {
     /// number or is at or below the first point, the last point's value at
     /// or past the last point, and the straight line between.
     #[inline]
-    pub(super) fn at(&mut self, x: f32) -> f32 {
+    pub(super) fn at(&self, x: f32) -> f32 {
         let last = self.xs.len() - 1;
         if !(x > self.xs[0] && x.is_finite()) {
             return self.ys[0];
@@ -65,15 +61,14 @@ impl Line {
         if x >= self.xs[last] {
             return self.ys[last];
         }
-        // `x` lies inside the line, so both walks stop before the ends.
-        let mut i = self.segment;
-        while x < self.xs[i] {
-            i -= 1;
-        }
-        while x >= self.xs[i + 1] {
-            i += 1;
-        }
-        self.segment = i;
+        // `x` lies inside the line: the segment is how many of the points
+        // after the first are at or below it. Counting them all, with no
+        // branch to guess wrong, beats a search for a signal that jumps
+        // about, and a line has at most 32 points.
+        let i = self.xs[1..]
+            .iter()
+            .map(|&point| usize::from(point <= x))
+            .sum::<usize>();
         let y = self.ys[i] + self.slopes[i] * (x - self.xs[i]);
         // Rounding at the edge of the float range must not reach a sink.
         y.clamp(f32::MIN, f32::MAX)
