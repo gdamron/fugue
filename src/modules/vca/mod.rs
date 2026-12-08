@@ -23,6 +23,7 @@ use self::controls::{LEVEL, TABLE};
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 
 /// The rate a VCA built without one glides at.
 pub const DEFAULT_RATE: u32 = 48_000;
@@ -163,6 +164,14 @@ impl Module for Vca {
             }
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

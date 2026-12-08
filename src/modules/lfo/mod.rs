@@ -50,6 +50,7 @@ use self::controls::{BPM, DIVISION, PHASE, RATE, RATE_MOD_DEPTH, TABLE, WAVEFORM
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 
 /// Low Frequency Oscillator for modulation.
 ///
@@ -108,6 +109,8 @@ pub struct Lfo {
     // Input values
     inputs: inputs::LfoInputs,
     prev_sync: f32,
+    /// The last frame the last block played, whose rate a rest holds.
+    last_frame: usize,
 
     // Cached outputs
     outputs: outputs::LfoOutputs,
@@ -139,6 +142,7 @@ impl Lfo {
             cells,
             inputs: inputs::LfoInputs::new(),
             prev_sync: 0.0,
+            last_frame: 0,
             outputs: outputs::LfoOutputs::new(),
         };
         for index in 0..TABLE.len() {
@@ -180,6 +184,17 @@ impl Lfo {
         self.exact = Phase::ZERO;
     }
 
+    /// The rate frame `i` plays at, in Hz: its note value's at the tempo
+    /// while synced, else its rate, either with its rate modulation.
+    #[inline]
+    fn rate_at(&self, i: usize) -> f64 {
+        let rate_mod = self.inputs.rate_mod(i) * self.rate_mod_depth;
+        match self.synced {
+            Some(hz) => (hz + f64::from(rate_mod)).clamp(0.001, 100.0),
+            None => f64::from((self.rate + rate_mod).clamp(0.001, 100.0)),
+        }
+    }
+
     /// Generates the sample for frame `i` based on current waveform and phase.
     fn generate(&mut self, i: usize) -> f32 {
         // Check for sync trigger (rising edge detection)
@@ -189,13 +204,7 @@ impl Lfo {
         }
         self.prev_sync = self.inputs.sync(i);
 
-        let base_rate = self.rate;
-        let rate_mod_depth = self.rate_mod_depth;
         let waveform = self.waveform;
-
-        // Calculate effective rate with modulation
-        let effective_freq =
-            (base_rate + self.inputs.rate_mod(i) * rate_mod_depth).clamp(0.001, 100.0);
 
         let offset = self.offset.next_value();
         let phase = if offset == 0.0 {
@@ -220,12 +229,7 @@ impl Lfo {
         };
 
         // Advance phase
-        let freq = if let Some(hz) = self.synced {
-            let rate_mod = f64::from(self.inputs.rate_mod(i) * rate_mod_depth);
-            (hz + rate_mod).clamp(0.001, 100.0)
-        } else {
-            f64::from(effective_freq)
-        };
+        let freq = self.rate_at(i);
         self.exact
             .advance(PhaseStep::per_sample(freq, f64::from(self.sample_rate)));
         self.phase = self.exact.to_f32();
@@ -251,7 +255,22 @@ impl Module for Lfo {
             let out = self.generate(i);
             self.outputs.set_bipolar(i, out);
         }
+        if frames > 0 {
+            self.last_frame = frames - 1;
+        }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest_advance(frames);
+    }
+
+    fn output_bounds(&self, output: usize) -> Option<(f32, f32)> {
+        Self::rest_output_bounds(output)
     }
 
     fn inputs(&self) -> &[&str] {

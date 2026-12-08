@@ -67,6 +67,7 @@ mod controls;
 mod factory;
 mod inputs;
 mod outputs;
+mod skip;
 mod tail;
 
 pub use self::factory::MixerFactory;
@@ -156,6 +157,8 @@ pub struct Mixer {
     /// Each channel's last pan and its left and right gains, so the pan law's
     /// cosine and sine are worked out only when the pan moves.
     pan_gains: [PanGains; MAX_CHANNELS],
+    /// Which channels this block's mix works out (see `skip`).
+    audible: [bool; MAX_CHANNELS],
     /// How many channels' ramps hold what was last heard: the channel count
     /// once a block has played, or what a predecessor handed on before then
     /// (see [`Mixer::carry_on_from`]), which may be more channels than this
@@ -186,6 +189,7 @@ impl Mixer {
             pans: [LinearRamp::new(0.0, frames); MAX_CHANNELS],
             master: LinearRamp::new(0.0, frames),
             pan_gains: [PanGains::UNSET; MAX_CHANNELS],
+            audible: [true; MAX_CHANNELS],
             heard: 0,
             tails: tail::Tails::new(frames),
             input_state: inputs::MixerInputs::new(channels),
@@ -320,6 +324,9 @@ impl Mixer {
         let mut right = 0.0;
 
         for ch in 0..self.channels {
+            if !self.audible[ch] {
+                continue;
+            }
             let level_cv = self.input_state.level_cv(ch, i);
             let level = self.levels[ch].next_value();
             let channel_out = self.input_state.audio(ch, i) * level * level_cv;
@@ -395,6 +402,7 @@ impl Module for Mixer {
 
     fn process(&mut self, frames: usize) -> bool {
         self.follow_controls();
+        self.mark_audible(frames);
         self.tails.start_block();
         if self.tails.playing() {
             for i in 0..frames {
@@ -413,6 +421,14 @@ impl Module for Mixer {
             inputs.audio(ch, i) * inputs.level_cv(ch, i)
         });
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

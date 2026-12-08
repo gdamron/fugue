@@ -18,6 +18,7 @@ use self::controls::{RELEASE as RELEASE_CONTROL, SUSTAIN as SUSTAIN_CONTROL, TAB
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 
 /// Factory for constructing ADSR modules from configuration.
 pub struct AdsrFactory;
@@ -282,6 +283,14 @@ impl Module for Adsr {
             i += 1;
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

@@ -21,6 +21,7 @@ pub use self::waveform::OscillatorType;
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 mod waveform;
 
 /// Sine approximation over the full cycle via a shaped parabolic fit.
@@ -127,6 +128,8 @@ pub struct Oscillator {
     phase: f32,
     /// One sample's length in seconds, for the phase step.
     sample_period: f64,
+    /// The last frame the last block played, whose pitch a rest holds.
+    last_frame: usize,
 
     // Controls, applied on the thread running the oscillator.
     frequency: f32,
@@ -159,6 +162,7 @@ impl Oscillator {
             exact: Phase::ZERO,
             phase: 0.0,
             sample_period: 1.0 / f64::from(sample_rate.max(1)),
+            last_frame: 0,
             frequency: 440.0,
             waveform: OscillatorType::Sine,
             fm_amount: 0.0,
@@ -339,7 +343,18 @@ impl Module for Oscillator {
             self.outputs.set(i, audio);
             i += 1;
         }
+        if frames > 0 {
+            self.last_frame = frames - 1;
+        }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest_advance(frames);
     }
 
     fn inputs(&self) -> &[&str] {

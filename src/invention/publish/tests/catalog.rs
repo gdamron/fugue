@@ -35,15 +35,15 @@ pub(super) const DAC_ONLY: &str = r#"{
     "connections": []
 }"#;
 
-const SUBJECT: &str = "subject";
+pub(super) const SUBJECT: &str = "subject";
 
 /// Blocks rendered while other threads write and read the surface.
 const CONTENDED_BLOCKS: usize = 8;
 
 /// The rig under test, and whether its subject's blocks are allowed to
 /// allocate (see [`ALLOCATES`]) and have.
-struct Subject {
-    rig: Rig,
+pub(super) struct Subject {
+    pub(super) rig: Rig,
     may_allocate: bool,
     allocated: bool,
 }
@@ -51,7 +51,7 @@ struct Subject {
 impl Subject {
     /// One block rendered with every control-side lock held elsewhere,
     /// which must neither wait for a lock nor allocate nor free.
-    fn clean_block(&mut self, step: &str) -> Result<(), String> {
+    pub(super) fn clean_block(&mut self, step: &str) -> Result<(), String> {
         match block_while_held(&mut self.rig, || ()) {
             Ok((0, 0)) => Ok(()),
             Ok(_) if self.may_allocate => {
@@ -308,6 +308,10 @@ pub(super) fn exercise_in(
             live.write_input(SUBJECT, "frequency", frequency).unwrap();
             live.write_input(SUBJECT, "gate", gate).unwrap();
             subject.clean_block(&format!("note, gate {gate} at {frequency}"))?;
+        }
+        let voiced = type_id == super::catalog_voices::VOICED;
+        if voiced && crate::invention::development::rest::resting_on() {
+            super::catalog_voices::rest_and_wake(&mut subject)?;
         }
     }
     reached.allocated = subject.allocated;

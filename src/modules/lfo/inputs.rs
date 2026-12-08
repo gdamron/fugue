@@ -65,7 +65,12 @@ impl LfoInputs {
 
     /// The patched tempo at the block's start, while `bpm` is patched.
     pub fn bpm(&self) -> Option<f32> {
-        self.bpm_connected.then_some(self.bpm[0])
+        self.bpm_at(0)
+    }
+
+    /// The patched tempo at frame `i`, if any.
+    pub fn bpm_at(&self, i: usize) -> Option<f32> {
+        self.bpm_connected.then_some(self.bpm[i])
     }
 }
 
