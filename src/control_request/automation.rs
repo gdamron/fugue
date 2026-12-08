@@ -84,6 +84,11 @@ impl AutomationSlots {
         }
     }
 
+    /// Whether a write is waiting for the module to take it.
+    pub(super) fn waiting(&self) -> bool {
+        self.pending.load(Ordering::Relaxed)
+    }
+
     /// Whether event writes are queued, each kept, rather than coalesced.
     pub(super) fn queues_events(&self) -> bool {
         self.events.queues()

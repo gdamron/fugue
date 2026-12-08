@@ -8,6 +8,7 @@ use crate::modules::dac::device_sample;
 use crate::scripting::ScriptManager;
 use crate::{ControlValue, Invention, InventionBuilder, InventionHandles, ModuleRegistry};
 
+use super::development::rest::RestingScope;
 use super::graph::ended::is_end_output;
 use super::graph::SignalGraph;
 use super::orchestration::{ModulePorts, OrchestrationRuntime, RuntimeController, RuntimeSnapshot};
@@ -31,6 +32,7 @@ mod reload;
 #[cfg(test)]
 mod reload_tests;
 mod replay;
+mod resting;
 mod timed_edits;
 mod timed_writes;
 mod view_reading;
@@ -73,6 +75,9 @@ pub struct RenderEngine {
     /// A replaced invention's timed edit changes not yet taken (see
     /// [`Self::take_request_changes`]).
     edit_changes: timed_edits::EditChanges,
+    /// Whether development instances rest as it renders (see
+    /// [`Self::set_resting`]).
+    resting: bool,
 }
 
 impl RenderEngine {
@@ -99,6 +104,7 @@ impl RenderEngine {
             notes: None,
             settled_writes: Default::default(),
             edit_changes: Default::default(),
+            resting: crate::invention::development::rest::DEFAULT_ON,
         }
     }
 
@@ -263,6 +269,7 @@ impl RenderEngine {
             .clone()
             .ok_or_else(|| "no invention loaded".to_string())?;
         let mut graph = shared.lock().unwrap();
+        let _resting = RestingScope::enter(self.resting);
 
         let frames_total = output.len() / 2;
         let block = graph.block_size.clamp(1, crate::MAX_BLOCK);

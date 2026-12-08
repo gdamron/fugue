@@ -44,6 +44,7 @@ pub mod wasm;
 pub use flush_to_zero::flush_to_zero_enabled;
 
 // Re-export core traits
+pub use traits::rest::{InputBounds, Ports, Skip, Unbounded};
 pub use traits::{
     tidy_key, validate_port, ControlKind, ControlMeta, ControlScale, ControlSurface, ControlValue,
     ControlWidget, FeedbackCut, Module, NumberFormat, NumberHints, SinkModule, SinkOutput,

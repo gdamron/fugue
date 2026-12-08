@@ -48,6 +48,22 @@ impl DevelopmentModule {
                 .copy_from_slice(&self.graph.out_bufs[from][base..base + frames]);
         }
     }
+
+    /// Wakes a resting instance: moves what keeps time on, so it is where
+    /// it would have been had it never rested.
+    pub(super) fn catch_up(&mut self) {
+        self.rest.wake(&mut self.graph);
+    }
+
+    /// Before a write lands: a resting instance catches up first, on the
+    /// values it rested with, so the write takes effect from now and never
+    /// on the frames it slept through.
+    pub(super) fn wake_for_write(&mut self) {
+        self.rest.dirty = true;
+        if self.rest.resting {
+            self.catch_up();
+        }
+    }
 }
 
 /// Runs acyclic module `m` over the whole block: its routes summed into

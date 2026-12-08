@@ -21,6 +21,7 @@ mod control_validation;
 pub(crate) mod exact_number;
 mod feedback_cut;
 pub(crate) mod labels;
+pub mod rest;
 mod stored_notes;
 
 pub use control_hints::{ControlScale, ControlWidget, NumberFormat, NumberHints};
@@ -727,6 +728,56 @@ pub trait Module: Send {
         self.inputs()
             .get(index)
             .is_some_and(|name| name.starts_with("audio") || *name == "sidechain")
+    }
+
+    /// For resting (see [`rest`]): `Some(inputs)` when output port `output`
+    /// is exactly zero now and stays exactly zero, however long the module
+    /// is not processed, for as long as each input in `inputs` carries only
+    /// zeros. An envelope at rest with its gate low (`Some(gate)`); a vca
+    /// whose level is patched (`Some(level)`). `None`, the default, when it
+    /// may sound. Asked on the audio thread after a block the module
+    /// processed: it must not allocate, lock or free.
+    fn silent_while(&self, _output: usize) -> Option<rest::Ports> {
+        None
+    }
+
+    /// For resting (see [`rest`]): whether the module can be skipped while
+    /// its holder rests without changing what is heard later, and how.
+    /// The default, [`rest::Skip::Never`], keeps the holder awake. Asked
+    /// on the audio thread after a block the module processed.
+    fn skip(&self, _inputs: &dyn rest::InputBounds) -> rest::Skip {
+        rest::Skip::Never
+    }
+
+    /// For resting: the lowest and highest values output port `output` can
+    /// carry from now on, whatever the module's inputs carry, when they are
+    /// known (an LFO's unipolar output stays within 0 and 1). `None`, the
+    /// default, when they are not. Lets a module downstream bound how long
+    /// it takes to settle (see [`rest::InputBounds`]).
+    fn output_bounds(&self, _output: usize) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// Moves the module on by `frames` frames it was not processed for,
+    /// exactly as processing them would have, for one whose
+    /// [`Module::skip`] said [`rest::Skip::Exact`]: in constant time,
+    /// however many frames. Called on the audio thread as its holder wakes,
+    /// with the inputs `skip` named holding the values they had.
+    fn advance(&mut self, _frames: u64) {}
+
+    /// How many development instances in this module, itself included and
+    /// at any depth, rested through the last block (see [`rest`]). For
+    /// tests and benches.
+    fn resting_instances(&self) -> usize {
+        0
+    }
+
+    /// Whether an automation write is waiting for this module or, in a
+    /// development, for any module inside it: a resting instance wakes for
+    /// one. One `Relaxed` load per declared module.
+    fn automation_waiting(&self) -> bool {
+        self.declared()
+            .is_some_and(|(_, cells)| cells.automation_waiting())
     }
 
     /// Ids of modules whose controls this module writes during
