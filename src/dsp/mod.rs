@@ -9,6 +9,7 @@
 //! - [`Damper`] - One-pole lowpass filter
 //! - [`Allpass`] - Schroeder allpass diffuser
 //! - [`LinearRamp`] - A value that glides to each new target
+//! - [`Phase`] / [`PhaseStep`] - A phase that keeps exact time however long it runs
 //! - [`BlockRamp`] - A once-per-block value spread across the block
 //! - [`Svf`] - Resonant state-variable filter (lowpass, bandpass, highpass, notch)
 //! - [`Rng`] - A fast seeded random number generator for the audio thread
@@ -47,6 +48,7 @@ mod halfband;
 mod limiter;
 mod one_pole;
 mod oversampler;
+mod phase;
 pub(crate) mod physical;
 mod pink;
 mod ramp;
@@ -80,6 +82,7 @@ pub use grains::{
 pub use limiter::LookaheadLimiter;
 pub use one_pole::{OnePole, OnePoleOutput};
 pub use oversampler::{Factor, Oversampler};
+pub use phase::{Phase, PhaseStep};
 pub use pink::PinkFilter;
 pub use ramp::LinearRamp;
 pub use rng::Rng;

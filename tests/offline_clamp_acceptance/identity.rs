@@ -1,6 +1,7 @@
 //! Criterion: an invention whose output stays within the clamp's range
 //! renders byte-identical to before the clamp existed. The hashes below were
-//! computed on the unclamped render and pin it.
+//! computed on the unclamped render and pin it (re-taken when the
+//! oscillator's phase became exact, which moved its samples by rounding).
 
 use super::support::*;
 
@@ -44,5 +45,5 @@ fn a_soft_clipped_sine_is_unchanged() {
     assert_untouched(&soft_clipped_sine(), SOFT_CLIPPED, "soft-clipped sine");
 }
 
-pub const SINE: u64 = 17960443412532431601;
-pub const SOFT_CLIPPED: u64 = 8167537214704235809;
+pub const SINE: u64 = 16024865619876545429;
+pub const SOFT_CLIPPED: u64 = 16837018566101635605;

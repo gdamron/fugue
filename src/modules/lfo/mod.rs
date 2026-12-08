@@ -36,7 +36,7 @@ use crate::control_request::{
     apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::LinearRamp;
+use crate::dsp::{LinearRamp, Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
@@ -98,11 +98,11 @@ pub struct Lfo {
     /// Whether a block has run: a phase written before then (a
     /// development's starting value) is where the LFO starts, not a glide.
     started: bool,
-    /// The phase the LFO advances, kept in `f64` so a cycle lasts its rate or
-    /// note value to the sample, however slow (an `f32` phase drifts by a few
-    /// samples a cycle, and off rate by a percent below 0.1 Hz). `phase` is
-    /// its `f32` copy, which the waveforms read.
-    precise: f64,
+    /// The phase the LFO advances, kept exact so a cycle lasts its rate or
+    /// note value to the sample however long it runs (an `f32` phase
+    /// drifts by a few samples a cycle, and off rate by a percent below
+    /// 0.1 Hz). `phase` is its `f32` copy, which the waveforms read.
+    exact: Phase,
     cells: Arc<ControlCells>,
 
     // Input values
@@ -135,7 +135,7 @@ impl Lfo {
             offset: LinearRamp::new(0.0, (PHASE_GLIDE * sample_rate as f32).round() as u32),
             synced: None,
             started: false,
-            precise: 0.0,
+            exact: Phase::ZERO,
             cells,
             inputs: inputs::LfoInputs::new(),
             prev_sync: 0.0,
@@ -177,7 +177,7 @@ impl Lfo {
     /// Resets the phase to zero.
     pub fn reset(&mut self) {
         self.phase = 0.0;
-        self.precise = 0.0;
+        self.exact = Phase::ZERO;
     }
 
     /// Generates the sample for frame `i` based on current waveform and phase.
@@ -185,7 +185,7 @@ impl Lfo {
         // Check for sync trigger (rising edge detection)
         if self.inputs.sync(i) > 0.5 && self.prev_sync <= 0.5 {
             self.phase = 0.0;
-            self.precise = 0.0;
+            self.exact = Phase::ZERO;
         }
         self.prev_sync = self.inputs.sync(i);
 
@@ -226,10 +226,9 @@ impl Lfo {
         } else {
             f64::from(effective_freq)
         };
-        self.precise += freq / f64::from(self.sample_rate);
-        self.precise -= self.precise.floor();
-        // A phase a hair below a whole cycle can round up to exactly one.
-        self.phase = (self.precise as f32).min(1.0 - f32::EPSILON);
+        self.exact
+            .advance(PhaseStep::per_sample(freq, f64::from(self.sample_rate)));
+        self.phase = self.exact.to_f32();
 
         sample
     }

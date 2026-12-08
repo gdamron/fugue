@@ -5,7 +5,9 @@
 //! single source, drops that one cable at `BEFORE`, and hashes every output
 //! sample's bits. The expected hashes were recorded from the full-unpatch
 //! release as it stood before the partial release was added, so any change
-//! to a full unpatch's samples, even the last bit, fails here.
+//! to a full unpatch's samples, even the last bit, fails here. The
+//! oscillator's were re-taken when its phase became exact, which moved its
+//! samples by rounding.
 
 use super::*;
 
@@ -315,25 +317,25 @@ const PINNED: &[(&str, &str, Mode, u64)] = &[
         "oscillator frequency",
         "disconnect",
         Mode::Offline,
-        0xe66b755a1d4ef988,
+        0xdea6f88e0b5d5318,
     ),
     (
         "oscillator frequency",
         "disconnect",
         Mode::Live,
-        0x902ca2e91e1050e8,
+        0x01faf2193537e070,
     ),
     (
         "oscillator frequency",
         "remove source",
         Mode::Offline,
-        0xe66b755a1d4ef988,
+        0xdea6f88e0b5d5318,
     ),
     (
         "oscillator frequency",
         "remove source",
         Mode::Live,
-        0x902ca2e91e1050e8,
+        0x01faf2193537e070,
     ),
     (
         "audio into a vca",

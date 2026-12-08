@@ -152,3 +152,21 @@ fn values_written_before_the_first_block_start_there() {
     assert_eq!(a, b);
     assert_eq!(a[100], source(100), "mix 0 from the first sample");
 }
+
+/// The sweep keeps exact time: after ten minutes at a slow rate its phase
+/// is within 1e-6 cycles of the rate times the time.
+#[test]
+fn the_sweep_keeps_exact_time_for_ten_minutes() {
+    let mut phaser = Phaser::new(RATE_HZ);
+    phaser.set_control("rate", 0.15).unwrap();
+    // The first block takes the rate and makes the first update.
+    phaser.process(UPDATE);
+    let updates = 600 * RATE_HZ as usize / UPDATE;
+    for _ in 1..updates {
+        phaser.update(UPDATE);
+    }
+    let seconds = (updates * UPDATE) as f64 / f64::from(RATE_HZ);
+    let exact = (f64::from(0.15f32) * seconds).fract();
+    let off = (phaser.phase.cycles() - exact).abs();
+    assert!(off.min(1.0 - off) < 1e-6, "{off} cycles off");
+}

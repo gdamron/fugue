@@ -6,6 +6,7 @@ use crate::control_request::{
     apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
+use crate::dsp::{Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
@@ -118,8 +119,14 @@ pub(crate) fn built(
 /// - `frequency_mod_depth`: Frequency modulation depth in Hz (default: 0.0)
 /// - `amplitude_mod_depth`: Amplitude modulation depth 0.0-1.0 (default: 0.0)
 pub struct Oscillator {
+    /// Where the oscillator is in its cycle, kept exact however long it
+    /// runs (an `f32` accumulator drifts about 72 samples in ten minutes at
+    /// 220 Hz).
+    exact: Phase,
+    /// `exact` as the `f32` the waveforms read, in `[0, 1)`.
     phase: f32,
-    sample_rate: u32,
+    /// One sample's length in seconds, for the phase step.
+    sample_period: f64,
 
     // Controls, applied on the thread running the oscillator.
     frequency: f32,
@@ -149,8 +156,9 @@ impl Oscillator {
     /// An oscillator holding what `cells` hold, applied (so clamped).
     fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
         let mut osc = Self {
+            exact: Phase::ZERO,
             phase: 0.0,
-            sample_rate,
+            sample_period: 1.0 / f64::from(sample_rate.max(1)),
             frequency: 440.0,
             waveform: OscillatorType::Sine,
             fm_amount: 0.0,
@@ -212,8 +220,23 @@ impl Oscillator {
         let _ = apply_declared(self, AMPLITUDE_MOD_DEPTH, RtValue::F32(amount));
     }
 
+    /// The step `frequency` Hz takes each sample.
+    #[inline(always)]
+    fn step(&self, frequency: f32) -> PhaseStep {
+        PhaseStep::from_cycles(f64::from(frequency) * self.sample_period)
+    }
+
+    /// The step every frame of this block takes, when nothing modulates
+    /// the frequency: the control's, with no frequency signal and no FM.
+    #[inline]
+    fn steady_step(&self, control_frequency: f32, fm_amount: f32) -> Option<PhaseStep> {
+        (!self.inputs.frequency_connected() && fm_amount == 0.0)
+            .then(|| self.step(control_frequency))
+    }
+
     /// Generates frame `i` from scalar controls sampled for this process call
-    /// and modulation inputs that remain audio-rate.
+    /// and modulation inputs that remain audio-rate, stepping by `steady`
+    /// when the block's step is known ahead.
     #[inline(always)]
     fn generate_sample_with(
         &mut self,
@@ -222,10 +245,8 @@ impl Oscillator {
         fm_amount: f32,
         am_amount: f32,
         osc_type: OscillatorType,
+        steady: Option<PhaseStep>,
     ) -> f32 {
-        let base_freq = self.inputs.frequency(i, control_frequency);
-        let modulated_freq = base_freq + (self.inputs.fm(i) * fm_amount);
-
         let sample = match osc_type {
             OscillatorType::Sine => fast_sine(self.phase),
             OscillatorType::Square => {
@@ -239,12 +260,14 @@ impl Oscillator {
             OscillatorType::Triangle => 4.0 * (self.phase - 0.5).abs() - 1.0,
         };
 
-        self.phase += modulated_freq / self.sample_rate as f32;
-        // Through-zero FM makes the step negative; `%` keeps the sign, so
-        // wrap with `floor` to hold the phase in [0, 1] either way (a tiny
-        // negative phase rounds up to exactly 1.0, which every waveform
-        // still maps into [-1, 1]).
-        self.phase -= self.phase.floor();
+        let step = steady.unwrap_or_else(|| {
+            let base_freq = self.inputs.frequency(i, control_frequency);
+            self.step(base_freq + self.inputs.fm(i) * fm_amount)
+        });
+        // Through-zero FM makes the step negative, and the phase wraps
+        // backwards; a step past a cycle keeps its fraction.
+        self.exact.advance(step);
+        self.phase = self.exact.to_f32();
 
         let amp_scale = if am_amount > 0.0 {
             let normalized_amp = (self.inputs.am(i) + 1.0) * 0.5;
@@ -269,11 +292,13 @@ impl Oscillator {
             self.fm_amount,
             self.am_amount,
             self.waveform,
+            None,
         )
     }
 
     /// Resets the oscillator phase to zero.
     pub fn reset(&mut self) {
+        self.exact = Phase::ZERO;
         self.phase = 0.0;
     }
 
@@ -299,11 +324,18 @@ impl Module for Oscillator {
         let fm_amount = self.fm_amount;
         let am_amount = self.am_amount;
         let osc_type = self.waveform;
+        let steady = self.steady_step(control_frequency, fm_amount);
 
         let mut i = 0;
         while i < frames {
-            let audio =
-                self.generate_sample_with(i, control_frequency, fm_amount, am_amount, osc_type);
+            let audio = self.generate_sample_with(
+                i,
+                control_frequency,
+                fm_amount,
+                am_amount,
+                osc_type,
+                steady,
+            );
             self.outputs.set(i, audio);
             i += 1;
         }
@@ -496,6 +528,60 @@ mod tests {
 
         // Each step moves the phase back an eighth of a cycle from 0.
         assert_eq!(&osc.output_block(0)[..4], &[-1.0, 0.75, 0.5, 0.25]);
+    }
+
+    /// A steady saw keeps exact time: after a minute its phase is within
+    /// 1e-9 cycles of the frequency times the time (an `f32` accumulator
+    /// was about 0.03 cycles off).
+    #[test]
+    fn a_steady_oscillator_keeps_exact_time() {
+        let sample_rate = 48_000;
+        let mut osc = Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(220.0);
+        let blocks = 60 * sample_rate as usize / MAX_BLOCK;
+        for _ in 0..blocks {
+            osc.process(MAX_BLOCK);
+        }
+        let frames = blocks * MAX_BLOCK;
+        let exact = (220.0 * frames as f64 / f64::from(sample_rate)).fract();
+        let off = (osc.exact.cycles() - exact).abs();
+        assert!(off.min(1.0 - off) < 1e-9, "{off} cycles off");
+    }
+
+    /// A frequency signal and FM step the phase sample by sample; at a
+    /// steady value they land exactly where the control's block step
+    /// does.
+    #[test]
+    fn a_signal_steps_the_phase_as_the_control_does() {
+        let sample_rate = 48_000;
+        let mut by_control =
+            Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(330.0);
+        let mut by_signal = Oscillator::new(sample_rate, OscillatorType::Sawtooth);
+        by_signal.set_input_connected(0, true);
+        let mut by_fm = Oscillator::new(sample_rate, OscillatorType::Sawtooth)
+            .with_frequency(0.0)
+            .with_fm_amount(330.0);
+        for _ in 0..100 {
+            by_signal.input_block_mut(0).fill(330.0);
+            by_fm.input_block_mut(1).fill(1.0);
+            for osc in [&mut by_control, &mut by_signal, &mut by_fm] {
+                osc.process(MAX_BLOCK);
+            }
+        }
+        assert_eq!(by_signal.exact, by_control.exact);
+        assert_eq!(by_fm.exact, by_control.exact);
+    }
+
+    /// A non-finite frequency for a sample holds the phase rather than
+    /// losing it: the oscillator carries on once the signal is sane.
+    #[test]
+    fn a_non_finite_frequency_holds_the_phase() {
+        let mut osc = Oscillator::new(48_000, OscillatorType::Sawtooth);
+        osc.set_input_connected(0, true);
+        let frequency = osc.input_block_mut(0);
+        frequency[..4].copy_from_slice(&[12_000.0, f32::NAN, f32::INFINITY, 12_000.0]);
+        osc.process(4);
+        assert_eq!(&osc.output_block(0)[..4], &[-1.0, -0.5, -0.5, -0.5]);
+        assert_eq!(osc.phase, 0.5);
     }
 
     #[test]

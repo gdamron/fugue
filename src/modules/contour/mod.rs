@@ -210,7 +210,7 @@ impl Contour {
         if self.connected[FREQUENCY_MOD_IN] {
             hz += finite_or(self.inputs[FREQUENCY_MOD_IN][i], 0.0) * self.frequency_mod_depth;
         }
-        let mut frequency = finite_or(hz / self.sample_rate, 0.0).max(0.0);
+        let mut frequency = (f64::from(finite_or(hz, 0.0)) / f64::from(self.sample_rate)).max(0.0);
         if self.connected[CLOCK_IN] {
             if let Some(clocked) = self.clock.frequency() {
                 frequency = clocked;

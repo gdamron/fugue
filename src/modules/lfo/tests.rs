@@ -209,7 +209,7 @@ fn a_synced_lfo_holds_the_beat_for_five_minutes() {
             lfo.process(128);
         }
         let expected = (frames % cycle_frames) as f64 / cycle_frames as f64;
-        let mut error = (lfo.precise - expected).abs();
+        let mut error = (lfo.exact.cycles() - expected).abs();
         error = error.min(1.0 - error);
         let seconds = error * cycle_frames as f64 / 48_000.0;
         assert!(seconds < 1e-3, "{division}: {seconds} s off the beat");

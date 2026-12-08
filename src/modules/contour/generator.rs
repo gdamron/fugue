@@ -22,10 +22,10 @@ pub(super) struct Modes {
 }
 
 /// One sample's settings, each 0..1 except `frequency` (over the sample
-/// rate).
+/// rate, in `f64` so a loop keeps exact time).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Params {
-    pub frequency: f32,
+    pub frequency: f64,
     pub shape: f32,
     pub slope: f32,
     pub smoothness: f32,
@@ -82,7 +82,7 @@ impl Generator {
             output,
             range,
         } = self.modes;
-        let mut frequency = params.frequency.clamp(0.0, MAX_FREQUENCY);
+        let mut cycles = params.frequency.clamp(0.0, f64::from(MAX_FREQUENCY));
         let mut pw = params.slope;
         if range == Range::Control && pw < 0.5 {
             // More of the knob for short attacks.
@@ -90,8 +90,9 @@ impl Generator {
         }
         if drive.clock.is_some() && mode == RampMode::Ar {
             // A clock-driven AR becomes a trapezoid as the slope skews.
-            frequency *= 1.0 + 2.0 * (pw - 0.5).abs();
+            cycles *= f64::from(1.0 + 2.0 * (pw - 0.5).abs());
         }
+        let frequency = cycles as f32;
         // At high frequencies, ease off shaping and folding so the
         // harmonics they add stay below Nyquist.
         let steepness = 3.0 + (pw - 0.5).abs() * 5.0;
@@ -125,8 +126,7 @@ impl Generator {
         } else {
             [pw; CHANNELS]
         };
-        self.ramp
-            .step(mode, output, range, frequency, &widths, drive);
+        self.ramp.step(mode, output, range, cycles, &widths, drive);
 
         let fold_out = |unipolar: f32| fold_scaled(tables, mode, unipolar, fold);
         let mut out = [0.0; CHANNELS];

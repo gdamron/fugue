@@ -5,7 +5,7 @@ const SR: f32 = 48_000.0;
 
 fn params(hz: f32) -> Params {
     Params {
-        frequency: hz / SR,
+        frequency: f64::from(hz) / f64::from(SR),
         shape: 0.5,
         slope: 0.5,
         smoothness: 0.5,
@@ -94,7 +94,7 @@ fn every_mode_stays_in_range_at_extreme_settings() {
                     .enumerate()
                 {
                     let p = Params {
-                        frequency: hz / SR,
+                        frequency: hz / f64::from(SR),
                         shape: x,
                         slope: 1.0 - x,
                         smoothness: x,
