@@ -14,7 +14,7 @@ upstream sequencer. The minimum query vocabulary is:
 
 | Selection | Contents |
 | --- | --- |
-| `{"kind":"overview"}` | Title/version/description, module id/type inventory, development declarations, counts for other authored sections |
+| `{"kind":"overview"}` | Title/version/description, module id/type inventory (with `voice_count` on a development instance that plays several voices), development declarations, counts for other authored sections |
 | `{"kind":"module","id":"voice_17"}` | Exact module, all incident connections, peer id/type summaries, exposed aliases, declared development and `$asset` references |
 | `{"kind":"development","name":"voice"}` | Declaration, local instances with wiring/peers/aliases, and inventory of its inline definition |
 | `{"kind":"value","pointer":"/modules/37/config/sequences/0"}` | Immediate object members or array elements, or the scalar itself |
