@@ -94,7 +94,7 @@ fn every_mode_stays_in_range_at_extreme_settings() {
                     .enumerate()
                 {
                     let p = Params {
-                        frequency: f64::from(hz) / f64::from(SR),
+                        frequency: hz / f64::from(SR),
                         shape: x,
                         slope: 1.0 - x,
                         smoothness: x,
