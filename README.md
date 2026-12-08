@@ -123,6 +123,13 @@ Listing one control name more than once fans it out to every target.
 Exposed names follow the interface conventions: the musical name of the
 gesture (`brightness`), not the inner module's key (`cutoff`).
 
+An instance of a development plays several voices of it with
+`"voice_count": N` (1 to 16) in its config: `frequency`, `gate` and
+`velocity` go through a `divisi`, every other input and control reaches every
+voice, and the outputs are summed. `"reuse_pitch": true` beside it sends a
+repeated pitch back to the voice that last played it. The instance is still
+one module, shown and saved as written.
+
 ### Run an Invention
 
 Define your invention in a JSON file:

@@ -33,6 +33,10 @@ impl CoreVersion {
     /// `target_range`, `description`, `unit` and `scale`.
     pub const DEVELOPMENT_CONTROL_MAPS: CoreVersion = CoreVersion::new(2026, 12, 0);
 
+    /// The core that first reads a development instance's `voice_count`
+    /// (and `reuse_pitch` beside it).
+    pub const DEVELOPMENT_VOICES: CoreVersion = CoreVersion::new(2026, 12, 0);
+
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
     }
@@ -132,6 +136,22 @@ impl Invention {
     /// bumps the crate version with it, so a released core and a later build
     /// never share a version yet read different fields.
     pub fn features_minimum_core(&self) -> Option<CoreVersion> {
+        self.features_minimum_within(&[])
+    }
+
+    /// [`Self::features_minimum_core`] for a document whose enclosing
+    /// documents declare the developments named `outer`, which its modules
+    /// may be instances of too.
+    fn features_minimum_within(&self, outer: &[&str]) -> Option<CoreVersion> {
+        let mut developments = outer.to_vec();
+        developments.extend(self.developments.iter().map(|spec| spec.name.as_str()));
+        // A builtin's own `voice_count` (a divisi's) is no development's.
+        let voices = (self.modules.iter())
+            .any(|spec| {
+                let configured = spec.config.get(super::development::voices::VOICE_COUNT);
+                configured.is_some() && developments.contains(&spec.module_type.as_str())
+            })
+            .then_some(CoreVersion::DEVELOPMENT_VOICES);
         let ranges = (self.controls.iter())
             .any(|control| control.range.is_some())
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_RANGES);
@@ -145,8 +165,10 @@ impl Invention {
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_MAPS);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())
-            .filter_map(Invention::features_minimum_core);
-        ranges.into_iter().chain(maps).chain(definitions).max()
+            .filter_map(|definition| definition.features_minimum_within(&developments));
+        (ranges.into_iter().chain(maps).chain(voices))
+            .chain(definitions)
+            .max()
     }
 
     /// Raises `minimum_core_version`, here and in each inline development

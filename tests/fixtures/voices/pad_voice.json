@@ -1,0 +1,34 @@
+{
+  "version": "1.0.0",
+  "title": "Pad Voice",
+  "description": "A slow, sustained pad with a soft lowpass body and gentle LFO motion in the filter.",
+  "modules": [
+    {"id": "osc", "type": "oscillator", "config": {"waveform": "sawtooth"}},
+    {"id": "motion_lfo", "type": "lfo", "config": {"rate": 0.18, "waveform": "sine"}},
+    {"id": "filter", "type": "filter", "config": {"filter_type": "lowpass", "cutoff": 1500.0, "resonance": 0.18, "cutoff_mod_depth": 1600.0}},
+    {"id": "sus", "type": "sustain"},
+    {"id": "env", "type": "adsr", "config": {"attack": 0.65, "decay": 1.8, "sustain": 0.78, "release": 8}},
+    {"id": "vca", "type": "vca"}
+  ],
+  "connections": [
+    {"from": "motion_lfo", "from_port": "unipolar", "to": "filter", "to_port": "cutoff_mod"},
+    {"from": "osc", "from_port": "audio", "to": "filter", "to_port": "audio"},
+    {"from": "filter", "from_port": "audio", "to": "vca", "to_port": "audio"},
+    {"from": "env", "from_port": "envelope", "to": "vca", "to_port": "level"},
+    {"from": "sus", "from_port": "gate", "to": "env", "to_port": "gate"}
+  ],
+  "inputs": [
+    {"name": "frequency", "to": "osc", "to_port": "frequency"},
+    {"name": "gate", "to": "sus", "to_port": "gate"},
+    {"name": "pedal", "to": "sus", "to_port": "pedal"}
+  ],
+  "outputs": [
+    {"name": "audio", "from": "vca", "from_port": "audio"}
+  ],
+  "controls": [
+    {"name": "attack", "module": "env", "control": "attack"},
+    {"name": "release", "module": "env", "control": "release"},
+    {"name": "warmth", "module": "filter", "control": "cutoff"},
+    {"name": "motion", "module": "motion_lfo", "control": "rate"}
+  ]
+}
