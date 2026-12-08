@@ -8,8 +8,9 @@
 //! from [`wave_shapes`](super::wave_shapes), read from band-limited mip
 //! levels.
 
-use crate::dsp::BlockRamp;
+use crate::dsp::{BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::MAX_FREQUENCY;
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 use super::wave_shapes::wave_index;
 use super::wavetables::{follow_pitch, level_position, wavetables};
@@ -49,8 +50,9 @@ const INDICES: [usize; WAVES.len()] = {
 
 /// One chord note's wavetable voice.
 pub(super) struct ChordWaveVoice {
-    phase: f32,
-    frequency: BlockRamp,
+    /// Where the wave is in its cycle, kept exact however long it runs.
+    phase: Phase,
+    frequency: FrequencyRamp,
     level: BlockRamp,
     amplitude: BlockRamp,
     waveform: BlockRamp,
@@ -60,8 +62,8 @@ pub(super) struct ChordWaveVoice {
 impl ChordWaveVoice {
     pub fn new() -> Self {
         Self {
-            phase: 0.0,
-            frequency: BlockRamp::new(0.0),
+            phase: Phase::ZERO,
+            frequency: FrequencyRamp::new(0.0),
             level: BlockRamp::new(0.0),
             amplitude: BlockRamp::new(0.0),
             waveform: BlockRamp::new(0.0),
@@ -76,9 +78,10 @@ impl ChordWaveVoice {
 
     /// Adds a block at `frequency` (cycles per sample) and `amplitude` to
     /// `out`, `waveform` (0 to 1) along the waves.
-    pub fn render(&mut self, frequency: f32, amplitude: f32, waveform: f32, out: &mut [f32]) {
+    pub fn render(&mut self, frequency: f64, amplitude: f32, waveform: f32, out: &mut [f32]) {
         let size = out.len();
-        let frequency = frequency.clamp(1e-7, MAX_FREQUENCY);
+        let cycles = frequency.clamp(1e-7, f64::from(MAX_FREQUENCY));
+        let frequency = cycles as f32;
         // Fades the highest notes, which have few harmonics left.
         let amplitude = amplitude * (1.0 - 2.0 * frequency);
         let waveform = waveform.clamp(0.0, 1.0) * (WAVES.len() as f32 - 1.0001);
@@ -86,13 +89,13 @@ impl ChordWaveVoice {
         // than gliding from where it was.
         if !self.started || self.is_silent() {
             self.started = true;
-            self.frequency.snap(frequency);
+            self.frequency.snap(cycles);
             self.level.snap(level_position(frequency));
             self.waveform.snap(waveform);
         }
         let level = follow_pitch(&mut self.level, self.frequency.value(), frequency);
         let tables = wavetables();
-        let fs = self.frequency.steps(frequency, size);
+        let fs = self.frequency.steps(cycles, size);
         let levels = self.level.steps(level, size);
         let amplitudes = self.amplitude.steps(amplitude, size);
         let waveforms = self.waveform.steps(waveform, size);
@@ -100,14 +103,29 @@ impl ChordWaveVoice {
             .iter_mut()
             .zip(fs.zip(levels).zip(amplitudes.zip(waveforms)))
         {
-            self.phase += f0;
-            self.phase -= self.phase.floor();
-            let read = tables.locate(self.phase, level);
+            self.phase.advance(f0.step);
+            let read = tables.locate(self.phase.to_f32(), level);
             let integral = waveform as usize;
             let fractional = waveform - integral as f32;
             let a = tables.read(INDICES[integral], &read);
             let b = tables.read(INDICES[integral + 1], &read);
             *o += amplitude * (a + (b - a) * fractional);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let cycles = note_57();
+        let mut voice = ChordWaveVoice::new();
+        voice.render(cycles, 0.5, 0.5, &mut [0.0; 12]);
+        let start = voice.phase.cycles();
+        run(TEN_MINUTES, |out| voice.render(cycles, 0.5, 0.5, out));
+        assert_on_time("wave voice", voice.phase, start, cycles, TEN_MINUTES);
     }
 }

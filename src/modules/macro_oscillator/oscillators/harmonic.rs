@@ -2,7 +2,8 @@
 //! (MIT, Copyright 2016 Emilie Gillet), adapted to Fugue's block
 //! processing. See THIRD_PARTY_NOTICES.md.
 
-use crate::dsp::{sine, BlockRamp, BlockSteps};
+use crate::dsp::{sine, BlockRamp, BlockSteps, Phase};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// How many harmonics one oscillator renders.
 pub(in crate::modules::macro_oscillator) const HARMONIC_BATCH: usize = 12;
@@ -13,8 +14,9 @@ pub(in crate::modules::macro_oscillator) const HARMONIC_BATCH: usize = 12;
 /// Harmonics fade as they near Nyquist and stop there.
 pub(in crate::modules::macro_oscillator) struct HarmonicOscillator {
     first: usize,
-    phase: f32,
-    frequency: BlockRamp,
+    /// The fundamental's phase, kept exact however long it runs.
+    phase: Phase,
+    frequency: FrequencyRamp,
     amplitudes: [BlockRamp; HARMONIC_BATCH],
 }
 
@@ -24,8 +26,8 @@ impl HarmonicOscillator {
     pub fn new(first: usize) -> Self {
         Self {
             first: first.max(1),
-            phase: 0.0,
-            frequency: BlockRamp::new(0.0),
+            phase: Phase::ZERO,
+            frequency: FrequencyRamp::new(0.0),
             amplitudes: [BlockRamp::new(0.0); HARMONIC_BATCH],
         }
     }
@@ -33,31 +35,27 @@ impl HarmonicOscillator {
     /// Renders the harmonics of `frequency` (cycles per sample) at
     /// `amplitudes`, writing into `out` if this is the first batch and
     /// adding to it otherwise.
-    pub fn render(&mut self, frequency: f32, amplitudes: &[f32], out: &mut [f32]) {
+    pub fn render(&mut self, frequency: f64, amplitudes: &[f32], out: &mut [f32]) {
         let size = out.len();
-        let frequency = frequency.min(0.5);
+        let cycles = frequency.min(0.5);
+        let frequency = cycles as f32;
         let first = self.first as f32;
         let mut ams: [BlockSteps; HARMONIC_BATCH] = std::array::from_fn(|i| {
             let f = (frequency * (first + i as f32)).min(0.5);
             self.amplitudes[i].steps(amplitudes[i] * (1.0 - f * 2.0), size)
         });
-        let frequencies = self.frequency.steps(frequency, size);
+        let frequencies = self.frequency.steps(cycles, size);
 
         for (o, f) in out.iter_mut().zip(frequencies) {
-            self.phase += f;
-            if self.phase >= 1.0 {
-                self.phase -= 1.0;
-            }
-            let two_x = 2.0 * sine(self.phase);
+            self.phase.advance(f.step);
+            let phase = self.phase.to_f32();
+            let two_x = 2.0 * sine(phase);
             // The recurrence runs on Chebyshev polynomials of sin: term n
             // is a harmonic n at full level.
             let (mut previous, mut current) = if self.first == 1 {
                 (1.0, two_x * 0.5)
             } else {
-                (
-                    sine(self.phase * (first - 1.0) + 0.25),
-                    sine(self.phase * first),
-                )
+                (sine(phase * (first - 1.0) + 0.25), sine(phase * first))
             };
             let mut sum = 0.0;
             for am in ams.iter_mut() {
@@ -78,6 +76,7 @@ impl HarmonicOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
 
     /// Rising zero crossings of harmonic `n` alone, over 4800 samples at
     /// 0.01 cycles per sample.
@@ -111,5 +110,16 @@ mod tests {
             let got = crossings(n) as f32;
             assert!((got - expected).abs() <= 1.0, "harmonic {n}: {got}");
         }
+    }
+
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let cycles = note_57();
+        let mut osc = HarmonicOscillator::new(1);
+        let amplitudes = [0.5; HARMONIC_BATCH];
+        osc.render(cycles, &amplitudes, &mut [0.0; 12]);
+        let start = osc.phase.cycles();
+        run(TEN_MINUTES, |out| osc.render(cycles, &amplitudes, out));
+        assert_on_time("harmonics", osc.phase, start, cycles, TEN_MINUTES);
     }
 }

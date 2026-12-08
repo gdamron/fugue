@@ -2,18 +2,22 @@
 //! (MIT, Copyright 2016 Emilie Gillet), adapted to Fugue's block
 //! processing. See THIRD_PARTY_NOTICES.md.
 
-use crate::dsp::{sine, BlockRamp};
+use crate::dsp::{sine, BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// A train of grains: each cycle of the carrier windows a sine at the
 /// formant frequency, restarted at the cycle's start, so the formant
 /// rings as a fixed resonance over any pitch. The restart is smoothed
 /// with a polyBLEP.
 pub(in crate::modules::macro_oscillator) struct GrainletOscillator {
-    carrier_phase: f32,
+    /// The carrier's phase, kept exact however long it runs.
+    carrier_phase: Phase,
+    /// The formant's, restarted each carrier cycle (a grain window, so it
+    /// keeps no time of its own).
     formant_phase: f32,
     next_sample: f32,
-    carrier_frequency: BlockRamp,
+    carrier_frequency: FrequencyRamp,
     formant_frequency: BlockRamp,
     carrier_shape: BlockRamp,
     carrier_bleed: BlockRamp,
@@ -22,10 +26,10 @@ pub(in crate::modules::macro_oscillator) struct GrainletOscillator {
 impl GrainletOscillator {
     pub fn new() -> Self {
         Self {
-            carrier_phase: 0.0,
+            carrier_phase: Phase::ZERO,
             formant_phase: 0.0,
             next_sample: 0.0,
-            carrier_frequency: BlockRamp::new(0.0),
+            carrier_frequency: FrequencyRamp::new(0.0),
             formant_frequency: BlockRamp::new(0.0),
             carrier_shape: BlockRamp::new(0.0),
             carrier_bleed: BlockRamp::new(0.0),
@@ -38,14 +42,14 @@ impl GrainletOscillator {
     /// swell; `carrier_bleed` mixes the bare window in.
     pub fn render(
         &mut self,
-        carrier_frequency: f32,
+        carrier_frequency: f64,
         formant_frequency: f32,
         carrier_shape: f32,
         carrier_bleed: f32,
         out: &mut [f32],
     ) {
         let size = out.len();
-        let carrier_frequency = carrier_frequency.min(MAX_FREQUENCY * 0.5);
+        let carrier_frequency = carrier_frequency.min(f64::from(MAX_FREQUENCY * 0.5));
         let formant_frequency = formant_frequency.min(MAX_FREQUENCY);
         // Each ramp's value at the previous frame, for reads between frames.
         let mut last_shape = self.carrier_shape.value();
@@ -62,10 +66,8 @@ impl GrainletOscillator {
         {
             let mut this_sample = next_sample;
             next_sample = 0.0;
-            self.carrier_phase += f0;
-            if self.carrier_phase >= 1.0 {
-                self.carrier_phase -= 1.0;
-                let reset_time = self.carrier_phase / f0;
+            if self.carrier_phase.advance_past_end(f0.step) {
+                let reset_time = (self.carrier_phase.cycles() / f0.cycles) as f32;
                 let between = 1.0 - reset_time;
                 let before = grainlet(
                     1.0,
@@ -84,7 +86,12 @@ impl GrainletOscillator {
                     self.formant_phase -= 1.0;
                 }
             }
-            next_sample += grainlet(self.carrier_phase, self.formant_phase, shape, bleed);
+            next_sample += grainlet(
+                self.carrier_phase.to_f32(),
+                self.formant_phase,
+                shape,
+                bleed,
+            );
             *o = this_sample;
             last_shape = shape;
             last_bleed = bleed;
@@ -125,4 +132,20 @@ fn carrier(phase: f32, shape: f32) -> f32 {
 fn grainlet(carrier_phase: f32, formant_phase: f32, shape: f32, bleed: f32) -> f32 {
     let window = carrier(carrier_phase, shape);
     window * (sine(formant_phase) + bleed) / (1.0 + bleed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let cycles = note_57();
+        let mut osc = GrainletOscillator::new();
+        osc.render(cycles, 0.05, 0.5, 0.5, &mut [0.0; 12]);
+        let start = osc.carrier_phase.cycles();
+        run(TEN_MINUTES, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
+        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_MINUTES);
+    }
 }

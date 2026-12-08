@@ -44,10 +44,11 @@ impl VirtualAnalogEngine {
         let size = out.len();
         let sync_amount = p.timbre * p.timbre;
         let auxiliary_detune = detuning(p.harmonics);
-        let primary_f = p.note_to_frequency(p.note);
-        let auxiliary_f = p.note_to_frequency(p.note + auxiliary_detune);
-        let primary_sync_f = p.note_to_frequency(p.note + sync_amount * 48.0);
-        let auxiliary_sync_f = p.note_to_frequency(p.note + auxiliary_detune + sync_amount * 48.0);
+        // In `f64`, so the oscillators keep exact time at a held note.
+        let primary_f = p.note_to_cycles(p.note);
+        let auxiliary_f = p.note_to_cycles(p.note + auxiliary_detune);
+        let primary_sync_f = p.note_to_cycles(p.note + sync_amount * 48.0);
+        let auxiliary_sync_f = p.note_to_cycles(p.note + auxiliary_detune + sync_amount * 48.0);
 
         let shape = (p.morph * 1.5).clamp(0.0, 1.0);
         let pw = (0.5 + (p.morph - 0.66) * 1.46).clamp(0.5, 0.995);
@@ -79,7 +80,7 @@ impl VirtualAnalogEngine {
         let saw_shape = (10.0 - 21.0 * p.morph).clamp(0.0, 1.0);
         let saw_level = (8.0 * (1.0 - p.morph)).clamp(0.02, 1.0);
 
-        let square_sync_f = p.note_to_frequency(p.note + square_sync_ratio);
+        let square_sync_f = p.note_to_cycles(p.note + square_sync_ratio);
         let temp = &mut self.temp[..size];
         self.sync
             .render(true, primary_f, square_sync_f, square_pw, 1.0, temp);

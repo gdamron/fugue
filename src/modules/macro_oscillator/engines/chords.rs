@@ -88,6 +88,8 @@ impl ChordsEngine {
         out.fill(0.0);
         aux.fill(0.0);
         let f0 = p.note_to_frequency(p.note);
+        // In `f64`, so the voices keep exact time at a held chord.
+        let cycles = p.note_to_cycles(p.note);
         for (k, (voice, wave_voice)) in self
             .voices
             .iter_mut()
@@ -96,6 +98,7 @@ impl ChordsEngine {
         {
             let level = voicing.levels[k];
             let frequency = f0 * voicing.ratios[k];
+            let exact = cycles * f64::from(voicing.ratios[k]);
             let wave_amount = (FADE_SLOPE * (self.morph - FADE_POINTS[k])).clamp(0.0, 1.0);
             // Fades out the top octave of the machine's range.
             let gain = level * (1.0 - wave_amount) * (4.0 - frequency * 32.0).clamp(0.0, 1.0);
@@ -108,10 +111,10 @@ impl ChordsEngine {
             // A voice that has faded to silence costs nothing; one that
             // has just gone silent still ramps down.
             if gain != 0.0 || !voice.is_silent() {
-                voice.render(frequency, &registration, gain, destination);
+                voice.render(exact, &registration, gain, destination);
             }
             if wave_gain != 0.0 || !wave_voice.is_silent() {
-                wave_voice.render(frequency, wave_gain, waveform, destination);
+                wave_voice.render(exact, wave_gain, waveform, destination);
             }
         }
         for (o, a) in out.iter_mut().zip(aux.iter_mut()) {

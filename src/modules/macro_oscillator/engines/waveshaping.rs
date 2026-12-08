@@ -40,8 +40,9 @@ impl WaveshapingEngine {
         let pw = p.morph * 0.45 + 0.5;
 
         // Start from a band-limited slope.
-        self.slope.render(f0, pw, out);
-        self.triangle.render(f0, 0.5, aux);
+        let cycles = p.note_to_cycles(p.note);
+        self.slope.render(cycles, pw, out);
+        self.triangle.render(cycles, 0.5, aux);
 
         // Estimate how rich the spectrum already is, and narrow the
         // waveshaper's range as it nears Nyquist so the shaping can't alias.

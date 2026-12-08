@@ -41,6 +41,7 @@ impl GrainFormantEngine {
     pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
         let size = out.len();
         let f0 = p.note_to_frequency(p.note);
+        let cycles = p.note_to_cycles(p.note);
         let f1 = p.note_to_frequency(24.0 + 84.0 * p.timbre);
         let ratio = semitones_to_ratio(-24.0 + 48.0 * p.harmonics);
         let bleed = if p.harmonics < 0.5 {
@@ -52,8 +53,8 @@ impl GrainFormantEngine {
         let shape = 0.33 + (p.morph - 0.33) * (1.0 - f0 * 24.0).max(0.0);
 
         let second = &mut self.second[..size];
-        self.grainlets[0].render(f0, f1, shape, bleed, out);
-        self.grainlets[1].render(f0, f1 * ratio, shape, bleed, second);
+        self.grainlets[0].render(cycles, f1, shape, bleed, out);
+        self.grainlets[1].render(cycles, f1 * ratio, shape, bleed, second);
         let dc_cutoff = DC_CUTOFF * f0 / p.sample_period;
         self.dc_blockers[0].set_cutoff(dc_cutoff);
         for (o, s) in out.iter_mut().zip(second.iter()) {
@@ -61,7 +62,7 @@ impl GrainFormantEngine {
         }
 
         let cutoff = p.note_to_frequency(p.note + 96.0 * p.timbre);
-        self.z.render(f0, cutoff, p.morph, p.harmonics, aux);
+        self.z.render(cycles, cutoff, p.morph, p.harmonics, aux);
         self.dc_blockers[1].set_cutoff(dc_cutoff);
         for a in aux.iter_mut() {
             *a = self.dc_blockers[1].highpass(*a);

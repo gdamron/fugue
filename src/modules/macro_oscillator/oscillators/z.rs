@@ -2,19 +2,25 @@
 //! (MIT, Copyright 2016 Emilie Gillet), adapted to Fugue's block
 //! processing. See THIRD_PARTY_NOTICES.md.
 
-use crate::dsp::{sine, BlockRamp};
+use crate::dsp::{sine, BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// A sine at the formant frequency, restarted twice per carrier cycle and
 /// faded out between restarts, then shaped by the carrier: the sound of a
 /// sync-swept resonant filter, like phase-distortion resonant waveforms.
 pub(in crate::modules::macro_oscillator) struct ZOscillator {
-    carrier_phase: f32,
+    /// The carrier's phase, kept exact however long it runs.
+    carrier_phase: Phase,
     /// Runs at twice the carrier rate: each wrap restarts the formant.
-    discontinuity_phase: f32,
+    /// Stepped by exactly twice the carrier's step from the same start, it
+    /// stays exactly twice the carrier's phase.
+    discontinuity_phase: Phase,
+    /// The formant's, restarted twice a carrier cycle (a grain window, so
+    /// it keeps no time of its own).
     formant_phase: f32,
     next_sample: f32,
-    carrier_frequency: BlockRamp,
+    carrier_frequency: FrequencyRamp,
     formant_frequency: BlockRamp,
     carrier_shape: BlockRamp,
     mode: BlockRamp,
@@ -23,11 +29,11 @@ pub(in crate::modules::macro_oscillator) struct ZOscillator {
 impl ZOscillator {
     pub fn new() -> Self {
         Self {
-            carrier_phase: 0.0,
-            discontinuity_phase: 0.0,
+            carrier_phase: Phase::ZERO,
+            discontinuity_phase: Phase::ZERO,
             formant_phase: 0.0,
             next_sample: 0.0,
-            carrier_frequency: BlockRamp::new(0.0),
+            carrier_frequency: FrequencyRamp::new(0.0),
             formant_frequency: BlockRamp::new(0.0),
             carrier_shape: BlockRamp::new(0.0),
             mode: BlockRamp::new(0.0),
@@ -40,14 +46,14 @@ impl ZOscillator {
     /// resonance's phase and offset.
     pub fn render(
         &mut self,
-        carrier_frequency: f32,
+        carrier_frequency: f64,
         formant_frequency: f32,
         carrier_shape: f32,
         mode: f32,
         out: &mut [f32],
     ) {
         let size = out.len();
-        let carrier_frequency = carrier_frequency.min(MAX_FREQUENCY * 0.5);
+        let carrier_frequency = carrier_frequency.min(f64::from(MAX_FREQUENCY * 0.5));
         let formant_frequency = formant_frequency.min(MAX_FREQUENCY);
         let mut last_shape = self.carrier_shape.value();
         let mut last_mode = self.mode.value();
@@ -63,13 +69,11 @@ impl ZOscillator {
         {
             let mut this_sample = next_sample;
             next_sample = 0.0;
-            self.discontinuity_phase += 2.0 * f0;
-            self.carrier_phase += f0;
-            if self.discontinuity_phase >= 1.0 {
-                self.discontinuity_phase -= 1.0;
-                let reset_time = self.discontinuity_phase / (2.0 * f0);
+            let restarted = self.discontinuity_phase.advance_past_end(f0.step.times(2));
+            let wrapped = self.carrier_phase.advance_past_end(f0.step);
+            if restarted {
+                let reset_time = (self.discontinuity_phase.cycles() / (2.0 * f0.cycles)) as f32;
                 let between = 1.0 - reset_time;
-                let wrapped = self.carrier_phase >= 1.0;
                 let before = z(
                     if wrapped { 1.0 } else { 0.5 },
                     1.0,
@@ -82,21 +86,15 @@ impl ZOscillator {
                 this_sample += discontinuity * this_blep_sample(reset_time);
                 next_sample += discontinuity * next_blep_sample(reset_time);
                 self.formant_phase = reset_time * f1;
-                if self.carrier_phase > 1.0 {
-                    self.carrier_phase = self.discontinuity_phase * 0.5;
-                }
             } else {
                 self.formant_phase += f1;
                 if self.formant_phase >= 1.0 {
                     self.formant_phase -= 1.0;
                 }
             }
-            if self.carrier_phase >= 1.0 {
-                self.carrier_phase -= 1.0;
-            }
             next_sample += z(
-                self.carrier_phase,
-                self.discontinuity_phase,
+                self.carrier_phase.to_f32(),
+                self.discontinuity_phase.to_f32(),
                 self.formant_phase,
                 shape,
                 mode,
@@ -132,4 +130,28 @@ fn z(c: f32, d: f32, f: f32, shape: f32, mode: f32) -> f32 {
         sine(c + shape * 0.5)
     };
     (ramp_down * (offset + discontinuity) - offset) * contour
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let cycles = note_57();
+        let mut osc = ZOscillator::new();
+        osc.render(cycles, 0.05, 0.5, 0.5, &mut [0.0; 12]);
+        let start = osc.carrier_phase.cycles();
+        run(TEN_MINUTES, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
+        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_MINUTES);
+        // The restarts run at exactly twice the carrier's rate.
+        assert_on_time(
+            "restarts",
+            osc.discontinuity_phase,
+            2.0 * start,
+            2.0 * cycles,
+            TEN_MINUTES,
+        );
+    }
 }
