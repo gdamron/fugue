@@ -1,16 +1,26 @@
 //! A development instance playing several voices keeps the audio thread
 //! clean, as every module type does (see `catalog`): published beside a
 //! dac, wired, written through every control it exposes, ramped by a
-//! scheduler, contended, and given notes its allocator hands out.
+//! scheduler, contended, and given notes its allocator hands out. With
+//! resting on, its voices also rest, wake to an automation write and to a
+//! note, warm up and move on through the time they rested, all clean.
+//! Many voices on one gate reach the warm-up budget, and an instance can
+//! be taken out while it rests, both clean as well.
 
-use super::catalog::exercise_in;
+use super::catalog::{exercise_in, Subject, DAC_ONLY, SUBJECT};
+use super::migrated::block_while_held;
 use super::*;
+use crate::alloc_counter::allocator_events;
+use crate::invention::development::rest::RestingScope;
+use crate::module_config::tests::registry::base_config;
 
 /// The development the rig declares: the bundled pad's voice.
 pub(super) const VOICED: &str = "voiced_pad";
 
-#[test]
-fn a_development_playing_voices_keeps_the_audio_thread_clean() {
+/// Blocks a released voice gets to come to rest in.
+const REST_WITHIN: usize = 400;
+
+fn pad_rig() -> Rig {
     let voice: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/voices/pad_voice.json"
     ))
@@ -21,12 +31,17 @@ fn a_development_playing_voices_keeps_the_audio_thread_clean() {
         "modules": [{ "id": "dac", "type": "dac", "config": { "soft_clip": false } }],
         "connections": []
     });
+    Rig::new(&rig.to_string())
+}
+
+#[test]
+fn a_development_playing_voices_keeps_the_audio_thread_clean() {
     for config in [
         serde_json::json!({ "voice_count": 4, "warmth": 900 }),
         serde_json::json!({ "voice_count": 16, "reuse_pitch": true }),
     ] {
-        let reached = exercise_in(Rig::new(&rig.to_string()), VOICED, &config)
-            .unwrap_or_else(|why| panic!("{config}: {why}"));
+        let reached =
+            exercise_in(pad_rig(), VOICED, &config).unwrap_or_else(|why| panic!("{config}: {why}"));
         assert!(
             reached.writes >= 4,
             "{config}: every exposed control written"
@@ -34,4 +49,115 @@ fn a_development_playing_voices_keeps_the_audio_thread_clean() {
         assert!(reached.scheduled > 0, "{config}: a scheduler ramped them");
         assert!(!reached.allocated);
     }
+}
+
+#[test]
+fn resting_voices_and_a_resting_mixer_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let config = serde_json::json!({ "voice_count": 4, "release": 0.01 });
+    let reached = exercise_in(pad_rig(), VOICED, &config).unwrap_or_else(|why| panic!("{why}"));
+    assert!(!reached.allocated);
+    let reached = exercise_in(Rig::new(DAC_ONLY), "mixer", &base_config("mixer"))
+        .unwrap_or_else(|why| panic!("mixer: {why}"));
+    assert!(!reached.allocated);
+}
+
+/// Renders clean blocks until a voice rests; then wakes the voices with an
+/// automation write and, once one rests again, with a note.
+pub(super) fn rest_and_wake(subject: &mut Subject) -> Result<(), String> {
+    // The pedal was written down with every other input: lift it, so the
+    // notes it holds end.
+    subject.rig.live.write_input(SUBJECT, "pedal", 0.0).unwrap();
+    come_to_rest(subject, "resting")?;
+    for clock in [0.0, 1.0] {
+        let live = &subject.rig.live;
+        live.write_input("sched", "clock", clock).unwrap();
+        subject.clean_block(&format!("automation wakes, clock {clock}"))?;
+    }
+    come_to_rest(subject, "resting after automation")?;
+    for gate in [1.0, 0.0] {
+        subject.rig.live.write_input(SUBJECT, "gate", gate).unwrap();
+        subject.clean_block(&format!("a note wakes, gate {gate}"))?;
+    }
+    come_to_rest(subject, "resting after a note")
+}
+
+fn come_to_rest(subject: &mut Subject, step: &str) -> Result<(), String> {
+    for block in 0..REST_WITHIN {
+        subject.clean_block(&format!("{step}, block {block}"))?;
+        if subject.rig.graph.modules[SUBJECT]
+            .module()
+            .resting_instances()
+            > 0
+        {
+            return Ok(());
+        }
+    }
+    Err(format!("{step}: no voice rested in {REST_WITHIN} blocks"))
+}
+
+/// Twelve banks of sixteen voices sharing one gate: more than the warm-up
+/// budget lets rest. Its first gate closes at half a second, and the next
+/// opens at two seconds.
+fn shared_gate_rig() -> Rig {
+    Rig::new(include_str!(
+        "../../../../tests/fixtures/resting/shared_gate.json"
+    ))
+}
+
+fn resting(rig: &Rig) -> usize {
+    (rig.graph.modules.values())
+        .map(|instance| instance.module().resting_instances())
+        .sum()
+}
+
+fn clean_block(rig: &mut Rig, step: &str) -> Result<(), String> {
+    match block_while_held(rig, || ()) {
+        Ok((0, 0)) => Ok(()),
+        Ok((allocs, frees)) => Err(format!("{step}: {allocs} allocations, {frees} frees")),
+        Err(waited) => Err(format!("{step}: {waited}")),
+    }
+}
+
+/// Clean blocks up to second `until`, from block `from`; the most
+/// instances resting meanwhile, and the fewest.
+fn clean_until(rig: &mut Rig, from: &mut usize, until: f64) -> Result<(usize, usize), String> {
+    let (mut most, mut fewest) = (0, usize::MAX);
+    while (*from as f64) * 64.0 < until * f64::from(SAMPLE_RATE) {
+        clean_block(rig, &format!("block {from}"))?;
+        most = most.max(resting(rig));
+        fewest = fewest.min(resting(rig));
+        *from += 1;
+    }
+    Ok((most, fewest))
+}
+
+#[test]
+fn reaching_the_warm_up_budget_and_removing_a_resting_instance_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let mut rig = shared_gate_rig();
+    let mut block = 0;
+    let (rested, _) = clean_until(&mut rig, &mut block, 1.5).unwrap();
+    assert!(rested > 0, "voices rest");
+    assert!(rested < 192, "the budget keeps some awake: {rested} rest");
+
+    let held = resting(&rig);
+    let bank = (rig.graph.modules.iter())
+        .find(|(_, instance)| instance.module().resting_instances() > 0)
+        .map(|(id, instance)| (id.clone(), instance.module().resting_instances()));
+    let (bank, gone) = bank.expect("a bank holds a resting instance");
+    rig.live.remove_module(&bank).unwrap();
+    let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
+    assert_eq!((allocs, frees), (0, 0), "removing {bank}");
+    let (after, _) = clean_until(&mut rig, &mut block, 1.9).unwrap();
+    assert!(
+        after > held - gone,
+        "the room {bank} owed lets others rest: {held} rested, {gone} removed, {after} now"
+    );
+
+    let (_, woken) = clean_until(&mut rig, &mut block, 2.1).unwrap();
+    assert!(
+        woken < after,
+        "the gate wakes them: {woken} of {after} still rest"
+    );
 }

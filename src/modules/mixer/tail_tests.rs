@@ -175,3 +175,51 @@ fn a_fading_tail_never_allocates() {
     });
     assert_eq!((allocs, frees), (0, 0));
 }
+
+/// A channel falls silent for one frame as its pan swings to the other
+/// side, then its input goes: with resting skipping the silent frame, its
+/// tail still leaves from the pan last heard, as it does without.
+#[test]
+fn a_tail_leaves_from_the_pan_a_skipped_frame_moved_to() {
+    use crate::invention::development::rest::RestingScope;
+    let tail = |resting: bool| {
+        let _scope = RestingScope::enter(resting);
+        let mut mixer = connected(1);
+        mixer.set_input_connected(2, true);
+        mixer.input_block_mut(0)[..BLOCK].fill(1.0);
+        mixer.input_block_mut(2)[..BLOCK].fill(-1.0);
+        mixer.process(BLOCK);
+        mixer.input_block_mut(0)[0] = 0.0;
+        mixer.input_block_mut(2)[0] = 1.0;
+        mixer.process(1);
+        disconnect(&mut mixer, 0);
+        let mut out = Vec::new();
+        for _ in 0..4 {
+            mixer.process(BLOCK);
+            out.extend_from_slice(&mixer.output_block(0)[..BLOCK]);
+            out.extend_from_slice(&mixer.output_block(1)[..BLOCK]);
+        }
+        out
+    };
+    let awake = tail(false);
+    assert!(awake.iter().any(|&x| x != 0.0), "a tail plays");
+    assert_eq!(tail(true), awake);
+}
+
+/// A silent channel whose level CV is not a number, beside one playing:
+/// resting skips no channel awake mixing would have heard from.
+#[test]
+fn a_silent_channel_with_a_cv_that_is_not_a_number_still_mixes() {
+    use crate::invention::development::rest::RestingScope;
+    let mix = |resting: bool| {
+        let _scope = RestingScope::enter(resting);
+        let mut mixer = connected(2);
+        mixer.set_input_connected(3, true);
+        mixer.input_block_mut(0)[..BLOCK].fill(0.5);
+        mixer.input_block_mut(3)[..BLOCK].fill(f32::NAN);
+        mixer.process(BLOCK);
+        let left = &mixer.output_block(0)[..BLOCK];
+        left.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+    };
+    assert_eq!(mix(true), mix(false));
+}

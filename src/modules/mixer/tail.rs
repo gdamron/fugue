@@ -275,6 +275,11 @@ impl Tails {
         }
     }
 
+    /// Whether a tail waits to join the one playing out.
+    pub(super) fn waiting(&self) -> bool {
+        self.any_waiting
+    }
+
     /// Whether a tail is playing out.
     #[inline]
     pub(super) fn playing(&self) -> bool {

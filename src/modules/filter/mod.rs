@@ -66,6 +66,7 @@ mod glide;
 mod inputs;
 mod outputs;
 mod response;
+mod rest;
 mod shape;
 mod types;
 
@@ -339,6 +340,10 @@ impl Module for Filter {
             self.glide.heard();
         }
         true
+    }
+
+    fn skip(&self, inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip(inputs)
     }
 
     fn inputs(&self) -> &[&str] {

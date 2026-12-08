@@ -299,9 +299,111 @@ fn budget_piece(voices: usize, looped: bool) -> Invention {
     .unwrap()
 }
 
+/// One gate wakes many filtered voices at once, more than the warm-up
+/// budget lets rest: the same voices rest in every render, and the piece
+/// plays as it does with resting off, through the wake.
+#[test]
+fn many_voices_on_one_gate_rest_within_the_budget_the_same_every_time() {
+    let piece: Invention = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/resting/shared_gate.json"
+    ))
+    .unwrap();
+    let blocks = 2 * RATE as usize / BLOCK + 100;
+    let (off, _) = render(&piece, false, blocks);
+    let (on, rested) = render_most(&piece, true, blocks);
+    assert!(rested > 0 && rested < 192, "{rested} of 192 voices rest");
+    assert_eq!(
+        render_most(&piece, true, blocks).0,
+        on,
+        "the same voices rest every time"
+    );
+    assert!(off.iter().any(|&x| x.abs() > 0.01), "the voices play");
+    let difference = biggest_difference(&on, &off);
+    assert!(difference < 1.0e-4, "differs by {difference}");
+}
+
 #[test]
 fn nothing_rests_with_resting_off() {
     let piece = piece(gated_count(None), json!([]));
     let (_, rested) = render(&piece, false, 500);
     assert_eq!(rested, 0);
+}
+
+/// The bundled pad's voice as instance `v` built from `config`, played two
+/// notes a second apart at `bpm`, its pitch held between them.
+fn pad_piece(bpm: u32, config: Value) -> Invention {
+    let voice: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/voices/pad_voice.json"
+    ))
+    .unwrap();
+    let steps = |notes: [Option<u8>; 8]| -> Value {
+        notes.iter().map(|note| json!({ "note": note })).collect()
+    };
+    serde_json::from_value(json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "pad", "definition": voice }],
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": bpm } },
+            { "id": "seq", "type": "step_sequencer", "config": {
+                "step_count": 8, "gate_length": 0.5,
+                "pattern": steps([Some(0), None, None, None, Some(7), None, None, None]) } },
+            { "id": "pitch", "type": "step_sequencer", "config": {
+                "step_count": 8, "gate_length": 1.0,
+                "pattern": steps([Some(0), Some(0), Some(0), Some(0),
+                                  Some(7), Some(7), Some(7), Some(7)]) } },
+            { "id": "v", "type": "pad", "config": config },
+            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+        ],
+        "connections": [
+            { "from": "clock", "from_port": "beat_x2", "to": "seq", "to_port": "clock" },
+            { "from": "clock", "from_port": "beat_x2", "to": "pitch", "to_port": "clock" },
+            { "from": "seq", "from_port": "gate", "to": "v", "to_port": "gate" },
+            { "from": "pitch", "from_port": "frequency", "to": "v", "to_port": "frequency" },
+            { "from": "v", "from_port": "audio", "to": "dac", "to_port": "audio_left" }
+        ]
+    }))
+    .unwrap()
+}
+
+/// The pad, quick to sound and its release short enough to end between
+/// notes, rests between them, its oscillator running on, and what it
+/// plays differs by less than -80 dBFS: tempos that land its notes at
+/// every point of a block, so some wake it on their first frame, where
+/// only the warm-up has its filter tracking the oscillator again.
+#[test]
+fn the_pads_voice_rests_between_notes_and_plays_the_same() {
+    let blocks = 4 * RATE as usize / BLOCK;
+    for bpm in 116..=127 {
+        let piece = pad_piece(bpm, json!({ "attack": 0.01, "release": 0.2 }));
+        let (off, _) = render(&piece, false, blocks);
+        let (on, rested) = render(&piece, true, blocks);
+        assert!(
+            rested > blocks / 2,
+            "{bpm} bpm: rested {rested} of {blocks}"
+        );
+        assert!(off.iter().any(|&x| x.abs() > 0.01), "the pad plays");
+        let difference = biggest_difference(&on, &off);
+        assert!(difference < 1.0e-4, "{bpm} bpm: differs by {difference}");
+    }
+}
+
+/// Four voices of the pad: once every voice rests, the instance holding
+/// them rests too, and it plays the same.
+#[test]
+fn an_instance_playing_voices_rests_once_they_all_do() {
+    let blocks = 4 * RATE as usize / BLOCK;
+    let config = json!({ "voice_count": 4, "attack": 0.01, "release": 0.2 });
+    let piece = pad_piece(120, config);
+    let (off, _) = render(&piece, false, blocks);
+    let mut engine = engine(&piece, true);
+    let (mut on, mut most) = (Vec::new(), 0);
+    let mut block = [0.0f32; BLOCK * 2];
+    for _ in 0..blocks {
+        engine.render_interleaved(&mut block).unwrap();
+        on.extend(block.iter().step_by(2));
+        most = most.max(engine.resting_instances());
+    }
+    assert_eq!(most, 5, "four voices and the instance holding them");
+    let difference = biggest_difference(&on, &off);
+    assert!(difference < 1.0e-4, "differs by {difference}");
 }

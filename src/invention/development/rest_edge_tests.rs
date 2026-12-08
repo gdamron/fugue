@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 use super::rest_tests::{biggest_difference, engine, piece, render, rester, voice, BLOCK};
-use crate::Invention;
+use crate::{ControlValue, Invention};
 
 /// What `piece` plays rendered in calls of `chunks` frames, resting or not.
 fn render_chunks(piece: &Invention, resting: bool, chunks: &[usize]) -> Vec<f32> {
@@ -46,6 +46,43 @@ fn a_short_silent_block_leaves_nothing_stale_behind() {
     assert_eq!(on, off);
 }
 
+/// A voice whose oscillator's pitch is exposed, gated by its note.
+fn pitched_voice() -> Value {
+    json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440 } },
+            rester("out", "times")
+        ],
+        "connections": [{ "from": "osc", "from_port": "audio", "to": "out", "to_port": "a" }],
+        "inputs": [{ "name": "gate", "to": "out", "to_port": "b" }],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "out" }],
+        "controls": [{ "name": "pitch", "module": "osc", "control": "frequency" }] })
+}
+
+/// A pitch written to a resting voice takes effect from the write: the
+/// frames it slept through keep the pitch they had.
+#[test]
+fn a_write_to_a_resting_voice_changes_nothing_it_slept_through() {
+    let piece = piece(pitched_voice(), json!([]));
+    let mut played: Vec<Vec<f32>> = Vec::new();
+    for resting in [false, true] {
+        let mut engine = engine(&piece, resting);
+        let mut out = Vec::new();
+        let mut block = [0.0f32; BLOCK * 2];
+        for b in 0..400 {
+            if b == 300 {
+                let pitch = ControlValue::Number(460.0);
+                engine.set_control("v", "pitch", pitch).unwrap();
+            }
+            engine.render_interleaved(&mut block).unwrap();
+            out.extend(block.iter().step_by(2));
+        }
+        played.push(out);
+    }
+    assert!(played[0].iter().any(|&x| x != 0.0), "the voice plays");
+    assert_eq!(played[1], played[0]);
+}
+
 /// A signal from outside a voice, smoothed inside it: while the voice
 /// rests the signal steps, and the voice wakes for it rather than warming
 /// up on the value it held.
@@ -69,6 +106,38 @@ fn a_signal_that_steps_while_a_voice_rests_wakes_it() {
     assert!(rested > 1_000, "rested through {rested} blocks");
     let difference = biggest_difference(&on, &off);
     assert!(difference < 1.0e-6, "differs by {difference}");
+}
+
+/// A tempo-synced LFO whose tempo moves within the block it goes to rest
+/// after moves on at the tempo that then holds.
+#[test]
+fn a_synced_lfo_moves_on_at_the_tempo_it_rested_at() {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "lfo", "type": "lfo",
+              "config": { "waveform": "sine", "division": "quarter_note" } },
+            rester("out", "times")
+        ],
+        "connections": [{ "from": "lfo", "from_port": "bipolar", "to": "out", "to_port": "a" }],
+        "inputs": [{ "name": "gate", "to": "out", "to_port": "b" },
+                   { "name": "bpm", "to": "lfo", "to_port": "bpm" }],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "out" }] });
+    // A tempo that steps between notes, as a sequencer's pitch does.
+    let tempo = json!([{ "id": "tempo", "type": "step_sequencer", "config": {
+        "step_count": 8, "gate_length": 1.0, "root_note": 60,
+        "pattern": [{"note": 0}, {"note": 0}, {"note": 0}, {"note": 0},
+                    {"note": 7}, {"note": 7}, {"note": 7}, {"note": 7}] } }]);
+    let mut piece = piece(voice, tempo);
+    for connection in [
+        json!({ "from": "clock", "from_port": "beat_x8", "to": "tempo", "to_port": "clock" }),
+        json!({ "from": "tempo", "from_port": "frequency", "to": "v", "to_port": "bpm" }),
+    ] {
+        connect(&mut piece, connection);
+    }
+    let (off, _) = render(&piece, false, 2_000);
+    let (on, rested) = render(&piece, true, 2_000);
+    assert!(rested > 1_000, "rested through {rested} blocks");
+    assert_eq!(on, off);
 }
 
 /// A voice holding another development whose count an automation write
@@ -104,4 +173,45 @@ fn a_warm_up_leaves_a_nested_voices_automation_for_its_frame() {
     assert!(rested > 0, "the voice rested before the write");
     assert!(off.iter().any(|&x| x != 0.0), "the write is heard");
     assert_eq!(on, off);
+}
+
+/// A sawtooth through a lowpass at a quarter of the rate with no
+/// resonance, whose poles sit at zero, into a gated vca: the filter still
+/// holds two frames, and the voice wakes with them as they would be.
+#[test]
+fn a_filter_whose_poles_sit_at_zero_wakes_as_it_would_have_played() {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sawtooth", "frequency": 125 } },
+            { "id": "lp", "type": "filter",
+              "config": { "filter_type": "lowpass", "cutoff": 12000, "resonance": 0.0 } },
+            { "id": "out", "type": "vca", "config": { "level": 1.0 } }
+        ],
+        "connections": [
+            { "from": "osc", "from_port": "audio", "to": "lp", "to_port": "audio" },
+            { "from": "lp", "from_port": "audio", "to": "out", "to_port": "audio" }
+        ],
+        "inputs": [{ "name": "gate", "to": "out", "to_port": "level" }],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "audio" }] });
+    let piece = piece(voice, json!([]));
+    // Blocks of 120 frames after one of 119: each note opens the vca on a
+    // block's first frame, so nothing runs the filter before it is heard.
+    let play = |resting: bool| {
+        let mut engine = engine(&piece, resting);
+        engine.set_block_size(120);
+        let (mut out, mut rested) = (Vec::new(), 0);
+        let mut block = vec![0.0f32; 238];
+        for _ in 0..800 {
+            engine.render_interleaved(&mut block).unwrap();
+            out.extend(block.iter().step_by(2));
+            block.resize(240, 0.0);
+            rested += engine.resting_instances();
+        }
+        (out, rested)
+    };
+    let (off, _) = play(false);
+    let (on, rested) = play(true);
+    assert!(rested > 100, "rested through {rested} blocks");
+    let difference = biggest_difference(&on, &off);
+    assert!(difference < 1.0e-6, "differs by {difference}");
 }

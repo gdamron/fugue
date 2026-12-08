@@ -58,6 +58,8 @@
 //! }
 //! ```
 
+mod rest;
+
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::indexed_names::IndexedNames;
@@ -295,6 +297,14 @@ impl Module for Divisi {
         self.last_gate_in = last;
 
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while(output)
     }
 
     fn inputs(&self) -> &[&str] {

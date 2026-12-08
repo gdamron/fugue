@@ -39,10 +39,13 @@
 //! ```
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::{Module, MAX_BLOCK};
+use crate::traits::rest::{Ports, Skip};
+use crate::{InputBounds, Module, MAX_BLOCK};
 
 const INPUTS: [&str; 2] = ["gate", "pedal"];
 const OUTPUTS: [&str; 1] = ["gate"];
+/// `gate`, by bit.
+const GATE: Ports = 0b1;
 
 /// Factory for constructing sustain modules. Takes no configuration.
 pub struct SustainFactory;
@@ -164,6 +167,20 @@ impl Module for Sustain {
             }
             _ => Err(format!("Unknown input port: {}", port)),
         }
+    }
+
+    /// With no key down and no note held its output stays low whatever
+    /// the pedal does, until the gate rises.
+    fn skip(&self, _inputs: &dyn InputBounds) -> Skip {
+        if self.held || self.last_gate_high {
+            Skip::Never
+        } else {
+            Skip::Still(GATE)
+        }
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<Ports> {
+        (!self.held && !self.last_gate_high).then_some(GATE)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {

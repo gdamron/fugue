@@ -108,6 +108,14 @@ impl ControlGlide {
         }
     }
 
+    /// Whether any write is still gliding in.
+    pub(super) fn is_gliding(&self) -> bool {
+        self.cutoff_octaves.is_gliding()
+            || self.resonance.is_gliding()
+            || self.boost.is_gliding()
+            || self.q_octaves.is_gliding()
+    }
+
     /// Whether the filter has been heard.
     pub(super) fn is_heard(&self) -> bool {
         self.heard
