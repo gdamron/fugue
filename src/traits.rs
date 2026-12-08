@@ -455,7 +455,11 @@ pub trait ControlSurface: Send + Sync {
     /// all fixed when it is built, and no write changes what another may
     /// take. Then a batch checks a surviving module's writes on the module
     /// as it runs, rather than on a copy built as authored, which would
-    /// answer every check alike (see `edits::apply::facts`). False by
+    /// answer every check alike (see `edits::apply::facts`); and a
+    /// development whose rules are fixed checks a write reaching several
+    /// inner modules built alike (a voices instance's voices) on the first
+    /// of them alone, in `validate_control` and `held_range`, which live
+    /// and direct writes use too. False by
     /// default: a surface whose controls a value reshapes (a count that
     /// sizes others, a part of a whole, a payload, a schedule naming
     /// modules) is checked on its copy. Control thread.

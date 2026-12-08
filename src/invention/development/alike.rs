@@ -4,10 +4,10 @@
 //! write for all, so a write to a sixteen-voice instance costs a check what
 //! a write to one voice does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::control_surface::AliasedControl;
-use crate::Invention;
+use crate::{Invention, ModuleSpec};
 
 /// The names in `controls` with more than one entry whose entries all reach
 /// the same inner control of modules of one type and one config, none
@@ -15,31 +15,36 @@ use crate::Invention;
 /// build (see [`crate::traits::ControlSurface::rules_fixed_at_build`]),
 /// every check of a write reads the same on each of those modules.
 pub(super) fn alike_names(definition: &Invention, controls: &[AliasedControl]) -> HashSet<String> {
-    let spec = |id: &str| (definition.modules.iter()).find(|spec| spec.id == id);
-    let mut names = HashSet::new();
-    let mut seen = HashSet::new();
-    for first in controls {
-        let name = first.meta.key.as_str();
-        if !seen.insert(name) {
-            continue;
-        }
-        let Some(model) = spec(&first.module_id) else {
-            continue;
+    let specs: HashMap<&str, &ModuleSpec> = (definition.modules.iter())
+        .map(|spec| (spec.id.as_str(), spec))
+        .collect();
+    // Each name's first entry and module, how many entries it has, and
+    // whether every later one matches the first.
+    let mut names: HashMap<&str, (&AliasedControl, Option<&ModuleSpec>, usize, bool)> =
+        HashMap::new();
+    for entry in controls {
+        let spec = specs.get(entry.module_id.as_str()).copied();
+        let (first, model, count, alike) = (names.entry(entry.meta.key.as_str())).or_insert((
+            entry,
+            spec,
+            0,
+            spec.is_some() && !entry.maps(),
+        ));
+        *count += 1;
+        let built = match (spec, *model) {
+            (Some(spec), Some(model)) => {
+                // The same module needs no deep comparison of its config.
+                std::ptr::eq(spec, model)
+                    || (spec.module_type == model.module_type && spec.config == model.config)
+            }
+            _ => false,
         };
-        let mut entries = (controls.iter()).filter(|entry| entry.meta.key == name);
-        let mut count = 0;
-        let alike = entries.all(|entry| {
-            count += 1;
-            let built = spec(&entry.module_id).is_some_and(|spec| {
-                spec.module_type == model.module_type && spec.config == model.config
-            });
-            built && entry.key == first.key && !entry.maps()
-        });
-        if alike && count > 1 {
-            names.insert(name.to_string());
-        }
+        *alike = *alike && built && entry.key == first.key && !entry.maps();
     }
-    names
+    (names.into_iter())
+        .filter(|(_, (_, _, count, alike))| *alike && *count > 1)
+        .map(|(name, _)| name.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -100,6 +105,25 @@ mod tests {
             ]
         }));
         assert_eq!(names, ["both"]);
+    }
+
+    #[test]
+    fn a_name_mapped_onto_its_inner_controls_checks_every_entry() {
+        let names = alike(json!({
+            "version": "1.0.0",
+            "modules": [
+                { "id": "a", "type": "filter" },
+                { "id": "b", "type": "filter" }
+            ],
+            "connections": [],
+            "controls": [
+                { "name": "tone", "module": "a", "control": "resonance",
+                  "range": { "min": 0, "max": 10 }, "target_range": { "min": 0, "max": 1 } },
+                { "name": "tone", "module": "b", "control": "resonance",
+                  "range": { "min": 0, "max": 10 }, "target_range": { "min": 0, "max": 1 } }
+            ]
+        }));
+        assert!(names.is_empty(), "{names:?}");
     }
 
     #[test]
