@@ -27,9 +27,13 @@ priority.
   audio thread) enforce this; fix violations rather than allow-listing them.
 - Use pre-allocated buffers for DSP
 - Prefer `f32` math for audio-rate signals (SIMD-friendly)
-- Wrap phase accumulators with `phase -= phase.floor()` (sign-safe under
-  negative or through-zero FM, drift-free, and cheaper than `%`, which keeps
-  the sign and is an `fmodf` call)
+- Keep a free-running phase that must hold time (an oscillator, an LFO, a
+  loop) as a `dsp::Phase`: a wrapping `u64` fraction of a cycle stepped by a
+  `dsp::PhaseStep` computed in `f64`, which never drifts, wraps negative and
+  over-a-cycle steps, and moves on by many samples at once exactly. Wrap any
+  other phase accumulator (a grain window, an envelope) with
+  `phase -= phase.floor()` (sign-safe under negative or through-zero FM, and
+  cheaper than `%`, which keeps the sign and is an `fmodf` call)
 - Use `Send` marker for thread-safe types
 - Cache results of expensive math (`powf`, `exp`, `log`, `sin`, `cos`,
   `tan`) instead of recomputing per sample. Prefer a precomputed lookup
