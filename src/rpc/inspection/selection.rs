@@ -1,6 +1,7 @@
 use super::{
     entry, invalid, InspectionCoverage as Coverage, InspectionEntry, InspectionSelection, RpcError,
 };
+use crate::invention::development::voices::VOICE_COUNT;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -50,7 +51,8 @@ pub(super) fn select(
             }
         }
         InspectionSelection::Overview { scope } => {
-            overview(document(root, scope)?, scope, &mut out);
+            let names = developments(root, scope);
+            overview(document(root, scope)?, scope, &names, &mut out);
         }
         InspectionSelection::Module { scope, id } => {
             let doc = document(root, scope)?;
@@ -64,7 +66,8 @@ pub(super) fn select(
                 module,
                 Coverage::Complete,
             ));
-            wiring(doc, scope, &BTreeSet::from([id.as_str()]), &mut out);
+            let names = developments(root, scope);
+            wiring(doc, scope, &names, &BTreeSet::from([id.as_str()]), &mut out);
             if let Some(name) = module["type"].as_str() {
                 development_reference(root, scope, name, &mut out);
             }
@@ -95,14 +98,12 @@ pub(super) fn select(
                     ));
                 }
             }
-            wiring(doc, scope, &ids, &mut out);
+            wiring(doc, scope, &developments(root, scope), &ids, &mut out);
             asset_entries(doc, scope, assets, &mut out);
             if development["definition"].is_object() {
-                overview(
-                    &development["definition"],
-                    &format!("{scope}/developments/{index}/definition"),
-                    &mut out,
-                );
+                let inner = format!("{scope}/developments/{index}/definition");
+                let names = developments(root, &inner);
+                overview(&development["definition"], &inner, &names, &mut out);
             }
         }
     }
@@ -140,12 +141,17 @@ fn document<'a>(root: &'a Value, scope: &str) -> Result<&'a Value, RpcError> {
     Ok(doc)
 }
 
-fn overview(doc: &Value, scope: &str, out: &mut Vec<InspectionEntry>) {
+fn overview(
+    doc: &Value,
+    scope: &str,
+    developments: &BTreeSet<&str>,
+    out: &mut Vec<InspectionEntry>,
+) {
     for field in ["version", "title", "description"] {
         out.push(entry(child(scope, field), &doc[field], Coverage::Complete));
     }
     for (index, module) in array(doc, "modules").iter().enumerate() {
-        out.push(module_entry(scope, index, module));
+        out.push(module_entry(scope, index, module, developments));
     }
     for (index, development) in array(doc, "developments").iter().enumerate() {
         out.push(development_entry(scope, index, development));
@@ -166,7 +172,13 @@ fn overview(doc: &Value, scope: &str, out: &mut Vec<InspectionEntry>) {
     }
 }
 
-fn wiring(doc: &Value, scope: &str, ids: &BTreeSet<&str>, out: &mut Vec<InspectionEntry>) {
+fn wiring(
+    doc: &Value,
+    scope: &str,
+    developments: &BTreeSet<&str>,
+    ids: &BTreeSet<&str>,
+    out: &mut Vec<InspectionEntry>,
+) {
     let mut peers = BTreeSet::new();
     for (index, connection) in array(doc, "connections").iter().enumerate() {
         let from = connection["from"].as_str().unwrap_or("");
@@ -183,7 +195,7 @@ fn wiring(doc: &Value, scope: &str, ids: &BTreeSet<&str>, out: &mut Vec<Inspecti
     for (index, module) in array(doc, "modules").iter().enumerate() {
         let id = module["id"].as_str().unwrap_or("");
         if peers.contains(id) && !ids.contains(id) {
-            out.push(module_entry(scope, index, module));
+            out.push(module_entry(scope, index, module, developments));
         }
     }
     for (field, target) in [
@@ -203,12 +215,48 @@ fn wiring(doc: &Value, scope: &str, ids: &BTreeSet<&str>, out: &mut Vec<Inspecti
     }
 }
 
-fn module_entry(scope: &str, index: usize, module: &Value) -> InspectionEntry {
+/// A module in brief: its id and type, and how many voices it plays when
+/// it is an instance of a development (in `developments`) that says so.
+fn module_entry(
+    scope: &str,
+    index: usize,
+    module: &Value,
+    developments: &BTreeSet<&str>,
+) -> InspectionEntry {
+    let mut summary = json!({"id":module["id"],"type":module["type"]});
+    let voices = &module["config"][VOICE_COUNT];
+    let development = module["type"]
+        .as_str()
+        .is_some_and(|t| developments.contains(t));
+    if development && !voices.is_null() {
+        summary[VOICE_COUNT] = voices.clone();
+    }
     entry(
         format!("{scope}/modules/{index}"),
-        &json!({"id":module["id"],"type":module["type"]}),
+        &summary,
         Coverage::Summary,
     )
+}
+
+/// The development names a module in `scope` may be an instance of: those
+/// its document and every enclosing one declare.
+fn developments<'a>(root: &'a Value, scope: &str) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    let mut scope = scope;
+    loop {
+        if let Some(doc) = root.pointer(scope) {
+            names.extend(
+                array(doc, "developments")
+                    .iter()
+                    .filter_map(|d| d["name"].as_str()),
+            );
+        }
+        let Some((parent, _)) = scope.rsplit_once("/developments/") else {
+            break;
+        };
+        scope = parent;
+    }
+    names
 }
 
 fn development_entry(scope: &str, index: usize, development: &Value) -> InspectionEntry {
