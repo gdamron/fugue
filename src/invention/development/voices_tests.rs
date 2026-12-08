@@ -42,6 +42,14 @@ fn a_refusal_from_a_voice_drops_its_generated_id() {
     assert_eq!(as_the_instance("module 'voice3': no key 'x'"), "no key 'x'");
     assert_eq!(as_the_instance("module 'sum0': broke"), "broke");
     assert_eq!(as_the_instance("module 'div': broke"), "broke");
+    let payload = "Development control 'notes': a payload control reaches exactly one inner \
+                   control, and 'notes' already reaches 'voice0.notes'";
+    let said = as_the_instance(payload);
+    assert!(
+        said.starts_with("control 'notes' carries a payload"),
+        "{said}"
+    );
+    assert!(!said.contains("voice0"), "{said}");
     // An id the document chose is kept.
     for kept in ["module 'voices': broke", "module 'voice': x", "plain"] {
         assert_eq!(as_the_instance(kept), kept);

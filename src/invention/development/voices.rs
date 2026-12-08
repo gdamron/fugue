@@ -5,7 +5,11 @@
 //! `divisi` gives the notes out (`frequency`, `gate` and `velocity`, those
 //! of them the development takes), every other input and every control
 //! reaches every voice, and each output is the sum of the voices' (one
-//! mixer per output name, at unity, as the hand-wired piece sums them).
+//! mixer per output name, each voice at level 1 and centered, as the
+//! hand-wired piece sums them: the mixer's equal-power center, about 3 dB
+//! under the voice alone). An allocated input the piece leaves unwired
+//! reads 0 in every voice, as it reaches a plain instance's inner modules
+//! (an exposed input counts as wired inside a development).
 //! `"reuse_pitch": true` beside it is `divisi`'s own key, passed on.
 //!
 //! The instance is still the one module the document names. Core builds it
@@ -242,6 +246,18 @@ fn names<'a>(names: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
 /// A refusal from inside the voices, said as the instance's: every voice
 /// builds alike, so the first one's says it, without its generated id.
 pub(super) fn as_the_instance(error: &str) -> String {
+    // A payload (a sequence, a melody) reaches one inner control, so it
+    // cannot reach every voice; the refusal would name two voices.
+    if let Some(rest) = error.strip_prefix("Development control '") {
+        if let Some((control, said)) = rest.split_once("': ") {
+            if said.starts_with("a payload control reaches exactly one inner control") {
+                return format!(
+                    "control '{control}' carries a payload, which reaches one inner control \
+                     only, so an instance cannot play several voices of it"
+                );
+            }
+        }
+    }
     let Some(rest) = error.strip_prefix("module '") else {
         return error.to_string();
     };
