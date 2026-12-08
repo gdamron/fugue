@@ -401,6 +401,16 @@ If a gesture changed it in the meantime (a performed `degree_count`, say), a
 write that passed the check can still fail when made, and is reported in
 `controls_failed`.
 
+Where nothing a write is checked by can differ between the module as
+authored and as it runs, it is checked on the running module, which is
+cheaper and answers alike. That holds when the module's controls, what each
+takes and the range it holds are all fixed when it is built: a filter, an
+oscillator, a mixer (whose channel count is its config's), and a development
+instance whose every exposed control reaches such a control, however many
+voices it plays. A module whose controls a value reshapes (a melody's
+`degree_count`, a sequencer's cells, a sample control, a schedule) is checked
+on a copy built as authored, as above.
+
 Messages echo at most about 64 bytes of a refused control value. A module's
 own reason (a refused config, a refused control value, an edited invention
 that does not build) is cut to about 256 bytes.
@@ -454,7 +464,8 @@ schema version 1. Check the daemon's `build` fingerprint from hello
 ## What checking a batch touches
 
 Checking a batch builds each module it adds, and then the whole edited
-invention (unless the batch only moves modules), as throwaway instances that activate no output: no recorder opens
+invention (unless the batch only writes controls, moves or names modules), as
+throwaway instances that activate no output: no recorder opens
 its file and no stream starts. A recorder that is already running is never
 built again over the file it is writing. A `wasm_module` still runs its
 constructor, as it does on load.
@@ -558,7 +569,11 @@ one it has, since it keeps no development's own document.
 
 A batch with a `set_control` is checked as the daemon checks it, on a copy of
 the render's retained document, and its values become the modules' starting
-values in that document. The browser engine cannot export that document, so
+values in that document. A write to a module whose rules are fixed at build
+builds nothing (see [One edit at fault](#one-edit-at-fault)): in the
+browser player, which applies a batch on its audio thread between renders, a
+batch writing a sixteen-voice instrument costs about what one writing a
+single voice does. The browser engine cannot export that document, so
 the report carries `controls_written` and `controls_failed`, with the meanings
 above, and `configs`: `{ module_id, config }` for each module the batch
 wrote, once, in first-written order, holding the module's config as the
