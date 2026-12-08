@@ -53,7 +53,7 @@ use crate::traits::rest::{InputBounds, Ports, Skip};
 use crate::MAX_BLOCK;
 
 /// Whether instances rest when nothing says otherwise.
-pub(crate) const DEFAULT_ON: bool = false;
+pub(crate) const DEFAULT_ON: bool = true;
 
 thread_local! {
     static RESTING: Cell<bool> = const { Cell::new(DEFAULT_ON) };
