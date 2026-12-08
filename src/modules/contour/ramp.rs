@@ -8,6 +8,7 @@
 
 use super::ratios::Ratio;
 use super::{OutputMode, RampMode, Range};
+use crate::dsp::{Phase, PhaseStep};
 
 pub(super) const CHANNELS: usize = 4;
 
@@ -34,11 +35,16 @@ pub(super) struct RampGenerator {
     /// The ratios each output switches to at its next restart.
     next_ratio: [Ratio; CHANNELS],
     ratio: [Ratio; CHANNELS],
-    master_phase: f32,
+    /// The phase every looping output is a multiple of, kept exact so a
+    /// loop holds its rate however long it runs.
+    master: Phase,
     /// How many master cycles each output has run since it last restarted
     /// with the master.
     wrap_counter: [u32; CHANNELS],
     phase: [f32; CHANNELS],
+    /// The phases free-running audio-rate ratios keep, exact; `phase`
+    /// holds each one's `f32` reading.
+    free: [Phase; CHANNELS],
     frequency: [f32; CHANNELS],
 }
 
@@ -47,9 +53,10 @@ impl Default for RampGenerator {
         Self {
             next_ratio: [Ratio::UNISON; CHANNELS],
             ratio: [Ratio::UNISON; CHANNELS],
-            master_phase: 0.0,
+            master: Phase::ZERO,
             wrap_counter: [0; CHANNELS],
             phase: [0.0; CHANNELS],
+            free: [Phase::ZERO; CHANNELS],
             frequency: [0.0; CHANNELS],
         }
     }
@@ -77,7 +84,7 @@ impl RampGenerator {
     /// Carries this ramp's place into a ramp about to run in another
     /// mode: a looping ramp counts from where the first output is.
     pub(super) fn align(&mut self) {
-        self.master_phase = self.phase[0].clamp(0.0, CLOCK_HOLD);
+        self.master = Phase::from_cycles(f64::from(self.phase[0].clamp(0.0, CLOCK_HOLD)));
     }
 
     /// The ratios the outputs take from their next restart.
@@ -86,19 +93,20 @@ impl RampGenerator {
         self.next_ratio = ratios;
     }
 
-    /// Advances the ramp one sample at frequency `f0` (over the sample
-    /// rate), with attack fractions `pw` (one per output, or the first for
-    /// all).
+    /// Advances the ramp one sample at frequency `cycles` (over the sample
+    /// rate, in `f64` so a loop keeps exact time), with attack fractions
+    /// `pw` (one per output, or the first for all).
     #[inline]
     pub(super) fn step(
         &mut self,
         mode: RampMode,
         output: OutputMode,
         range: Range,
-        f0: f32,
+        cycles: f64,
         pw: &[f32; CHANNELS],
         drive: Drive,
     ) {
+        let f0 = cycles as f32;
         let n = if output == OutputMode::Ratio
             || (output == OutputMode::Phase && mode == RampMode::Ar)
         {
@@ -111,9 +119,9 @@ impl RampGenerator {
             RampMode::Ar => self.step_ar(n, output, f0, pw, drive),
             RampMode::Looping => {
                 if range == Range::Audio && output == OutputMode::Ratio {
-                    self.step_free(n, f0, drive);
+                    self.step_free(n, cycles, drive);
                 } else {
-                    self.step_locked(n, f0, drive);
+                    self.step_locked(n, cycles, drive);
                 }
             }
         }
@@ -139,10 +147,11 @@ impl RampGenerator {
     /// A clock plays envelopes locked to its edges: an output at ratio
     /// `p/q` plays `p` envelopes, end to end, over every `q` periods.
     fn step_clocked_ad(&mut self, n: usize, f0: f32, ramp: f32) {
-        if ramp < self.master_phase {
+        let at = Phase::from_cycles(f64::from(ramp));
+        if at < self.master {
             self.wrap(n);
         }
-        self.master_phase = ramp;
+        self.master = at;
         for i in 0..n {
             let ratio = self.ratio[i];
             self.frequency[i] = (f0 * ratio.value()).min(MAX_FREQUENCY);
@@ -193,46 +202,58 @@ impl RampGenerator {
     }
 
     /// Audio-rate ratios run free, so each output can glide on its own.
-    fn step_free(&mut self, n: usize, f0: f32, drive: Drive) {
+    fn step_free(&mut self, n: usize, cycles: f64, drive: Drive) {
+        let f0 = cycles as f32;
         for i in 0..n {
             self.frequency[i] = (f0 * self.next_ratio[i].value()).min(MAX_FREQUENCY);
         }
         if drive.rising {
             self.phase[..n].fill(0.0);
+            self.free[..n].fill(Phase::ZERO);
             return;
         }
         for i in 0..n {
-            self.phase[i] += self.frequency[i];
-            self.phase[i] -= self.phase[i].floor();
+            // Another mode moved this output since it last ran free: carry
+            // on from where it is.
+            if self.free[i].to_f32() != self.phase[i] {
+                self.free[i] = Phase::from_cycles(f64::from(self.phase[i]));
+            }
+            let Ratio { p, q, .. } = self.next_ratio[i];
+            let step = (cycles * f64::from(p) / f64::from(q)).min(f64::from(MAX_FREQUENCY));
+            self.free[i].advance(PhaseStep::from_cycles(step));
+            self.phase[i] = self.free[i].to_f32();
         }
     }
 
     /// Every output's phase is a multiple of one master phase, so they
     /// stay locked to it, and to the clock when one rules.
-    fn step_locked(&mut self, n: usize, f0: f32, drive: Drive) {
+    fn step_locked(&mut self, n: usize, cycles: f64, drive: Drive) {
+        let f0 = cycles as f32;
         for i in 0..n {
             self.frequency[i] = (f0 * self.ratio[i].value()).min(MAX_FREQUENCY);
         }
         if drive.rising {
-            self.master_phase = 0.0;
+            self.master = Phase::ZERO;
             self.ratio = self.next_ratio;
             self.wrap_counter = [0; CHANNELS];
         } else if let Some(ramp) = drive.clock {
-            if ramp < self.master_phase {
+            let at = Phase::from_cycles(f64::from(ramp.min(CLOCK_HOLD)));
+            if at < self.master {
                 self.wrap(n);
             }
-            self.master_phase = ramp.min(CLOCK_HOLD);
-        } else {
-            self.master_phase += f0;
-            if self.master_phase >= 1.0 {
-                self.master_phase -= self.master_phase.floor();
-                self.wrap(n);
-            }
+            self.master = at;
+        } else if self.master.advance_past_end(PhaseStep::from_cycles(cycles)) {
+            self.wrap(n);
         }
         for i in 0..n {
-            let ratio = self.ratio[i];
-            let mult = (self.master_phase + self.wrap_counter[i] as f32) * ratio.value();
-            self.phase[i] = mult - mult.floor();
+            let Ratio { p, q, .. } = self.ratio[i];
+            if p == q {
+                // Unison reads the master as it is.
+                self.phase[i] = self.master.to_f32();
+                continue;
+            }
+            let total = self.master.cycles() + f64::from(self.wrap_counter[i]);
+            self.phase[i] = Phase::from_cycles(total * f64::from(p) / f64::from(q)).to_f32();
         }
     }
 
@@ -285,8 +306,8 @@ impl ClockFollower {
 
     /// The clock's frequency over the sample rate, once measured.
     #[inline]
-    pub(super) fn frequency(&self) -> Option<f32> {
-        self.period.map(|p| 1.0 / p as f32)
+    pub(super) fn frequency(&self) -> Option<f64> {
+        self.period.map(|p| 1.0 / f64::from(p))
     }
 
     /// Forgets the clock, as when it is unpatched.

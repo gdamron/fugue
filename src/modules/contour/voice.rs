@@ -93,7 +93,7 @@ impl Voice {
         if self.fade_left == 0 && self.modes != self.current.modes {
             self.previous = self.current;
             self.current = self.current.retuned(self.modes);
-            let cycles = FADE_CYCLES / params.frequency.max(1.0e-9);
+            let cycles = FADE_CYCLES / (params.frequency as f32).max(1.0e-9);
             self.fade_frames = cycles.clamp(self.min_fade, self.max_fade) as u32;
             self.fade_left = self.fade_frames;
         }
