@@ -46,10 +46,12 @@ pub(super) struct LiveFacts {
     /// key and value, oldest first: the document records them only once
     /// they apply, and the batch's writes follow them.
     waiting: HashMap<String, Vec<(String, ControlValue)>>,
-    /// A throwaway copy of each running module the batch writes, built in
-    /// validation mode from its authored config, with the batch's writes so
-    /// far made on it in order. The running module is never written before
-    /// the commit.
+    /// A throwaway copy of each running module the batch writes whose rules
+    /// a written value can change, built in validation mode from its
+    /// authored config, with the batch's writes so far made on it in order.
+    /// A write to any other running module is checked on the module itself,
+    /// which every check reads the same as a copy would. The running module
+    /// is never written before the commit.
     provisional: HashMap<String, ControlSurfaceInstance>,
     /// The module each declared copy above (provisional or described) was
     /// built with, so each write is applied to it as made: the edits after
@@ -163,9 +165,24 @@ impl LiveFacts {
         }
     }
 
+    /// The running module `id`, when the batch checks its writes on it
+    /// rather than on a throwaway copy: one that survives (the batch has
+    /// not added, replaced or copied it) and whose rules are fixed at build
+    /// (see [`ControlSurface::rules_fixed_at_build`]), so a copy built as
+    /// authored would answer every check of a write alike, whatever values
+    /// the running one holds. Builds nothing; its writes are not made on
+    /// it, as no check after them could read them.
+    fn running_alike(&self, id: &str) -> Option<&ControlSurfaceInstance> {
+        let copied = self.described.contains_key(id) || self.provisional.contains_key(id);
+        if copied || !self.authored.contains_key(id) {
+            return None;
+        }
+        (self.surfaces.get(id)).filter(|surface| surface.rules_fixed_at_build())
+    }
+
     /// The surface a write to `id` lands on at this point in the batch: the
     /// described instance of a module the batch added, or the throwaway copy
-    /// of a running one, built on first use.
+    /// of a running one whose rules a value can change, built on first use.
     fn writable(&mut self, id: &str) -> Result<ControlSurfaceInstance, String> {
         if let Some(surface) = self.described.get(id) {
             return surface
@@ -356,6 +373,10 @@ impl EditFacts for LiveFacts {
     }
 
     fn authored_controls(&mut self, id: &str) -> Option<BTreeMap<String, ControlKind>> {
+        // Listed as authored by the running module itself: see `module`.
+        if self.running_alike(id).is_some() {
+            return None;
+        }
         let surface = self.writable(id).ok()?;
         let controls = surface
             .controls()
@@ -380,10 +401,16 @@ impl EditFacts for LiveFacts {
         key: &str,
         value: &ControlValue,
     ) -> Option<Result<(String, ControlValue), String>> {
+        if let Some(running) = self.running_alike(id) {
+            return running.whole_write(key, value);
+        }
         self.writable(id).ok()?.whole_write(key, value)
     }
 
     fn held_range(&mut self, id: &str, key: &str) -> Option<(f32, f32)> {
+        if let Some(running) = self.running_alike(id) {
+            return running.held_range(key);
+        }
         self.writable(id).ok()?.held_range(key)
     }
 
@@ -394,6 +421,13 @@ impl EditFacts for LiveFacts {
         value: &ControlValue,
         modules: &[&str],
     ) -> Result<Option<BTreeMap<String, ControlKind>>, String> {
+        // Checked on the running module, which no directory reaches past
+        // (its rules are fixed), and not made: it changes nothing a later
+        // check reads.
+        if let Some(running) = self.running_alike(id) {
+            running.validate_control(key, value, &ControlSurfaceMap::new())?;
+            return Ok(None);
+        }
         let surface = match self.writable(id) {
             Ok(surface) => surface,
             // A running module whose authored config no longer builds (a

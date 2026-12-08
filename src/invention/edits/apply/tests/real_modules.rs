@@ -12,7 +12,7 @@ use crate::invention::runtime::RunningInvention;
 use crate::rpc::RpcErrorCode;
 use crate::{ControlValue, Invention};
 
-fn text(value: &str) -> ControlValue {
+pub(super) fn text(value: &str) -> ControlValue {
     ControlValue::String(value.to_string())
 }
 
@@ -28,7 +28,7 @@ fn appears(path: &std::path::Path) -> bool {
     false
 }
 
-fn start_doc(document: Invention) -> (RunningInvention, Pump) {
+pub(super) fn start_doc(document: Invention) -> (RunningInvention, Pump) {
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
     start_manual(runtime)
 }
@@ -581,7 +581,7 @@ fn a_control_is_settled_by_its_last_write() {
 }
 
 /// Writes a short silent mono WAV named `name` in `dir`.
-fn silent_wav(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+pub(super) fn silent_wav(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     let spec = hound::WavSpec {
         channels: 1,

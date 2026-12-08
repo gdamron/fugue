@@ -139,9 +139,10 @@ pub(crate) trait EditFacts {
         None
     }
 
-    /// Makes a `set_control` write, already coerced to its control's kind,
-    /// on the module as the batch has it at this point, so the edits after
-    /// it see what it changed: a count that adds or removes controls, say.
+    /// Checks a `set_control` write, already coerced to its control's kind,
+    /// on the module as the batch has it at this point, making it there when
+    /// the edits after it could see what it changed: a count that adds or
+    /// removes controls, say.
     /// Returns the controls the module lists afterwards, or `None` when the
     /// implementation keeps no control state; the reason the module's setter
     /// refuses the value otherwise. `modules` are the candidate's module ids

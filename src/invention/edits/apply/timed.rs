@@ -43,10 +43,10 @@ impl RunningInvention {
         super::arrange::refuse_mixed(edits, true)?;
         let time = edit_time(when, None)?;
         let ttl = self.ttl_samples(ttl_ms);
-        let mut batch = self.live.graph_policy().run(|| self.batch(edits))?;
+        let mut batch = self.live.graph_policy().run(|| self.batch(edits, true))?;
         let mut attempt = 1;
         loop {
-            self.rebatch(edits, &mut batch)?;
+            self.rebatch(edits, &mut batch, true)?;
             let base = self.live.generation();
             // Built under the running graph's policy, read after `base`.
             let policy = self.live.graph_policy();

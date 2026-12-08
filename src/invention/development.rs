@@ -17,6 +17,9 @@ use super::timelines::Enclosure;
 use {super::reload::LoadedDevelopments, crate::factory::ModuleFactory, crate::ModuleRegistry};
 
 mod alias_values;
+mod alike;
+#[cfg(test)]
+mod batch_check_tests;
 #[cfg(test)]
 mod build_count_tests;
 mod compiled_graph;

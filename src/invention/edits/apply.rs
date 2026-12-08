@@ -62,8 +62,10 @@ pub(super) struct Batch {
     /// validation build read it: what added and rebuilt modules are built
     /// from.
     resolved: HashMap<String, serde_json::Value>,
-    /// A throwaway copy of each running module the batch writes, with its
-    /// writes made in order: what the prepared check sees for survivors.
+    /// A throwaway copy of each running module the batch writes whose rules
+    /// a written value can change, with its writes made in order: what the
+    /// prepared check sees for those survivors. Every other survivor is
+    /// checked on the module as it runs.
     provisional: ControlSurfaceMap,
     /// The retained document's authored epoch as it was read.
     authored_at: u64,
@@ -121,8 +123,8 @@ pub(crate) fn build_failed(what: &str, mut reason: String) -> RpcError {
 
 /// Checks each control's final value against `surfaces`, the directory as
 /// the batch leaves it, refusing the first the module would refuse at its
-/// edit's index. Every write was already made in order on the module as the
-/// batch had it (see [`EditFacts::write_control`]); this pass adds what only
+/// edit's index. Every write was already checked in order on the module as
+/// the batch had it (see [`EditFacts::write_control`]); this pass adds what only
 /// the whole directory can tell, such as whether a schedule's targets
 /// resolve. A control the module no longer lists at the end (a degree a
 /// later edit's count hid) is skipped: it was checked where it was written.
@@ -198,6 +200,19 @@ fn validation_probe(document: &Invention, candidate: &EditedCandidate) -> Invent
         }
     }
     probe
+}
+
+/// Whether `edits` change no module: only control writes, moves and names.
+/// Each write names a module that survives the batch, since none adds one.
+fn builds_no_module(edits: &[StructuralEdit]) -> bool {
+    (edits.iter()).all(|edit| {
+        matches!(
+            edit,
+            StructuralEdit::SetControl { .. }
+                | StructuralEdit::MoveModules { .. }
+                | StructuralEdit::NameModules { .. }
+        )
+    })
 }
 
 /// Whether every edit in a non-empty batch is a `move_modules` or a
@@ -279,10 +294,10 @@ impl RunningInvention {
             return self.present_modules(edits);
         }
         arrange::refuse_mixed(edits, false)?;
-        let mut batch = self.live.graph_policy().run(|| self.batch(edits))?;
+        let mut batch = self.live.graph_policy().run(|| self.batch(edits, false))?;
         let mut attempt = 1;
         loop {
-            self.rebatch(edits, &mut batch)?;
+            self.rebatch(edits, &mut batch, false)?;
             // Read before planning, as reload does: a change landing after
             // this read is caught when the prepared change publishes.
             let base = self.live.generation();
@@ -405,16 +420,22 @@ impl RunningInvention {
     /// Applies `edits` again, as [`Self::batch`] does, to the retained
     /// document once it has recorded an authored write since `batch` read
     /// it: the batch's document then holds it.
-    fn rebatch(&self, edits: &[StructuralEdit], batch: &mut Batch) -> Result<(), RpcError> {
+    fn rebatch(
+        &self,
+        edits: &[StructuralEdit],
+        batch: &mut Batch,
+        timed: bool,
+    ) -> Result<(), RpcError> {
         if self.live.authored_epoch() != batch.authored_at {
-            *batch = self.live.graph_policy().run(|| self.batch(edits))?;
+            *batch = self.live.graph_policy().run(|| self.batch(edits, timed))?;
         }
         Ok(())
     }
 
     /// Checks `edits`, applies them to a copy of the retained document and
-    /// validates the result (steps 1 to 3), changing nothing.
-    fn batch(&self, edits: &[StructuralEdit]) -> Result<Batch, RpcError> {
+    /// validates the result (steps 1 to 3), changing nothing. A `timed`
+    /// batch is always validated whole, as it lands later.
+    fn batch(&self, edits: &[StructuralEdit], timed: bool) -> Result<Batch, RpcError> {
         check_edit_batch(edits)?;
         // Authored writes still waiting to apply, read before the document
         // so none applies unseen in between (one read in both is made twice).
@@ -444,7 +465,18 @@ impl RunningInvention {
         // prepared directory before publishing.
         check_writes(&facts.directory_after(&candidate.document), &candidate)?;
         let provisional = facts.into_provisional();
-        let resolved = self.validate_candidate(&validation_probe(&document, &candidate))?;
+        // A batch applied at once that only writes controls (and moves or
+        // names modules) leaves every module as it runs: its candidate is
+        // the document with values authored, each write already checked, so
+        // it builds none. A write naming audio is validated whole still: only
+        // a build loads the file it names.
+        let writes_only = !timed
+            && builds_no_module(edits)
+            && !(candidate.control_writes.iter()).any(|write| write.asset);
+        let resolved = match writes_only {
+            true => HashMap::new(),
+            false => self.validate_candidate(&validation_probe(&document, &candidate))?,
+        };
         Ok(Batch {
             edit_count: edits.len(),
             candidate,

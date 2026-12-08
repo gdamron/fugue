@@ -236,7 +236,9 @@ impl WasmFugueEngine {
     /// `reason`. The edits build and install on the calling thread, between
     /// renders: on an AudioWorklet that is the audio thread, so a batch
     /// that builds heavy modules, or checks `set_control` writes on
-    /// throwaway copies of their modules, can delay the next render.
+    /// throwaway copies of modules whose rules a written value can change,
+    /// can delay the next render. A write to any other running module is
+    /// checked on the module itself, building nothing.
     ///
     /// [`RenderEditsReport`]: crate::RenderEditsReport
     pub fn apply_edits(&self, edits_json: &str) -> Result<String, JsValue> {

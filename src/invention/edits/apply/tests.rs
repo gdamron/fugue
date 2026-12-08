@@ -27,6 +27,7 @@ mod scripted;
 mod swap;
 mod timed_writes;
 mod write_back;
+mod writes_only;
 
 use scripted::{Scripted, SCRIPTED};
 
