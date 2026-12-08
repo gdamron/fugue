@@ -6,6 +6,7 @@
 //! reading its source's previous sample. Allocation-, lock- and free-free.
 
 use super::compiled_graph::{CompiledDevelopmentGraph, InnerRoute, Source};
+use super::rest::{warming, WarmingScope};
 use super::DevelopmentModule;
 use crate::control_request::{take_automation, FrameScope};
 use crate::MAX_BLOCK;
@@ -14,8 +15,66 @@ impl DevelopmentModule {
     /// Processes the inner graph for `frames` frames (at most `MAX_BLOCK`),
     /// from the development's input buffers to its output buffers.
     pub(super) fn process_graph(&mut self, frames: usize) {
-        let inputs = &self.input_buffers;
-        let graph = &mut self.graph;
+        run_graph(&mut self.graph, &self.input_buffers, frames);
+
+        // Cache external output ports.
+        for oi in 0..self.outputs.len() {
+            let from = self.outputs[oi].module_index;
+            let base = self.outputs[oi].port_index * MAX_BLOCK;
+            self.output_buffers[oi][..frames]
+                .copy_from_slice(&self.graph.out_bufs[from][base..base + frames]);
+        }
+    }
+
+    /// Wakes a resting instance: moves what keeps time on and warms up
+    /// what settles, in blocks of `block`, so it is where it would have been
+    /// had it never rested.
+    pub(super) fn catch_up(&mut self, block: usize) {
+        let warm = self.rest.wake(&mut self.graph, &mut self.warm_inputs);
+        self.warm_up(warm, block);
+    }
+
+    /// Before a write lands: a resting instance catches up first, on the
+    /// values it rested with, so the write takes effect from now and never
+    /// on the frames it slept through.
+    pub(super) fn wake_for_write(&mut self) {
+        self.rest.dirty = true;
+        if self.rest.resting {
+            self.catch_up(MAX_BLOCK);
+        }
+    }
+
+    /// Runs what the warm-up replays (see `super::rest`) silently over the
+    /// last `frames` frames of a rest, from the inputs as they held, in
+    /// blocks of `block` but never under [`WARM_CHUNK`]: its outputs are
+    /// not heard, and the automation waiting is left for the block that
+    /// woke it.
+    pub(super) fn warm_up(&mut self, frames: u64, block: usize) {
+        let block = block.clamp(WARM_CHUNK, MAX_BLOCK) as u64;
+        let _warming = WarmingScope::enter();
+        let mut left = frames;
+        while left > 0 {
+            let n = left.min(block) as usize;
+            let graph = &mut self.graph;
+            graph.current_sample += n as u64;
+            // An instance that rests holds no feedback loop, so what it
+            // replays runs a block at a time with no carry to store.
+            for &m in self.rest.replay.order() {
+                run_block(graph, &self.warm_inputs, m, n);
+            }
+            left -= n as u64;
+        }
+    }
+}
+
+/// The shortest block a warm-up runs in: an instance woken in a short
+/// segment, or sample by sample in a feedback loop, does not pay a
+/// module's per-block work for every frame it warms up.
+const WARM_CHUNK: usize = 64;
+
+/// Runs every group of `graph` over `frames` frames of `inputs`.
+fn run_graph(graph: &mut CompiledDevelopmentGraph, inputs: &[[f32; MAX_BLOCK]], frames: usize) {
+    {
         graph.current_sample += frames as u64;
 
         for gi in 0..graph.group_order.len() {
@@ -38,30 +97,6 @@ impl DevelopmentModule {
 
         if frames > 0 {
             store_carry(graph, frames);
-        }
-
-        // Cache external output ports.
-        for oi in 0..self.outputs.len() {
-            let from = self.outputs[oi].module_index;
-            let base = self.outputs[oi].port_index * MAX_BLOCK;
-            self.output_buffers[oi][..frames]
-                .copy_from_slice(&self.graph.out_bufs[from][base..base + frames]);
-        }
-    }
-
-    /// Wakes a resting instance: moves what keeps time on, so it is where
-    /// it would have been had it never rested.
-    pub(super) fn catch_up(&mut self) {
-        self.rest.wake(&mut self.graph);
-    }
-
-    /// Before a write lands: a resting instance catches up first, on the
-    /// values it rested with, so the write takes effect from now and never
-    /// on the frames it slept through.
-    pub(super) fn wake_for_write(&mut self) {
-        self.rest.dirty = true;
-        if self.rest.resting {
-            self.catch_up();
         }
     }
 }
@@ -98,6 +133,7 @@ fn run_span(
     pass: Pass,
     gathers: bool,
 ) {
+    let warming = warming();
     let module = graph.modules[m].module_mut();
     // A cut that reads nothing as it emits has its inputs gathered only to
     // absorb them.
@@ -133,7 +169,9 @@ fn run_span(
     }
     // A span after the first starts at its own frame 0.
     let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
-    take_automation(module);
+    if !warming {
+        take_automation(module);
+    }
     if pass == Pass::Emit {
         module.emit(frames);
     } else {
@@ -261,6 +299,7 @@ fn run_frame(
     delays: bool,
     gathers: bool,
 ) {
+    let warming = warming();
     let module = graph.modules[m].module_mut();
     let routes = if pass == Pass::Emit && !gathers {
         0
@@ -292,7 +331,9 @@ fn run_frame(
         module.absorb(1);
         return;
     }
-    take_automation(module);
+    if !warming {
+        take_automation(module);
+    }
     if pass == Pass::Emit {
         module.emit(1);
     } else {

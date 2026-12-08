@@ -772,6 +772,13 @@ pub trait Module: Send {
         0
     }
 
+    /// The warm-up, in module-frames, the development instances resting
+    /// in this module (itself included) owe, at any depth. Asked on the
+    /// audio thread as the instance holding it goes to rest.
+    fn warm_owed(&self) -> u64 {
+        0
+    }
+
     /// Whether an automation write is waiting for this module or, in a
     /// development, for any module inside it: a resting instance wakes for
     /// one. One `Relaxed` load per declared module.
