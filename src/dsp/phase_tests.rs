@@ -17,6 +17,23 @@ fn a_step_wraps_into_one_cycle_either_way() {
     );
 }
 
+/// Half a cycle is where a step stops fitting the fast path: either side
+/// of it, and either way round, wraps the same.
+#[test]
+fn half_a_cycle_either_way_is_the_same_step() {
+    let half = PhaseStep::from_cycles(0.5);
+    assert_eq!(PhaseStep::from_cycles(-0.5), half);
+    assert_eq!(PhaseStep::from_cycles(1.5), half);
+    assert_eq!(half.times(2), PhaseStep::ZERO);
+    let below = 0.5 - f64::EPSILON / 2.0;
+    let mut phase = Phase::ZERO;
+    phase.advance(PhaseStep::from_cycles(below));
+    assert_eq!(phase.cycles(), below);
+    let mut back = Phase::ZERO;
+    back.advance(PhaseStep::from_cycles(-below));
+    assert_eq!(back.cycles(), 1.0 - below);
+}
+
 #[test]
 fn a_non_finite_step_does_not_move() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -27,8 +44,10 @@ fn a_non_finite_step_does_not_move() {
 
 #[test]
 fn a_tiny_negative_phase_wraps_to_just_short_of_the_end() {
-    let phase = Phase::from_cycles(-1e-30);
-    assert!(phase.cycles() < 1.0 && phase.to_f32() < 1.0);
+    assert_eq!(Phase::from_cycles(-0.25).cycles(), 0.75);
+    let phase = Phase::from_cycles(-1.0 - f64::EPSILON);
+    assert!(phase.cycles() > 0.999_999 && phase.cycles() < 1.0);
+    assert!(phase.to_f32() < 1.0);
     let mut start = Phase::ZERO;
     start.advance(PhaseStep::from_cycles(-1e-12));
     assert!(start.cycles() > 0.999_999 && start.cycles() < 1.0);

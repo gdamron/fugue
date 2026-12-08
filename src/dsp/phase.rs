@@ -101,7 +101,8 @@ impl PhaseStep {
         Self::from_cycles(frequency / sample_rate)
     }
 
-    /// The step as a signed fraction of a cycle, in `[-0.5, 0.5)`.
+    /// The step as a signed fraction of a cycle, in `[-0.5, 0.5]` (a step
+    /// a hair short of half a cycle rounds to it).
     #[inline]
     pub fn cycles(self) -> f64 {
         self.0 as i64 as f64 / CYCLE
