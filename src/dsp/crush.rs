@@ -5,6 +5,8 @@
 //! the metallic, inharmonic ring of one run too slow. Both alias on
 //! purpose, so neither belongs inside an oversampler.
 
+use super::{Phase, PhaseStep};
+
 /// Rounds a sample to a grid of `step` (mid-tread: zero stays zero, so
 /// silence stays silent).
 #[inline]
@@ -19,8 +21,6 @@ pub fn quantize(x: f32, step: f32) -> f32 {
 pub fn bit_step(bits: f32) -> f32 {
     2.0 * (-bits).exp2()
 }
-
-use super::{Phase, PhaseStep};
 
 /// Holds each sample for a while: a sample-rate reducer.
 #[derive(Clone, Copy, Debug)]
