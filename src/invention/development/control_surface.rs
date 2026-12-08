@@ -62,6 +62,12 @@ pub(super) struct DevelopmentControlSurface {
     pub(super) declared: Option<DeclaredSurface>,
     /// What a payload's inner order is computed from (see `retarget`).
     pub(super) order: InnerOrder,
+    /// Whether its declared part and every inner control it aliases are
+    /// checked alike on any instance built alike (see
+    /// [`ControlSurface::rules_fixed_at_build`]): its own listing is fixed
+    /// at build, so then its whole surface is. Its inner surfaces are fixed
+    /// from build on (see the type docs), so this is read once.
+    rules_fixed: bool,
     /// Held by a declared key's write from its ranking through its
     /// delivery: so a write that loses offline almost always loses before
     /// it records or writes anything (see `DeclaredSurface::admits`), and
@@ -123,6 +129,12 @@ impl DevelopmentControlSurface {
             })
             .collect();
         check_display(name, &listed)?;
+        let aliased_fixed = (controls.iter()).all(|control| {
+            let inner = surfaces.get(&control.module_id);
+            inner.is_some_and(|surface| surface.rules_fixed_at_build())
+        });
+        let rules_fixed =
+            aliased_fixed && (declared.as_ref()).is_none_or(ControlSurface::rules_fixed_at_build);
 
         Ok(Self {
             controls,
@@ -130,6 +142,7 @@ impl DevelopmentControlSurface {
             directory,
             declared,
             order,
+            rules_fixed,
             writing: Mutex::new(()),
         })
     }
@@ -410,6 +423,10 @@ impl ControlSurface for DevelopmentControlSurface {
             });
         let first = ranges.next()??;
         ranges.all(|range| range == Some(first)).then_some(first)
+    }
+
+    fn rules_fixed_at_build(&self) -> bool {
+        self.rules_fixed
     }
 
     fn refuses_writes(&self, key: &str) -> bool {

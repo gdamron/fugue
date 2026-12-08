@@ -202,6 +202,19 @@ fn validation_probe(document: &Invention, candidate: &EditedCandidate) -> Invent
 
 /// Whether every edit in a non-empty batch is a `move_modules` or a
 /// `name_modules`, which change the document's presentation alone.
+/// Whether `edits` change no module: only control writes, moves and names.
+/// Each write names a module that survives the batch, since none adds one.
+fn builds_no_module(edits: &[StructuralEdit]) -> bool {
+    (edits.iter()).all(|edit| {
+        matches!(
+            edit,
+            StructuralEdit::SetControl { .. }
+                | StructuralEdit::MoveModules { .. }
+                | StructuralEdit::NameModules { .. }
+        )
+    })
+}
+
 pub(crate) fn only_presentation(edits: &[StructuralEdit]) -> bool {
     !edits.is_empty()
         && (edits.iter()).all(|edit| {
@@ -444,7 +457,13 @@ impl RunningInvention {
         // prepared directory before publishing.
         check_writes(&facts.directory_after(&candidate.document), &candidate)?;
         let provisional = facts.into_provisional();
-        let resolved = self.validate_candidate(&validation_probe(&document, &candidate))?;
+        // A batch that only writes controls (and moves or names modules)
+        // leaves every module as it runs and builds none: its candidate is
+        // the document with values authored, each write already checked.
+        let resolved = match builds_no_module(edits) {
+            true => HashMap::new(),
+            false => self.validate_candidate(&validation_probe(&document, &candidate))?,
+        };
         Ok(Batch {
             edit_count: edits.len(),
             candidate,

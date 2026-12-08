@@ -8,6 +8,26 @@
 use super::{ControlIndex, ControlTable, DeclKind, RtValue, Writer};
 
 impl ControlTable {
+    /// Whether every write to this table is checked by its declarations
+    /// alone, whatever its cells hold: no payload, part or control its
+    /// module reads, no value naming what its write loads, and no index
+    /// listed below a count a client writes. A count no client writes (a
+    /// mixer's `channel_count`) is its config's, so it is the same on every
+    /// instance built from that config.
+    pub(crate) fn rules_fixed(&self) -> bool {
+        let read_only = |key: &str| {
+            let decl = self.resolve(key).and_then(|index| self.decl(index));
+            decl.is_some_and(|(decl, _)| decl.writer == Writer::Telemetry)
+        };
+        self.0.iter().all(|decl| {
+            decl.kind != DeclKind::Payload
+                && decl.part.is_none()
+                && decl.reader.is_none()
+                && !decl.loads_on_write
+                && decl.listed_below.is_none_or(read_only)
+        })
+    }
+
     /// The control `key` names, unless it does not exist: unknown, or an
     /// index at or past the read-only count it is listed below, as
     /// `current` reads that count. The refusal says which.
@@ -141,6 +161,20 @@ mod tests {
         let table = table();
         assert!(table.resolve_present("pos.3", holding(2.0)).is_ok());
         assert!(table.resolve_present("size", holding(2.0)).is_ok());
+    }
+
+    #[test]
+    fn only_a_count_clients_write_unfixes_the_rules() {
+        assert!(!table().rules_fixed(), "pos is listed below count");
+        let number = DeclKind::Number { min: 0.0, max: 8.0 };
+        let fixed = ControlTable::built(vec![
+            ControlDecl::new("size", number, RtValue::F32(2.0), "Size").telemetry(),
+            ControlDecl::new("slot", number, RtValue::F32(0.0), "Slot")
+                .indexed(4)
+                .listed_below("size"),
+        ])
+        .unwrap();
+        assert!(fixed.rules_fixed(), "size is read-only, so its config's");
     }
 
     #[test]

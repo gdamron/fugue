@@ -157,6 +157,10 @@ impl ControlSurface for DeclaredSurface {
         self.index(key).is_ok()
     }
 
+    fn rules_fixed_at_build(&self) -> bool {
+        self.table.rules_fixed()
+    }
+
     fn read_number(&self, key: &str) -> Option<f32> {
         // What `get_control` answers for a whole number control, found
         // without the strings a miss or a choice builds.

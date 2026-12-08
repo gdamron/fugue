@@ -18,6 +18,8 @@ use {super::reload::LoadedDevelopments, crate::factory::ModuleFactory, crate::Mo
 
 mod alias_values;
 #[cfg(test)]
+mod batch_check_tests;
+#[cfg(test)]
 mod build_count_tests;
 mod compiled_graph;
 mod config;
