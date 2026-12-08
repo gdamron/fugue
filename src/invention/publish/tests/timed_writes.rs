@@ -17,7 +17,7 @@ use crate::test_support::host_dial::{HostDialFactory, HOST_DIAL};
 use crate::{ControlValue, ControlWriteIntent};
 
 /// Performs the dial's `level` at `time` through the front door.
-fn level_at(rig: &Rig, level: f32, time: WriteTime<'_>) -> Result<ControlAck, String> {
+pub(super) fn level_at(rig: &Rig, level: f32, time: WriteTime<'_>) -> Result<ControlAck, String> {
     write_at(rig, ("dial", "level"), level, time)
 }
 

@@ -7,6 +7,7 @@ use super::SignalGraph;
 use crate::audio_thread::AudioThreadScope;
 use crate::control_request::{take_automation, FrameScope};
 use crate::flush_to_zero::FlushToZeroScope;
+use crate::invention::development::rest::budget::WarmBudgetScope;
 use crate::payload::RenderScope;
 
 impl SignalGraph {
@@ -63,6 +64,10 @@ impl SignalGraph {
         // while held and then resumed applies before the first frame plays.
         let paused = self.transport.pause_requested();
         self.ensure_process_order();
+        // What resting instances owe as they wake, once a callback however
+        // many segments it splits into, catch-ups for writes included (see
+        // the budget).
+        let warm_budget = WarmBudgetScope::enter(self.warm_owed);
 
         let frames = left.len().min(right.len()).min(self.block_capacity);
         // A paused graph plays only what is left of its fade out, and holds
@@ -100,6 +105,11 @@ impl SignalGraph {
         // that did not, left staged applies before the block is read back.
         self.flush_all_staged();
         self.transport.publish(self.current_sample);
+        // Held by a pause, no instance slept through this callback, and
+        // those resting owe what they did.
+        if frames > 0 {
+            self.warm_owed = warm_budget.owed();
+        }
     }
 
     /// Processes `left.len()` frames (`== right.len()`, at least one) from

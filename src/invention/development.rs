@@ -111,6 +111,8 @@ pub(crate) struct DevelopmentModule {
     enclosure: Arc<Enclosure>,
     /// Whether it rests, and on what (see `rest`).
     rest: rest::Resting,
+    /// Its inputs as they held while it rested, for the warm-up.
+    warm_inputs: Vec<[f32; MAX_BLOCK]>,
 }
 
 impl DevelopmentModule {
@@ -293,6 +295,7 @@ impl DevelopmentModule {
                 controls,
                 enclosure,
                 rest: resting,
+                warm_inputs: vec![[0.0; MAX_BLOCK]; input_count],
             },
             control_surface,
         ))
@@ -312,7 +315,7 @@ impl Module for DevelopmentModule {
                 self.rest.sleep(frames);
                 return true;
             }
-            self.catch_up();
+            self.catch_up(frames);
         }
         self.process_graph(frames);
         if resting_on {
@@ -356,6 +359,10 @@ impl Module for DevelopmentModule {
             .map(|m| m.module().resting_instances())
             .sum();
         usize::from(self.rest.resting) + inner
+    }
+
+    fn warm_owed(&self) -> u64 {
+        self.rest.owed()
     }
 
     /// Automation writing its controls lands in its inner modules' slots.

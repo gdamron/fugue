@@ -8,7 +8,7 @@
 //! - which of its outputs are certain to stay silent, and on which inputs
 //!   staying quiet ([`Module::silent_while`](crate::Module::silent_while));
 //! - whether skipping it changes what is heard later ([`Module::skip`](crate::Module::skip)):
-//!   still or exact. A module that settles keeps the instance awake.
+//!   still, exact, or settling within a warm-up.
 //!
 //! It rests from the next block when every output it exposes is certain to
 //! stay silent and every inner module can be skipped. While it rests its
@@ -22,8 +22,13 @@
 //!   (`dirty`), or an automation write waits in an inner module's slots.
 //!
 //! As it wakes, the modules that keep time move on by the frames it slept
-//! ([`Module::advance`](crate::Module::advance)). The block that woke it then plays as if it had
-//! never rested.
+//! ([`Module::advance`](crate::Module::advance)), and the modules that
+//! settle, with those they depend on, then run silently over the last
+//! frames of its rest, its inputs held, so they have tracked their running
+//! inputs again (the warm-up): the longest settling chain inside it, never
+//! more than it slept. The block that woke it then plays as if it had never
+//! rested. Its graph's instances rest only while their warm-ups together
+//! fit a budget (see [`budget`]).
 //!
 //! An instance never rests when it exposes no outputs, or holds a sink, a
 //! module that writes other modules' controls, a beat table or a feedback
@@ -34,6 +39,13 @@
 //! buffers are sized as the instance is built.
 
 use std::cell::Cell;
+
+pub(crate) mod budget;
+mod replay;
+mod warming;
+
+use replay::Replay;
+pub(super) use warming::{warming, WarmingScope};
 
 use super::compiled_graph::{CompiledDevelopmentGraph, ExternalOutputRoute, Source};
 use crate::factory::GraphModule;
@@ -74,6 +86,10 @@ pub(crate) fn resting_on() -> bool {
     RESTING.with(Cell::get)
 }
 
+/// The most frames of warm-up an instance may need as it wakes: past it,
+/// waking would cost more in one block than resting saves.
+const LONGEST_WARM: u64 = 2048;
+
 /// An instance's resting state and the scratch it decides with.
 pub(super) struct Resting {
     /// Never rests: it exposes no outputs, or holds a sink, a module that
@@ -90,12 +106,23 @@ pub(super) struct Resting {
     held: Box<[f32]>,
     /// Frames slept since it last woke.
     slept: u64,
+    /// Frames of warm-up its settling modules need as it wakes.
+    warm: u64,
+    /// The warm-up it owes while it rests, in module-frames, the
+    /// instances resting inside it included (see [`budget`]).
+    owed: u64,
+    /// The budget scope it was last charged in (see [`budget`]).
+    charged: u64,
     /// Per inner module: its outputs certain to stay silent, by bit.
     silent: Box<[u64]>,
     /// Per inner module: its outputs certain to hold their value, by bit.
     steady: Box<[u64]>,
+    /// Per inner module: the warm-up its output needs to be right again.
+    warm_at: Box<[u64]>,
     /// Per inner module: whether it moves on by `advance` as it wakes.
     exact: Box<[bool]>,
+    /// What the warm-up replays.
+    pub(super) replay: Replay,
 }
 
 impl Resting {
@@ -118,9 +145,14 @@ impl Resting {
             steady_inputs: 0,
             held: vec![0.0; inputs].into_boxed_slice(),
             slept: 0,
+            warm: 0,
+            owed: 0,
+            charged: 0,
             silent: vec![0; n].into_boxed_slice(),
             steady: vec![0; n].into_boxed_slice(),
+            warm_at: vec![0; n].into_boxed_slice(),
             exact: vec![false; n].into_boxed_slice(),
+            replay: Replay::new(n),
         }
     }
 
@@ -143,7 +175,7 @@ impl Resting {
         frames: usize,
         automation_waiting: bool,
     ) -> bool {
-        if self.dirty || automation_waiting {
+        if self.dirty || (automation_waiting && !warming()) {
             return true;
         }
         let mut bits = self.quiet_inputs | self.steady_inputs;
@@ -161,6 +193,17 @@ impl Resting {
     /// A block slept.
     pub(super) fn sleep(&mut self, frames: usize) {
         self.slept += frames as u64;
+        if !warming() {
+            budget::owe(self.owed, &mut self.charged);
+        }
+    }
+
+    /// The warm-up it owes while it rests (see [`budget`]).
+    pub(super) fn owed(&self) -> u64 {
+        match self.resting {
+            true => self.owed,
+            false => 0,
+        }
     }
 
     /// Adds `frames` to the frames slept: the instance was skipped by the
@@ -169,19 +212,38 @@ impl Resting {
         self.slept += frames;
     }
 
-    /// Wakes: moves the modules that keep time on by what was slept.
-    pub(super) fn wake(&mut self, graph: &mut CompiledDevelopmentGraph) {
-        let skipped = self.slept;
-        if skipped > 0 {
-            for (module, &exact) in graph.modules.iter_mut().zip(self.exact.iter()) {
-                if exact {
-                    module.module_mut().advance(skipped);
-                }
+    /// Wakes: moves the modules that keep time on by what was slept short
+    /// of the warm-up, fills `warm_inputs` with what the inputs held, and
+    /// returns how many frames of warm-up to run.
+    pub(super) fn wake(
+        &mut self,
+        graph: &mut CompiledDevelopmentGraph,
+        warm_inputs: &mut [[f32; MAX_BLOCK]],
+    ) -> u64 {
+        let warm = self.warm.min(self.slept);
+        let skipped = self.slept - warm;
+        // What the warm-up replays moves on to where it starts; the rest
+        // moves on by all it slept.
+        for (m, module) in graph.modules.iter_mut().enumerate() {
+            let exact = self.exact[m];
+            let frames = if self.replay.marks(m) {
+                skipped
+            } else {
+                self.slept
+            };
+            if exact && frames > 0 {
+                module.module_mut().advance(frames);
             }
-            graph.current_sample += skipped;
+        }
+        graph.current_sample += skipped;
+        if warm > 0 {
+            for (block, &held) in warm_inputs.iter_mut().zip(self.held.iter()) {
+                block.fill(held);
+            }
         }
         self.resting = false;
         self.slept = 0;
+        warm
     }
 
     /// After a processed block: decides whether it rests from the next one.
@@ -211,7 +273,7 @@ impl Resting {
         {
             return;
         }
-        let Some((quiet, steady)) = self.classify(graph, inputs, frames) else {
+        let Some((quiet, steady, warm)) = self.classify(graph, inputs, frames) else {
             return;
         };
         let silent = routes.iter().all(|route| {
@@ -220,26 +282,35 @@ impl Resting {
         if !silent {
             return;
         }
+        // What it would owe while it rests: its own warm-up, through the
+        // modules it replays, and what the instances resting inside it owe.
+        let own = warm * self.replay.order().len() as u64;
+        if !budget::admit(own, &mut self.charged) {
+            return;
+        }
+        let inner: u64 = (graph.modules.iter()).map(|m| m.module().warm_owed()).sum();
+        self.owed = own + inner;
         for (held, block) in self.held.iter_mut().zip(inputs) {
             *held = block[frames - 1];
         }
         self.quiet_inputs = quiet;
         self.steady_inputs = steady;
+        self.warm = warm;
         self.slept = 0;
         self.resting = true;
     }
 
     /// Classes every inner module in process order: what its outputs are
-    /// certain of and how it is skipped. `None` when a module cannot be
-    /// skipped; else the inputs that must stay quiet and those that must
-    /// hold.
+    /// certain of, how it is skipped, and the warm-up its outputs need.
+    /// `None` when a module cannot be skipped; else the inputs that must
+    /// stay quiet, those that must hold, and the warm-up.
     fn classify(
         &mut self,
         graph: &CompiledDevelopmentGraph,
         inputs: &[[f32; MAX_BLOCK]],
         frames: usize,
-    ) -> Option<(Ports, Ports)> {
-        let (mut quiet, mut steady) = (0, 0);
+    ) -> Option<(Ports, Ports, u64)> {
+        let (mut quiet, mut steady, mut warm, mut routed) = (0, 0, 0, 0);
         for &group in &graph.group_order {
             for &m in &graph.groups[group].members {
                 let module = graph.modules[m].module();
@@ -253,15 +324,15 @@ impl Resting {
                 };
                 let skip = module.skip(&bounds);
                 steady |= bounds.held.get();
-                let needs_held = match skip {
-                    // A module that settles needs running again as the
-                    // instance wakes, which it does not do.
-                    Skip::Never | Skip::Settles(_) => return None,
-                    Skip::Still(ports) | Skip::Exact(ports) => ports,
+                let (needs_held, own_warm) = match skip {
+                    Skip::Never => return None,
+                    Skip::Still(ports) | Skip::Exact(ports) => (ports, 0),
+                    Skip::Settles(frames) => (0, u64::from(frames)),
                 };
                 // Whether every route in holds its value, and on which of
                 // the instance's inputs.
                 let (mut holds, mut holds_on) = (true, 0);
+                let mut warm_in = 0;
                 for route in &graph.routes[m] {
                     let needed = needs_held & port_bit(route.to_port) != 0;
                     match route.source {
@@ -272,6 +343,7 @@ impl Resting {
                             }
                         }
                         Source::Module { module, port } => {
+                            warm_in = warm_in.max(self.warm_at[module]);
                             let held = self.steady[module] & port_bit(port) != 0;
                             if needed && !held {
                                 return None;
@@ -280,7 +352,11 @@ impl Resting {
                         }
                     }
                 }
+                routed |= holds_on;
                 self.exact[m] = matches!(skip, Skip::Exact(_));
+                self.replay.settles(m, own_warm > 0);
+                self.warm_at[m] = own_warm + warm_in;
+                warm = warm.max(self.warm_at[m]);
 
                 let mut silent = 0;
                 for p in 0..graph.out_counts[m].min(64) {
@@ -302,7 +378,17 @@ impl Resting {
                 };
             }
         }
-        Some((quiet, steady & !quiet))
+        if warm > LONGEST_WARM {
+            return None;
+        }
+        // The warm-up runs again what settles and what feeds it, on the
+        // inputs as they held: each input it reads must have held all
+        // along.
+        if warm > 0 {
+            steady |= routed;
+        }
+        self.replay.list(graph);
+        Some((quiet, steady & !quiet, warm))
     }
 
     /// Whether every route into module `m`'s ports in `ports` is certain to

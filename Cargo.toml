@@ -96,6 +96,10 @@ wit-bindgen = "0.61.0"
 name = "examples"
 path = "examples/examples.rs"
 
+[[example]]
+name = "engine_timing"
+path = "examples/engine_timing.rs"
+
 # Keep dev builds debuggable while giving the audio hot path enough headroom
 # for high-polyphony inventions. Debug info and debug assertions stay enabled.
 [profile.dev.package.fugue]

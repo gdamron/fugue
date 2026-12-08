@@ -233,6 +233,9 @@ pub(crate) struct SignalGraph {
     /// The modules or their routes changed since the modules measuring a
     /// clock input were told its step length (see `clock_steps`).
     pub(crate) clock_steps_stale: bool,
+    /// What the development instances resting in it owed through the last
+    /// block (see `crate::invention::development::rest::budget`).
+    pub(crate) warm_owed: u64,
     /// The sum of every clock's tempo-change count when the modules
     /// measuring a clock input were last told its step length.
     pub(crate) tempo_changes_seen: u64,
@@ -323,6 +326,7 @@ impl SignalGraph {
             topo_dirty: true,
             tables_stale: true,
             clock_steps_stale: true,
+            warm_owed: 0,
             tempo_changes_seen: 0,
             installing: None,
             failed: false,

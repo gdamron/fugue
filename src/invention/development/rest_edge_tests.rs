@@ -1,9 +1,10 @@
 //! The edges of resting: what reaches a resting instance between its
-//! blocks. Each plays as if the instance had never rested.
+//! blocks, and what its warm-up must not replay wrongly. Each plays as if
+//! the instance had never rested.
 
-use serde_json::json;
+use serde_json::{json, Value};
 
-use super::rest_tests::{engine, piece, render, rester, voice, BLOCK};
+use super::rest_tests::{biggest_difference, engine, piece, render, rester, voice, BLOCK};
 use crate::Invention;
 
 /// What `piece` plays rendered in calls of `chunks` frames, resting or not.
@@ -16,6 +17,12 @@ fn render_chunks(piece: &Invention, resting: bool, chunks: &[usize]) -> Vec<f32>
         out.extend(block.iter().step_by(2));
     }
     out
+}
+
+fn connect(piece: &mut Invention, connection: Value) {
+    piece
+        .connections
+        .push(serde_json::from_value(connection).unwrap());
 }
 
 /// A voice that rests after a one-frame silent block, following a full
@@ -36,5 +43,65 @@ fn a_short_silent_block_leaves_nothing_stale_behind() {
     chunks.extend([BLOCK; 20]);
     let off = render_chunks(&gate, false, &chunks);
     let on = render_chunks(&gate, true, &chunks);
+    assert_eq!(on, off);
+}
+
+/// A signal from outside a voice, smoothed inside it: while the voice
+/// rests the signal steps, and the voice wakes for it rather than warming
+/// up on the value it held.
+#[test]
+fn a_signal_that_steps_while_a_voice_rests_wakes_it() {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [rester("s", "smooth"), rester("out", "times")],
+        "connections": [{ "from": "s", "from_port": "out", "to": "out", "to_port": "a" }],
+        "inputs": [{ "name": "gate", "to": "out", "to_port": "b" },
+                   { "name": "sig", "to": "s", "to_port": "in" }],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "out" }] });
+    let square = json!([{ "id": "lfo", "type": "lfo",
+        "config": { "rate": 0.3, "waveform": "square" } }]);
+    let mut piece = piece(voice, square);
+    connect(
+        &mut piece,
+        json!({ "from": "lfo", "from_port": "bipolar", "to": "v", "to_port": "sig" }),
+    );
+    let (off, _) = render(&piece, false, 3_000);
+    let (on, rested) = render(&piece, true, 3_000);
+    assert!(rested > 1_000, "rested through {rested} blocks");
+    let difference = biggest_difference(&on, &off);
+    assert!(difference < 1.0e-6, "differs by {difference}");
+}
+
+/// A voice holding another development whose count an automation write
+/// starts, beside a module that settles: the write lands on its own frame,
+/// never during the warm-up that replays frames already past.
+#[test]
+fn a_warm_up_leaves_a_nested_voices_automation_for_its_frame() {
+    let counter = json!({ "version": "1.0.0",
+        "modules": [{ "id": "count", "type": "rester", "config": { "kind": "count", "rate": 0.0 } }],
+        "connections": [],
+        "outputs": [{ "name": "out", "from": "count", "from_port": "out" }],
+        "controls": [{ "name": "rate", "module": "count", "control": "rate" }] });
+    let voice = json!({ "version": "1.0.0",
+        "developments": [{ "name": "counter", "definition": counter }],
+        "modules": [{ "id": "inner", "type": "counter" }, rester("s", "smooth"),
+                    rester("out", "times")],
+        "connections": [
+            { "from": "inner", "from_port": "out", "to": "s", "to_port": "in" },
+            { "from": "s", "from_port": "out", "to": "out", "to_port": "a" },
+            { "from": "inner", "from_port": "out", "to": "out", "to_port": "b" }
+        ],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "out" }],
+        "controls": [{ "name": "rate", "module": "inner", "control": "rate" }] });
+    let scheduler = json!([{ "id": "sched", "type": "control_scheduler", "config": {
+        "schedule": [{ "at_step": 5, "module": "v", "control": "rate", "value": 0.5 }] } }]);
+    let mut piece = piece(voice, scheduler);
+    connect(
+        &mut piece,
+        json!({ "from": "clock", "from_port": "beat_x8", "to": "sched", "to_port": "clock" }),
+    );
+    let (off, _) = render(&piece, false, 400);
+    let (on, rested) = render(&piece, true, 400);
+    assert!(rested > 0, "the voice rested before the write");
+    assert!(off.iter().any(|&x| x != 0.0), "the write is heard");
     assert_eq!(on, off);
 }
