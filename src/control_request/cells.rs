@@ -68,6 +68,12 @@ impl ControlCells {
         Self::with_events(values, EventQueue::new(capacity, reserve))
     }
 
+    /// Whether an automation write is waiting for the module to take it
+    /// (see [`super::automation`]). One `Relaxed` load.
+    pub(crate) fn automation_waiting(&self) -> bool {
+        self.automation.waiting()
+    }
+
     fn with_events(values: impl IntoIterator<Item = RtValue>, events: EventQueue) -> Self {
         let cells: Box<[AtomicU64]> = values
             .into_iter()

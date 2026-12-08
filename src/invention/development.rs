@@ -64,6 +64,11 @@ mod ranges;
 #[cfg(test)]
 mod ranges_tests;
 mod replacing;
+pub(crate) mod rest;
+#[cfg(test)]
+mod rest_edge_tests;
+#[cfg(test)]
+mod rest_tests;
 mod retarget;
 #[cfg(test)]
 mod sample_player_tests;
@@ -104,6 +109,8 @@ pub(crate) struct DevelopmentModule {
     controls: Option<DevelopmentControls>,
     /// Its signal flow seen from outside (see `crate::invention::timelines`).
     enclosure: Arc<Enclosure>,
+    /// Whether it rests, and on what (see `rest`).
+    rest: rest::Resting,
 }
 
 impl DevelopmentModule {
@@ -272,6 +279,7 @@ impl DevelopmentModule {
 
         let input_count = input_ports.len();
         let output_count = output_ports.len();
+        let resting = rest::Resting::new(&graph, input_count, output_count);
 
         Ok((
             Self {
@@ -284,6 +292,7 @@ impl DevelopmentModule {
                 graph,
                 controls,
                 enclosure,
+                rest: resting,
             },
             control_surface,
         ))
@@ -296,8 +305,62 @@ impl Module for DevelopmentModule {
     }
 
     fn process(&mut self, frames: usize) -> bool {
+        let resting_on = rest::resting_on();
+        if self.rest.resting {
+            let waiting = self.automation_waiting();
+            if resting_on && !self.rest.wakes(&self.input_buffers, frames, waiting) {
+                self.rest.sleep(frames);
+                return true;
+            }
+            self.catch_up();
+        }
         self.process_graph(frames);
+        if resting_on {
+            let (graph, inputs) = (&self.graph, &self.input_buffers);
+            let (outputs, routes) = (&self.output_buffers, &self.outputs);
+            self.rest.consider(graph, inputs, outputs, routes, frames);
+            if self.rest.resting {
+                // Silent through this block: silent through every frame a
+                // longer one reads while it rests.
+                for block in &mut self.output_buffers {
+                    block.fill(0.0);
+                }
+            }
+        } else {
+            self.rest.dirty = false;
+        }
         true
+    }
+
+    /// Resting, it is silent while the inputs its silence depends on stay
+    /// quiet.
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        (self.rest.resting && !self.rest.dirty).then(|| self.rest.quiet_inputs())
+    }
+
+    /// Resting, it is skipped exactly: it counts the frames it was skipped
+    /// for as slept.
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        match self.rest.resting && !self.rest.dirty {
+            true => crate::Skip::Exact(self.rest.wake_inputs()),
+            false => crate::Skip::Never,
+        }
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest.advance(frames);
+    }
+
+    fn resting_instances(&self) -> usize {
+        let inner: usize = (self.graph.modules.iter())
+            .map(|m| m.module().resting_instances())
+            .sum();
+        usize::from(self.rest.resting) + inner
+    }
+
+    /// Automation writing its controls lands in its inner modules' slots.
+    fn automation_waiting(&self) -> bool {
+        (self.graph.modules.iter()).any(|m| m.module().automation_waiting())
     }
 
     fn declared(&self) -> Option<(&ControlTable, &ControlCells)> {
@@ -305,6 +368,7 @@ impl Module for DevelopmentModule {
     }
 
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
+        self.wake_for_write();
         match &self.controls {
             Some(controls) => controls.apply(&mut self.graph.modules, control, value),
             None => Err(Refusal::Unsupported),
@@ -320,6 +384,7 @@ impl Module for DevelopmentModule {
         control: ControlIndex,
         payload: Payload,
     ) -> Result<Retired, (Refusal, Payload)> {
+        self.wake_for_write();
         let Some(controls) = &self.controls else {
             return Err((Refusal::Unsupported, payload));
         };
@@ -384,6 +449,7 @@ impl Module for DevelopmentModule {
             .iter()
             .position(|name| *name == port)
             .ok_or_else(|| format!("Unknown input port: {}", port))?;
+        self.wake_for_write();
         self.input_buffers[index].fill(value);
         Ok(())
     }
