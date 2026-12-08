@@ -530,6 +530,60 @@ mod tests {
         assert_eq!(&osc.output_block(0)[..4], &[-1.0, 0.75, 0.5, 0.25]);
     }
 
+    /// A steady saw keeps exact time: after a minute its phase is within
+    /// 1e-9 cycles of the frequency times the time (an `f32` accumulator
+    /// was about 0.03 cycles off).
+    #[test]
+    fn a_steady_oscillator_keeps_exact_time() {
+        let sample_rate = 48_000;
+        let mut osc = Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(220.0);
+        let blocks = 60 * sample_rate as usize / MAX_BLOCK;
+        for _ in 0..blocks {
+            osc.process(MAX_BLOCK);
+        }
+        let frames = blocks * MAX_BLOCK;
+        let exact = (220.0 * frames as f64 / f64::from(sample_rate)).fract();
+        let off = (osc.exact.cycles() - exact).abs();
+        assert!(off.min(1.0 - off) < 1e-9, "{off} cycles off");
+    }
+
+    /// A frequency signal and FM step the phase sample by sample; at a
+    /// steady value they land exactly where the control's block step
+    /// does.
+    #[test]
+    fn a_signal_steps_the_phase_as_the_control_does() {
+        let sample_rate = 48_000;
+        let mut by_control =
+            Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(330.0);
+        let mut by_signal = Oscillator::new(sample_rate, OscillatorType::Sawtooth);
+        by_signal.set_input_connected(0, true);
+        let mut by_fm = Oscillator::new(sample_rate, OscillatorType::Sawtooth)
+            .with_frequency(0.0)
+            .with_fm_amount(330.0);
+        for _ in 0..100 {
+            by_signal.input_block_mut(0).fill(330.0);
+            by_fm.input_block_mut(1).fill(1.0);
+            for osc in [&mut by_control, &mut by_signal, &mut by_fm] {
+                osc.process(MAX_BLOCK);
+            }
+        }
+        assert_eq!(by_signal.exact, by_control.exact);
+        assert_eq!(by_fm.exact, by_control.exact);
+    }
+
+    /// A non-finite frequency for a sample holds the phase rather than
+    /// losing it: the oscillator carries on once the signal is sane.
+    #[test]
+    fn a_non_finite_frequency_holds_the_phase() {
+        let mut osc = Oscillator::new(48_000, OscillatorType::Sawtooth);
+        osc.set_input_connected(0, true);
+        let frequency = osc.input_block_mut(0);
+        frequency[..4].copy_from_slice(&[12_000.0, f32::NAN, f32::INFINITY, 12_000.0]);
+        osc.process(4);
+        assert_eq!(&osc.output_block(0)[..4], &[-1.0, -0.5, -0.5, -0.5]);
+        assert_eq!(osc.phase, 0.5);
+    }
+
     #[test]
     fn test_connected_frequency_remains_audio_rate() {
         let sample_rate = 44_100;

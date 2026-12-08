@@ -424,6 +424,61 @@ mod tests {
         }
     }
 
+    /// A slow loop keeps exact time: after two minutes at 0.15 Hz the
+    /// master phase is within 1e-9 cycles of the rate times the time (an
+    /// `f32` phase rounds each step by up to a percent at this rate).
+    #[test]
+    fn a_slow_loop_keeps_exact_time() {
+        let cycles = 0.15 / 48_000.0;
+        let frames = 120 * 48_000u32;
+        let mut ramp = RampGenerator::default();
+        for _ in 0..frames {
+            ramp.step(
+                RampMode::Looping,
+                OutputMode::Phase,
+                Range::Control,
+                cycles,
+                &PW,
+                Drive::default(),
+            );
+        }
+        let exact = (cycles * f64::from(frames)).fract();
+        let off = (ramp.master.cycles() - exact).abs();
+        assert!(off.min(1.0 - off) < 1e-9, "{off} cycles off");
+        assert_eq!(ramp.phase(0), ramp.master.to_f32());
+    }
+
+    /// Free-running audio ratios keep exact time each at its own ratio.
+    #[test]
+    fn free_audio_ratios_keep_exact_time() {
+        let cycles = 220.0 / 48_000.0;
+        let frames = 60 * 48_000u32;
+        let ratios = [
+            Ratio::new(1, 1),
+            Ratio::new(1, 2),
+            Ratio::new(3, 2),
+            Ratio::new(2, 1),
+        ];
+        let mut ramp = RampGenerator::default();
+        ramp.set_next_ratio(ratios);
+        for _ in 0..frames {
+            ramp.step(
+                RampMode::Looping,
+                OutputMode::Ratio,
+                Range::Audio,
+                cycles,
+                &PW,
+                Drive::default(),
+            );
+        }
+        for (c, ratio) in ratios.iter().enumerate() {
+            let rate = cycles * f64::from(ratio.p) / f64::from(ratio.q);
+            let exact = (rate * f64::from(frames)).fract();
+            let off = (ramp.free[c].cycles() - exact).abs();
+            assert!(off.min(1.0 - off) < 1e-9, "output {c}: {off} cycles off");
+        }
+    }
+
     #[test]
     fn a_clocked_envelope_at_half_speed_spans_two_periods() {
         let mut ramp = RampGenerator::at_rest();
