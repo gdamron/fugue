@@ -10,6 +10,7 @@ mod alloc;
 mod asset_payloads;
 mod carry;
 mod catalog;
+mod catalog_voices;
 mod clock_steps;
 mod declared;
 mod declared_routes;

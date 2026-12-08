@@ -35,6 +35,10 @@ Two features were first built the other way and reworked:
   `frequency`, `gate` and `velocity` in, `frequency.N`, `gate.N` and
   `velocity.N` out, one set per voice. The voices are ordinary modules or
   developments, declared one by one and connected by ordinary connections.
+  Replication returns in one place only: a development instance's
+  `voice_count`, which builds that many copies of the development behind a
+  `divisi` (see the exception under
+  [Reviewing a new property](#reviewing-a-new-property)).
 
 Why modules win:
 
@@ -65,6 +69,15 @@ A config key that shapes a module's own processing is fine. `sample_instrument`
 keeps its own voice pool, sized by `voice_count`, inside the module. Push back
 on a key whose effect is to rewire, replicate or reinterpret other modules or
 connections. Ask whether it could be a module, or a repeated name, instead.
+
+One exception: a development instance may take `voice_count`. Core builds that
+many copies of the development behind `divisi`, with every other input and
+control fanned out and outputs summed, and shows and saves it as the one
+instance it is
+([`src/invention/development/voices.rs`](../src/invention/development/voices.rs)).
+This is the only key that replicates modules. It exists because the copies are
+identical by construction, so no routing is hidden that the document could have
+said differently. A piece whose voices differ wires them by hand.
 
 ## Interface naming
 

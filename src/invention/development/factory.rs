@@ -5,7 +5,7 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::{config, definition_starts, probe, replacing, starting_values};
+use super::{config, definition_starts, probe, replacing, starting_values, voices};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::load_warnings;
 use crate::invention::reload::LoadedDevelopments;
@@ -36,7 +36,7 @@ impl DevelopmentFactory {
     /// registered so far. The copy is taken before the build, not during it:
     /// a development used inside this one shares the set, and locks it as it
     /// builds.
-    fn rebuilt_with(&self, registry: ModuleRegistry) -> Self {
+    pub(super) fn rebuilt_with(&self, registry: ModuleRegistry) -> Self {
         let registered = self.registered.lock().unwrap().clone();
         Self {
             name: self.name.clone(),
@@ -87,6 +87,10 @@ impl ModuleFactory for DevelopmentFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        // An instance playing several voices builds them around itself.
+        if let Some(voices) = voices::requested(&self.name, &self.definition, config)? {
+            return voices::build(self, sample_rate, voices);
+        }
         // A definition starting a ranged control outside its range starts
         // it within, as a configured value outside it would.
         let started = definition_starts::with_held_starts(self, sample_rate, config);

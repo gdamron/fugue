@@ -107,10 +107,17 @@ impl ModuleRegistry {
             .get(type_id)
             .ok_or_else(|| format!("Unknown module type: {}", type_id))?;
         let declared = factory.config_keys();
+        // A development instance also takes how many voices of it play,
+        // which its factory reads and refuses itself.
+        let reserved = |key: &str| {
+            factory.development().is_some()
+                && crate::invention::development::voices::RESERVED.contains(&key)
+        };
         let undeclared: Vec<&String> = match config.as_object() {
             Some(entries) => entries
                 .keys()
                 .filter(|key| declared.iter().all(|d| !declares(d.key, key)))
+                .filter(|key| !reserved(key))
                 .collect(),
             _ => Vec::new(),
         };
@@ -316,8 +323,13 @@ fn unknown_config_key(
             keys.push(key);
         }
     }
+    // How many voices play is a development instance's key alone.
+    let only_developments = match key == crate::invention::development::voices::VOICE_COUNT {
+        true => ": only a development instance takes it, to play that many voices of itself",
+        false => "",
+    };
     format!(
-        "{type_id} config has no key '{key}'; it takes {}",
+        "{type_id} config has no key '{key}'{only_developments}; it takes {}",
         keys.join(", ")
     )
 }

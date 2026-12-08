@@ -177,10 +177,10 @@ fn contended(
 /// requests, controls a scheduler wrote, and whether a block allocated
 /// (only ever true of a type in [`ALLOCATES`]).
 #[derive(Default)]
-struct Reached {
-    writes: usize,
-    scheduled: usize,
-    allocated: bool,
+pub(super) struct Reached {
+    pub(super) writes: usize,
+    pub(super) scheduled: usize,
+    pub(super) allocated: bool,
 }
 
 /// Publishes `type_id` built from `config` beside a dac and puts it
@@ -189,7 +189,11 @@ fn exercise(type_id: &str, config: &serde_json::Value) -> Result<Reached, String
     exercise_in(Rig::new(DAC_ONLY), type_id, config)
 }
 
-fn exercise_in(mut rig: Rig, type_id: &str, config: &serde_json::Value) -> Result<Reached, String> {
+pub(super) fn exercise_in(
+    mut rig: Rig,
+    type_id: &str,
+    config: &serde_json::Value,
+) -> Result<Reached, String> {
     let mut reached = Reached::default();
     rig.render(1);
     let may_allocate = ALLOCATES.iter().any(|(id, _)| *id == type_id);
@@ -293,7 +297,7 @@ fn exercise_in(mut rig: Rig, type_id: &str, config: &serde_json::Value) -> Resul
         subject.rig.live.write_input(SUBJECT, port, 0.5).unwrap();
     }
     subject.clean_blocks("input writes", 2)?;
-    if type_id == "divisi" {
+    if type_id == "divisi" || type_id == super::catalog_voices::VOICED {
         // Notes that reach the allocator: its gate must rise and fall, and
         // a pitch repeat, for the voice a reused pitch returns to.
         for (frequency, gate) in [(440.0, 1.0), (440.0, 0.0), (660.0, 1.0), (660.0, 0.0)]
