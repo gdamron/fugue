@@ -12,6 +12,7 @@ use super::envelope::{held_level, Envelope, FLOOR_DB};
 use super::lfo::Lfo;
 use super::operators::Operators;
 use super::patch::{Patch, Tune};
+use crate::modules::macro_oscillator::engine::sample_rate;
 use std::f32::consts::{LOG2_10, TAU};
 
 /// How far `timbre` moves the modulators' levels at its ends, in dB.
@@ -229,6 +230,9 @@ impl FmVoice {
     pub fn render(&mut self, patches: &[Patch], play: &Play, out: &mut [f32]) {
         let size = out.len();
         let seconds = size as f32 * play.sample_period;
+        // The phases step in `f64`, from the whole sample rate, so a held
+        // note keeps exact time.
+        let rate = sample_rate(play.sample_period);
 
         // A voice that was already silent stays so; one that falls silent
         // this block still renders it, ramping its last bit down.
@@ -271,7 +275,7 @@ impl FmVoice {
         if play.scrub.is_some() {
             self.scaling_note = play.note;
         }
-        let lfo = self.lfo.advance(&patch.lfo, seconds);
+        let lfo = self.lfo.advance(&patch.lfo, size as f64 / rate);
         self.age += seconds;
         let sweep = if self.age < patch.pitch.time * 4.0 {
             patch.pitch.semitones * (-6.9 * self.age / patch.pitch.time).exp()
@@ -279,7 +283,7 @@ impl FmVoice {
             0.0
         };
         let pitch = play.note + sweep + lfo * patch.lfo.vibrato * 0.01;
-        let f0 = 440.0 * ((pitch.clamp(-128.0, 136.0) - 69.0) / 12.0).exp2() * play.sample_period;
+        let f0 = 440.0 * ((f64::from(pitch.clamp(-128.0, 136.0)) - 69.0) / 12.0).exp2() / rate;
 
         let octaves = (self.scaling_note - 60.0) / 12.0;
         let stretch = ((play.morph - 0.5) * 2.0 * MAX_STRETCH_OCTAVES).exp2();
@@ -295,14 +299,14 @@ impl FmVoice {
         let velocity = (self.accent - 0.8) / 0.8;
         let tremolo = 0.5 * (lfo - 1.0) * patch.lfo.tremolo;
 
-        let mut step = [0.0; OPERATORS];
+        let mut step = [0.0f64; OPERATORS];
         let mut level = [0.0; OPERATORS];
         for k in 0..OPERATORS {
             let op = &patch.ops[k];
-            step[k] = self.detune[k]
+            step[k] = f64::from(self.detune[k])
                 * match op.tune {
-                    Tune::Ratio(r) => f0 * r,
-                    Tune::Fixed(hz) => hz * play.sample_period,
+                    Tune::Ratio(r) => f0 * f64::from(r),
+                    Tune::Fixed(hz) => f64::from(hz) / rate,
                 };
             let rate = (op.rate_scale * octaves).exp2();
             let envelope = &mut self.envelopes[k];

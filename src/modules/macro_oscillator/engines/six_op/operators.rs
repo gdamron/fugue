@@ -9,10 +9,10 @@
 //! THIRD_PARTY_NOTICES.md.
 
 use super::algorithms::{Algorithm, OPERATORS};
-use crate::dsp::sine;
+use crate::dsp::{sine, Phase, PhaseStep};
 
 /// The highest phase step, in cycles per sample (the Nyquist frequency).
-const MAX_STEP: f32 = 0.5;
+const MAX_STEP: f64 = 0.5;
 
 /// The phase modulation full feedback applies per unit of output, in
 /// cycles: half a cycle (π radians), the edge of noise.
@@ -22,8 +22,8 @@ pub(in crate::modules::macro_oscillator) const MAX_FEEDBACK: f32 = 0.5;
 /// loop's memory.
 #[derive(Clone, Debug)]
 pub(in crate::modules::macro_oscillator) struct Operators {
-    /// Phases in cycles, 0 to 1.
-    phase: [f32; OPERATORS],
+    /// Phases, kept exact however long a held note or drone runs.
+    phase: [Phase; OPERATORS],
     /// Each operator's output level where the last block ended. A carrier's
     /// is its loudness; a modulator's is its modulation depth, in cycles.
     level: [f32; OPERATORS],
@@ -34,7 +34,7 @@ pub(in crate::modules::macro_oscillator) struct Operators {
 impl Operators {
     pub fn new() -> Self {
         Self {
-            phase: [0.0; OPERATORS],
+            phase: [Phase::ZERO; OPERATORS],
             level: [0.0; OPERATORS],
             feedback: [0.0; 2],
         }
@@ -43,17 +43,18 @@ impl Operators {
     /// Starts every operator at phase 0, for a note that starts from
     /// silence and should sound the same each time.
     pub fn reset_phases(&mut self) {
-        self.phase = [0.0; OPERATORS];
+        self.phase = [Phase::ZERO; OPERATORS];
         self.feedback = [0.0; 2];
     }
 
     /// Adds one block of `algorithm` to `out`. `step` is each operator's
-    /// phase step in cycles per sample, `level` the level each reaches by
+    /// phase step in cycles per sample (in `f64`, so a held pitch keeps
+    /// exact time), `level` the level each reaches by
     /// the block's end, and `feedback` the loop's depth, 0 to 1.
     pub fn render(
         &mut self,
         algorithm: &Algorithm,
-        step: &[f32; OPERATORS],
+        step: &[f64; OPERATORS],
         level: &[f32; OPERATORS],
         feedback: f32,
         out: &mut [f32],
@@ -65,13 +66,13 @@ impl Operators {
         let scale = 1.0 / size as f32;
         let mut amplitude = self.level;
         let mut increment = [0.0; OPERATORS];
-        let mut steps = [0.0; OPERATORS];
+        let mut steps = [PhaseStep::ZERO; OPERATORS];
         let mut heard = [0.0; OPERATORS];
         // `inputs[k][j]` is 1 when operator `j` modulates operator `k`.
         let mut inputs = [[0.0f32; OPERATORS]; OPERATORS];
         for k in 0..OPERATORS {
             increment[k] = (level[k] - amplitude[k]) * scale;
-            steps[k] = step[k].clamp(0.0, MAX_STEP);
+            steps[k] = PhaseStep::from_cycles(step[k].clamp(0.0, MAX_STEP));
             heard[k] = if algorithm.is_carrier(k) { 1.0 } else { 0.0 };
             for (j, input) in inputs[k].iter_mut().enumerate() {
                 *input = f32::from(algorithm.modulators[k] >> j & 1);
@@ -94,9 +95,8 @@ impl Operators {
                 if k == to {
                     modulation += feedback * (previous_0 + previous_1);
                 }
-                phase[k] += steps[k];
-                phase[k] -= phase[k].floor();
-                let y = sine(phase[k] + modulation) * amplitude[k];
+                phase[k].advance(steps[k]);
+                let y = sine(phase[k].to_f32() + modulation) * amplitude[k];
                 amplitude[k] += increment[k];
                 if k == from {
                     previous_1 = previous_0;
@@ -119,6 +119,7 @@ impl Operators {
 mod tests {
     use super::super::algorithms::ALGORITHMS;
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
 
     /// A block of `n` frames of `algorithm` with the given levels.
     fn play(algorithm: usize, level: [f32; 6], feedback: f32, n: usize) -> Vec<f32> {
@@ -164,7 +165,7 @@ mod tests {
         let step = [0.0; 6];
         // A zero step holds the phase at 0, where the sine is 0: shift to a
         // quarter cycle by modulating nothing and reading the levels back.
-        ops.phase = [0.25; 6];
+        ops.phase = [Phase::from_cycles(0.25); 6];
         ops.render(
             &ALGORITHMS[31],
             &step,
@@ -184,5 +185,20 @@ mod tests {
         let fed = play(31, [0.8, 0.0, 0.0, 0.0, 0.0, 0.8], 1.0, 4_800);
         assert!(plain != fed);
         assert!(fed.iter().all(|s| s.is_finite() && s.abs() <= 1.6 + 1e-3));
+    }
+
+    /// Each operator at its own ratio of note 57 keeps exact time.
+    #[test]
+    fn held_operators_keep_exact_time() {
+        let cycles = note_57();
+        let step = [1.0, 2.0, 0.5, 3.0, 1.41, 7.0].map(|ratio| cycles * ratio);
+        let level = [0.5, 0.3, 0.2, 0.1, 0.1, 0.1];
+        let mut ops = Operators::new();
+        run(TEN_MINUTES, |out| {
+            ops.render(&ALGORITHMS[0], &step, &level, 0.5, out)
+        });
+        for (k, phase) in ops.phase.iter().enumerate() {
+            assert_on_time(&format!("operator {k}"), *phase, 0.0, step[k], TEN_MINUTES);
+        }
     }
 }

@@ -64,3 +64,23 @@ fn dropped_sympathetic_strings_ring_out() {
         "level {after} after, {before} before"
     );
 }
+
+/// Each sympathetic string's wobble keeps exact time at its rate: after
+/// ten minutes at 48 kHz, moved on an engine block at a time, its phase is
+/// within a millionth of a cycle of the rate times the time.
+#[test]
+fn the_string_wobbles_keep_exact_time() {
+    let mut voices = Voices::new(48_000, 1);
+    let blocks = 10 * 60 * 48_000 / ENGINE_BLOCK;
+    for _ in 0..blocks {
+        for s in 0..MAX_STRINGS {
+            voices.string_lfo(0, s);
+        }
+    }
+    let seconds = (blocks * ENGINE_BLOCK) as f64 / 48_000.0;
+    for (s, hz) in LFO_HZ.iter().enumerate() {
+        let exact = f64::from(*hz) * seconds;
+        let off = (voices.lfo_phase[0][s].cycles() - (exact - exact.floor())).abs();
+        assert!(off.min(1.0 - off) < 1e-6, "string {s}: {off:e} cycles off");
+    }
+}

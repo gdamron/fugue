@@ -8,7 +8,7 @@
 //! into a wash.
 
 use super::super::filters::{flush, BlockGlide, Rate};
-use crate::dsp::cosine;
+use crate::dsp::{cosine, Phase, PhaseStep};
 
 /// The allpasses' coefficient.
 const ALLPASS: f32 = 0.625;
@@ -81,14 +81,46 @@ fn allpass(line: &mut Line, delayed: f32, x: f32, coefficient: f32) -> f32 {
     delayed - coefficient * into
 }
 
+/// The slow sway that moves the swayed reads: a raised cosine at
+/// [`SWAY_HZ`], moved on once every few samples and held between.
+struct Sway {
+    /// Where the sway is in its cycle, kept exact however long it runs.
+    phase: Phase,
+    step: PhaseStep,
+    hold: usize,
+    left: usize,
+    value: f32,
+}
+
+impl Sway {
+    fn new(sample_rate: u32, hold: usize) -> Self {
+        let seconds = hold as f64 / f64::from(sample_rate.max(1));
+        Self {
+            phase: Phase::ZERO,
+            step: PhaseStep::from_cycles(f64::from(SWAY_HZ) * seconds),
+            hold,
+            left: 0,
+            value: 0.5,
+        }
+    }
+
+    /// The sway for the next sample, 0 to 1.
+    #[inline]
+    fn next(&mut self) -> f32 {
+        if self.left == 0 {
+            self.left = self.hold;
+            self.phase.advance(self.step);
+            self.value = 0.5 + 0.5 * cosine(self.phase.to_f32());
+        }
+        self.left -= 1;
+        self.value
+    }
+}
+
 pub(super) struct Diffuser {
     lines: [Line; 7],
     swayed: [(f32, f32); 2],
-    sway_phase: f32,
-    sway_step: f32,
-    sway_hold: usize,
-    sway_left: usize,
-    sway: f32,
+    sway: Sway,
     damping: f32,
     lp: f32,
     amount: BlockGlide,
@@ -103,11 +135,7 @@ impl Diffuser {
         Self {
             lines: LENGTHS.map(|l| Line::new((l * scale).round() as usize)),
             swayed: SWAYED.map(|(at, by)| (at * scale, by * scale)),
-            sway_phase: 0.0,
-            sway_step: SWAY_HZ * sway_hold as f32 / sample_rate.max(1) as f32,
-            sway_hold,
-            sway_left: 0,
-            sway: 0.5,
+            sway: Sway::new(sample_rate, sway_hold),
             damping: rate.coefficient(0.75),
             lp: 0.0,
             amount: BlockGlide::default(),
@@ -123,13 +151,7 @@ impl Diffuser {
         for x in in_out.iter_mut() {
             let amount = self.amount.next();
             let feedback = self.feedback.next();
-            if self.sway_left == 0 {
-                self.sway_left = self.sway_hold;
-                self.sway_phase += self.sway_step;
-                self.sway_phase -= self.sway_phase.floor();
-                self.sway = 0.5 + 0.5 * cosine(self.sway_phase);
-            }
-            self.sway_left -= 1;
+            let sway = self.sway.next();
             self.lines.iter_mut().for_each(Line::advance);
             let [ap1, ap2, ap3, ap4, loop_a, loop_b, delay] = &mut self.lines;
 
@@ -139,11 +161,11 @@ impl Diffuser {
                 wet = allpass(line, delayed, wet, ALLPASS);
             }
             let (at, by) = self.swayed[0];
-            let delayed = ap4.read(at + by * self.sway);
+            let delayed = ap4.read(at + by * sway);
             wet = allpass(ap4, delayed, wet, ALLPASS);
 
             let (at, by) = self.swayed[1];
-            wet += feedback * delay.read(at + by * self.sway);
+            wet += feedback * delay.read(at + by * sway);
             self.lp = flush(self.lp + self.damping * (wet - self.lp));
             wet = self.lp;
             let delayed = loop_a.read_tail();
@@ -160,6 +182,7 @@ impl Diffuser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_MINUTES};
 
     /// A click comes out spread across tens of milliseconds, and dies
     /// away when the loop feeds back little.
@@ -190,5 +213,17 @@ mod tests {
             diffuser.process(0.0, 0.5, block);
         }
         assert_eq!(x, want);
+    }
+
+    /// The sway moves on once every 32 samples at 48 kHz, and keeps exact
+    /// time at its rate.
+    #[test]
+    fn the_sway_keeps_exact_time() {
+        let mut sway = Sway::new(48_000, 32);
+        for _ in 0..TEN_MINUTES {
+            sway.next();
+        }
+        let rate = f64::from(SWAY_HZ) / RATE;
+        assert_on_time("sway", sway.phase, 0.0, rate, TEN_MINUTES);
     }
 }

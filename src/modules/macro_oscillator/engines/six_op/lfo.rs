@@ -4,7 +4,7 @@
 //! (when the patch asks), so vibrato that waits before it starts waits
 //! again on every note.
 
-use crate::dsp::sine;
+use crate::dsp::{sine, Phase, PhaseStep};
 
 /// The LFO's waveform.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,8 +48,9 @@ impl LfoShape {
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::modules::macro_oscillator) struct Lfo {
-    /// Phase in cycles.
-    phase: f32,
+    /// Where the LFO is in its cycle, kept exact however long a drone
+    /// runs.
+    phase: Phase,
     /// How long since the note started, in seconds.
     age: f32,
 }
@@ -57,32 +58,34 @@ pub(in crate::modules::macro_oscillator) struct Lfo {
 impl Lfo {
     pub fn new() -> Self {
         Self {
-            phase: 0.0,
+            phase: Phase::ZERO,
             age: 0.0,
         }
     }
 
     /// Starts again from the top, for a new note.
     pub fn restart(&mut self) {
-        self.phase = 0.0;
+        self.phase = Phase::ZERO;
         self.age = 0.0;
     }
 
     /// Moves `seconds` on and returns the LFO's value, -1 to 1, scaled by
-    /// how far it has faded in.
-    pub fn advance(&mut self, shape: &LfoShape, seconds: f32) -> f32 {
-        self.phase += shape.rate * seconds;
-        self.phase -= self.phase.floor();
-        self.age = (self.age + seconds).min(1.0e4);
+    /// how far it has faded in. `seconds` is in `f64`, so the LFO keeps
+    /// exact time at its rate.
+    pub fn advance(&mut self, shape: &LfoShape, seconds: f64) -> f32 {
+        self.phase
+            .advance(PhaseStep::from_cycles(f64::from(shape.rate) * seconds));
+        self.age = (self.age + seconds as f32).min(1.0e4);
         let fade = if shape.delay > 0.0 {
             (self.age / shape.delay).min(1.0)
         } else {
             1.0
         };
+        let phase = self.phase.to_f32();
         let value = match shape.wave {
-            Wave::Sine => sine(self.phase),
+            Wave::Sine => sine(phase),
             Wave::Triangle => {
-                let shifted = self.phase + 0.25;
+                let shifted = phase + 0.25;
                 1.0 - 4.0 * (shifted - shifted.floor() - 0.5).abs()
             }
         };
@@ -93,6 +96,7 @@ impl Lfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_MINUTES};
 
     fn shape(wave: Wave, delay: f32) -> LfoShape {
         LfoShape {
@@ -141,5 +145,22 @@ mod tests {
         assert!(late > 0.99);
         lfo.restart();
         assert!(lfo.advance(&delayed, 0.001).abs() < 0.01);
+    }
+
+    /// Moved on a block of 12 frames at a time at 48 kHz, as a voice
+    /// moves it, a slow LFO keeps exact time at its rate.
+    #[test]
+    fn a_slow_lfo_keeps_exact_time() {
+        let slow = LfoShape {
+            rate: 0.15,
+            ..LfoShape::NONE
+        };
+        let blocks = TEN_MINUTES / 12;
+        let mut lfo = Lfo::new();
+        for _ in 0..blocks {
+            lfo.advance(&slow, 12.0 / RATE);
+        }
+        let rate = f64::from(slow.rate);
+        assert_on_time("lfo", lfo.phase, 0.0, rate / RATE, TEN_MINUTES);
     }
 }
