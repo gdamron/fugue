@@ -10,8 +10,9 @@
 //! half it steps back through the banks with the scan quantized, so the
 //! waves change in steps. `aux` is the same signal at 5-bit resolution.
 
-use crate::dsp::BlockRamp;
+use crate::dsp::{BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::{EngineParameters, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 use super::wave_shapes::{wave_index, BANKS, SIDE};
 use super::wavetables::{follow_pitch, level_position, wavetables};
@@ -21,7 +22,8 @@ use super::wavetables::{follow_pitch, level_position, wavetables};
 const RANGE: f32 = (SIDE - 1) as f32 - 0.0001;
 
 pub(in crate::modules::macro_oscillator) struct WavetableEngine {
-    phase: f32,
+    /// Where the wave is in its cycle, kept exact however long it runs.
+    phase: Phase,
     /// The scan coordinates (column, row, bank), ramped across each block.
     x: BlockRamp,
     y: BlockRamp,
@@ -31,7 +33,7 @@ pub(in crate::modules::macro_oscillator) struct WavetableEngine {
     x_lp: f32,
     y_lp: f32,
     z_lp: f32,
-    frequency: BlockRamp,
+    frequency: FrequencyRamp,
     level: BlockRamp,
     started: bool,
 }
@@ -39,14 +41,14 @@ pub(in crate::modules::macro_oscillator) struct WavetableEngine {
 impl WavetableEngine {
     pub fn new() -> Self {
         Self {
-            phase: 0.0,
+            phase: Phase::ZERO,
             x: BlockRamp::new(0.0),
             y: BlockRamp::new(0.0),
             z: BlockRamp::new(0.0),
             x_lp: 0.0,
             y_lp: 0.0,
             z_lp: 0.0,
-            frequency: BlockRamp::new(0.0),
+            frequency: FrequencyRamp::new(0.0),
             level: BlockRamp::new(0.0),
             started: false,
         }
@@ -55,6 +57,7 @@ impl WavetableEngine {
     pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
         let size = out.len();
         let f0 = p.note_to_frequency(p.note).min(MAX_FREQUENCY);
+        let cycles = p.note_to_cycles(p.note).min(f64::from(MAX_FREQUENCY));
         let x = p.timbre.clamp(0.0, 1.0) * RANGE;
         let y = p.morph.clamp(0.0, 1.0) * RANGE;
         let z = p.harmonics.clamp(0.0, 1.0) * RANGE;
@@ -76,7 +79,7 @@ impl WavetableEngine {
                 ramp.snap(value);
                 *lp = value;
             }
-            self.frequency.snap(f0);
+            self.frequency.snap(cycles);
             self.level.snap(level_position(f0));
         }
         let level = follow_pitch(&mut self.level, self.frequency.value(), f0);
@@ -85,7 +88,7 @@ impl WavetableEngine {
         let xs = self.x.steps(x, size);
         let ys = self.y.steps(y, size);
         let zs = self.z.steps(z, size);
-        let fs = self.frequency.steps(f0, size);
+        let fs = self.frequency.steps(cycles, size);
         let levels = self.level.steps(level, size);
         let ramps = xs.zip(ys).zip(zs).zip(fs.zip(levels));
         for ((o, a), (((x, y), z), (f0, level))) in out.iter_mut().zip(aux.iter_mut()).zip(ramps) {
@@ -93,9 +96,8 @@ impl WavetableEngine {
             self.y_lp += (y - self.y_lp) * lp_coefficient;
             self.z_lp += (z - self.z_lp) * lp_coefficient;
 
-            self.phase += f0;
-            self.phase -= self.phase.floor();
-            let read = tables.locate(self.phase, level);
+            self.phase.advance(f0.step);
+            let read = tables.locate(self.phase.to_f32(), level);
             let mix = trilinear(self.x_lp, self.y_lp, self.z_lp, |column, row, bank| {
                 tables.read(wave_index(bank, row, column), &read)
             });
@@ -163,6 +165,9 @@ fn trilinear(x: f32, y: f32, z: f32, read: impl Fn(usize, usize, usize) -> f32) 
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
+    use crate::modules::macro_oscillator::exact_time::{
+        assert_on_time, note_57, params, run, TEN_MINUTES,
+    };
 
     #[test]
     fn harmonics_climbs_then_descends_the_banks() {
@@ -223,7 +228,7 @@ mod tests {
                     scale: 0,
                 };
                 let mut engine = WavetableEngine::new();
-                engine.phase = 0.3;
+                engine.phase = Phase::from_cycles(0.3);
                 let (mut out, mut aux) = ([0.0; ENGINE_BLOCK], [0.0; ENGINE_BLOCK]);
                 let mut x = Vec::new();
                 for block in 0..200 {
@@ -244,5 +249,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let p = params(57.0);
+        let cycles = note_57();
+        let mut engine = WavetableEngine::new();
+        let mut aux = [0.0; ENGINE_BLOCK];
+        engine.render(&p, &mut [0.0; ENGINE_BLOCK], &mut aux);
+        let start = engine.phase.cycles();
+        run(TEN_MINUTES, |out| engine.render(&p, out, &mut aux));
+        assert_on_time("wavetable", engine.phase, start, cycles, TEN_MINUTES);
     }
 }

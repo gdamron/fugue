@@ -6,14 +6,16 @@
 //! The clangorous sources under a hi-hat: detuned square waves summed, or
 //! square waves ring-modulated by saws, so no pitch stands out.
 
-use super::super::filters::{BlockGlide, Rate};
+use super::super::filters::Rate;
+use crate::dsp::{Phase, PhaseStep};
 use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// Six square waves at inharmonic ratios of the pitch, summed: the six
 /// Schmitt-trigger oscillators of a classic analog hi-hat circuit.
 #[derive(Default)]
 pub(super) struct SquareNoise {
-    phases: [u32; 6],
+    phases: [Phase; 6],
 }
 
 impl SquareNoise {
@@ -22,12 +24,13 @@ impl SquareNoise {
 
     /// Renders `out` at pitch `f0`, in cycles per sample.
     pub fn render(&mut self, f0: f32, out: &mut [f32]) {
-        let increments = Self::RATIOS.map(|r| ((f0 * r).min(0.499) * 4_294_967_296.0) as u32);
+        let increments =
+            Self::RATIOS.map(|r| PhaseStep::from_cycles(f64::from((f0 * r).min(0.499))));
         for o in out.iter_mut() {
             let mut high = 0u32;
             for (phase, increment) in self.phases.iter_mut().zip(increments) {
-                *phase = phase.wrapping_add(increment);
-                high += *phase >> 31;
+                phase.advance(increment);
+                high += u32::from(phase.cycles() >= 0.5);
             }
             *o = 0.33 * high as f32 - 1.0;
         }
@@ -45,61 +48,61 @@ enum Shape {
 /// smoothed with a polyBLEP.
 struct BlepOscillator {
     shape: Shape,
-    phase: f32,
+    /// Where the wave is in its cycle, kept exact however long it runs.
+    phase: Phase,
     next_sample: f32,
     high: bool,
-    frequency: BlockGlide,
+    frequency: FrequencyRamp,
 }
 
 impl BlepOscillator {
     fn new(shape: Shape) -> Self {
-        let mut frequency = BlockGlide::default();
-        frequency.start(0.001, 1);
-        frequency.next();
         Self {
             shape,
-            phase: 0.5,
+            phase: Phase::from_cycles(0.5),
             next_sample: 0.0,
             high: true,
-            frequency,
+            frequency: FrequencyRamp::new(0.001),
         }
     }
 
-    fn render(&mut self, frequency: f32, out: &mut [f32]) {
+    fn render(&mut self, frequency: f64, out: &mut [f32]) {
         const PW: f32 = 0.5;
-        self.frequency
-            .start(frequency.clamp(0.000_001, MAX_FREQUENCY), out.len());
+        let frequency = frequency.clamp(0.000_001, f64::from(MAX_FREQUENCY));
+        let frequencies = self.frequency.steps(frequency, out.len());
         let mut next_sample = self.next_sample;
-        for o in out.iter_mut() {
+        for (o, f) in out.iter_mut().zip(frequencies) {
             let mut this_sample = next_sample;
             next_sample = 0.0;
-            let frequency = self.frequency.next();
-            self.phase += frequency;
+            let wrapped = self.phase.advance_past_end(f.step);
+            // How far into the sample the cycle ended, when it did.
+            let wrap_time = || (self.phase.cycles() / f.cycles) as f32;
             match self.shape {
                 Shape::Saw => {
-                    if self.phase >= 1.0 {
-                        self.phase -= 1.0;
-                        let t = self.phase / frequency;
+                    if wrapped {
+                        let t = wrap_time();
                         this_sample -= this_blep_sample(t);
                         next_sample -= next_blep_sample(t);
                     }
-                    next_sample += self.phase;
+                    next_sample += self.phase.to_f32();
                 }
                 Shape::Square => {
-                    if self.high ^ (self.phase >= PW) {
-                        let t = (self.phase - PW) / frequency;
+                    // The phase as the edge reads it: past 1 until the
+                    // wrap below takes it.
+                    let phase = self.phase.to_f32() + if wrapped { 1.0 } else { 0.0 };
+                    if self.high ^ (phase >= PW) {
+                        let t = (phase - PW) / f.f32();
                         this_sample += this_blep_sample(t);
                         next_sample += next_blep_sample(t);
-                        self.high = self.phase >= PW;
+                        self.high = phase >= PW;
                     }
-                    if self.phase >= 1.0 {
-                        self.phase -= 1.0;
-                        let t = self.phase / frequency;
+                    if wrapped {
+                        let t = wrap_time();
                         this_sample -= this_blep_sample(t);
                         next_sample -= next_blep_sample(t);
                         self.high = false;
                     }
-                    next_sample += if self.phase < PW { 0.0 } else { 1.0 };
+                    next_sample += if self.phase.to_f32() < PW { 0.0 } else { 1.0 };
                 }
             }
             *o = 2.0 * this_sample - 1.0;
@@ -139,8 +142,8 @@ impl RingModNoise {
         let ratio = f0 / (0.01 / self.rate.at_48k(1.0) + f0);
         out.fill(0.0);
         for ((low, high), (low_hz, high_hz)) in self.pairs.iter_mut().zip(Self::PAIRS) {
-            low.render(low_hz / self.sample_rate * ratio, square);
-            high.render(high_hz / self.sample_rate * ratio, saw);
+            low.render(f64::from(low_hz / self.sample_rate * ratio), square);
+            high.render(f64::from(high_hz / self.sample_rate * ratio), saw);
             for ((o, a), b) in out.iter_mut().zip(&*square).zip(&*saw) {
                 *o += a * b;
             }
@@ -151,6 +154,7 @@ impl RingModNoise {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
 
     #[test]
     fn the_squares_sum_to_seven_levels_in_range() {
@@ -189,5 +193,25 @@ mod tests {
         let rms = (out.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt();
         assert!(rms > 0.5, "{rms}");
         assert!(out.iter().all(|s| s.abs() <= 3.1));
+    }
+
+    #[test]
+    fn held_pitches_keep_exact_time() {
+        let cycles = note_57();
+        for shape in [Shape::Square, Shape::Saw] {
+            let mut osc = BlepOscillator::new(shape);
+            osc.render(cycles, &mut [0.0; 12]);
+            let start = osc.phase.cycles();
+            run(TEN_MINUTES, |out| osc.render(cycles, out));
+            assert_on_time("blep", osc.phase, start, cycles, TEN_MINUTES);
+        }
+        // The squares' rates are worked out in `f32` from the pitch.
+        let f0 = cycles as f32;
+        let mut noise = SquareNoise::default();
+        run(TEN_MINUTES, |out| noise.render(f0, out));
+        for (phase, ratio) in noise.phases.iter().zip(SquareNoise::RATIOS) {
+            let rate = f64::from((f0 * ratio).min(0.499));
+            assert_on_time("square", *phase, 0.0, rate, TEN_MINUTES);
+        }
     }
 }

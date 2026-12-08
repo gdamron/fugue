@@ -25,12 +25,14 @@ impl SnareDrumEngine {
 
     pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
         let f0 = p.note_to_frequency(p.note);
+        let cycles = p.note_to_cycles(p.note);
         self.analog.render(
             &AnalogSnareSettings {
                 sustain: p.untriggered,
                 trigger: p.trigger,
                 accent: p.accent,
                 f0,
+                cycles,
                 tone: p.timbre,
                 decay: p.morph,
                 snappy: p.harmonics,
@@ -43,6 +45,7 @@ impl SnareDrumEngine {
                 trigger: p.trigger,
                 accent: p.accent,
                 f0,
+                cycles,
                 fm_amount: p.timbre,
                 decay: p.morph,
                 snappy: p.harmonics,

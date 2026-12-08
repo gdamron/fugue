@@ -53,11 +53,13 @@ impl FilteredNoiseEngine {
         let f1 = p.note_to_frequency(p.note + p.harmonics * 48.0 - 24.0);
         // Struck, the clock reaches two octaves lower, for sparser grains.
         let lowest = if p.untriggered { 0.0 } else { -24.0 };
-        let clock_f = p.note_to_frequency(p.timbre * (128.0 - lowest) + lowest);
+        // The clocks' rates in `f64`, so a held one keeps exact time.
+        let clock_f = p.note_to_cycles(p.timbre * (128.0 - lowest) + lowest);
+        let ratio = p.note_to_cycles(p.note + p.harmonics * 48.0 - 24.0) / p.note_to_cycles(p.note);
         let q = 0.5 * semitones_to_ratio(p.morph * 120.0);
         let second = &mut self.second[..size];
         self.clocked[0].render(p.trigger, clock_f, aux);
-        self.clocked[1].render(p.trigger, clock_f * f1 / f0, second);
+        self.clocked[1].render(p.trigger, clock_f * ratio, second);
 
         self.f0.start(f0.min(MAX_CUTOFF), size);
         self.f1.start(f1.min(MAX_CUTOFF), size);

@@ -31,6 +31,7 @@ impl BassDrumEngine {
 
     pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
         let f0 = p.note_to_frequency(p.note);
+        let cycles = p.note_to_cycles(p.note);
         let h = p.harmonics;
         let drive = (h * 2.0 - 1.0).max(0.0) * (1.0 - 16.0 * self.rate.at_48k(f0)).max(0.0);
         let sustain = p.untriggered;
@@ -41,6 +42,7 @@ impl BassDrumEngine {
                 trigger: p.trigger,
                 accent: p.accent,
                 f0,
+                cycles,
                 tone: p.timbre,
                 decay: p.morph,
                 attack_fm: (h * 4.0).min(1.0),
@@ -56,6 +58,7 @@ impl BassDrumEngine {
                 trigger: p.trigger,
                 accent: p.accent,
                 f0,
+                cycles,
                 tone: p.timbre,
                 decay: p.morph,
                 dirtiness: if sustain {
