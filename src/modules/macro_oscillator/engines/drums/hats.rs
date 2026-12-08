@@ -17,6 +17,8 @@ pub(super) struct HiHatSettings {
     pub accent: f32,
     /// The pitch, in cycles per sample.
     pub f0: f32,
+    /// The same pitch worked out in `f64`, for the metallic phases.
+    pub cycles: f64,
     pub tone: f32,
     pub decay: f32,
     /// How much clocked noise roughens the metallic tone.
@@ -100,10 +102,15 @@ impl HiHat {
         }
 
         match &mut self.metal {
-            Metal::Squares(noise) => noise.render(2.0 * s.f0, out),
+            Metal::Squares(noise) => noise.render(2.0 * s.cycles, out),
             Metal::Rings(noise) => {
                 let n = out.len();
-                noise.render(2.0 * s.f0, &mut self.square[..n], &mut self.saw[..n], out);
+                noise.render(
+                    2.0 * s.cycles,
+                    &mut self.square[..n],
+                    &mut self.saw[..n],
+                    out,
+                );
             }
         }
 

@@ -6,7 +6,7 @@
 //! noise that holds a moment before it decays.
 
 use super::super::filters::{flush, tan_fast, BlockGlide, ModeFilter, OnePoleFilter, Rate};
-use crate::dsp::Rng;
+use crate::dsp::{Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 
 /// One block's settings, each 0 to 1 unless noted.
@@ -16,6 +16,8 @@ pub(super) struct SyntheticSnareSettings {
     pub accent: f32,
     /// The pitch, in cycles per sample.
     pub f0: f32,
+    /// The same in `f64`, for a sustained drum's phases to keep exact time.
+    pub cycles: f64,
     pub fm_amount: f32,
     pub decay: f32,
     pub snappy: f32,
@@ -25,7 +27,13 @@ pub(super) struct SyntheticSnareDrum {
     rate: Rate,
     rng: Rng,
     noise_gain: f32,
-    phases: [f32; 2],
+    /// The shell's two oscillators: restarted by each strike, and kept
+    /// exact however long a sustained drum runs.
+    phases: [Phase; 2],
+    /// The whole cycles each oscillator reads above its exact fraction:
+    /// the shared reset line holds a wrap back until its threshold, and can
+    /// bend a phase below zero (-1 here).
+    laps: [i32; 2],
     drum_amplitude: f32,
     snare_amplitude: f32,
     fm: f32,
@@ -52,7 +60,8 @@ impl SyntheticSnareDrum {
             rate,
             rng: Rng::new(0x5e1f),
             noise_gain: rate.noise_gain(),
-            phases: [0.0; 2],
+            phases: [Phase::ZERO; 2],
+            laps: [0; 2],
             drum_amplitude: 0.0,
             snare_amplitude: 0.0,
             fm: 0.0,
@@ -93,7 +102,8 @@ impl SyntheticSnareDrum {
             self.drum_amplitude = 0.3 + 0.7 * s.accent;
             self.snare_amplitude = self.drum_amplitude;
             self.fm = 1.0;
-            self.phases = [0.0; 2];
+            self.phases = [Phase::ZERO; 2];
+            self.laps = [0; 2];
             self.hold = self.rate.samples(0.04 + decay * 0.03);
         }
         self.sustain_gain.start(s.accent * decay, size);
@@ -123,26 +133,29 @@ impl SyntheticSnareDrum {
             // The oscillators reset each other a little, as the circuit's
             // shared reset line does.
             let mut reset_noise = 0.0;
-            reset_noise += if self.phases[0] > 0.5 { -1.0 } else { 1.0 };
-            reset_noise += if self.phases[1] > 0.5 { -1.0 } else { 1.0 };
+            reset_noise += if self.reading(0) > 0.5 { -1.0 } else { 1.0 };
+            reset_noise += if self.reading(1) > 0.5 { -1.0 } else { 1.0 };
             reset_noise *= reset_noise_amount * 0.025;
 
-            let f = s.f0 * (1.0 + fm_amount * (4.0 * self.fm));
-            self.phases[0] += f;
-            self.phases[1] += f * 1.47;
-            for phase in &mut self.phases {
+            let f = s.cycles * f64::from(1.0 + fm_amount * (4.0 * self.fm));
+            for (k, ratio) in [1.0, 1.47f32].into_iter().enumerate() {
+                let step = PhaseStep::from_cycles(f * f64::from(ratio));
+                if self.phases[k].advance_past_end(step) {
+                    self.laps[k] += 1;
+                }
                 if reset_noise_amount > 0.1 {
-                    if *phase >= 1.0 + reset_noise {
-                        *phase = 1.0 - *phase;
+                    let phase = self.reading(k);
+                    if phase >= 1.0 + reset_noise {
+                        self.set(k, 1.0 - phase);
                     }
-                } else if *phase >= 1.0 {
-                    *phase -= 1.0;
+                } else if self.laps[k] >= 1 {
+                    self.laps[k] -= 1;
                 }
             }
 
             let mut drum = -0.1;
-            drum += distorted_sine(self.phases[0]) * 0.60;
-            drum += distorted_sine(self.phases[1]) * 0.25;
+            drum += distorted_sine(self.reading(0)) * 0.60;
+            drum += distorted_sine(self.reading(1)) * 0.25;
             drum *= self.drum_amplitude * self.drum_level.next();
             let drum = self.drum_lp.lowpass(drum);
 
@@ -152,5 +165,59 @@ impl SyntheticSnareDrum {
             let snare = (snare + 0.1) * (self.snare_amplitude + self.fm) * self.snare_level.next();
             *o = snare + drum;
         }
+    }
+
+    /// Oscillator `k`'s phase as the shell reads it.
+    #[inline]
+    fn reading(&self, k: usize) -> f32 {
+        self.laps[k] as f32 + self.phases[k].to_f32()
+    }
+
+    /// Bends oscillator `k`'s phase to `phase`, which may be below zero.
+    #[inline]
+    fn set(&mut self, k: usize, phase: f32) {
+        let whole = phase.floor();
+        self.laps[k] = whole as i32;
+        self.phases[k] = Phase::from_cycles(f64::from(phase - whole));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    /// Un-triggered, with no FM to drive the shared reset line, the two
+    /// shell oscillators run free and keep time.
+    #[test]
+    fn a_sustained_drum_keeps_exact_time() {
+        let cycles = note_57();
+        let settings = SyntheticSnareSettings {
+            sustain: true,
+            trigger: false,
+            accent: 0.8,
+            f0: cycles as f32,
+            cycles,
+            fm_amount: 0.0,
+            decay: 0.5,
+            snappy: 0.5,
+        };
+        let mut drum = SyntheticSnareDrum::new(48_000);
+        run(TEN_MINUTES, |out| drum.render(&settings, out));
+        assert_eq!(drum.laps, [0, 0]);
+        assert_on_time("low", drum.phases[0], 0.0, cycles, TEN_MINUTES);
+        let high = cycles * f64::from(1.47f32);
+        assert_on_time("high", drum.phases[1], 0.0, high, TEN_MINUTES);
+    }
+
+    /// The reset line can bend a phase below zero; it reads on from there.
+    #[test]
+    fn a_bent_phase_reads_below_zero() {
+        let mut drum = SyntheticSnareDrum::new(48_000);
+        drum.set(0, -0.02);
+        assert_eq!(drum.laps[0], -1);
+        assert!((drum.reading(0) + 0.02).abs() < 1e-6);
+        drum.set(1, 1.25);
+        assert!((drum.reading(1) - 1.25).abs() < 1e-6);
     }
 }

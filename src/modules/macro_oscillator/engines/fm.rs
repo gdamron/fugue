@@ -11,8 +11,9 @@
 //! phase-modulated by the carrier.
 
 use super::tables::{tables, Tables, RATIO_STEPS};
-use crate::dsp::{sine, BlockRamp, Factor, Oversampler};
+use crate::dsp::{sine, BlockRamp, Factor, Oversampler, Phase, PhaseStep};
 use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// The oversampling factor.
 const OVERSAMPLING: usize = 4;
@@ -20,12 +21,13 @@ const OVERSAMPLING: usize = 4;
 const OVERSAMPLING_SEMITONES: f32 = 24.0;
 
 pub(in crate::modules::macro_oscillator) struct FmEngine {
-    /// Phases in cycles, at the oversampled rate.
-    carrier_phase: f32,
-    modulator_phase: f32,
-    sub_phase: f32,
-    carrier_frequency: BlockRamp,
-    modulator_frequency: BlockRamp,
+    /// Phases at the oversampled rate, kept exact however long they run,
+    /// so the carrier and the modulator hold their ratio's phase.
+    carrier_phase: Phase,
+    modulator_phase: Phase,
+    sub_phase: Phase,
+    carrier_frequency: FrequencyRamp,
+    modulator_frequency: FrequencyRamp,
     amount: BlockRamp,
     feedback: BlockRamp,
     /// The carrier, smoothed, fed back into the modulator.
@@ -40,11 +42,11 @@ pub(in crate::modules::macro_oscillator) struct FmEngine {
 impl FmEngine {
     pub fn new(sample_rate: u32) -> Self {
         Self {
-            carrier_phase: 0.0,
-            modulator_phase: 0.0,
-            sub_phase: 0.0,
-            carrier_frequency: BlockRamp::new(0.0),
-            modulator_frequency: BlockRamp::new(0.0),
+            carrier_phase: Phase::ZERO,
+            modulator_phase: Phase::ZERO,
+            sub_phase: Phase::ZERO,
+            carrier_frequency: FrequencyRamp::new(0.0),
+            modulator_frequency: FrequencyRamp::new(0.0),
             amount: BlockRamp::new(0.0),
             feedback: BlockRamp::new(0.0),
             previous_sample: 0.0,
@@ -62,16 +64,14 @@ impl FmEngine {
         let note = p.note - OVERSAMPLING_SEMITONES;
         let ratio = ratio_interval(&self.tables.fm_ratios, p.harmonics);
         let modulator_note = note + ratio;
-        let modulator_frequency = p.note_to_frequency(modulator_note).clamp(0.0, 0.5);
+        let modulator_frequency = p.note_to_cycles(modulator_note).clamp(0.0, 0.5);
 
         // Lower the most modulation high notes can take, to keep the
         // sidebands from aliasing.
         let hf_taming = (1.0 - (modulator_note - 72.0) * 0.025).clamp(0.0, 1.0);
         let hf_taming = hf_taming * hf_taming;
 
-        let carriers = self
-            .carrier_frequency
-            .steps(p.note_to_frequency(note), size);
+        let carriers = self.carrier_frequency.steps(p.note_to_cycles(note), size);
         let modulators = self.modulator_frequency.steps(modulator_frequency, size);
         let amounts = self
             .amount
@@ -97,17 +97,23 @@ impl FmEngine {
             } else {
                 0.0
             };
+            let sub_step = PhaseStep::from_cycles(carrier_f.cycles * 0.5);
             for (c, s) in carrier_out.iter_mut().zip(sub_out.iter_mut()) {
-                self.modulator_phase = wrap(
-                    self.modulator_phase
-                        + modulator_f * (1.0 + self.previous_sample * phase_feedback),
-                );
-                self.carrier_phase = wrap(self.carrier_phase + carrier_f);
-                self.sub_phase = wrap(self.sub_phase + carrier_f * 0.5);
+                // Feedback into the modulator's frequency bends its step
+                // sample by sample; without it the step holds.
+                let modulator_step = if phase_feedback == 0.0 {
+                    modulator_f.step
+                } else {
+                    let bend = 1.0 + self.previous_sample * phase_feedback;
+                    PhaseStep::from_cycles(modulator_f.cycles * f64::from(bend))
+                };
+                self.modulator_phase.advance(modulator_step);
+                self.carrier_phase.advance(carrier_f.step);
+                self.sub_phase.advance(sub_step);
                 let modulator =
-                    sine(self.modulator_phase + modulator_feedback * self.previous_sample);
-                let carrier = sine(self.carrier_phase + amount * modulator);
-                *s = sine(self.sub_phase + amount * carrier * 0.25);
+                    sine(self.modulator_phase.to_f32() + modulator_feedback * self.previous_sample);
+                let carrier = sine(self.carrier_phase.to_f32() + amount * modulator);
+                *s = sine(self.sub_phase.to_f32() + amount * carrier * 0.25);
                 self.previous_sample += 0.05 * (carrier - self.previous_sample);
                 *c = carrier;
             }
@@ -117,11 +123,6 @@ impl FmEngine {
             .downsample(&self.carrier_high[..high], out);
         self.sub_down.downsample(&self.sub_high[..high], aux);
     }
-}
-
-#[inline]
-fn wrap(phase: f32) -> f32 {
-    phase - phase.floor()
 }
 
 /// The modulator's interval above the carrier for `harmonics`, in
@@ -136,6 +137,7 @@ fn ratio_interval(table: &[f32; RATIO_STEPS + 2], harmonics: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, params, run, TEN_MINUTES};
 
     #[test]
     fn harmonics_reaches_unison_and_the_extremes() {
@@ -145,5 +147,34 @@ mod tests {
         assert!((ratio_interval(table, 1.0) - 36.0).abs() < 1e-4);
         // Some setting of harmonics lands exactly on unison.
         assert!((0..=128).any(|i| ratio_interval(table, i as f32 / 128.0) == 0.0));
+    }
+
+    /// The phases run at four times the sample rate, the carrier two
+    /// octaves down and the modulator, at the middle of `harmonics`, an
+    /// octave above that; `morph` at the middle feeds nothing back.
+    #[test]
+    fn a_held_note_keeps_exact_time() {
+        let p = params(57.0);
+        let carrier = p.note_to_cycles(33.0);
+        let modulator = p.note_to_cycles(45.0);
+        let mut engine = FmEngine::new(48_000);
+        let mut aux = [0.0; ENGINE_BLOCK];
+        engine.render(&p, &mut [0.0; ENGINE_BLOCK], &mut aux);
+        let starts = [
+            engine.carrier_phase.cycles(),
+            engine.modulator_phase.cycles(),
+            engine.sub_phase.cycles(),
+        ];
+        run(TEN_MINUTES, |out| engine.render(&p, out, &mut aux));
+        let frames = OVERSAMPLING * TEN_MINUTES;
+        assert_on_time("carrier", engine.carrier_phase, starts[0], carrier, frames);
+        assert_on_time(
+            "modulator",
+            engine.modulator_phase,
+            starts[1],
+            modulator,
+            frames,
+        );
+        assert_on_time("sub", engine.sub_phase, starts[2], 0.5 * carrier, frames);
     }
 }

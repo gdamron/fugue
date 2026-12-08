@@ -7,7 +7,7 @@
 //! Un-triggered, sines stand in for the modes.
 
 use super::super::filters::{flush, soft_clip, tan_fast, BlockGlide, ModeFilter, Rate};
-use crate::dsp::{sine, Rng};
+use crate::dsp::{sine, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 
 /// The shell's modes, as ratios of its pitch.
@@ -21,6 +21,8 @@ pub(super) struct AnalogSnareSettings {
     pub accent: f32,
     /// The pitch, in cycles per sample.
     pub f0: f32,
+    /// The same in `f64`, for a sustained drum's phase to keep exact time.
+    pub cycles: f64,
     pub tone: f32,
     pub decay: f32,
     /// How much of the sound is the snares rather than the shell.
@@ -45,7 +47,8 @@ pub(super) struct AnalogSnareDrum {
     leak: BlockGlide,
     snappy: BlockGlide,
     modes: [ModeFilter; MODES],
-    phases: [f32; MODES],
+    /// The sines a sustained drum plays, kept exact however long they run.
+    phases: [Phase; MODES],
     noise_filter: ModeFilter,
 }
 
@@ -89,7 +92,7 @@ impl AnalogSnareDrum {
             leak: BlockGlide::default(),
             snappy: BlockGlide::default(),
             modes: Default::default(),
-            phases: [0.0; MODES],
+            phases: [Phase::ZERO; MODES],
             noise_filter: ModeFilter::default(),
         }
     }
@@ -113,8 +116,10 @@ impl AnalogSnareDrum {
         }
 
         let mut f = [0.0; MODES];
+        let mut steps = [PhaseStep::ZERO; MODES];
         for (i, mode) in self.modes.iter_mut().enumerate() {
             f[i] = (s.f0 * MODE_RATIOS[i]).min(0.499);
+            steps[i] = PhaseStep::from_cycles((s.cycles * f64::from(MODE_RATIOS[i])).min(0.499));
             let q = if i == 0 { q } else { q * 0.25 };
             mode.set_g_q(tan_fast(f[i]), 1.0 + f[i] * to_48k * q);
         }
@@ -159,9 +164,8 @@ impl AnalogSnareDrum {
                 };
                 shell += level
                     * if s.sustain {
-                        *phase += f[i];
-                        *phase -= phase.floor();
-                        sine(*phase) * gain * 0.25
+                        phase.advance(steps[i]);
+                        sine(phase.to_f32()) * gain * 0.25
                     } else {
                         mode.process(excitation).bandpass + excitation * leak
                     };
@@ -176,6 +180,35 @@ impl AnalogSnareDrum {
                 .process(noise * envelope * snappy * 2.0)
                 .bandpass;
             *o = noise + shell * (1.0 - snappy);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    /// Un-triggered, the shell's modes are sines, each keeping time at
+    /// its ratio of the pitch.
+    #[test]
+    fn a_sustained_drum_keeps_exact_time() {
+        let cycles = note_57();
+        let settings = AnalogSnareSettings {
+            sustain: true,
+            trigger: false,
+            accent: 0.8,
+            f0: cycles as f32,
+            cycles,
+            tone: 0.9,
+            decay: 0.5,
+            snappy: 0.3,
+        };
+        let mut drum = AnalogSnareDrum::new(48_000);
+        run(TEN_MINUTES, |out| drum.render(&settings, out));
+        for (i, phase) in drum.phases.iter().enumerate() {
+            let rate = cycles * f64::from(MODE_RATIOS[i]);
+            assert_on_time(&format!("mode {i}"), *phase, 0.0, rate, TEN_MINUTES);
         }
     }
 }

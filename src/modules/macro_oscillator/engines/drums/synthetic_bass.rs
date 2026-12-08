@@ -6,8 +6,9 @@
 //! through a transistor VCA, with a click and a breath of noise on top.
 
 use super::super::filters::{flush, one_pole, slope, tan_fast, BlockGlide, ModeFilter, Rate};
-use crate::dsp::{sine, Rng};
+use crate::dsp::{sine, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// One block's settings, each 0 to 1 unless noted.
 pub(super) struct SyntheticBassSettings {
@@ -16,6 +17,8 @@ pub(super) struct SyntheticBassSettings {
     pub accent: f32,
     /// The pitch, in cycles per sample.
     pub f0: f32,
+    /// The same in `f64`, for the phase to keep exact time.
+    pub cycles: f64,
     pub tone: f32,
     pub decay: f32,
     pub dirtiness: f32,
@@ -67,11 +70,13 @@ pub(super) struct SyntheticBassDrum {
     body_pulse: usize,
     fm_pulse: usize,
 
-    f0: BlockGlide,
+    f0: FrequencyRamp,
     dirtiness: BlockGlide,
     transient_level: BlockGlide,
     sustain_gain: BlockGlide,
-    phase: f32,
+    /// The body's phase: restarted by each strike, and kept exact however
+    /// long a sustained drum runs.
+    phase: Phase,
     phase_noise: f32,
     fm: f32,
     fm_lp: f32,
@@ -121,11 +126,11 @@ impl SyntheticBassDrum {
             noise_hp_f: rate.coefficient(0.005),
             body_pulse: rate.samples(0.001),
             fm_pulse: rate.samples(0.0013),
-            f0: BlockGlide::default(),
+            f0: FrequencyRamp::new(0.0),
             dirtiness: BlockGlide::default(),
             transient_level: BlockGlide::default(),
             sustain_gain: BlockGlide::default(),
-            phase: 0.0,
+            phase: Phase::ZERO,
             phase_noise: 0.0,
             fm: 0.0,
             fm_lp: 0.0,
@@ -148,7 +153,7 @@ impl SyntheticBassDrum {
         let decay = s.decay * s.decay;
         let fm_envelope_decay = s.fm_decay * s.fm_decay;
         let f0_48k = self.rate.at_48k(s.f0);
-        self.f0.start(s.f0, size);
+        let mut f0s = self.f0.steps(s.cycles, size);
         self.dirtiness
             .start(s.dirtiness * (1.0 - 8.0 * f0_48k).max(0.0), size);
         self.transient_level.start(s.tone, size);
@@ -173,26 +178,27 @@ impl SyntheticBassDrum {
         for o in out.iter_mut() {
             let noise = (self.rng.unit() - 0.5) * self.noise_gain;
             one_pole(&mut self.phase_noise, noise, self.phase_noise_f);
-            let f0 = self.f0.next();
+            let Some(f0) = f0s.next() else {
+                break;
+            };
             let dirtiness = self.dirtiness.next();
             let transient_level = self.transient_level.next();
             let gain = self.sustain_gain.next();
 
             let mut mix = 0.0;
             if s.sustain {
-                self.phase += f0;
-                self.phase -= self.phase.floor();
-                let body = distorted_sine(self.phase, self.phase_noise, dirtiness);
+                self.phase.advance(f0.step);
+                let body = distorted_sine(self.phase.to_f32(), self.phase_noise, dirtiness);
                 mix -= transistor_vca(body, gain);
             } else {
                 if self.fm_pulse_remaining > 0 {
                     self.fm_pulse_remaining -= 1;
-                    self.phase = 0.25;
+                    self.phase = Phase::from_cycles(0.25);
                 } else {
                     self.fm = flush(self.fm * fm_decay);
                     let fm = 1.0 + s.fm_amount * 3.5 * self.fm_lp;
-                    self.phase += (f0 * fm).min(0.5);
-                    self.phase -= self.phase.floor();
+                    let step = (f0.cycles * f64::from(fm)).min(0.5);
+                    self.phase.advance(PhaseStep::from_cycles(step));
                 }
                 if self.body_pulse_remaining > 0 {
                     self.body_pulse_remaining -= 1;
@@ -208,7 +214,7 @@ impl SyntheticBassDrum {
                 );
                 one_pole(&mut self.fm_lp, self.fm, self.envelope_lp_f);
 
-                let body = distorted_sine(self.phase, self.phase_noise, dirtiness);
+                let body = distorted_sine(self.phase.to_f32(), self.phase_noise, dirtiness);
                 let step = if self.body_pulse_remaining > 0 {
                     0.0
                 } else {
@@ -224,5 +230,34 @@ impl SyntheticBassDrum {
             }
             *o = one_pole(&mut self.tone_lp, mix, self.tone_f.next());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+
+    #[test]
+    fn a_sustained_drum_keeps_exact_time() {
+        let cycles = note_57();
+        let settings = SyntheticBassSettings {
+            sustain: true,
+            trigger: false,
+            accent: 0.8,
+            f0: cycles as f32,
+            cycles,
+            tone: 0.5,
+            decay: 0.5,
+            dirtiness: 0.5,
+            fm_amount: 0.5,
+            fm_decay: 0.5,
+        };
+        let mut drum = SyntheticBassDrum::new(48_000);
+        // The first block glides the pitch up from rest.
+        drum.render(&settings, &mut [0.0; 12]);
+        let start = drum.phase.cycles();
+        run(TEN_MINUTES, |out| drum.render(&settings, out));
+        assert_on_time("body", drum.phase, start, cycles, TEN_MINUTES);
     }
 }
