@@ -9,7 +9,7 @@
 //! on. A voice's mode count, string count and stereo placement are set
 //! when it is struck.
 
-use crate::dsp::{cosine, exp2, log2, DcBlocker, LinearRamp, Svf};
+use crate::dsp::{cosine, exp2, log2, DcBlocker, LinearRamp, Phase, PhaseStep, Svf};
 
 use super::plucker::Plucker;
 use super::sympathetic::{string_notes, MAX_STRINGS};
@@ -101,7 +101,10 @@ pub(super) struct Voices {
     /// How many of a voice's sympathetic strings are ringing: at least the
     /// count, and more while strings a smaller count dropped ring out.
     sympathetic_ringing: [usize; VOICES],
-    lfo_phase: [[f32; MAX_STRINGS]; VOICES],
+    /// Each sympathetic string's slow wobble, kept exact however long it
+    /// rings, and how far each moves per engine block.
+    lfo_phase: [[Phase; MAX_STRINGS]; VOICES],
+    lfo_step: [PhaseStep; MAX_STRINGS],
     wake: [[Wake; 3]; VOICES],
     /// 0 sends a voice's odd and even partials to `odd` and `even`; 1
     /// sends the whole voice to one side.
@@ -135,7 +138,13 @@ impl Voices {
             })),
             sympathetic_count: [MAX_STRINGS; VOICES],
             sympathetic_ringing: [0; VOICES],
-            lfo_phase: [[0.0; MAX_STRINGS]; VOICES],
+            lfo_phase: [[Phase::ZERO; MAX_STRINGS]; VOICES],
+            lfo_step: LFO_HZ.map(|hz| {
+                PhaseStep::per_sample(
+                    f64::from(hz) * ENGINE_BLOCK as f64,
+                    f64::from(sample_rate.max(1)),
+                )
+            }),
             wake: [[Wake::default(); 3]; VOICES],
             split: std::array::from_fn(|_| LinearRamp::new(0.0, split_blocks)),
             sleep_frames: (SLEEP_SECONDS * rate) as usize,
@@ -349,6 +358,15 @@ impl Voices {
         }
     }
 
+    /// Moves voice `v`'s string `s`'s wobble on one engine block and
+    /// returns it, 0 to 1.
+    #[inline]
+    fn string_lfo(&mut self, v: usize, s: usize) -> f32 {
+        let phase = &mut self.lfo_phase[v][s];
+        phase.advance(self.lfo_step[s]);
+        0.5 + 0.5 * cosine(phase.to_f32())
+    }
+
     /// Rings voice `v`'s sympathetic strings: the first is struck, the
     /// others (when the internal exciter plays) answer it.
     fn ring_sympathetic(&mut self, v: usize, feeding: bool, internal: bool, patch: &Patch) -> f32 {
@@ -358,15 +376,11 @@ impl Voices {
         let note = 69.0 + 12.0 * log2(self.frequency[v] * self.sample_rate / 440.0);
         let mut notes = [0.0f32; MAX_STRINGS];
         string_notes(note, patch.structure, count, &mut notes);
-        let lfo_step = ENGINE_BLOCK as f32 / self.sample_rate;
         let mut level = 0.0f32;
-        for s in 0..ringing {
+        for (s, &string_note) in notes.iter().enumerate().take(ringing) {
             // A string beyond the count keeps its pitch and rings out unfed.
             let tuned = s < count;
-            let phase = &mut self.lfo_phase[v][s];
-            *phase += LFO_HZ[s] * lfo_step;
-            *phase -= phase.floor();
-            let lfo = 0.5 + 0.5 * cosine(*phase);
+            let lfo = self.string_lfo(v, s);
             let mut brightness = patch.brightness;
             let mut damping = patch.damping;
             let mut position = patch.position;
@@ -391,7 +405,7 @@ impl Voices {
             };
             let string = &mut self.sympathetic[v][s];
             if tuned {
-                let hz = 440.0 * exp2((notes[s] - 69.0) / 12.0);
+                let hz = 440.0 * exp2((string_note - 69.0) / 12.0);
                 string.glide_to(hz / self.sample_rate, glide);
             }
             let input = if answering {
