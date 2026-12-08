@@ -11,8 +11,9 @@ use crate::rpc::{check_edit_batch, RpcError, StructuralEdit};
 /// document, or one it is handed), checked against `graph`, the render's
 /// modules and registry, as
 /// the daemon checks a batch before it plans one: each edit in order on the
-/// candidate, every control write made on a throwaway copy of its module,
-/// and each control's final value against the directory the batch leaves.
+/// candidate, every control write checked on its module (made on a
+/// throwaway copy of it when a written value can change its rules), and
+/// each control's final value against the directory the batch leaves.
 /// Changes nothing; returns the candidate, or the refusal naming the first
 /// edit that cannot apply.
 ///

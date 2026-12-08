@@ -406,10 +406,12 @@ authored and as it runs, it is checked on the running module, which is
 cheaper and answers alike. That holds when the module's controls, what each
 takes and the range it holds are all fixed when it is built: a filter, an
 oscillator, a mixer (whose channel count is its config's), and a development
-instance whose every exposed control reaches such a control, however many
-voices it plays. A module whose controls a value reshapes (a melody's
-`degree_count`, a sequencer's cells, a sample control, a schedule) is checked
-on a copy built as authored, as above.
+instance, however many voices it plays, whose own controls are all fixed so
+and whose every inner module that one of them reaches is such a module, in
+all its controls. A module whose controls a value reshapes (a melody's
+`degree_count`, a sequencer's cells, a sample control, a schedule), and a
+development instance reaching any such module, is checked on a copy built as
+authored, as above.
 
 Messages echo at most about 64 bytes of a refused control value. A module's
 own reason (a refused config, a refused control value, an edited invention
@@ -464,9 +466,13 @@ schema version 1. Check the daemon's `build` fingerprint from hello
 ## What checking a batch touches
 
 Checking a batch builds each module it adds, and then the whole edited
-invention (unless the batch only writes controls, moves or names modules), as
-throwaway instances that activate no output: no recorder opens
-its file and no stream starts. A recorder that is already running is never
+invention, as throwaway instances that activate no output: no recorder opens
+its file and no stream starts. A batch applied at once that only writes
+controls (none naming audio), moves or names modules builds no whole
+invention: each write was checked on its module, and every module stays as
+it runs. Such a batch is not refused because some other module's authored
+config no longer builds (a sample removed since the invention loaded), as on
+an offline render; a timed batch is still built whole, and refused so. A recorder that is already running is never
 built again over the file it is writing. A `wasm_module` still runs its
 constructor, as it does on load.
 

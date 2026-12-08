@@ -46,10 +46,12 @@ pub(super) struct LiveFacts {
     /// key and value, oldest first: the document records them only once
     /// they apply, and the batch's writes follow them.
     waiting: HashMap<String, Vec<(String, ControlValue)>>,
-    /// A throwaway copy of each running module the batch writes, built in
-    /// validation mode from its authored config, with the batch's writes so
-    /// far made on it in order. The running module is never written before
-    /// the commit.
+    /// A throwaway copy of each running module the batch writes whose rules
+    /// a written value can change, built in validation mode from its
+    /// authored config, with the batch's writes so far made on it in order.
+    /// A write to any other running module is checked on the module itself,
+    /// which every check reads the same as a copy would. The running module
+    /// is never written before the commit.
     provisional: HashMap<String, ControlSurfaceInstance>,
     /// The module each declared copy above (provisional or described) was
     /// built with, so each write is applied to it as made: the edits after
@@ -180,7 +182,7 @@ impl LiveFacts {
 
     /// The surface a write to `id` lands on at this point in the batch: the
     /// described instance of a module the batch added, or the throwaway copy
-    /// of a running one, built on first use.
+    /// of a running one whose rules a value can change, built on first use.
     fn writable(&mut self, id: &str) -> Result<ControlSurfaceInstance, String> {
         if let Some(surface) = self.described.get(id) {
             return surface
