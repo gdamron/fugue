@@ -2,6 +2,7 @@ use super::*;
 use crate::control_request::{Automation, RtValue, TargetMap};
 use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
 use crate::modules::control_scheduler::SurfaceDirectory;
+use std::collections::HashSet;
 use std::sync::PoisonError;
 
 use super::entries::{entry_map, Entries};
@@ -32,6 +33,11 @@ impl AliasedControl {
             }
             _ => value,
         }
+    }
+
+    /// Whether this entry maps the value it is handed.
+    pub(super) fn maps(&self) -> bool {
+        self.map.is_some() || self.mapped.is_some()
     }
 }
 
@@ -68,6 +74,15 @@ pub(super) struct DevelopmentControlSurface {
     /// at build, so then its whole surface is. Its inner surfaces are fixed
     /// from build on (see the type docs), so this is read once.
     rules_fixed: bool,
+    /// The names whose entries reach inner modules built alike, when its
+    /// rules are fixed at build: the first entry checks a write for all
+    /// (see `alike`).
+    pub(super) alike: HashSet<String>,
+    /// Each name's first entry in `controls`, in order: what it lists.
+    listed: Vec<usize>,
+    /// Whether any name it lists is a payload of its declared part: only
+    /// then can a write show through another name (see `set_undeclared`).
+    payloads: bool,
     /// Held by a declared key's write from its ranking through its
     /// delivery: so a write that loses offline almost always loses before
     /// it records or writes anything (see `DeclaredSurface::admits`), and
@@ -135,6 +150,16 @@ impl DevelopmentControlSurface {
         });
         let rules_fixed =
             aliased_fixed && (declared.as_ref()).is_none_or(ControlSurface::rules_fixed_at_build);
+        let alike = match rules_fixed {
+            true => super::alike::alike_names(definition, &controls),
+            false => HashSet::new(),
+        };
+        let mut seen = HashSet::new();
+        let listed = (0..controls.len())
+            .filter(|&at| seen.insert(controls[at].meta.key.as_str()))
+            .collect();
+        let payloads = (declared.as_ref())
+            .is_some_and(|d| (controls.iter()).any(|control| d.is_payload(&control.meta.key)));
 
         Ok(Self {
             controls,
@@ -143,6 +168,9 @@ impl DevelopmentControlSurface {
             declared,
             order,
             rules_fixed,
+            alike,
+            listed,
+            payloads,
             writing: Mutex::new(()),
         })
     }
@@ -172,6 +200,16 @@ impl DevelopmentControlSurface {
         Ok((control, surface))
     }
 
+    /// The entries of `key` a write's check reads: the first alone when
+    /// they reach modules built alike, every one otherwise.
+    fn checked<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a AliasedControl> {
+        let entries = (self.controls.iter()).filter(move |entry| entry.meta.key == key);
+        entries.take(match self.alike.contains(key) {
+            true => 1,
+            false => usize::MAX,
+        })
+    }
+
     /// Each control `key` aliases, with its module's surface.
     pub(super) fn aliases<'a>(
         &'a self,
@@ -187,12 +225,9 @@ impl ControlSurface for DevelopmentControlSurface {
     fn controls(&self) -> Vec<ControlMeta> {
         // A key may alias several internal controls (an explicit fan-out);
         // list it once.
-        let mut seen = std::collections::HashSet::new();
-        self.controls
-            .iter()
-            .filter(|entry| seen.insert(entry.meta.key.as_str()))
-            .map(|entry| {
-                let mut meta = entry.meta.clone();
+        (self.listed.iter())
+            .map(|&at| {
+                let mut meta = self.controls[at].meta.clone();
                 // A payload key lists what it was last written as.
                 if let Some(declared) = self.declared(&meta.key) {
                     if declared.is_payload(&meta.key) {
@@ -319,7 +354,7 @@ impl ControlSurface for DevelopmentControlSurface {
         // A payload written through an outer development reads back as
         // written through every key on the same inner control, as its
         // alias does.
-        if let Some(declared) = &self.declared {
+        if let Some(declared) = (self.declared.as_ref()).filter(|_| self.payloads) {
             for shared in self.shared_payload_keys(key) {
                 declared.show_payload(shared, value.clone());
             }
@@ -415,12 +450,10 @@ impl ControlSurface for DevelopmentControlSurface {
         if let Some(range) = self.mapped(key) {
             return Some(range);
         }
-        let mut ranges = (self.controls.iter())
-            .filter(|entry| entry.meta.key == key)
-            .map(|entry| {
-                let surface = self.surfaces.get(&entry.module_id)?;
-                surface.held_range(&entry.key)
-            });
+        let mut ranges = self.checked(key).map(|entry| {
+            let surface = self.surfaces.get(&entry.module_id)?;
+            surface.held_range(&entry.key)
+        });
         let first = ranges.next()??;
         ranges.all(|range| range == Some(first)).then_some(first)
     }
@@ -443,7 +476,7 @@ impl ControlSurface for DevelopmentControlSurface {
         _surfaces: &crate::traits::ControlSurfaceMap,
     ) -> Result<(), String> {
         let mut found = false;
-        for control in self.controls.iter().filter(|entry| entry.meta.key == key) {
+        for control in self.checked(key) {
             let surface = self
                 .surfaces
                 .get(&control.module_id)
