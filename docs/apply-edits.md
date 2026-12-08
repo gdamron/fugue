@@ -472,9 +472,9 @@ controls (none naming audio), moves or names modules builds no whole
 invention: each write was checked on its module, and every module stays as
 it runs. Such a batch is not refused because some other module's authored
 config no longer builds (a sample removed since the invention loaded), as on
-an offline render; a timed batch is still built whole, and refused so. A recorder that is already running is never
-built again over the file it is writing. A `wasm_module` still runs its
-constructor, as it does on load.
+an offline render; a timed batch is still built whole, and refused so. A
+recorder that is already running is never built again over the file it is
+writing. A `wasm_module` still runs its constructor, as it does on load.
 
 An added module's `$asset` and audio asset references resolve against the
 invention's assets, relative to its file, exactly as on load. The document
