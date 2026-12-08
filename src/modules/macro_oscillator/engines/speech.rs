@@ -126,7 +126,7 @@ impl SpeechEngine {
         }
         self.click_frames -= self.click_frames.min(out.len());
         let click = self.click_frames > 0;
-        let mut f0 = p.note_to_frequency(p.note);
+        let mut f0 = p.note_to_cycles(p.note);
         if click {
             f0 *= 0.5;
         }

@@ -35,6 +35,9 @@ mod controls;
 mod engine;
 mod engines;
 #[cfg(test)]
+mod exact_time;
+mod frequency_ramp;
+#[cfg(test)]
 mod glide_tests;
 mod lpg;
 mod oscillators;

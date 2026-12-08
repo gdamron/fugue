@@ -54,7 +54,7 @@ impl AdditiveEngine {
     }
 
     pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
-        let f0 = p.note_to_frequency(p.note);
+        let f0 = p.note_to_cycles(p.note);
         let centroid = p.timbre;
         let raw_bumps = p.harmonics;
         let raw_slope = (1.0 - 0.6 * raw_bumps) * p.morph;

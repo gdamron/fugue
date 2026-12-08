@@ -49,6 +49,24 @@ impl EngineParameters {
         let note = note.clamp(-128.0, 136.0);
         440.0 * semitones_to_ratio(note - 69.0) * self.sample_period
     }
+
+    /// The same step worked out in `f64`, for an oscillator's phase: at a
+    /// held note the phase then keeps exact time however long it runs
+    /// (an `f32` step is off by up to a part in ten million, a few
+    /// samples in ten minutes).
+    #[inline]
+    pub fn note_to_cycles(&self, note: f32) -> f64 {
+        let note = f64::from(note.clamp(-128.0, 136.0));
+        440.0 * ((note - 69.0) / 12.0).exp2() / sample_rate(self.sample_period)
+    }
+}
+
+/// The sample rate whose period is `sample_period`, in hertz. Sample rates
+/// are whole numbers of hertz, so the `f32` period's reciprocal rounds back
+/// to the exact rate.
+#[inline]
+pub(super) fn sample_rate(sample_period: f32) -> f64 {
+    (1.0 / f64::from(sample_period)).round()
 }
 
 /// A frequency ratio for an interval in semitones.
@@ -108,6 +126,15 @@ mod tests {
         };
         assert!((p.note_to_frequency(69.0) * 48_000.0 - 440.0).abs() < 1e-3);
         assert!((p.note_to_frequency(81.0) * 48_000.0 - 880.0).abs() < 1e-2);
+        assert_eq!(p.note_to_cycles(57.0), 220.0 / 48_000.0);
+        assert!((p.note_to_cycles(60.0) - f64::from(p.note_to_frequency(60.0))).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_period_rounds_back_to_its_whole_rate() {
+        for rate in [8_000u32, 22_050, 44_100, 48_000, 96_000, 192_000] {
+            assert_eq!(sample_rate(1.0 / rate as f32), f64::from(rate));
+        }
     }
 
     #[test]
