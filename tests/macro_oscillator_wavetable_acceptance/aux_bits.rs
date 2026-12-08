@@ -22,7 +22,9 @@ fn distinct(x: &[f32]) -> BTreeSet<u32> {
 /// Criterion A6: "in steady state with nothing patched and `level` 1, `aux`
 /// takes at most 65 distinct values". Controls: `audio` takes many more
 /// values and `aux` takes more than a few, so a silent or constant `aux` does
-/// not pass.
+/// not pass. The phase keeps exact time, so a pitch that fits a whole number
+/// of cycles into a short span repeats exactly: 1760 Hz repeats every 300
+/// samples and so takes 300 values, still four times what `aux` may.
 #[test]
 fn aux_takes_at_most_65_distinct_values() {
     let position = wavetable();
@@ -42,7 +44,7 @@ fn aux_takes_at_most_65_distinct_values() {
             values.len()
         );
         assert!(
-            distinct(&audio).len() > 1000,
+            distinct(&audio).len() > 4 * 65,
             "{controls:?}: audio is itself coarse ({} values)",
             distinct(&audio).len()
         );
