@@ -73,6 +73,8 @@ mod tests;
 mod unwind_tests;
 pub(crate) mod voices;
 #[cfg(test)]
+mod voices_counts_tests;
+#[cfg(test)]
 mod voices_tests;
 
 use compiled_graph::{
