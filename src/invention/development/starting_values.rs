@@ -153,6 +153,10 @@ fn refuses_alike(
 thread_local! {
     /// How many times this thread has built a development's definition.
     pub(super) static ASSEMBLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Each definition this thread has built: how many modules it holds
+    /// and how many entries (inputs, outputs and controls) it exposes.
+    pub(super) static ASSEMBLED_SIZES: std::cell::RefCell<Vec<(usize, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A development built, with its surface and what its build reported (see
@@ -203,7 +207,12 @@ fn assemble(
     // Collected so the inner build keeps its warnings for this instance to
     // report, naming itself, rather than printing them first.
     #[cfg(test)]
-    ASSEMBLED.with(|count| count.set(count.get() + 1));
+    {
+        ASSEMBLED.with(|count| count.set(count.get() + 1));
+        let exposed =
+            definition.inputs.len() + definition.outputs.len() + definition.controls.len();
+        ASSEMBLED_SIZES.with(|sizes| sizes.borrow_mut().push((definition.modules.len(), exposed)));
+    }
     let (built, _) = load_warnings::collected(|| builder.build(definition));
     let (runtime, _handles) = built?;
     let warnings = std::mem::take(&mut runtime.state.lock().unwrap().load_warnings);

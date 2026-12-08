@@ -74,6 +74,8 @@ mod unwind_tests;
 pub(crate) mod voices;
 #[cfg(test)]
 mod voices_tests;
+#[cfg(test)]
+mod voices_counts_tests;
 
 use compiled_graph::{
     enclosure_of, module_indexes_slice, routes_of, unique_port_names, CompiledDevelopmentGraph,

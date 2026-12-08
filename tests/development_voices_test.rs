@@ -152,3 +152,31 @@ fn a_count_change_is_one_instance_s_config_change() {
         ControlValue::Number(900.0)
     );
 }
+
+#[test]
+fn a_payload_control_is_refused_as_the_instance_s_naming_no_voice() {
+    // The pad's voice with a melody whose scale it exposes: a payload
+    // reaches one inner control only, so several voices cannot share it.
+    let mut voice = pad_voice(&[json!({ "name": "scale", "module": "mel", "control": "degrees" })]);
+    let modules = voice["modules"].as_array_mut().unwrap();
+    modules.push(json!({ "id": "mel", "type": "melody" }));
+    let piece = |voices: usize| {
+        json!({ "version": "1.0.0",
+                "developments": [{ "name": "pad", "definition": voice.clone() }],
+                "modules": [{ "id": "pad", "type": "pad", "config": { "voice_count": voices } }],
+                "connections": [] })
+    };
+    // One voice holds the payload whole.
+    engine(&piece(1));
+    let mut engine = fugue::RenderEngine::new(RATE);
+    let refused = engine
+        .load_json(&piece(4).to_string())
+        .expect_err("four voices cannot share a payload")
+        .to_string();
+    assert!(
+        refused.contains("control 'scale' carries a payload"),
+        "{refused}"
+    );
+    assert!(!refused.contains("voice0."), "{refused}");
+    assert!(!names_generated(&refused), "{refused}");
+}
