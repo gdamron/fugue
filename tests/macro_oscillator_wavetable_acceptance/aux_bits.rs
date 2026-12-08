@@ -15,6 +15,20 @@ fn settings() -> Vec<Vec<(&'static str, f32)>> {
     ]
 }
 
+/// How many samples a steady wave at these settings' pitch takes to repeat
+/// exactly: the sample rate over its greatest common divisor with the pitch.
+fn repeat_length(controls: &[(&str, f32)]) -> usize {
+    let hz = controls
+        .iter()
+        .find(|(name, _)| *name == "frequency")
+        .map_or(440, |(_, hz)| *hz as u32);
+    let (mut a, mut b) = (SR, hz);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    (SR / a) as usize
+}
+
 fn distinct(x: &[f32]) -> BTreeSet<u32> {
     x.iter().map(|v| v.to_bits()).collect()
 }
@@ -24,7 +38,8 @@ fn distinct(x: &[f32]) -> BTreeSet<u32> {
 /// values and `aux` takes more than a few, so a silent or constant `aux` does
 /// not pass. The phase keeps exact time, so a pitch that fits a whole number
 /// of cycles into a short span repeats exactly: 1760 Hz repeats every 300
-/// samples and so takes 300 values, still four times what `aux` may.
+/// samples and so takes at most 300 values. The control asks for 1000 values,
+/// or most of one repeat where a repeat is shorter.
 #[test]
 fn aux_takes_at_most_65_distinct_values() {
     let position = wavetable();
@@ -43,8 +58,9 @@ fn aux_takes_at_most_65_distinct_values() {
             "{controls:?}: aux took only {} distinct values (silent or constant?)",
             values.len()
         );
+        let floor = (repeat_length(&controls) * 9 / 10).min(1000);
         assert!(
-            distinct(&audio).len() > 4 * 65,
+            distinct(&audio).len() > floor,
             "{controls:?}: audio is itself coarse ({} values)",
             distinct(&audio).len()
         );

@@ -23,14 +23,14 @@ impl SquareNoise {
     const RATIOS: [f32; 6] = [1.0, 1.304, 1.466, 1.787, 1.932, 2.536];
 
     /// Renders `out` at pitch `f0`, in cycles per sample.
-    pub fn render(&mut self, f0: f32, out: &mut [f32]) {
+    pub fn render(&mut self, f0: f64, out: &mut [f32]) {
         let increments =
-            Self::RATIOS.map(|r| PhaseStep::from_cycles(f64::from((f0 * r).min(0.499))));
+            Self::RATIOS.map(|r| PhaseStep::from_cycles((f0 * f64::from(r)).min(0.499)));
         for o in out.iter_mut() {
             let mut high = 0u32;
             for (phase, increment) in self.phases.iter_mut().zip(increments) {
                 phase.advance(increment);
-                high += u32::from(phase.cycles() >= 0.5);
+                high += u32::from(phase.to_f32() >= 0.5);
             }
             *o = 0.33 * high as f32 - 1.0;
         }
@@ -114,7 +114,7 @@ impl BlepOscillator {
 /// Three square waves, each ring-modulated by a saw far above it.
 pub(super) struct RingModNoise {
     rate: Rate,
-    sample_rate: f32,
+    sample_rate: f64,
     pairs: [(BlepOscillator, BlepOscillator); 3],
 }
 
@@ -125,7 +125,7 @@ impl RingModNoise {
     pub fn new(sample_rate: u32) -> Self {
         Self {
             rate: Rate::new(sample_rate),
-            sample_rate: sample_rate.max(1) as f32,
+            sample_rate: f64::from(sample_rate.max(1)),
             pairs: std::array::from_fn(|_| {
                 (
                     BlepOscillator::new(Shape::Square),
@@ -137,13 +137,13 @@ impl RingModNoise {
 
     /// Renders `out` at pitch `f0`, in cycles per sample; `square` and
     /// `saw` are scratch of the same length.
-    pub fn render(&mut self, f0: f32, square: &mut [f32], saw: &mut [f32], out: &mut [f32]) {
+    pub fn render(&mut self, f0: f64, square: &mut [f32], saw: &mut [f32], out: &mut [f32]) {
         // Pitches well under 480 Hz pull the pairs down with them.
-        let ratio = f0 / (0.01 / self.rate.at_48k(1.0) + f0);
+        let ratio = f0 / (0.01 / f64::from(self.rate.at_48k(1.0)) + f0);
         out.fill(0.0);
         for ((low, high), (low_hz, high_hz)) in self.pairs.iter_mut().zip(Self::PAIRS) {
-            low.render(f64::from(low_hz / self.sample_rate * ratio), square);
-            high.render(f64::from(high_hz / self.sample_rate * ratio), saw);
+            low.render(f64::from(low_hz) / self.sample_rate * ratio, square);
+            high.render(f64::from(high_hz) / self.sample_rate * ratio, saw);
             for ((o, a), b) in out.iter_mut().zip(&*square).zip(&*saw) {
                 *o += a * b;
             }
@@ -205,12 +205,10 @@ mod tests {
             run(TEN_MINUTES, |out| osc.render(cycles, out));
             assert_on_time("blep", osc.phase, start, cycles, TEN_MINUTES);
         }
-        // The squares' rates are worked out in `f32` from the pitch.
-        let f0 = cycles as f32;
         let mut noise = SquareNoise::default();
-        run(TEN_MINUTES, |out| noise.render(f0, out));
+        run(TEN_MINUTES, |out| noise.render(cycles, out));
         for (phase, ratio) in noise.phases.iter().zip(SquareNoise::RATIOS) {
-            let rate = f64::from((f0 * ratio).min(0.499));
+            let rate = cycles * f64::from(ratio);
             assert_on_time("square", *phase, 0.0, rate, TEN_MINUTES);
         }
     }

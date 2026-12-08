@@ -28,6 +28,7 @@ impl HiHatEngine {
             trigger: p.trigger,
             accent: p.accent,
             f0: p.note_to_frequency(p.note),
+            cycles: p.note_to_cycles(p.note),
             tone: p.timbre,
             decay: p.morph,
             noisiness: p.harmonics,
