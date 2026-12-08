@@ -32,7 +32,7 @@ use crate::control_request::{
     apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::{exp2, sine, tan_quarter_turn, FirstOrderAllpass, LinearRamp};
+use crate::dsp::{exp2, sine, tan_quarter_turn, FirstOrderAllpass, LinearRamp, Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
@@ -128,8 +128,8 @@ pub struct Phaser {
     fading: u32,
     reach: usize,
     stage_count: usize,
-    /// The sweep's phase in cycles, and its speed.
-    phase: f64,
+    /// The sweep's phase, kept exact however long it runs.
+    phase: Phase,
     rate: f32,
     division: usize,
     bpm: f32,
@@ -174,7 +174,7 @@ impl Phaser {
             fading: 0,
             reach: MOST_STAGES,
             stage_count: 6,
-            phase: 0.0,
+            phase: Phase::ZERO,
             rate: 0.5,
             division: 0,
             bpm: 120.0,
@@ -226,8 +226,10 @@ impl Phaser {
     /// Moves the sweep on one update and sets each side's coefficient to
     /// glide there over `frames` samples (0 jumps).
     fn update(&mut self, frames: usize) {
-        self.phase += self.speed * frames as f64 / f64::from(self.sample_rate);
-        self.phase -= self.phase.floor();
+        self.phase.advance(PhaseStep::per_sample(
+            self.speed * frames as f64,
+            f64::from(self.sample_rate),
+        ));
         let depth = self.depth.next_value();
         let centre = self.frequency.next_value();
         let ahead = self.stereo_phase.next_value();
@@ -239,7 +241,7 @@ impl Phaser {
             let corner = corner.clamp(LOWEST_CORNER, highest);
             FirstOrderAllpass::coefficient(tan_quarter_turn(PI * corner / self.sample_rate))
         };
-        let phase = self.phase as f32;
+        let phase = self.phase.to_f32();
         let (left, right) = (coefficient(phase), coefficient(phase + ahead));
         self.left.retarget(left, frames);
         self.right.retarget(right, frames);
