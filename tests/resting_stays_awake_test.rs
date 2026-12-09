@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use fugue::{Invention, ModuleRegistry, RenderEngine, Skip, Unbounded};
+use fugue::{InputBounds, Invention, ModuleRegistry, RenderEngine, Skip, Unbounded};
 use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
@@ -272,8 +272,18 @@ fn a_type_that_says_nothing_about_resting_keeps_its_voice_awake() {
     }
 }
 
+/// Bounds as a resting voice gives them to a module fed only silence.
+struct Silent;
+
+impl InputBounds for Silent {
+    fn bounds(&self, _port: usize) -> Option<(f32, f32)> {
+        Some((0.0, 0.0))
+    }
+}
+
 /// Each says of itself that skipping it would change what is heard, built
-/// and run idle for a second: what keeps its voice awake is its own
+/// and run idle for a second, whatever its inputs are known to carry or
+/// not: what keeps its voice awake is its own
 /// answer, not another rule that happens to hold today (a module writing
 /// controls, or an unproven pitch, also keeps a voice awake).
 #[test]
@@ -311,5 +321,10 @@ fn each_says_it_cannot_be_skipped() {
             module.process(BLOCK);
         }
         assert_eq!(module.skip(&Unbounded), Skip::Never, "{kind}");
+        assert_eq!(
+            module.skip(&Silent),
+            Skip::Never,
+            "{kind}, its inputs silent"
+        );
     }
 }
