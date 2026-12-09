@@ -1,6 +1,6 @@
 //! A note wakes a resting sample voice on its own frame: gates landing on
 //! frame 0, 1, 63 and 127 of a 128-frame block, each after a block in which
-//! the voices rested, play as they do with resting off.
+//! every voice rested, play as they do with resting off.
 //!
 //! The gate is a clock's beat, whose rising edges fall where its tempo puts
 //! them: a period near `96_000 + n` frames (96,000 is 750 blocks) puts the
@@ -76,8 +76,11 @@ fn beating_every(period: f64) -> Invention {
     Invention::from_json(&piece.to_string()).unwrap()
 }
 
-/// `seconds` of `piece`, and whether some voice rested in each block.
-fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<bool>) {
+/// The voices, and the instance holding them, all resting.
+const ALL_RESTING: usize = 5;
+
+/// `seconds` of `piece`, and how many instances rested in each block.
+fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<usize>) {
     let mut engine = RenderEngine::new(RATE);
     engine.set_seed(Some(7));
     engine.set_resting(resting);
@@ -88,7 +91,7 @@ fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<bool
     for _ in 0..(seconds * f64::from(RATE)) as usize / BLOCK {
         engine.render_interleaved(&mut block).unwrap();
         out.extend_from_slice(&block);
-        rested.push(engine.resting_instances() > 0);
+        rested.push(engine.resting_instances());
     }
     (out, rested)
 }
@@ -115,8 +118,9 @@ fn period_landing_on(offset: usize) -> f64 {
         .unwrap_or_else(|| panic!("no tempo lands a gate on frame {offset} of a block"))
 }
 
-/// Gates landing on frame `offset` of a block each wake voices that rested
-/// in the block before, and the piece plays as it does not resting.
+/// Gates landing on frame `offset` of a block each wake a voice when every
+/// voice rested in the block before, play their sample, and the piece plays
+/// as it does not resting.
 fn lands_on(offset: usize) {
     let piece = beating_every(period_landing_on(offset));
     let (on, rested) = render(&piece, true, 9.0);
@@ -126,16 +130,25 @@ fn lands_on(offset: usize) {
         .collect();
     assert!(later.len() >= 3, "gates after the first note: {later:?}");
     assert_eq!(later[0] % BLOCK, offset, "the gate lands on frame {offset}");
-    assert!(off.iter().any(|&x| x.abs() > 0.05), "the notes play");
+    // Each gate plays its sample on the left, within 50 ms.
+    let left: Vec<f32> = off.iter().step_by(2).copied().collect();
+    for &frame in &later {
+        let heard = left[frame..frame + RATE as usize / 20].iter();
+        assert!(
+            heard.fold(0.0f32, |most, x| most.max(x.abs())) > 0.05,
+            "the note at {frame} plays"
+        );
+    }
     assert!(
         on == off,
         "a gate on frame {offset} plays differently resting"
     );
     for &frame in &later {
         let block = frame / BLOCK;
-        assert!(
+        assert_eq!(
             rested[block - 1],
-            "no voice rested before the gate on frame {frame}"
+            ALL_RESTING,
+            "every voice rests in the block before the gate on frame {frame}"
         );
     }
 }
