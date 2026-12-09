@@ -1,6 +1,7 @@
 use super::*;
 
 mod mix_glide;
+mod rest;
 
 #[test]
 fn test_silence_in_silence_out() {

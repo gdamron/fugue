@@ -46,12 +46,14 @@ use crate::Module;
 
 use self::controls::{DAMPING, DECAY, DRY, FREEZE, ROOM_SIZE, TABLE, WET, WIDTH};
 use self::network::{tap, Diffuser, FeedbackNetwork, Frame};
+use self::rest::Ringing;
 use self::tuning::{Retuning, Tuning};
 
 mod controls;
 mod inputs;
 mod network;
 mod outputs;
+mod rest;
 mod tuning;
 
 /// How strongly `damping` filters the input before it enters the reverb,
@@ -142,6 +144,13 @@ pub struct Reverb {
     input_filters: [Damper; 2],
     diffuser: Diffuser,
     network: FeedbackNetwork,
+
+    /// The last frame of the last block, whose inputs and outputs a resting
+    /// holder keeps.
+    last_frame: usize,
+    /// How loud it has rung, for the holder that retires its tail (see
+    /// [`rest`]).
+    ringing: Ringing,
 }
 
 impl Reverb {
@@ -181,6 +190,8 @@ impl Reverb {
             input_filters: [Damper::new(), Damper::new()],
             diffuser: Diffuser::new(&diffusion),
             network: FeedbackNetwork::new(&lines),
+            last_frame: 0,
+            ringing: Ringing::silent(),
         };
         for control in [ROOM_SIZE, DECAY, DAMPING, WET, DRY, WIDTH, FREEZE] {
             if let Some(value) = reverb.cells.load(control) {
@@ -201,8 +212,9 @@ impl Reverb {
         Tuning::new(self.sample_rate, self.room_size, self.decay, self.freeze)
     }
 
+    /// Plays frame `i`; returns the loudest it fed its diffuser.
     #[inline]
-    fn process_sample(&mut self, i: usize) {
+    fn process_sample(&mut self, i: usize) -> f32 {
         let left = self.inputs.left(i);
         let right = if self.inputs.right_active() {
             self.inputs.right(i)
@@ -250,6 +262,7 @@ impl Reverb {
         let out_right = dry * right + same * wet_right + cross * wet_left;
         let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
         self.outputs.set(i, finite(out_left), finite(out_right));
+        feed_left.abs().max(feed_right.abs())
     }
 }
 
@@ -259,8 +272,13 @@ impl Module for Reverb {
     }
 
     fn process(&mut self, frames: usize) -> bool {
+        let mut feed = 0.0f32;
         for i in 0..frames {
-            self.process_sample(i);
+            feed = feed.max(self.process_sample(i));
+        }
+        if frames > 0 {
+            self.last_frame = frames - 1;
+            self.ring(frames, feed);
         }
         true
     }
@@ -291,6 +309,26 @@ impl Module for Reverb {
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
         self.inputs.set_connected(index, connected);
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
+    }
+
+    fn rings_down(&self) -> bool {
+        true
+    }
+
+    fn tail(&self) -> Option<crate::Tail> {
+        self.rest_tail()
+    }
+
+    fn retire(&mut self) {
+        self.rest_retire();
     }
 
     fn input_fades_in(&self, index: usize) -> bool {

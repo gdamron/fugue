@@ -15,6 +15,18 @@ impl Damper {
         Self { state: 0.0 }
     }
 
+    /// The value it holds: its last output.
+    #[inline]
+    pub fn state(&self) -> f32 {
+        self.state
+    }
+
+    /// Empties it, as if it had only ever been fed silence.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.state = 0.0;
+    }
+
     /// Processes one sample.
     ///
     /// `coeff` controls the damping amount: 0.0 = no filtering (pass-through),

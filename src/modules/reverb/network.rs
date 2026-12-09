@@ -109,6 +109,19 @@ impl Diffuser {
         }
     }
 
+    /// The longest a sample takes to pass through every stage: once its
+    /// input has been silent this long, every line holds only zeros.
+    pub(super) fn longest_pass(&self) -> usize {
+        (self.stages.iter())
+            .map(|lines| lines.iter().map(DelayLine::len).max().unwrap_or(0))
+            .sum()
+    }
+
+    /// Empties every line, in the same time however long they are.
+    pub(super) fn clear(&mut self) {
+        self.stages.iter_mut().flatten().for_each(DelayLine::clear);
+    }
+
     /// Diffuses `frame` in place, reading under `to` with weight `s` and
     /// under `from` for the rest.
     #[inline]
@@ -140,6 +153,9 @@ impl Diffuser {
 pub(super) struct FeedbackNetwork {
     lines: [DelayLine; CHANNELS],
     dampers: [Damper; CHANNELS],
+    /// The loudest it wrote into a line since it was last asked (see
+    /// [`Self::take_loudest`]).
+    loudest: f32,
 }
 
 impl FeedbackNetwork {
@@ -148,7 +164,31 @@ impl FeedbackNetwork {
         Self {
             lines: lines(capacity),
             dampers: std::array::from_fn(|_| Damper::new()),
+            loudest: 0.0,
         }
+    }
+
+    /// The loudest it wrote into a line since it was last asked.
+    pub(super) fn take_loudest(&mut self) -> f32 {
+        std::mem::take(&mut self.loudest)
+    }
+
+    /// The longest a sample stays in one of its lines.
+    pub(super) fn longest_line(&self) -> usize {
+        self.lines.iter().map(DelayLine::len).max().unwrap_or(0)
+    }
+
+    /// Whether every damper holds exactly zero.
+    pub(super) fn dampers_silent(&self) -> bool {
+        self.dampers.iter().all(|damper| damper.state() == 0.0)
+    }
+
+    /// Empties every line and damper, in the same time however long the
+    /// lines are.
+    pub(super) fn clear(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::clear);
+        self.dampers.iter_mut().for_each(Damper::reset);
+        self.loudest = 0.0;
     }
 
     /// Feeds `input` into the network and returns what each line puts out
@@ -185,6 +225,7 @@ impl FeedbackNetwork {
             } else {
                 value
             };
+            self.loudest = self.loudest.max(value.abs());
             self.lines[ch].write_and_advance(value);
         }
         out
