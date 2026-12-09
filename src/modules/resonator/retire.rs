@@ -108,7 +108,10 @@ impl Resonator {
         if !self.voices.awake() {
             return None;
         }
-        let hold = (self.sample_rate * HOLD_SECONDS).ceil() as u64;
+        // Long enough too for what a string's loop holds to come round:
+        // until it does, nothing tells it is there.
+        let pass = self.voices.longest_pass() as u64;
+        let hold = ((self.sample_rate * HOLD_SECONDS).ceil() as u64).max(pass);
         Some(Tail {
             level: self.ringing.level(),
             peak: self.ringing.out_peak,

@@ -313,6 +313,23 @@ fn a_level_raised_as_it_rings_raises_its_tail() {
     assert!(after > 10.0 * before, "{before} then {after}");
 }
 
+/// A sympathetic voice struck through `audio` holds what struck it out of
+/// earshot until it comes round its strings' loops, up to a 20 Hz period:
+/// its tail must stay quiet at least that long, where a modal body's need
+/// only stay quiet for 50 ms.
+#[test]
+fn a_string_tail_holds_for_as_long_as_its_loop_takes_to_come_round() {
+    let mut strings = build(1.0, true);
+    block(&mut strings, true, true);
+    let longest = strings.voices.longest_pass() as u64;
+    assert!(longest > 48_000 / 20, "a 20 Hz period: {longest}");
+    assert!(strings.tail().unwrap().hold >= longest);
+    let mut modal = build(0.0, true);
+    block(&mut modal, true, true);
+    assert_eq!(modal.voices.longest_pass(), 0);
+    assert_eq!(modal.tail().unwrap().hold, 2_400);
+}
+
 #[test]
 fn a_reset_plucker_plays_nothing_and_a_cleared_line_holds_nothing() {
     let mut plucker = super::plucker::Plucker::new(48_000, 1);

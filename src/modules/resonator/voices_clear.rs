@@ -26,6 +26,21 @@ impl Voices {
         self.wake.iter().flatten().any(|w| w.awake)
     }
 
+    /// The most frames a sound takes to come round a ringing voice: a
+    /// string's loop, for the strings; nothing for the modal body, whose
+    /// state is all it holds.
+    pub(in crate::modules::resonator) fn longest_pass(&self) -> usize {
+        (0..VOICES)
+            .filter(|&v| self.wake[v][STRING].awake || self.wake[v][SYMPATHETIC].awake)
+            .map(|v| {
+                self.string[v]
+                    .longest_pass()
+                    .max(self.sympathetic[v][0].longest_pass())
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Whether clearing every voice now changes nothing heard later but
     /// their tails: no `string` voice rings (its loop draws noise every
     /// frame it rings), nor, with the internal exciter (`internal`), any

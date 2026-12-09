@@ -173,6 +173,12 @@ impl KarplusString {
         self.frequency += glide * (frequency - self.frequency);
     }
 
+    /// The most frames a sound can take to come round the loop: what it
+    /// holds can stay out of earshot that long before it plays again.
+    pub(crate) fn longest_pass(&self) -> usize {
+        self.line.len() + self.stretch.len()
+    }
+
     /// Silences the string at once.
     pub(crate) fn reset(&mut self) {
         clear(&mut self.line);
