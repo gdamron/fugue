@@ -35,6 +35,8 @@ mod limiter;
 mod plucker;
 mod rest;
 #[cfg(test)]
+mod rest_tests;
+#[cfg(test)]
 mod string_tests;
 mod sympathetic;
 #[cfg(test)]
