@@ -4,6 +4,7 @@ pub(crate) mod dial;
 pub(crate) mod host_dial;
 pub(crate) mod levels;
 pub(crate) mod rester;
+pub(crate) mod ringer;
 pub(crate) mod sampler;
 pub(crate) mod table;
 pub(crate) mod tabler;

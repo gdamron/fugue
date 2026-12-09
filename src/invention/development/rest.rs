@@ -42,9 +42,11 @@ use std::cell::Cell;
 
 pub(crate) mod budget;
 mod replay;
+pub(crate) mod retire;
 mod warming;
 
 use replay::Replay;
+use retire::Tails;
 pub(super) use warming::{warming, WarmingScope};
 
 use super::compiled_graph::{CompiledDevelopmentGraph, ExternalOutputRoute, Source};
@@ -123,6 +125,8 @@ pub(super) struct Resting {
     exact: Box<[bool]>,
     /// What the warm-up replays.
     pub(super) replay: Replay,
+    /// The tails its modules that ring down hold (see [`retire`]).
+    tails: Tails,
 }
 
 impl Resting {
@@ -153,6 +157,7 @@ impl Resting {
             warm_at: vec![0; n].into_boxed_slice(),
             exact: vec![false; n].into_boxed_slice(),
             replay: Replay::new(n),
+            tails: Tails::new(graph),
         }
     }
 
@@ -243,6 +248,7 @@ impl Resting {
         }
         self.resting = false;
         self.slept = 0;
+        self.tails.woke();
         warm
     }
 
@@ -273,13 +279,10 @@ impl Resting {
         {
             return;
         }
-        let Some((quiet, steady, warm)) = self.classify(graph, inputs, frames) else {
+        let Some((quiet, steady, warm)) = self.classify(graph, inputs, frames, false) else {
             return;
         };
-        let silent = routes.iter().all(|route| {
-            route.port_index < 64 && self.silent[route.module_index] & (1 << route.port_index) != 0
-        });
-        if !silent {
+        if !self.routes_silent(routes) {
             return;
         }
         // What it would owe while it rests: its own warm-up, through the
@@ -300,20 +303,37 @@ impl Resting {
         self.resting = true;
     }
 
+    /// Tails retired since it was built.
+    pub(super) fn tails_retired(&self) -> u64 {
+        self.tails.retired()
+    }
+
+    /// Whether every output the instance exposes is certain to stay
+    /// silent, as the last [`Resting::classify`] found.
+    fn routes_silent(&self, routes: &[ExternalOutputRoute]) -> bool {
+        routes.iter().all(|route| {
+            route.port_index < 64 && self.silent[route.module_index] & (1 << route.port_index) != 0
+        })
+    }
+
     /// Classes every inner module in process order: what its outputs are
     /// certain of, how it is skipped, and the warm-up its outputs need.
     /// `None` when a module cannot be skipped; else the inputs that must
-    /// stay quiet, those that must hold, and the warm-up.
+    /// stay quiet, those that must hold, and the warm-up. With `retired`,
+    /// a module whose tail can be cleared answers as it would once cleared
+    /// (see [`retire`]).
     fn classify(
         &mut self,
         graph: &CompiledDevelopmentGraph,
         inputs: &[[f32; MAX_BLOCK]],
         frames: usize,
+        retired: bool,
     ) -> Option<(Ports, Ports, u64)> {
         let (mut quiet, mut steady, mut warm, mut routed) = (0, 0, 0, 0);
         for &group in &graph.group_order {
             for &m in &graph.groups[group].members {
                 let module = graph.modules[m].module();
+                let cleared = retired.then(|| self.tails.cleared(m)).flatten();
                 let bounds = Bounds {
                     rest: self,
                     graph,
@@ -322,7 +342,7 @@ impl Resting {
                     frames,
                     held: Cell::new(0),
                 };
-                let skip = module.skip(&bounds);
+                let skip = cleared.map_or_else(|| module.skip(&bounds), |c| c.skip);
                 steady |= bounds.held.get();
                 let (needs_held, own_warm) = match skip {
                     Skip::Never => return None,
@@ -360,7 +380,8 @@ impl Resting {
 
                 let mut silent = 0;
                 for p in 0..graph.out_counts[m].min(64) {
-                    if let Some(ports) = module.silent_while(p) {
+                    let answer = cleared.map_or_else(|| module.silent_while(p), |c| c.silent_while);
+                    if let Some(ports) = answer {
                         if let Some(needs) = self.quiet_routes(graph, inputs, m, ports, frames) {
                             silent |= 1 << p;
                             quiet |= needs;

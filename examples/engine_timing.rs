@@ -4,6 +4,7 @@
 //! ```text
 //! cargo run --release --example engine_timing -- <document.json>
 //!     [--seconds S] [--from S] [--runs N] [--block FRAMES] [--rate HZ] [--block-at S]
+//!     [--retiring on|off] [--retire-threshold DB]
 //! ```
 //!
 //! Each run loads the piece afresh, renders `--from` seconds untimed, then
@@ -16,7 +17,10 @@
 //! ```
 //!
 //! `block_at_ms` is the time of the block holding second `--block-at` of
-//! the piece (counted from its start), when asked. A last line gives the
+//! the piece (counted from its start), when asked. Instances retire
+//! inaudible tails as the engine does by default (80 dB under their peak)
+//! unless `--retiring off` or `--retire-threshold` says otherwise; resting
+//! off means retiring off too. A last line gives the
 //! medians per mode: `{"summary": {"on": {...}, "off": {...}}}`. Package
 //! refs resolve from the package cache (`FUGUE_PACKS_DIR`, else
 //! `~/.fugue/packs`).
@@ -44,10 +48,13 @@ struct Options {
     block: usize,
     rate: u32,
     block_at: Option<f64>,
+    retiring: bool,
+    retire_threshold: Option<f32>,
 }
 
 const USAGE: &str = "usage: engine_timing <document.json> [--seconds S] [--from S] \
-                     [--runs N] [--block FRAMES] [--rate HZ] [--block-at S]";
+                     [--runs N] [--block FRAMES] [--rate HZ] [--block-at S] \
+                     [--retiring on|off] [--retire-threshold DB]";
 
 fn options() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
@@ -59,6 +66,8 @@ fn options() -> Result<Options, String> {
         block: 128,
         rate: 48_000,
         block_at: None,
+        retiring: true,
+        retire_threshold: None,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -78,6 +87,16 @@ fn options() -> Result<Options, String> {
             "--block" => options.block = number(value("--block")?)? as usize,
             "--rate" => options.rate = number(value("--rate")?)? as u32,
             "--block-at" => options.block_at = Some(number(value("--block-at")?)?),
+            "--retiring" => {
+                options.retiring = match value("--retiring")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--retiring is on or off, not {other}\n{USAGE}")),
+                }
+            }
+            "--retire-threshold" => {
+                options.retire_threshold = Some(number(value("--retire-threshold")?)? as f32)
+            }
             "-h" | "--help" => return Err(USAGE.to_string()),
             _ if arg.starts_with("--") => return Err(format!("unknown option {arg}\n{USAGE}")),
             _ if options.piece.is_empty() => options.piece = arg,
@@ -100,6 +119,10 @@ struct Run {
 fn run(json: &str, options: &Options, resting: bool) -> Result<Run, Box<dyn Error>> {
     let mut engine = RenderEngine::new(options.rate);
     engine.set_resting(resting);
+    engine.set_retiring(options.retiring);
+    if let Some(decibels) = options.retire_threshold {
+        engine.set_retire_threshold(decibels);
+    }
     engine.load_json(json)?;
     engine.set_block_size(options.block);
     let mut buffer = vec![0.0f32; options.block * 2];

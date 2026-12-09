@@ -71,6 +71,8 @@ mod rest_edge_tests;
 mod rest_tests;
 mod retarget;
 #[cfg(test)]
+mod retire_tests;
+#[cfg(test)]
 mod sample_player_tests;
 mod starting_values;
 #[cfg(test)]
@@ -316,12 +318,18 @@ impl Module for DevelopmentModule {
                 return true;
             }
             self.catch_up(frames);
+        } else if resting_on {
+            self.rest.retire_due(&mut self.graph);
         }
         self.process_graph(frames);
         if resting_on {
             let (graph, inputs) = (&self.graph, &self.input_buffers);
             let (outputs, routes) = (&self.output_buffers, &self.outputs);
             self.rest.consider(graph, inputs, outputs, routes, frames);
+            if !self.rest.resting {
+                self.rest
+                    .consider_tails(graph, inputs, outputs, routes, frames);
+            }
             if self.rest.resting {
                 // Silent through this block: silent through every frame a
                 // longer one reads while it rests.
@@ -331,6 +339,7 @@ impl Module for DevelopmentModule {
             }
         } else {
             self.rest.dirty = false;
+            self.rest.retiring_paused();
         }
         true
     }
@@ -359,6 +368,13 @@ impl Module for DevelopmentModule {
             .map(|m| m.module().resting_instances())
             .sum();
         usize::from(self.rest.resting) + inner
+    }
+
+    fn tails_retired(&self) -> u64 {
+        let inner: u64 = (self.graph.modules.iter())
+            .map(|m| m.module().tails_retired())
+            .sum();
+        self.rest.tails_retired() + inner
     }
 
     fn warm_owed(&self) -> u64 {
