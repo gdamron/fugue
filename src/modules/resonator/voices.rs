@@ -166,6 +166,30 @@ impl Voices {
         self.frequency[v]
     }
 
+    /// Whether every voice sleeps and nothing would strike one, for blocks
+    /// played on `model` with the internal exciter or not: each excitation
+    /// filter holds nothing, and so does each input blocker and plucker
+    /// those blocks would run (the others keep what they hold, unchanged),
+    /// and no voice is moving between stereo placements. A block rendered
+    /// then, fed silence and no strum, plays silence and changes nothing but
+    /// the active voice's pitch ([`Voices::tune_active`]).
+    pub(super) fn at_rest(&self, model: usize, internal: bool) -> bool {
+        let strings = model != MODAL;
+        (0..VOICES).all(|v| {
+            self.wake[v].iter().all(|w| !w.awake)
+                && self.excitation_filter[v].is_silent()
+                && (!strings || self.input_blocker[v].is_silent())
+                && !(strings && internal && self.plucker[v].is_sounding())
+                && !self.split[v].is_gliding()
+        })
+    }
+
+    /// Gives the active voice the pitch a block plays, as a fraction of the
+    /// sample rate.
+    pub(super) fn tune_active(&mut self, frequency: f32) {
+        self.frequency[self.active] = frequency.clamp(1.0e-5, 0.49);
+    }
+
     /// Sets voice `v` up for `polyphony`: how many modes and strings it
     /// rings, and where in the stereo field it sits.
     fn configure(&mut self, v: usize, polyphony: usize) {
@@ -199,7 +223,7 @@ impl Voices {
             self.active = (self.active + 1) % polyphony;
             self.configure(self.active, polyphony);
         }
-        self.frequency[self.active] = performance.frequency.clamp(1.0e-5, 0.49);
+        self.tune_active(performance.frequency);
         odd.fill(0.0);
         even.fill(0.0);
         for v in 0..VOICES {

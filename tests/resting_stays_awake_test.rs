@@ -262,14 +262,12 @@ fn an_engine_never_told_rests_sample_and_oscillator_voices() {
 
 #[test]
 fn a_type_that_says_nothing_about_resting_keeps_its_voice_awake() {
-    for kind in ["resonator", "delay"] {
-        let module = json!({ "id": "src", "type": kind });
-        let ringing = voice(
-            vec![module],
-            &[("osc.audio", "src.audio"), ("src.audio", "vca.audio")],
-        );
-        stays_awake(kind, ringing, 0.001);
-    }
+    let module = json!({ "id": "src", "type": "delay" });
+    let ringing = voice(
+        vec![module],
+        &[("osc.audio", "src.audio"), ("src.audio", "vca.audio")],
+    );
+    stays_awake("delay", ringing, 0.001);
 }
 
 /// Bounds as a resting voice gives them to a module fed only silence.
@@ -311,7 +309,6 @@ fn each_says_it_cannot_be_skipped() {
         ("limiter", json!({})),
         ("contour", json!({ "mode": "ad" })),
         ("macro_oscillator", json!({})),
-        ("resonator", json!({})),
         ("delay", json!({})),
     ];
     for (kind, config) in types {

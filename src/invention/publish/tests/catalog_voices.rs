@@ -4,7 +4,8 @@
 //! scheduler, contended, and given notes its allocator hands out. With
 //! resting on, its voices also rest, wake to an automation write and to a
 //! note, warm up and move on through the time they rested, all clean.
-//! A voice of sample players, and one of shapers, rest and wake clean too. Many voices on one
+//! A voice of sample players, one of shapers, and one striking a resonator,
+//! rest and wake clean too. Many voices on one
 //! gate reach the warm-up budget, and an instance can be taken out while it
 //! rests, both clean as well.
 
@@ -21,6 +22,9 @@ pub(super) const VOICED: &str = "voiced_pad";
 /// A development whose voice plays every sample player on one gate.
 const SAMPLED: &str = "sampled_voice";
 
+/// A development whose voice strikes a resonator.
+const STRUCK: &str = "struck_voice";
+
 /// A development whose voice shapes a sawtooth: a gain and a curve before
 /// its vca, and a compressor after it.
 const SHAPED: &str = "shaped_voice";
@@ -31,7 +35,7 @@ const REST_WITHIN: usize = 400;
 /// Whether `type_id` is one of the developments the rigs declare, which
 /// get notes and, resting on, rest and wake.
 pub(super) fn voiced(type_id: &str) -> bool {
-    matches!(type_id, VOICED | SAMPLED | SHAPED)
+    matches!(type_id, VOICED | SAMPLED | SHAPED | STRUCK)
 }
 
 /// A rig declaring `voice` as the development `name`, beside a dac.
@@ -187,6 +191,40 @@ fn resting_sample_voices_keep_the_audio_thread_clean() {
     let config = serde_json::json!({ "voice_count": 4 });
     let reached =
         exercise_in(sampled_rig(), SAMPLED, &config).unwrap_or_else(|why| panic!("{why}"));
+    assert!(reached.scheduled > 0, "a scheduler ramped them");
+    assert!(!reached.allocated);
+}
+
+/// A voice whose gate strums a resonator, damped all the way so it falls
+/// asleep within the blocks the voices get to rest in. It exposes the
+/// resonator's level, whose middle holds nothing ringing.
+fn struck_rig() -> Rig {
+    let voice = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "sus", "type": "sustain" },
+            { "id": "body", "type": "resonator",
+                "config": { "damping": 0.0, "brightness": 0.3 } }
+        ],
+        "connections": [
+            { "from": "sus", "from_port": "gate", "to": "body", "to_port": "strum" }
+        ],
+        "inputs": [
+            { "name": "frequency", "to": "body", "to_port": "frequency" },
+            { "name": "gate", "to": "sus", "to_port": "gate" },
+            { "name": "pedal", "to": "sus", "to_port": "pedal" }
+        ],
+        "outputs": [{ "name": "audio", "from": "body", "from_port": "audio" }],
+        "controls": [{ "name": "level", "module": "body", "control": "level" }]
+    });
+    voice_rig(STRUCK, voice)
+}
+
+#[test]
+fn resting_resonator_voices_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let config = serde_json::json!({ "voice_count": 4 });
+    let reached = exercise_in(struck_rig(), STRUCK, &config).unwrap_or_else(|why| panic!("{why}"));
     assert!(reached.scheduled > 0, "a scheduler ramped them");
     assert!(!reached.allocated);
 }

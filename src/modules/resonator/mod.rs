@@ -33,6 +33,9 @@ mod controls;
 mod damping_input_tests;
 mod limiter;
 mod plucker;
+mod rest;
+#[cfg(test)]
+mod rest_tests;
 #[cfg(test)]
 mod string_tests;
 mod sympathetic;
@@ -162,6 +165,9 @@ pub struct Resonator {
     /// The last engine block, played out while the next one gathers.
     ready_odd: [f32; ENGINE_BLOCK],
     ready_even: [f32; ENGINE_BLOCK],
+    /// The last frame of the last block processed: what the inputs held as
+    /// it went to rest.
+    last_frame: usize,
 
     inputs: [[f32; MAX_BLOCK]; 4],
     connected: [bool; 4],
@@ -204,6 +210,7 @@ impl Resonator {
             excitation: [0.0; ENGINE_BLOCK],
             ready_odd: [0.0; ENGINE_BLOCK],
             ready_even: [0.0; ENGINE_BLOCK],
+            last_frame: 0,
             inputs: [[0.0; MAX_BLOCK]; 4],
             connected: [false; 4],
             odd: [0.0; MAX_BLOCK],
@@ -263,11 +270,10 @@ impl Resonator {
 
     /// Renders the gathered inputs into the next engine block.
     fn render_block(&mut self) {
-        let hz = self.frequency_sum / self.frequency_frames.max(1) as f32;
         let performance = Performance {
             model: self.model,
             polyphony: self.polyphony,
-            frequency: hz / self.sample_rate,
+            frequency: self.gathered_pitch(),
             strum: self.rising,
             internal: !self.connected[AUDIO_IN],
         };
@@ -279,6 +285,17 @@ impl Resonator {
             &mut self.ready_odd,
             &mut self.ready_even,
         );
+        self.start_block();
+    }
+
+    /// The pitch the gathered block plays, as a fraction of the sample rate.
+    fn gathered_pitch(&self) -> f32 {
+        let hz = self.frequency_sum / self.frequency_frames.max(1) as f32;
+        hz / self.sample_rate
+    }
+
+    /// Starts gathering the next engine block, one having been rendered.
+    fn start_block(&mut self) {
         self.heard = true;
         self.gathered = 0;
         self.frequency_sum = 0.0;
@@ -348,7 +365,22 @@ impl Module for Resonator {
                 self.render_block();
             }
         }
+        if frames > 0 {
+            self.last_frame = frames - 1;
+        }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest_advance(frames);
     }
 
     fn inputs(&self) -> &[&str] {
