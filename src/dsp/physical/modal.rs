@@ -83,8 +83,9 @@ pub(crate) struct ModalVoice {
     resolution: usize,
     /// How many modes run: the fed ones and any still ringing beyond them.
     running: usize,
-    /// How many modes have had their pickup level set: one set for the
-    /// first time takes it at once rather than gliding up from nothing.
+    /// How many modes have had their pickup level set since the voice was
+    /// built or silenced: one set for the first time takes it at once
+    /// rather than gliding up from nothing.
     picked_up: usize,
 }
 
@@ -112,16 +113,13 @@ impl ModalVoice {
         self.resolution
     }
 
-    /// Silences the voice at once: every mode stops ringing. Each mode's
-    /// pickup level is kept, so a strike on a silenced voice sounds as one
-    /// on a voice still ringing would (gliding only where the pickup has
-    /// moved), not faded in from nothing.
+    /// Silences the voice at once: every mode stops ringing. Its next
+    /// strike takes each mode's pickup level where the pickup is then, as a
+    /// voice still ringing holds it, rather than fading in from nothing.
     pub(crate) fn reset(&mut self) {
-        for group in &mut self.groups {
-            group.first = [0.0; LANES];
-            group.second = [0.0; LANES];
-        }
+        self.groups = [Group::default(); GROUPS];
         self.running = 0;
+        self.picked_up = 0;
     }
 
     /// Works out every mode's coefficients and pickup levels for a block of
