@@ -31,7 +31,11 @@ impl GainCurve {
         if self.gliding() {
             return None;
         }
-        let (t, s, w) = (self.threshold.value(), self.slope.value(), self.knee.value());
+        let (t, s, w) = (
+            self.threshold.value(),
+            self.slope.value(),
+            self.knee.value(),
+        );
         (gain_change(level_to_decibels(0.0), t, s, w) == 0.0).then_some(LEVEL)
     }
 }
