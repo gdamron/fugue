@@ -108,6 +108,9 @@ fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<usiz
     let mut engine = RenderEngine::new(RATE);
     engine.set_seed(Some(7));
     engine.set_resting(resting);
+    // Resting alone plays bit for bit; retiring a tail does not (see
+    // tests/retiring_*).
+    engine.set_retiring(false);
     engine.load_invention(piece.clone()).unwrap();
     engine.set_block_size(BLOCK);
     let (mut out, mut rested) = (Vec::new(), Vec::new());

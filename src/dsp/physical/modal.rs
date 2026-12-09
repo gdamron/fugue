@@ -83,6 +83,10 @@ pub(crate) struct ModalVoice {
     resolution: usize,
     /// How many modes run: the fed ones and any still ringing beyond them.
     running: usize,
+    /// How many modes have had their pickup level set since the voice was
+    /// built or silenced: one set for the first time takes it at once
+    /// rather than gliding up from nothing.
+    picked_up: usize,
 }
 
 impl ModalVoice {
@@ -92,6 +96,7 @@ impl ModalVoice {
             groups: [Group::default(); GROUPS],
             resolution: MAX_MODES,
             running: 0,
+            picked_up: 0,
         }
     }
 
@@ -108,10 +113,13 @@ impl ModalVoice {
         self.resolution
     }
 
-    /// Silences the voice at once.
+    /// Silences the voice at once: every mode stops ringing. Its next
+    /// strike takes each mode's pickup level where the pickup is then, as a
+    /// voice still ringing holds it, rather than fading in from nothing.
     pub(crate) fn reset(&mut self) {
         self.groups = [Group::default(); GROUPS];
         self.running = 0;
+        self.picked_up = 0;
     }
 
     /// Works out every mode's coefficients and pickup levels for a block of
@@ -153,6 +161,9 @@ impl ModalVoice {
             group.h[lane] = 1.0 / (1.0 + r * g + g * g);
             // The pickup: mode k heard at (1 + cos 2πk·position)/2.
             let target = 0.5 + 0.5 * cosine(mode as f32 * position);
+            if mode >= self.picked_up {
+                group.amplitude[lane] = target;
+            }
             group.amplitude_step[lane] = (target - group.amplitude[lane]) * step;
 
             stretch += stiffness;
@@ -164,6 +175,7 @@ impl ModalVoice {
             harmonic += f0;
             q *= q_loss;
         }
+        self.picked_up = self.picked_up.max(self.running);
         for mode in 0..self.running {
             self.groups[mode / LANES].feed[mode % LANES] = if mode < audible { 1.0 } else { 0.0 };
         }

@@ -181,6 +181,8 @@ pub(super) struct Reached {
     pub(super) writes: usize,
     pub(super) scheduled: usize,
     pub(super) allocated: bool,
+    /// Tails its development instances retired.
+    pub(super) retired: u64,
 }
 
 /// Publishes `type_id` built from `config` beside a dac and puts it
@@ -315,6 +317,7 @@ pub(super) fn exercise_in(
         }
     }
     reached.allocated = subject.allocated;
+    reached.retired = subject.rig.graph.modules[SUBJECT].module().tails_retired();
     Ok(reached)
 }
 

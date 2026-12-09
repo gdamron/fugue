@@ -77,3 +77,48 @@ fn stiffness_is_harmonic_between_a_quarter_and_three_tenths() {
     assert!(stiffness(0.6) > 0.0);
     assert!(stiffness(1.0) > stiffness(0.95));
 }
+
+/// Silenced, a voice's next strike is picked up where the pickup then is,
+/// as on a voice still ringing, not faded in from nothing; so is a voice's
+/// first strike. Nothing of what it rang before plays: not a mode beyond
+/// a smaller resolution, nor a pickup it has since left.
+#[test]
+fn a_strike_on_a_silenced_voice_is_picked_up_as_on_a_ringing_one() {
+    let mut impulse = [0.0f32; 24];
+    impulse[0] = 1.0;
+    let strike = |voice: &mut ModalVoice, s: &ModalSettings| {
+        let (mut odd, mut even) = ([0.0f32; 24], [0.0f32; 24]);
+        voice.process(s, &impulse, &mut odd, &mut even);
+        (odd, even)
+    };
+    let before = ModalSettings {
+        position: 0.0,
+        ..settings(110.0, 0.6)
+    };
+    let after = settings(330.0, 0.6);
+    let mut fresh = ModalVoice::new(RATE);
+    fresh.set_resolution(28);
+    let first = strike(&mut fresh, &after);
+    let mut silenced = ModalVoice::new(RATE);
+    strike(&mut silenced, &before);
+    silenced.reset();
+    silenced.set_resolution(28);
+    assert_eq!(
+        strike(&mut silenced, &after),
+        first,
+        "silenced, then struck"
+    );
+
+    let mut ringing = ModalVoice::new(RATE);
+    ringing.set_resolution(28);
+    strike(&mut ringing, &after);
+    ringing.groups.iter_mut().for_each(|g| {
+        g.first = [0.0; LANES];
+        g.second = [0.0; LANES];
+    });
+    assert_eq!(
+        strike(&mut ringing, &after),
+        first,
+        "ringing at nothing, then struck"
+    );
+}

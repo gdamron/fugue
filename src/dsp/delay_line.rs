@@ -33,6 +33,11 @@ impl DelayLine {
         self.buffer[pos]
     }
 
+    /// Empties the line: every sample it holds reads 0. Never allocates.
+    pub fn clear(&mut self) {
+        self.buffer.fill(0.0);
+    }
+
     /// The number of samples the line holds: the longest offset it reads.
     #[inline]
     pub fn len(&self) -> usize {

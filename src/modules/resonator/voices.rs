@@ -209,7 +209,9 @@ impl Voices {
 
     /// Plays one engine block: `input` is the excitation (ignored while the
     /// internal exciter plays), and the voices are mixed into `odd` and
-    /// `even`.
+    /// `even`. Returns the loudest any ringing voice's loop holds, and
+    /// whether any voice was struck: what reaches it through its filter,
+    /// blocker or plucker, not only what arrived.
     pub(super) fn render(
         &mut self,
         performance: &Performance,
@@ -217,7 +219,8 @@ impl Voices {
         input: &Block,
         odd: &mut Block,
         even: &mut Block,
-    ) {
+    ) -> (f32, bool) {
+        let (mut loudest, mut struck) = (0.0f32, false);
         let polyphony = performance.polyphony.clamp(1, VOICES);
         if performance.strum {
             self.active = (self.active + 1) % polyphony;
@@ -237,6 +240,7 @@ impl Voices {
                 let feeding = fed && model == performance.model;
                 if feeding {
                     self.wake[v][model].awake = true;
+                    struck = true;
                 }
                 if !self.wake[v][model].awake {
                     continue;
@@ -244,22 +248,13 @@ impl Voices {
                 self.out.fill(0.0);
                 self.aux.fill(0.0);
                 let level = self.ring(v, model, feeding, performance.internal, patch);
+                loudest = loudest.max(level);
                 self.mix(v, gain, odd, even);
                 let wake = &mut self.wake[v][model];
                 if !feeding && level < QUIET {
                     wake.quiet += ENGINE_BLOCK;
                     if wake.quiet >= self.sleep_frames {
-                        *wake = Wake::default();
-                        match model {
-                            MODAL => self.modal[v].reset(),
-                            STRING => self.string[v].reset(),
-                            _ => {
-                                self.sympathetic[v]
-                                    .iter_mut()
-                                    .for_each(KarplusString::reset);
-                                self.sympathetic_ringing[v] = 0;
-                            }
-                        }
+                        self.sleep(v, model);
                     }
                 } else {
                     wake.quiet = 0;
@@ -267,6 +262,7 @@ impl Voices {
             }
             self.split[v].next_value();
         }
+        (loudest, struck)
     }
 
     /// Fills `self.excitation` with what voice `v` is struck with this
@@ -469,6 +465,8 @@ impl Voices {
     }
 }
 
+#[path = "voices_clear.rs"]
+mod clear;
 #[cfg(test)]
 #[path = "voices_tests.rs"]
 mod tests;

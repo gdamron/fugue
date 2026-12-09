@@ -24,6 +24,7 @@ use self::controls::{
     BRIGHTNESS, DAMPING, FREQUENCY, LEVEL, MODEL, POLYPHONY, POSITION, STRUCTURE, TABLE,
 };
 use self::limiter::Limiter;
+use self::retire::Ringing;
 use self::voices::{Patch, Performance, Voices, MODELS, VOICES};
 
 pub use self::tuning::ring_seconds;
@@ -36,6 +37,9 @@ mod plucker;
 mod rest;
 #[cfg(test)]
 mod rest_tests;
+mod retire;
+#[cfg(test)]
+mod retire_tests;
 #[cfg(test)]
 mod string_tests;
 mod sympathetic;
@@ -147,6 +151,8 @@ pub struct Resonator {
 
     voices: Voices,
     limiter: Limiter,
+    /// What it has rung since it last woke (see `retire`).
+    ringing: Ringing,
 
     /// Inputs gathered for the next engine block.
     gathered: usize,
@@ -200,6 +206,7 @@ impl Resonator {
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
             voices: Voices::new(sample_rate, polyphony),
             limiter: Limiter::new(sample_rate),
+            ringing: Ringing::default(),
             gathered: 0,
             frequency_sum: 0.0,
             frequency_frames: 0,
@@ -265,6 +272,7 @@ impl Resonator {
         } else {
             0.0
         };
+        self.ringing.fed |= self.rising || self.excitation[self.gathered] != 0.0;
         self.gathered += 1;
     }
 
@@ -278,13 +286,16 @@ impl Resonator {
             internal: !self.connected[AUDIO_IN],
         };
         let patch = self.next_patch();
-        self.voices.render(
+        let (held, struck) = self.voices.render(
             &performance,
             &patch,
             &self.excitation,
             &mut self.ready_odd,
             &mut self.ready_even,
         );
+        self.ringing.fed |= struck;
+        let awake = self.voices.awake();
+        (self.ringing).rendered(held, &self.ready_odd, &self.ready_even, awake);
         self.start_block();
     }
 
@@ -324,24 +335,6 @@ impl Resonator {
             position: self.position.next_value(),
         }
     }
-
-    /// Moves a shape control: at once before anything is heard, gliding after.
-    fn shape(&mut self, control: ControlIndex, value: f32) -> f32 {
-        let value = value.clamp(0.0, 1.0);
-        let heard = self.heard;
-        let ramp = match control {
-            STRUCTURE => &mut self.structure,
-            BRIGHTNESS => &mut self.brightness,
-            DAMPING => &mut self.damping,
-            _ => &mut self.position,
-        };
-        if heard {
-            ramp.set_target(value);
-        } else {
-            ramp.snap(value);
-        }
-        value
-    }
 }
 
 impl Module for Resonator {
@@ -351,6 +344,7 @@ impl Module for Resonator {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
+        self.ringing.begin();
         for i in 0..frames {
             // Play the last block while gathering the next one.
             let k = self.gathered;
@@ -368,6 +362,8 @@ impl Module for Resonator {
         if frames > 0 {
             self.last_frame = frames - 1;
         }
+        let outputs = [&self.odd, &self.even, &self.audio];
+        self.ringing.heard(outputs.map(|block| &block[..frames]));
         true
     }
 
@@ -381,6 +377,18 @@ impl Module for Resonator {
 
     fn advance(&mut self, frames: u64) {
         self.rest_advance(frames);
+    }
+
+    fn rings_down(&self) -> bool {
+        true
+    }
+
+    fn tail(&self) -> Option<crate::Tail> {
+        self.rest_tail()
+    }
+
+    fn retire(&mut self) {
+        self.rest_retire();
     }
 
     fn inputs(&self) -> &[&str] {
