@@ -267,7 +267,9 @@ fn retiring_resonator_voices_keep_the_audio_thread_clean() {
     let config = serde_json::json!({ "voice_count": 4 });
     let reached =
         exercise_in(ringing_rig(), RINGING, &config).unwrap_or_else(|why| panic!("{why}"));
-    assert!(reached.retired >= 2, "tails retired: {}", reached.retired);
+    // A tail retires and is cleared before the automation write and the
+    // note that follow wake the voices.
+    assert!(reached.retired >= 1, "tails retired: {}", reached.retired);
     assert!(!reached.allocated);
 }
 

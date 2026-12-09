@@ -37,10 +37,15 @@ impl Voices {
     }
 
     /// Puts every voice to sleep as it falls asleep by itself, and empties
-    /// what strikes it: excitation filters, input blockers and pluckers.
-    /// Each voice's stereo placement arrives where it is going. Pitches,
-    /// the wobble's phase and which voice is struck next are left alone.
-    pub(in crate::modules::resonator) fn clear(&mut self) {
+    /// what strikes it under `model`, struck by the internal exciter or not
+    /// (`internal`): excitation filters, and for the strings their input
+    /// blockers and, struck by the internal exciter, their pluckers. What
+    /// `model` passes by keeps what it holds, as it does while the voices
+    /// fall asleep by themselves. Each voice's stereo placement arrives
+    /// where it is going. Pitches, the wobble's phase and which voice is
+    /// struck next are left alone.
+    pub(in crate::modules::resonator) fn clear(&mut self, model: usize, internal: bool) {
+        let strings = model != MODAL;
         for v in 0..VOICES {
             for model in 0..self.wake[v].len() {
                 if self.wake[v][model].awake {
@@ -48,9 +53,11 @@ impl Voices {
                 }
             }
             self.excitation_filter[v].reset();
-            self.input_blocker[v].reset();
+            if strings {
+                self.input_blocker[v].reset();
+            }
             // One done playing has emptied its comb already.
-            if self.plucker[v].is_sounding() {
+            if strings && internal && self.plucker[v].is_sounding() {
                 self.plucker[v].reset();
             }
             self.split[v].settle();

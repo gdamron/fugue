@@ -161,6 +161,66 @@ fn a_tail_that_a_clear_would_change_cannot_be_cleared() {
     );
 }
 
+/// What its excitation filter still carries after the sound at `audio`
+/// stops strikes a voice as much as the sound did: the tail is fed until
+/// the filter has emptied.
+#[test]
+fn a_tail_is_fed_while_its_filter_still_strikes_a_voice() {
+    let mut r = build(0.0, true);
+    // The darkest filter rings longest after the sound stops.
+    r.set_control("brightness", 0.0).unwrap();
+    block(&mut r, true, true);
+    block(&mut r, true, false);
+    assert_eq!(r.inputs[AUDIO_IN][r.last_frame], 0.0);
+    assert!(r.tail().unwrap().fed, "the filter still strikes the voice");
+    let mut fed = 1;
+    while r.tail().is_some_and(|tail| tail.fed) {
+        block(&mut r, true, false);
+        fed += 1;
+        assert!(fed < 48_000 * 10 / HOST, "fed for ten seconds");
+    }
+    assert!(fed > 1, "fed for {fed} blocks");
+}
+
+/// Retired while the modal body rings, a resonator keeps what the strings'
+/// input blocker holds, as it does falling asleep by itself, so switching
+/// back to the strings plays the same either way.
+#[test]
+fn a_retire_keeps_what_the_model_in_use_passes_by() {
+    let mut retired = build(1.0, true);
+    let mut slept = build(1.0, true);
+    for r in [&mut retired, &mut slept] {
+        block(r, true, true);
+        r.set_control("model", 0.0).unwrap();
+        r.inputs[AUDIO_IN].fill(0.0);
+        r.inputs[AUDIO_IN][0] = 0.1;
+        r.process(HOST);
+    }
+    for _ in 0..(48_000 * 60 / HOST) {
+        if !retired.voices.awake() && !slept.voices.awake() {
+            break;
+        }
+        if retired.tail().is_some_and(|tail| tail.cleared.is_some()) {
+            retired.retire();
+        }
+        for r in [&mut retired, &mut slept] {
+            block(r, true, false);
+        }
+    }
+    let mut most = 0.0f32;
+    for r in [&mut retired, &mut slept] {
+        r.set_control("model", 1.0).unwrap();
+    }
+    for strike in [true, false, false, false] {
+        block(&mut retired, true, strike);
+        block(&mut slept, true, strike);
+        for (a, b) in retired.audio[..HOST].iter().zip(&slept.audio[..HOST]) {
+            most = most.max((a - b).abs());
+        }
+    }
+    assert!(most <= 1.0e-6, "differs by {most}");
+}
+
 #[test]
 fn a_reset_plucker_plays_nothing_and_a_cleared_line_holds_nothing() {
     let mut plucker = super::plucker::Plucker::new(48_000, 1);

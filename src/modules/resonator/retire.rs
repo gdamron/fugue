@@ -42,7 +42,9 @@ pub(super) struct Ringing {
     /// The loudest its voices held, and played, through the last block.
     held: f32,
     played: f32,
-    /// Whether a strum or sound at `audio` reached it in the last block.
+    /// Whether a strum or sound at `audio` reached it in the last block, or
+    /// anything struck a voice: what its filter, blocker or plucker still
+    /// carries counts as much as what arrives.
     pub(super) fed: bool,
 }
 
@@ -126,7 +128,7 @@ impl Resonator {
     /// Clears the tail: every voice asleep, nothing left to strike one, and
     /// the block it was about to play silent.
     pub(super) fn rest_retire(&mut self) {
-        self.voices.clear();
+        (self.voices).clear(self.model, !self.connected[AUDIO_IN]);
         self.ready_odd.fill(0.0);
         self.ready_even.fill(0.0);
         self.excitation.fill(0.0);

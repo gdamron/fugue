@@ -209,7 +209,9 @@ impl Voices {
 
     /// Plays one engine block: `input` is the excitation (ignored while the
     /// internal exciter plays), and the voices are mixed into `odd` and
-    /// `even`. Returns the loudest any ringing voice's loop holds.
+    /// `even`. Returns the loudest any ringing voice's loop holds, and
+    /// whether any voice was struck: what reaches it through its filter,
+    /// blocker or plucker, not only what arrived.
     pub(super) fn render(
         &mut self,
         performance: &Performance,
@@ -217,8 +219,8 @@ impl Voices {
         input: &Block,
         odd: &mut Block,
         even: &mut Block,
-    ) -> f32 {
-        let mut loudest = 0.0f32;
+    ) -> (f32, bool) {
+        let (mut loudest, mut struck) = (0.0f32, false);
         let polyphony = performance.polyphony.clamp(1, VOICES);
         if performance.strum {
             self.active = (self.active + 1) % polyphony;
@@ -238,6 +240,7 @@ impl Voices {
                 let feeding = fed && model == performance.model;
                 if feeding {
                     self.wake[v][model].awake = true;
+                    struck = true;
                 }
                 if !self.wake[v][model].awake {
                     continue;
@@ -259,7 +262,7 @@ impl Voices {
             }
             self.split[v].next_value();
         }
-        loudest
+        (loudest, struck)
     }
 
     /// Fills `self.excitation` with what voice `v` is struck with this

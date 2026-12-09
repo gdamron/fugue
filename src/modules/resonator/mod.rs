@@ -286,13 +286,14 @@ impl Resonator {
             internal: !self.connected[AUDIO_IN],
         };
         let patch = self.next_patch();
-        let held = self.voices.render(
+        let (held, struck) = self.voices.render(
             &performance,
             &patch,
             &self.excitation,
             &mut self.ready_odd,
             &mut self.ready_even,
         );
+        self.ringing.fed |= struck;
         let awake = self.voices.awake();
         (self.ringing).rendered(held, &self.ready_odd, &self.ready_even, awake);
         self.start_block();
