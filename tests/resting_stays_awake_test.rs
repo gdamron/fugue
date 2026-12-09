@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use fugue::{Invention, RenderEngine};
+use fugue::{Invention, ModuleRegistry, RenderEngine, Skip, Unbounded};
 use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
@@ -93,8 +93,9 @@ fn piece(voice: Value) -> Invention {
 }
 
 /// Eight seconds of `piece`, resting as `resting` says or as the engine
-/// does untold, and the blocks some voice rested through.
-fn render(piece: &Invention, resting: Option<bool>) -> (Vec<f32>, usize) {
+/// does untold; the blocks some voice rested through; and how many
+/// instances rested at seven seconds, a second after the last note.
+fn render(piece: &Invention, resting: Option<bool>) -> (Vec<f32>, usize, usize) {
     let mut engine = RenderEngine::new(RATE);
     engine.set_seed(Some(7));
     if let Some(resting) = resting {
@@ -102,22 +103,25 @@ fn render(piece: &Invention, resting: Option<bool>) -> (Vec<f32>, usize) {
     }
     engine.load_invention(piece.clone()).unwrap();
     engine.set_block_size(BLOCK);
-    let (mut out, mut rested) = (Vec::new(), 0);
+    let (mut out, mut rested, mut after) = (Vec::new(), 0, 0);
     let mut block = [0.0f32; BLOCK * 2];
-    for _ in 0..8 * RATE as usize / BLOCK {
+    for b in 0..8 * RATE as usize / BLOCK {
         engine.render_interleaved(&mut block).unwrap();
         out.extend_from_slice(&block);
         rested += usize::from(engine.resting_instances() > 0);
+        if b == 7 * RATE as usize / BLOCK {
+            after = engine.resting_instances();
+        }
     }
-    (out, rested)
+    (out, rested, after)
 }
 
 /// `voice` sounds above `floor`, never rests, and renders the same
 /// resting on and off.
 fn stays_awake(name: &str, voice: Value, floor: f32) {
     let piece = piece(voice);
-    let (off, _) = render(&piece, Some(false));
-    let (on, rested) = render(&piece, Some(true));
+    let (off, ..) = render(&piece, Some(false));
+    let (on, rested, _) = render(&piece, Some(true));
     assert!(off.iter().any(|&x| x.abs() > floor), "{name} sounds");
     assert_eq!(rested, 0, "{name} keeps its voice awake");
     assert!(on == off, "{name} differs resting");
@@ -242,13 +246,16 @@ fn an_engine_never_told_rests_sample_and_oscillator_voices() {
     let sine = beside(vec![], &[]);
     for (name, voice) in [("sample", sampled), ("oscillator", sine)] {
         let piece = piece(voice);
-        let (untold, rested) = render(&piece, None);
-        let (off, _) = render(&piece, Some(false));
+        let (untold, rested, after) = render(&piece, None);
+        let (off, ..) = render(&piece, Some(false));
         assert!(
             off.iter().any(|&x| x.abs() > 0.01),
             "the {name} voice sounds"
         );
         assert!(rested > 0, "the {name} voice rests by default");
+        // A second after the last note, every voice that played rests
+        // again: the four, and the instance holding them.
+        assert_eq!(after, 5, "every {name} voice rests after the last note");
         assert!(untold == off, "the {name} voice differs resting");
     }
 }
@@ -262,5 +269,47 @@ fn a_type_that_says_nothing_about_resting_keeps_its_voice_awake() {
             &[("osc.audio", "src.audio"), ("src.audio", "vca.audio")],
         );
         stays_awake(kind, ringing, 0.001);
+    }
+}
+
+/// Each says of itself that skipping it would change what is heard, built
+/// and run idle for a second: what keeps its voice awake is its own
+/// answer, not another rule that happens to hold today (a module writing
+/// controls, or an unproven pitch, also keeps a voice awake).
+#[test]
+fn each_says_it_cannot_be_skipped() {
+    let registry = ModuleRegistry::default();
+    let schedule = json!({ "schedule": [
+        { "at_step": 1, "module": "env", "control": "release", "value": 0.2 }] });
+    let agent = json!({ "backend": "test:response", "prompt": "Describe the note.",
+        "test_response": { "kind": "note", "summary": "ok", "payload": {},
+            "confidence": 1.0, "warnings": [] } });
+    let seeded = json!({ "seed": 7 });
+    let types = [
+        ("noise", seeded.clone()),
+        ("granular", seeded.clone()),
+        ("chance", seeded.clone()),
+        ("melody", seeded),
+        ("clock", json!({})),
+        ("step_sequencer", json!({})),
+        ("cell_sequencer", json!({})),
+        ("drum_map", json!({})),
+        ("control_scheduler", schedule),
+        ("agent", agent),
+        ("code", json!({ "script": "function tick() {}" })),
+        ("drive", json!({})),
+        ("limiter", json!({})),
+        ("contour", json!({ "mode": "ad" })),
+        ("macro_oscillator", json!({})),
+        ("resonator", json!({})),
+        ("delay", json!({})),
+    ];
+    for (kind, config) in types {
+        let mut built = registry.build(kind, RATE, &config).unwrap();
+        let module = built.module.module_mut();
+        for _ in 0..RATE as usize / BLOCK {
+            module.process(BLOCK);
+        }
+        assert_eq!(module.skip(&Unbounded), Skip::Never, "{kind}");
     }
 }
