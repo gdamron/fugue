@@ -323,12 +323,12 @@ impl Delay {
     /// and longest times, with `behind` writes the line has yet to make
     /// (see [`frames`]).
     #[inline]
-    fn read(&self, offset: f32, modulation: f32, behind: usize) -> f32 {
+    fn read<const EMPTIED: bool>(&self, offset: f32, modulation: f32, behind: usize) -> f32 {
         let offset = (offset + modulation).clamp(self.shortest as f32, self.longest as f32);
         // Between samples a cubic can overshoot the samples either side of
         // it; whole samples are already within ±1, so they read exactly.
         self.line
-            .read_fractional_within(offset, self.shortest, behind)
+            .read_fractional_within_as::<EMPTIED>(offset, self.shortest, behind)
             .clamp(-1.0, 1.0)
     }
 }

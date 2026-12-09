@@ -19,7 +19,7 @@
 //! as its peak, and a held tail never retires.
 //!
 //! Retired, its line is emptied, which takes the same time however long it
-//! is (see [`crate::dsp::DelayLine::clear`]), and nothing else changes: its
+//! is (see [`crate::dsp::DelayLine::clear_lazily`]), and nothing else changes: its
 //! heads, feedback, hold, controls and write position stay as they were.
 
 use super::inputs::BPM;
@@ -64,10 +64,9 @@ impl Ringing {
         self.fed = false;
     }
 
-    /// It wrote `value` into its line.
-    #[inline]
-    pub(super) fn wrote(&mut self, value: f32) {
-        self.held = self.held.max(value.abs());
+    /// The loudest it wrote into its line in a run of frames.
+    fn wrote(&mut self, loudest: f32) {
+        self.held = self.held.max(loudest);
         self.held_peak = self.held_peak.max(self.held);
     }
 
@@ -100,6 +99,29 @@ impl Ringing {
     }
 }
 
+/// What a run of frames wrote into the line, gathered frame by frame where
+/// the compiler keeps it in registers, and noted once the run ends.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Writes {
+    /// The loudest write.
+    loudest: f32,
+    /// The writes since the last that was not zero, or all of them.
+    quiet: usize,
+    /// Whether any write was not zero.
+    sounded: bool,
+}
+
+impl Writes {
+    /// It wrote `value`.
+    #[inline]
+    pub(super) fn add(&mut self, value: f32) {
+        self.loudest = self.loudest.max(value.abs());
+        let sounds = value != 0.0;
+        self.sounded |= sounds;
+        self.quiet = if sounds { 0 } else { self.quiet + 1 };
+    }
+}
+
 impl Delay {
     /// Starts a run of frames: a fresh block for what it tells its holder
     /// if the holder asked since the last, and a fresh tail if its line
@@ -116,14 +138,12 @@ impl Delay {
         }
     }
 
-    /// Writes `value` into the line, noting how loud it is.
-    #[inline]
-    pub(super) fn record(&mut self, value: f32) {
-        self.line.write_and_advance(value);
-        self.ringing.wrote(value);
-        self.silent_writes = match value == 0.0 {
-            true => self.silent_writes.saturating_add(1),
-            false => 0,
+    /// Notes what a run of frames wrote into the line.
+    pub(super) fn wrote(&mut self, writes: Writes) {
+        self.ringing.wrote(writes.loudest);
+        self.silent_writes = match writes.sounded {
+            true => writes.quiet,
+            false => self.silent_writes.saturating_add(writes.quiet),
         };
     }
 
@@ -180,7 +200,7 @@ impl Delay {
 
     /// Empties the line, which is all a tail is.
     pub(super) fn rest_retire(&mut self) {
-        self.line.clear();
+        self.line.clear_lazily();
         self.silent_writes = self.line.len();
         self.ringing = Ringing::default();
     }
