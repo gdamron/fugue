@@ -130,6 +130,75 @@ fn a_strike_after_a_retire_plays_as_after_falling_asleep() {
     }
 }
 
+/// Struck again 27 ms after its tail retired, while a voice never retired
+/// still rings under it, a modal voice plays that voice's strike less its
+/// tail: picked up as an awake voice is, not faded in.
+#[test]
+fn a_strike_soon_after_a_retire_plays_as_on_a_voice_never_retired() {
+    for damping in [0.3, 0.6, 0.9] {
+        let [mut retired, mut kept, mut tail] = [0; 3].map(|_| build(0.0, true));
+        for r in [&mut retired, &mut kept, &mut tail] {
+            r.set_control("damping", damping).unwrap();
+            block(r, true, true);
+        }
+        while retired.tail().unwrap().level > 1.0e-4 {
+            for r in [&mut retired, &mut kept, &mut tail] {
+                block(r, true, false);
+            }
+        }
+        retired.retire();
+        for _ in 0..10 {
+            for r in [&mut retired, &mut kept, &mut tail] {
+                block(r, true, false);
+            }
+        }
+        assert!(kept.voices.awake(), "damping {damping}: still ringing");
+        let most = strike_again(&mut retired, &mut kept, &mut tail);
+        assert!(most <= 1.0e-6, "damping {damping}: differs by {most}");
+    }
+}
+
+/// Struck after it fell asleep by itself, a modal voice plays as one struck
+/// while it still rang, less its tail.
+#[test]
+fn a_strike_after_falling_asleep_plays_as_on_a_voice_still_ringing() {
+    let [mut slept, mut ringing, mut tail] = [0; 3].map(|_| build(0.0, true));
+    block(&mut slept, true, true);
+    while slept.voices.awake() {
+        block(&mut slept, true, false);
+    }
+    for r in [&mut ringing, &mut tail] {
+        block(r, true, true);
+        for _ in 0..200 {
+            block(r, true, false);
+        }
+    }
+    assert!(ringing.voices.awake());
+    let most = strike_again(&mut slept, &mut ringing, &mut tail);
+    assert!(most <= 1.0e-6, "differs by {most}");
+}
+
+/// Strikes `a` and `b` and plays on for three blocks, `tail` playing what
+/// `b` holds unstruck: the largest difference between `a` and `b` less its
+/// tail (the voices are linear while the limiter rests, so what is left is
+/// rounding: under -120 dBFS; `ModalVoice`'s own test holds it exact).
+fn strike_again(a: &mut Resonator, b: &mut Resonator, tail: &mut Resonator) -> f32 {
+    let mut most = 0.0f32;
+    for strike in [true, false, false, false] {
+        block(a, true, strike);
+        block(b, true, strike);
+        block(tail, true, false);
+        for ((x, y), t) in a.audio[..HOST]
+            .iter()
+            .zip(&b.audio[..HOST])
+            .zip(&tail.audio[..HOST])
+        {
+            most = most.max((x - (y - t)).abs());
+        }
+    }
+    most
+}
+
 /// A clear that would change what it plays later is refused: a ringing
 /// `string` voice, sympathetic strings struck by the internal exciter, a
 /// moving glide, or a strike pending.

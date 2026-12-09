@@ -77,3 +77,35 @@ fn stiffness_is_harmonic_between_a_quarter_and_three_tenths() {
     assert!(stiffness(0.6) > 0.0);
     assert!(stiffness(1.0) > stiffness(0.95));
 }
+
+/// Silenced, a voice keeps where each mode is picked up, so a strike then
+/// plays exactly as one on a voice that rings on unheard, but for what the
+/// ringing adds; and a voice's first strike is picked up at once too.
+#[test]
+fn a_strike_on_a_silenced_voice_is_picked_up_as_on_a_ringing_one() {
+    let s = settings(220.0, 0.6);
+    let mut impulse = [0.0f32; 24];
+    impulse[0] = 1.0;
+    let strike = |voice: &mut ModalVoice| {
+        let (mut odd, mut even) = ([0.0f32; 24], [0.0f32; 24]);
+        voice.process(&s, &impulse, &mut odd, &mut even);
+        (odd, even)
+    };
+    let mut fresh = ModalVoice::new(RATE);
+    let first = strike(&mut fresh);
+    let mut silenced = ModalVoice::new(RATE);
+    strike(&mut silenced);
+    silenced.reset();
+    assert_eq!(strike(&mut silenced), first, "silenced, then struck");
+    let mut ringing = ModalVoice::new(RATE);
+    strike(&mut ringing);
+    ringing.groups.iter_mut().for_each(|g| {
+        g.first = [0.0; LANES];
+        g.second = [0.0; LANES];
+    });
+    assert_eq!(
+        strike(&mut ringing),
+        first,
+        "ringing at nothing, then struck"
+    );
+}
