@@ -34,6 +34,12 @@ impl Limiter {
         }
     }
 
+    /// The peak it follows.
+    #[cfg(test)]
+    pub(super) fn peak(&self) -> f32 {
+        self.peak
+    }
+
     /// Moves on by `frames` silent frames, as processing them would.
     pub(super) fn advance(&mut self, frames: u64) {
         self.silent = self.silent.saturating_add(frames);

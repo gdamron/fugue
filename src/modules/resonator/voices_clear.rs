@@ -49,7 +49,10 @@ impl Voices {
             }
             self.excitation_filter[v].reset();
             self.input_blocker[v].reset();
-            self.plucker[v].reset();
+            // One done playing has emptied its comb already.
+            if self.plucker[v].is_sounding() {
+                self.plucker[v].reset();
+            }
             self.split[v].settle();
         }
     }

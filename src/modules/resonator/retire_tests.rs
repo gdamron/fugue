@@ -1,0 +1,173 @@
+//! A resonator says how far under its own peak its tail is, and once it is
+//! retired, it is in the state it rests in once every voice has fallen
+//! asleep by itself: a strike after it plays as one after that would.
+
+use super::tests::resonator;
+use super::*;
+use crate::traits::rest::{Skip, Unbounded};
+
+const HOST: usize = 128;
+
+/// A resonator of `model`, struck through `audio` when `audio`, else by
+/// its internal exciter.
+fn build(model: f32, audio: bool) -> Resonator {
+    let mut r = resonator();
+    r.set_control("model", model).unwrap();
+    r.set_control("damping", 0.3).unwrap();
+    r.set_input_connected(AUDIO_IN, audio);
+    r
+}
+
+/// One host block, struck on its first frame when `strike`.
+fn block(r: &mut Resonator, audio: bool, strike: bool) {
+    r.inputs[STRUM_IN].fill(0.0);
+    r.inputs[AUDIO_IN].fill(0.0);
+    if strike {
+        if audio {
+            for (n, x) in r.inputs[AUDIO_IN].iter_mut().take(48).enumerate() {
+                *x = 0.1 * ((n + 1) as f32 * 0.4).sin();
+            }
+        } else {
+            r.inputs[STRUM_IN].fill(1.0);
+        }
+    }
+    r.process(HOST);
+}
+
+#[test]
+fn a_struck_resonator_tells_how_far_under_its_peak_it_is() {
+    let mut r = build(0.0, true);
+    block(&mut r, true, false);
+    assert_eq!(r.tail(), None, "never struck, it holds no tail");
+    block(&mut r, true, true);
+    let struck = r.tail().expect("struck, it holds a tail");
+    assert!(struck.fed, "the strike fed it");
+    assert!(struck.peak > 0.0);
+    assert!(struck.hold >= 2_400, "at least 50 ms: {}", struck.hold);
+    let mut last = struck.level;
+    for _ in 0..200 {
+        block(&mut r, true, false);
+        let tail = r.tail().unwrap();
+        assert!(!tail.fed);
+        assert!(tail.level <= 1.0);
+        last = tail.level;
+    }
+    assert!(last < 1.0e-2, "half a second on it has fallen: {last}");
+    let cleared = r.tail().unwrap().cleared.expect("a modal tail can be cleared");
+    assert_eq!(cleared.skip, r_rest_skip_once_asleep());
+}
+
+/// How a resonator whose every voice sleeps answers.
+fn r_rest_skip_once_asleep() -> Skip {
+    let mut r = build(0.0, true);
+    block(&mut r, true, false);
+    r.skip(&Unbounded)
+}
+
+/// Retired, it plays silence and is at rest after one block, its place
+/// on the block grid, its glides and its limiter left as they were.
+#[test]
+fn a_retired_resonator_is_at_rest_with_its_grid_and_limiter_kept() {
+    for (model, audio) in [(0.0, true), (0.0, false), (1.0, true)] {
+        let mut r = build(model, audio);
+        block(&mut r, audio, true);
+        block(&mut r, audio, false);
+        let (gathered, peak) = (r.gathered, r.limiter.peak());
+        r.retire();
+        assert_eq!(r.gathered, gathered, "the grid is kept");
+        assert_eq!(r.limiter.peak(), peak, "the limiter is kept");
+        assert_eq!(r.tail(), None, "it holds no tail");
+        block(&mut r, audio, false);
+        assert!(r.audio[..HOST].iter().all(|&x| x == 0.0), "it plays silence");
+        assert!(
+            matches!(r.skip(&Unbounded), Skip::Exact(_)),
+            "model {model}, audio {audio}: at rest"
+        );
+        assert!(r.silent_while(2).is_some());
+    }
+}
+
+/// A retired resonator struck again plays what one that fell asleep by
+/// itself plays, but for the limiter's release.
+#[test]
+fn a_strike_after_a_retire_plays_as_after_falling_asleep() {
+    for (model, audio) in [(0.0, true), (0.0, false), (1.0, true)] {
+        let mut retired = build(model, audio);
+        let mut slept = build(model, audio);
+        for r in [&mut retired, &mut slept] {
+            block(r, audio, true);
+        }
+        retired.retire();
+        // Long enough for the other to fall asleep by itself.
+        for _ in 0..(48_000 * 60 / HOST) {
+            for r in [&mut retired, &mut slept] {
+                block(r, audio, false);
+            }
+            if !slept.voices.awake() {
+                break;
+            }
+        }
+        assert!(!slept.voices.awake(), "it fell asleep by itself");
+        let mut most = 0.0f32;
+        for strike in [true, false, false, false] {
+            block(&mut retired, audio, strike);
+            block(&mut slept, audio, strike);
+            for (a, b) in retired.audio[..HOST].iter().zip(&slept.audio[..HOST]) {
+                most = most.max((a - b).abs());
+            }
+        }
+        assert!(
+            most <= 1.0e-6,
+            "model {model}, audio {audio}: differs by {most}"
+        );
+    }
+}
+
+/// A clear that would change what it plays later is refused: a ringing
+/// `string` voice, sympathetic strings struck by the internal exciter, a
+/// moving glide, or a strike pending.
+#[test]
+fn a_tail_that_a_clear_would_change_cannot_be_cleared() {
+    let cleared = |r: &Resonator| r.tail().unwrap().cleared.is_some();
+    let mut string = build(2.0, true);
+    block(&mut string, true, true);
+    assert!(!cleared(&string), "a string voice draws noise as it rings");
+    let mut halo = build(1.0, false);
+    block(&mut halo, false, true);
+    block(&mut halo, false, false);
+    assert!(!cleared(&halo), "the internal exciter's halo wobbles");
+    let mut struck = build(1.0, true);
+    block(&mut struck, true, true);
+    block(&mut struck, true, false);
+    assert!(cleared(&struck), "sympathetic strings struck through audio");
+    struck.set_control("position", 0.8).unwrap();
+    block(&mut struck, true, false);
+    assert!(!cleared(&struck), "a glide moves");
+    for _ in 0..10 {
+        block(&mut struck, true, false);
+    }
+    assert!(cleared(&struck), "the glide arrived");
+    struck.set_control("model", 2.0).unwrap();
+    assert!(cleared(&struck), "strings struck before keep ringing as they were");
+}
+
+#[test]
+fn a_reset_plucker_plays_nothing_and_a_cleared_line_holds_nothing() {
+    let mut plucker = super::plucker::Plucker::new(48_000, 1);
+    plucker.trigger(0.01, 0.2, 0.3);
+    let mut out = [0.0f32; 64];
+    plucker.process(&mut out);
+    assert!(plucker.is_sounding());
+    plucker.reset();
+    assert!(!plucker.is_sounding());
+    let mut out = [0.0f32; 64];
+    plucker.process(&mut out);
+    assert!(out.iter().all(|&x| x == 0.0));
+
+    let mut line = crate::dsp::DelayLine::new(8);
+    for n in 0..8 {
+        line.write_and_advance(n as f32 + 1.0);
+    }
+    line.clear();
+    assert!((1..=8).all(|offset| line.read(offset) == 0.0));
+}

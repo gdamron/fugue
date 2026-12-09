@@ -39,6 +39,8 @@ mod rest;
 mod rest_tests;
 mod retire;
 #[cfg(test)]
+mod retire_tests;
+#[cfg(test)]
 mod string_tests;
 mod sympathetic;
 #[cfg(test)]
