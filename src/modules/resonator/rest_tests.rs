@@ -49,7 +49,9 @@ fn block(r: &mut Resonator, drive: Drive, strike: Option<usize>) -> Vec<f32> {
             for (n, x) in audio[at..].iter_mut().take(48).enumerate() {
                 // Hot enough that the limiter limits, so its release over
                 // the rest is heard.
-                *x = 16.0 * (n as f32 * 0.4).sin() * (1.0 - n as f32 / 48.0);
+                // From its first frame, so a strike on a block's last frame
+                // strikes.
+                *x = 16.0 * ((n + 1) as f32 * 0.4).sin() * (1.0 - n as f32 / 48.0);
             }
         } else {
             r.inputs[STRUM_IN][at..host].fill(1.0);
@@ -164,4 +166,48 @@ fn a_glide_under_way_keeps_it_awake() {
             "{key} arrived"
         );
     }
+}
+
+/// With host blocks on the voices' 24-frame grid, the frame a block ends on
+/// plays the last of the old block just before a silent one is rendered:
+/// it rests only once that frame, too, was silent.
+#[test]
+fn it_rests_only_once_its_last_frame_played_silence() {
+    for model in [0.0, 2.0] {
+        let drive = drive(model, false, None, ENGINE_BLOCK);
+        let mut r = build(drive);
+        block(&mut r, drive, Some(0));
+        let mut rested = false;
+        for _ in 0..RATE as usize * 10 / ENGINE_BLOCK {
+            let last = block(&mut r, drive, None)[ENGINE_BLOCK - 1];
+            if matches!(r.skip(&Unbounded), Skip::Exact(_)) {
+                assert_eq!(last, 0.0, "model {model}: rests after a frame that sounded");
+                rested = true;
+                break;
+            }
+        }
+        assert!(rested, "model {model} comes to rest");
+    }
+}
+
+/// A string plucked and then switched to the modal body: the modal path
+/// runs no plucker or input blocker, so what they still hold does not keep
+/// it awake once the string has rung out.
+#[test]
+fn a_pluck_left_behind_by_a_change_of_model_does_not_keep_it_awake() {
+    let drive = drive(2.0, false, None, 128);
+    let mut r = build(drive);
+    block(&mut r, drive, Some(0));
+    r.set_control("model", 0.0).unwrap();
+    let modal = Drive {
+        model: 0.0,
+        ..drive
+    };
+    for _ in 0..RATE as usize * 10 / 128 {
+        block(&mut r, modal, None);
+        if matches!(r.skip(&Unbounded), Skip::Exact(_)) {
+            return;
+        }
+    }
+    panic!("the modal body never came to rest");
 }

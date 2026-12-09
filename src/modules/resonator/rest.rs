@@ -8,7 +8,8 @@
 //! strike lands on that grid, so resting moves the grid on exactly
 //! (`Skip::Exact`) with the limiter's silence. The rest of its state is at
 //! rest first: no glide moving, nothing in its excitation filters, input
-//! blockers or pluckers, and nothing gathered that would strike.
+//! blockers or pluckers, nothing gathered that would strike, and silence on
+//! every output's last frame.
 
 use super::{Resonator, AUDIO_IN, DAMPING_IN, ENGINE_BLOCK, FREQUENCY_IN, STRUM_IN};
 use crate::traits::rest::{Ports, Skip};
@@ -34,7 +35,18 @@ impl Resonator {
             && self.ready_odd.iter().all(|&x| x == 0.0)
             && self.ready_even.iter().all(|&x| x == 0.0)
             && gathered.iter().all(|&x| x == 0.0)
-            && self.voices.at_rest()
+            && self.voices.at_rest(self.model, !self.connected[AUDIO_IN])
+            && self.played_silence()
+    }
+
+    /// Whether every output carried exactly zero on the last frame played:
+    /// a resting instance holds what each output last carried, so a tail
+    /// that ended on that frame would be held where playing on would have
+    /// fallen to zero (the ready block already being silent says nothing
+    /// of the frame played just before it was rendered).
+    fn played_silence(&self) -> bool {
+        let i = self.last_frame;
+        self.odd[i] == 0.0 && self.even[i] == 0.0 && self.audio[i] == 0.0
     }
 
     /// Exact while at rest and every input holds; never while it sounds.
