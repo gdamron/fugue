@@ -4,18 +4,24 @@
 ///
 /// Supports reading at whole or fractional offsets into the past and
 /// writing at the current head position. All operations are O(1) with no
-/// allocation.
+/// allocation, emptying the line included (see [`DelayLine::clear`]).
 pub struct DelayLine {
     buffer: Vec<f32>,
     index: usize,
+    /// How many of the newest samples hold what was written since the line
+    /// was last emptied, up to its length: older samples read 0. A new line
+    /// holds silence, so it starts full.
+    filled: usize,
 }
 
 impl DelayLine {
     /// Creates a new delay line with the given length (in samples).
     pub fn new(length: usize) -> Self {
+        let length = length.max(1);
         Self {
-            buffer: vec![0.0; length.max(1)],
+            buffer: vec![0.0; length],
             index: 0,
+            filled: length,
         }
     }
 
@@ -28,14 +34,25 @@ impl DelayLine {
         // With `offset` clamped to `len`, `index + len - offset` lies in
         // `[0, 2 * len)`, so one conditional subtract wraps it without an
         // integer divide per read.
-        let pos = self.index + len - offset.min(len);
+        let offset = offset.min(len);
+        // Emptied, the line reads 0 further back than it has been written
+        // since. Offset 0 is the oldest sample, the same as `len`. Once the
+        // line has been written through, this one test is all it costs.
+        if self.filled < len && (offset == 0 || offset > self.filled) {
+            return 0.0;
+        }
+        let pos = self.index + len - offset;
         let pos = if pos >= len { pos - len } else { pos };
         self.buffer[pos]
     }
 
-    /// Empties the line: every sample it holds reads 0. Never allocates.
+    /// Empties the line: every sample it holds reads 0 until written again,
+    /// exactly as if each had been set to 0. It touches none of them, so it
+    /// takes the same time however long the line is: a minute-long line is
+    /// emptied on the audio thread as cheaply as a short one. Never
+    /// allocates.
     pub fn clear(&mut self) {
-        self.buffer.fill(0.0);
+        self.filled = 0;
     }
 
     /// The number of samples the line holds: the longest offset it reads.
@@ -112,6 +129,9 @@ impl DelayLine {
         self.index += 1;
         if self.index >= self.buffer.len() {
             self.index = 0;
+        }
+        if self.filled < self.buffer.len() {
+            self.filled += 1;
         }
     }
 }
@@ -193,6 +213,36 @@ mod tests {
         assert_eq!(line.read_fractional(0.0), line.read(1));
         assert_eq!(line.read_fractional(f32::NAN), line.read(1));
         assert_eq!(line.read_fractional(100.0), line.read(6));
+    }
+
+    #[test]
+    fn an_emptied_line_reads_as_one_set_to_zero_without_touching_a_sample() {
+        let len = 7;
+        let values: Vec<f32> = (1..=len + 3).map(|n| n as f32).collect();
+        let mut line = line_of(&values, len);
+        let held = line.buffer.clone();
+        line.clear();
+        assert_eq!(line.buffer, held, "emptying zeroes no sample");
+        let mut zeroed = DelayLine::new(len);
+        for step in 0..2 * len {
+            for offset in 0..=len {
+                assert_eq!(
+                    line.read(offset).to_bits(),
+                    zeroed.read(offset).to_bits(),
+                    "step {step} offset {offset}"
+                );
+            }
+            for offset in [1.0, 1.5, 2.25, 3.0, 4.75] {
+                assert_eq!(
+                    line.read_fractional(offset).to_bits(),
+                    zeroed.read_fractional(offset).to_bits(),
+                    "step {step} offset {offset}"
+                );
+            }
+            let value = -(step as f32) - 0.5;
+            line.write_and_advance(value);
+            zeroed.write_and_advance(value);
+        }
     }
 
     #[test]

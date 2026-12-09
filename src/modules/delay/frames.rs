@@ -33,6 +33,10 @@ impl Delay {
     /// Prepares a run of frames: the time the controls and tempo ask for
     /// now, and, before the first frame is played, no glide to it.
     fn start(&mut self, frames: usize) {
+        self.begin_ringing();
+        if frames > 0 {
+            self.last_frame = frames - 1;
+        }
         self.heads.retarget(self.time_samples());
         if !self.heard && frames > 0 {
             // The first frame plays where the controls and tempo are now.
@@ -73,10 +77,12 @@ impl Delay {
         for i in 0..frames {
             let (live, write) = self.frame(i, modulation, 0);
             if let Some(write) = write {
-                self.line.write_and_advance(write.of(self.inputs.audio[i]));
+                self.record(write.of(self.inputs.audio[i]));
             }
             self.out[i] = self.hold.next(live, &self.line, 0);
         }
+        self.ringing.fed_by(&self.inputs.audio[..frames]);
+        self.ringing.played(&self.out[..frames]);
     }
 
     /// Plays `frames` frames (at most the shortest time) without the
@@ -92,6 +98,7 @@ impl Delay {
             self.writes[i] = write;
             self.out[i] = self.hold.next(live, &self.line, behind);
         }
+        self.ringing.played(&self.out[..frames]);
         self.emitted = frames;
     }
 
@@ -101,9 +108,10 @@ impl Delay {
         let frames = frames.min(self.emitted);
         for i in 0..frames {
             if let Some(write) = self.writes[i] {
-                self.line.write_and_advance(write.of(self.inputs.audio[i]));
+                self.record(write.of(self.inputs.audio[i]));
             }
         }
+        self.ringing.fed_by(&self.inputs.audio[..frames]);
         self.emitted = 0;
     }
 }

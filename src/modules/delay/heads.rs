@@ -105,6 +105,16 @@ impl Heads {
         };
     }
 
+    /// Whether the heads read where the controls ask, with nothing moving:
+    /// no crossfade or slew under way, none due and no glide waiting.
+    pub(super) fn settled(&self) -> bool {
+        self.waiting.is_none()
+            && match self.glide {
+                Glide::Crossfade => self.fade.is_none() && self.from == self.target,
+                Glide::Slew => self.head == self.target && self.first == self.target,
+            }
+    }
+
     /// Switches how changes are heard. A crossfade under way finishes
     /// first, so the switch never cuts a fade short; a slewing head hands
     /// over from wherever it has got to.

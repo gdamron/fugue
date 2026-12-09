@@ -100,6 +100,16 @@ impl Hold {
         self.mix.set_target(1.0);
     }
 
+    /// Whether hold is off and done: no loop heard or fading, and the line
+    /// recording at its full level.
+    pub(super) fn released(&self) -> bool {
+        !self.engaged
+            && !self.holding
+            && self.recording
+            && !self.writing.is_gliding()
+            && self.writing.value() == 1.0
+    }
+
     /// Whether the line should record this sample.
     #[inline]
     pub(super) fn recording(&self) -> bool {
