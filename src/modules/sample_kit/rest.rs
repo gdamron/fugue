@@ -1,0 +1,31 @@
+//! What a sample kit says so the development instance holding it can rest
+//! (see `crate::traits::rest`): once every slot has played through and
+//! its fades have ended, it sounds nothing and keeps no time until `play`
+//! rises. `key` is read only as `play` rises, so it need not hold.
+
+use super::SampleKit;
+use crate::traits::rest::{Ports, Skip};
+
+/// `play`, by bit.
+const PLAY: Ports = 0b1;
+
+impl SampleKit {
+    /// No slot sounds or fades, and no play waits to be taken.
+    fn quiet(&self) -> bool {
+        !self.fresh_plays && !self.voices.iter().any(|voice| voice.audible())
+    }
+
+    /// Still while quiet and `play` holds; never while a slot sounds.
+    pub(super) fn rest_skip(&self) -> Skip {
+        if self.quiet() {
+            Skip::Still(PLAY)
+        } else {
+            Skip::Never
+        }
+    }
+
+    /// Silent while quiet and `play` stays quiet.
+    pub(super) fn rest_silent_while(&self) -> Option<Ports> {
+        self.quiet().then_some(PLAY)
+    }
+}

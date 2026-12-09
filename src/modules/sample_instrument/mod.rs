@@ -118,6 +118,7 @@ use self::voice::{note_from_freq, resolve_zone, Voice, ZoneRuntime};
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 mod velocity;
 mod voice;
 
@@ -645,6 +646,14 @@ impl Module for SampleInstrument {
             self.outputs.set(i, left, right);
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

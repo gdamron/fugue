@@ -1,0 +1,31 @@
+//! What a sample player says so the development instance holding it can
+//! rest (see `crate::traits::rest`): once a one-shot has played through,
+//! or before it first plays, it sounds nothing and keeps no time until
+//! `play` rises. A looping sample keeps playing, so its voice stays awake.
+
+use super::SamplePlayer;
+use crate::traits::rest::{Ports, Skip};
+
+/// `play`, by bit.
+const PLAY: Ports = 0b1;
+
+impl SamplePlayer {
+    /// Neither playing nor about to mark a start.
+    fn stopped(&self) -> bool {
+        !self.playing && !self.pending_start_gate
+    }
+
+    /// Still while stopped and `play` holds; never while it plays.
+    pub(super) fn rest_skip(&self) -> Skip {
+        if self.stopped() {
+            Skip::Still(PLAY)
+        } else {
+            Skip::Never
+        }
+    }
+
+    /// Silent while stopped and `play` stays quiet: only its rise starts it.
+    pub(super) fn rest_silent_while(&self) -> Option<Ports> {
+        self.stopped().then_some(PLAY)
+    }
+}

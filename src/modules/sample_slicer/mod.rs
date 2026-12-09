@@ -60,6 +60,7 @@ use self::controls::{MIN_RATIO, PITCH_RATIO, TABLE, TIME_RATIO};
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SliceRange {
@@ -288,6 +289,14 @@ impl Module for SampleSlicer {
             self.last_play = play;
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {
