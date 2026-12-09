@@ -50,6 +50,9 @@ fn pad_rig() -> Rig {
 
 /// A voice whose gate plays a sample player, a kit slot, a slice and an
 /// instrument's zone, mixed under an envelope.
+/// It exposes the envelope's attack, not its release: the catalog writes
+/// each control to the middle of its range, and a five-second release would
+/// keep the voices awake past the blocks they get to rest in.
 fn sampled_rig() -> Rig {
     let wav = eight_frame_wav();
     let voice = serde_json::json!({
@@ -88,7 +91,7 @@ fn sampled_rig() -> Rig {
         ],
         "outputs": [{ "name": "audio", "from": "vca", "from_port": "audio" }],
         "controls": [
-            { "name": "release", "module": "env", "control": "release" },
+            { "name": "attack", "module": "env", "control": "attack" },
             { "name": "zone_release", "module": "zones", "control": "release" }
         ]
     });
@@ -127,7 +130,8 @@ fn resting_voices_and_a_resting_mixer_keep_the_audio_thread_clean() {
 fn resting_sample_voices_keep_the_audio_thread_clean() {
     let _on = RestingScope::enter(true);
     let config = serde_json::json!({ "voice_count": 4 });
-    let reached = exercise_in(sampled_rig(), SAMPLED, &config).unwrap_or_else(|why| panic!("{why}"));
+    let reached =
+        exercise_in(sampled_rig(), SAMPLED, &config).unwrap_or_else(|why| panic!("{why}"));
     assert!(reached.scheduled > 0, "a scheduler ramped them");
     assert!(!reached.allocated);
 }
