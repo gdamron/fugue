@@ -211,3 +211,68 @@ fn a_pluck_left_behind_by_a_change_of_model_does_not_keep_it_awake() {
     }
     panic!("the modal body never came to rest");
 }
+
+/// A pluck left behind by a change to the modal body resumes when the
+/// model changes back, on the voice it was plucked on: that voice must have
+/// moved on to the pitch it held through the rest, as it would have
+/// playing. The pitch steps just before the rest, and the first strum back
+/// on the string moves to the other voice, leaving the pluck where it was.
+#[test]
+fn a_resumed_pluck_takes_the_pitch_its_voice_held_through_the_rest() {
+    let drive = drive(2.0, false, Some((220.0, 0.15)), 128);
+    let stepped = Drive {
+        patched: Some((330.0, 0.15)),
+        ..drive
+    };
+    let modal = Drive {
+        model: 0.0,
+        ..stepped
+    };
+    let (mut played, mut moved) = (build(drive), build(drive));
+    for r in [&mut played, &mut moved] {
+        r.set_control("polyphony", 2.0).unwrap();
+        block(r, drive, Some(0));
+        r.set_control("model", 0.0).unwrap();
+        // Rung out unstruck, so the plucked voice stays the active one.
+        let mut rests = false;
+        for _ in 0..RATE as usize * 10 / drive.host {
+            block(
+                r,
+                Drive {
+                    model: 0.0,
+                    ..drive
+                },
+                None,
+            );
+            rests = matches!(r.skip(&Unbounded), Skip::Exact(_));
+            if rests {
+                break;
+            }
+        }
+        assert!(rests, "the string rings out");
+        // The pitch steps on the block's last frames, and then holds.
+        let host = drive.host;
+        r.inputs[FREQUENCY_IN][..host].fill(220.0);
+        r.inputs[FREQUENCY_IN][host - 5..host].fill(330.0);
+        r.inputs[STRUM_IN][..host].fill(0.0);
+        r.inputs[AUDIO_IN][..host].fill(0.0);
+        r.inputs[DAMPING_IN][..host].fill(0.15);
+        r.process(host);
+        assert!(matches!(r.skip(&Unbounded), Skip::Exact(_)));
+    }
+    for _ in 0..20 {
+        block(&mut played, modal, None);
+    }
+
+    moved.advance(20 * 128);
+    for r in [&mut played, &mut moved] {
+        r.set_control("model", 2.0).unwrap();
+    }
+    for n in 0..RATE as usize / 2 / 128 {
+        let strike = (n == 0).then_some(3);
+        let a = block(&mut played, stepped, strike);
+        let b = block(&mut moved, stepped, strike);
+        let same = a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits());
+        assert!(same, "block {n}");
+    }
+}

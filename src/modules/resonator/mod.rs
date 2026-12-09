@@ -270,11 +270,10 @@ impl Resonator {
 
     /// Renders the gathered inputs into the next engine block.
     fn render_block(&mut self) {
-        let hz = self.frequency_sum / self.frequency_frames.max(1) as f32;
         let performance = Performance {
             model: self.model,
             polyphony: self.polyphony,
-            frequency: hz / self.sample_rate,
+            frequency: self.gathered_pitch(),
             strum: self.rising,
             internal: !self.connected[AUDIO_IN],
         };
@@ -286,6 +285,17 @@ impl Resonator {
             &mut self.ready_odd,
             &mut self.ready_even,
         );
+        self.start_block();
+    }
+
+    /// The pitch the gathered block plays, as a fraction of the sample rate.
+    fn gathered_pitch(&self) -> f32 {
+        let hz = self.frequency_sum / self.frequency_frames.max(1) as f32;
+        hz / self.sample_rate
+    }
+
+    /// Starts gathering the next engine block, one having been rendered.
+    fn start_block(&mut self) {
         self.heard = true;
         self.gathered = 0;
         self.frequency_sum = 0.0;

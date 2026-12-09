@@ -65,27 +65,40 @@ impl Resonator {
 
     /// Moves on by `frames` frames of held inputs: the limiter through
     /// their silence, and the block grid to where they leave it. A block
-    /// rendered meanwhile would have played silence and changed nothing
-    /// but the sums it gathered, so only the block they end in is gathered
-    /// again, frame by frame from what the last frame held: under one
-    /// block, in constant time.
+    /// rendered meanwhile would have played silence and changed nothing but
+    /// the active voice's pitch and the sums it gathered; every whole block
+    /// of held frames does the same as the one before. So it gathers, frame
+    /// by frame from what the last frame held, the block under way, one
+    /// whole block, and the block they end in: at most three blocks, in
+    /// constant time.
     pub(super) fn rest_advance(&mut self, frames: u64) {
         self.limiter.advance(frames);
         let block = ENGINE_BLOCK as u64;
-        let through = self.gathered as u64 + frames;
-        let again = if through >= block {
-            self.heard = true;
-            self.gathered = 0;
-            self.frequency_sum = 0.0;
-            self.frequency_frames = 0;
-            self.damping_sum = 0.0;
-            self.damping_unread = 0;
-            through % block
-        } else {
-            frames
-        };
-        for _ in 0..again {
+        let to_edge = block - self.gathered as u64;
+        if frames < to_edge {
+            self.gather_held(frames);
+            return;
+        }
+        self.gather_held(to_edge);
+        self.rest_block();
+        let after = frames - to_edge;
+        if after >= block {
+            self.gather_held(block);
+            self.rest_block();
+        }
+        self.gather_held(after % block);
+    }
+
+    /// Gathers `frames` frames of what the last frame held.
+    fn gather_held(&mut self, frames: u64) {
+        for _ in 0..frames {
             self.gather(self.last_frame);
         }
+    }
+
+    /// What rendering a gathered block does while every voice sleeps.
+    fn rest_block(&mut self) {
+        self.voices.tune_active(self.gathered_pitch());
+        self.start_block();
     }
 }
