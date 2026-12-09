@@ -330,6 +330,87 @@ fn a_string_tail_holds_for_as_long_as_its_loop_takes_to_come_round() {
     assert_eq!(modal.tail().unwrap().hold, 2_400);
 }
 
+/// Struck through `audio` at 220 Hz, retired, then struck at 440 Hz 27 ms
+/// later, sympathetic strings play exactly what they play struck at 440 Hz
+/// once they fell asleep by themselves. Against strings never retired, less
+/// their own tail, the new note differs a little, as it does after a
+/// natural sleep: a still-ringing string glides from its old pitch across
+/// the strike's first engine block and rings what it took in then, where a
+/// silent one takes the strike at the new pitch. The bound is the measured
+/// -88.7 dBFS, with a little margin, against a note peaking at -16.7 dBFS.
+#[test]
+fn sympathetic_strings_struck_at_a_new_pitch_after_a_retire_play_as_after_sleep() {
+    // Retired twice over (struck soon, and struck once the others sleep),
+    // never retired, its tail alone, and left to sleep by itself.
+    let (soon, late, kept, tail, slept) = (0, 1, 2, 3, 4);
+    let mut rs = [0; 5].map(|_| build(1.0, true));
+    for r in &mut rs {
+        r.set_control("frequency", 220.0).unwrap();
+        block(r, true, true);
+    }
+    while rs[soon].tail().unwrap().level > 1.0e-4 || rs[soon].tail().unwrap().cleared.is_none() {
+        rs.iter_mut().for_each(|r| block(r, true, false));
+    }
+    rs[soon].retire();
+    rs[late].retire();
+    for _ in 0..10 {
+        rs.iter_mut().for_each(|r| block(r, true, false));
+    }
+    assert!(
+        rs[kept].voices.awake(),
+        "27 ms on, the strings never retired ring"
+    );
+    for r in [soon, kept] {
+        rs[r].set_control("frequency", 440.0).unwrap();
+    }
+    // Against strings never retired, less their tail, 50 ms on.
+    let (mut difference, mut note) = (Vec::new(), 0.0f32);
+    for n in 0..200 {
+        for (r, strike) in [(soon, n == 0), (kept, n == 0), (tail, false)] {
+            block(&mut rs[r], true, strike);
+        }
+        let played = rs[soon].audio[..HOST].iter().zip(&rs[kept].audio[..HOST]);
+        let less = played.zip(&rs[tail].audio[..HOST]);
+        difference.extend(less.map(|((x, y), t)| x - (y - t)));
+        note = (rs[kept].audio[..HOST].iter()).fold(note, |m, x| m.max(x.abs()));
+    }
+    let rms = |w: &[f32]| (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt();
+    let worst = (difference.windows(2_400).step_by(HOST)).fold(0.0f32, |m, w| m.max(rms(w)));
+    assert!(
+        20.0 * worst.log10() < -85.0,
+        "differs by {worst} over 50 ms"
+    );
+    assert!(
+        20.0 * (note / worst).log10() >= 65.0,
+        "{worst} against a note peaking at {note}"
+    );
+    let tenth = 4_800;
+    let (start, end) = (
+        &difference[..tenth],
+        &difference[difference.len() - tenth..],
+    );
+    assert!(rms(end) < rms(start), "the difference decays with the note");
+    // Struck at 440 Hz once the others fell asleep by themselves.
+    while rs[slept].voices.awake() {
+        for r in [late, slept] {
+            block(&mut rs[r], true, false);
+        }
+    }
+    for r in [late, slept] {
+        rs[r].set_control("frequency", 440.0).unwrap();
+    }
+    for strike in [true, false, false, false] {
+        for r in [late, slept] {
+            block(&mut rs[r], true, strike);
+        }
+        assert_eq!(
+            rs[late].audio[..HOST],
+            rs[slept].audio[..HOST],
+            "as after sleep"
+        );
+    }
+}
+
 #[test]
 fn a_reset_plucker_plays_nothing_and_a_cleared_line_holds_nothing() {
     let mut plucker = super::plucker::Plucker::new(48_000, 1);
