@@ -20,7 +20,7 @@
 //! tail never falls, and a fading freeze cannot be cleared.
 //!
 //! Retired, its lines are emptied, in the same time however long they are
-//! (see [`crate::dsp::DelayLine::clear`]), and its dampers zeroed; nothing
+//! (see [`crate::dsp::DelayLine::clear_lazily`]), and its dampers zeroed; nothing
 //! else changes.
 
 use super::inputs::INPUTS;
@@ -101,8 +101,7 @@ impl Ringing {
 impl Reverb {
     /// After a block of `frames`: notes how loud it rang, and starts a
     /// fresh tail once its lines hold only zeros.
-    pub(super) fn ring(&mut self, frames: usize, feed: f32) {
-        let held = self.network.take_loudest();
+    pub(super) fn ring(&mut self, frames: usize, feed: f32, held: f32) {
         let (left, right) = self.inputs.blocks();
         let sounds = |block: &[f32]| block[..frames].iter().any(|&x| x != 0.0);
         let fed = sounds(left) || (self.inputs.right_active() && sounds(right));
@@ -192,6 +191,7 @@ impl Reverb {
     pub(super) fn rest_retire(&mut self) {
         self.diffuser.clear();
         self.network.clear();
+        self.emptied = true;
         self.input_filters
             .iter_mut()
             .for_each(|damper| damper.reset());

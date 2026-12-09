@@ -151,6 +151,9 @@ pub struct Reverb {
     /// How loud it has rung, for the holder that retires its tail (see
     /// [`rest`]).
     ringing: Ringing,
+    /// Whether a line emptied by a retire has yet to refill, so it is read
+    /// and written `EMPTIED` (see [`crate::dsp::DelayLine`]).
+    emptied: bool,
 }
 
 impl Reverb {
@@ -192,6 +195,7 @@ impl Reverb {
             network: FeedbackNetwork::new(&lines),
             last_frame: 0,
             ringing: Ringing::silent(),
+            emptied: false,
         };
         for control in [ROOM_SIZE, DECAY, DAMPING, WET, DRY, WIDTH, FREEZE] {
             if let Some(value) = reverb.cells.load(control) {
@@ -212,9 +216,23 @@ impl Reverb {
         Tuning::new(self.sample_rate, self.room_size, self.decay, self.freeze)
     }
 
-    /// Plays frame `i`; returns the loudest it fed its diffuser.
+    /// Plays `frames` frames, `EMPTIED` while a line refills after a
+    /// retire; returns the loudest it fed its diffuser and wrote into its
+    /// network.
+    fn process_as<const EMPTIED: bool>(&mut self, frames: usize) -> (f32, f32) {
+        let (mut feed, mut held) = (0.0f32, 0.0f32);
+        for i in 0..frames {
+            let (fed, wrote) = self.process_sample::<EMPTIED>(i);
+            feed = feed.max(fed);
+            held = held.max(wrote);
+        }
+        (feed, held)
+    }
+
+    /// Plays frame `i`; returns the loudest it fed its diffuser and wrote
+    /// into its network.
     #[inline]
-    fn process_sample(&mut self, i: usize) -> f32 {
+    fn process_sample<const EMPTIED: bool>(&mut self, i: usize) -> (f32, f32) {
         let left = self.inputs.left(i);
         let right = if self.inputs.right_active() {
             self.inputs.right(i)
@@ -245,9 +263,9 @@ impl Reverb {
         let mut frame: Frame =
             std::array::from_fn(|ch| if ch % 2 == 0 { feed_left } else { feed_right });
 
-        self.diffuser.process(&mut frame, from, to, s);
+        self.diffuser.process::<EMPTIED>(&mut frame, from, to, s);
         let loop_damping = self.damping * LOOP_DAMPING * listening;
-        let tail = self.network.process(&frame, from, to, s, loop_damping);
+        let (tail, wrote) = (self.network).process::<EMPTIED>(&frame, from, to, s, loop_damping);
 
         let early = EARLY_LEVEL * listening;
         let wet_left = WET_LEVEL * (tap(&tail, &TAIL_LEFT) + early * tap(&frame, &EARLY_LEFT));
@@ -262,7 +280,7 @@ impl Reverb {
         let out_right = dry * right + same * wet_right + cross * wet_left;
         let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
         self.outputs.set(i, finite(out_left), finite(out_right));
-        feed_left.abs().max(feed_right.abs())
+        (feed_left.abs().max(feed_right.abs()), wrote)
     }
 }
 
@@ -272,13 +290,17 @@ impl Module for Reverb {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        let mut feed = 0.0f32;
-        for i in 0..frames {
-            feed = feed.max(self.process_sample(i));
-        }
+        let (feed, held) = match self.emptied {
+            false => self.process_as::<false>(frames),
+            true => {
+                let rang = self.process_as::<true>(frames);
+                self.emptied = !(self.diffuser.is_whole() && self.network.is_whole());
+                rang
+            }
+        };
         if frames > 0 {
             self.last_frame = frames - 1;
-            self.ring(frames, feed);
+            self.ring(frames, feed, held);
         }
         true
     }

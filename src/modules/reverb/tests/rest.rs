@@ -92,6 +92,7 @@ fn a_retired_reverb_rests_and_plays_a_strike_as_a_fresh_one() {
     assert!(r.tail().unwrap().cleared.is_some());
     r.retire();
     assert_eq!(r.tail(), None, "nothing is left in its lines");
+    assert!(r.emptied, "its lines refill masked");
     let out = run(&mut r, &silence(0.003));
     assert!(
         out.iter().all(|&x| x == 0.0),
@@ -105,6 +106,7 @@ fn a_retired_reverb_rests_and_plays_a_strike_as_a_fresh_one() {
     strike.extend(silence(1.0));
     let bits = |out: Vec<f32>| out.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(run(&mut r, &strike)), bits(run(&mut fresh, &strike)));
+    assert!(!r.emptied, "refilled, it plays on the plain path");
 }
 
 /// Frozen, or fading into or out of freeze, it loses nothing: its tail
