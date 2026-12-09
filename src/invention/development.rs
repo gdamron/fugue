@@ -318,6 +318,8 @@ impl Module for DevelopmentModule {
                 return true;
             }
             self.catch_up(frames);
+        } else if resting_on {
+            self.rest.retire_due(&mut self.graph);
         }
         self.process_graph(frames);
         if resting_on {
@@ -325,8 +327,8 @@ impl Module for DevelopmentModule {
             let (outputs, routes) = (&self.output_buffers, &self.outputs);
             self.rest.consider(graph, inputs, outputs, routes, frames);
             if !self.rest.resting {
-                let graph = &mut self.graph;
-                self.rest.retire(graph, inputs, outputs, routes, frames);
+                self.rest
+                    .consider_tails(graph, inputs, outputs, routes, frames);
             }
             if self.rest.resting {
                 // Silent through this block: silent through every frame a

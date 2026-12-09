@@ -14,9 +14,13 @@
 //!
 //! and once every tail can be cleared and the instance would then rest by
 //! the rule (every other module in it would rest). It clears them
-//! ([`Module::retire`](crate::Module::retire)); the next block plays the
-//! silence they now hold, and the instance rests by the rule as it does
-//! after any silence. Retiring never rests an instance itself.
+//! ([`Module::retire`](crate::Module::retire)) as the next block starts,
+//! unless a write reached it meanwhile or a tail can no longer be cleared;
+//! that block plays the silence they now hold, and the instance rests by
+//! the rule as it does after any silence. Retiring never rests an instance
+//! itself. Deciding and clearing fall in different blocks, so neither
+//! block does the work of both: the block that clears renders voices that
+//! are already asleep.
 //!
 //! How far under its peak a tail must fall is the render's choice
 //! ([`RetiringScope`]): 80 dB unless a test or bench says otherwise,
@@ -88,6 +92,8 @@ pub(super) struct Tails {
     cleared: Box<[Option<Cleared>]>,
     /// Frames every tail and the outputs have stayed quiet for.
     quiet: u64,
+    /// Whether its tails retire as the next block starts.
+    due: bool,
     /// Tails retired since it was built.
     retired: u64,
 }
@@ -103,6 +109,7 @@ impl Tails {
             ringing,
             cleared: vec![None; graph.modules.len()].into_boxed_slice(),
             quiet: 0,
+            due: false,
             retired: 0,
         }
     }
@@ -121,6 +128,7 @@ impl Tails {
     /// The instance woke: what it holds is struck afresh.
     pub(super) fn woke(&mut self) {
         self.quiet = 0;
+        self.due = false;
     }
 
     /// After a processed block: counts how long every tail and the
@@ -162,14 +170,20 @@ impl Tails {
         self.quiet >= hold && clearable
     }
 
-    /// Clears every tail that can be cleared.
+    /// Clears every tail, when every tail it holds can still be cleared.
     fn retire(&mut self, graph: &mut CompiledDevelopmentGraph) {
+        let clearable = (self.ringing.iter())
+            .filter_map(|&m| graph.modules[m].module().tail())
+            .all(|tail| tail.cleared.is_some());
+        if !clearable {
+            return;
+        }
         for &m in self.ringing.iter() {
-            if self.cleared[m].take().is_some() {
-                graph.modules[m].module_mut().retire();
+            let module = graph.modules[m].module_mut();
+            if module.tail().is_some() {
+                module.retire();
             }
         }
-        self.quiet = 0;
         self.retired += 1;
     }
 
@@ -182,12 +196,29 @@ impl Tails {
 }
 
 impl Resting {
-    /// After a processed block that did not put it to rest: retires the
-    /// tails its modules hold once nobody can hear them, when it would then
-    /// rest by the rule.
-    pub(in crate::invention::development) fn retire(
+    /// As a block starts, before it is processed: clears the tails the last
+    /// block found nobody can hear, unless a write reached the instance
+    /// since.
+    pub(in crate::invention::development) fn retire_due(
         &mut self,
         graph: &mut CompiledDevelopmentGraph,
+    ) {
+        if !std::mem::take(&mut self.tails.due) {
+            return;
+        }
+        self.tails.quiet = 0;
+        if !self.dirty && !warming() && retiring().is_some() {
+            self.tails.retire(graph);
+        }
+    }
+
+    /// After a processed block that did not put it to rest: finds whether
+    /// the tails its modules hold are past anyone hearing, and the instance
+    /// would then rest by the rule, so that they retire as the next block
+    /// starts.
+    pub(in crate::invention::development) fn consider_tails(
+        &mut self,
+        graph: &CompiledDevelopmentGraph,
         inputs: &[[f32; MAX_BLOCK]],
         outputs: &[[f32; MAX_BLOCK]],
         routes: &[ExternalOutputRoute],
@@ -207,10 +238,7 @@ impl Resting {
         let rests = !waiting
             && self.classify(graph, inputs, frames, true).is_some()
             && self.routes_silent(routes);
-        if rests {
-            self.tails.retire(graph);
-        } else {
-            self.tails.forget();
-        }
+        self.tails.due = rests;
+        self.tails.forget();
     }
 }
