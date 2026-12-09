@@ -7,6 +7,8 @@ pub const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 pub struct SampleInstrumentOutputs {
     audio_left: [f32; MAX_BLOCK],
     audio_right: [f32; MAX_BLOCK],
+    /// The frame last written: the one a rest holds.
+    last: usize,
 }
 
 impl SampleInstrumentOutputs {
@@ -14,11 +16,13 @@ impl SampleInstrumentOutputs {
         Self {
             audio_left: [0.0; MAX_BLOCK],
             audio_right: [0.0; MAX_BLOCK],
+            last: 0,
         }
     }
 
     #[inline]
     pub fn set(&mut self, i: usize, left: f32, right: f32) {
+        self.last = i;
         self.audio_left[i] = left;
         self.audio_right[i] = right;
     }
@@ -30,6 +34,12 @@ impl SampleInstrumentOutputs {
             0 => &self.audio_left,
             _ => &self.audio_right,
         }
+    }
+
+    /// Whether every output carried exactly zero on the last frame written,
+    /// so holding it while resting holds silence.
+    pub fn ended_silent(&self) -> bool {
+        self.audio_left[self.last] == 0.0 && self.audio_right[self.last] == 0.0
     }
 
     pub fn get(&self, port: &str) -> Result<f32, String> {

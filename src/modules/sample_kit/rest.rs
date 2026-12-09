@@ -2,6 +2,11 @@
 //! (see `crate::traits::rest`): once every slot has played through and
 //! its fades have ended, it sounds nothing and keeps no time until `play`
 //! rises. `key` is read only as `play` rises, so it need not hold.
+//!
+//! Its outputs must also have carried exactly zero on the last frame it
+//! played: a resting instance holds what each output last carried, and a
+//! sound that finished on that frame would be held where
+//! playing on would have fallen to zero.
 
 use super::SampleKit;
 use crate::traits::rest::{Ports, Skip};
@@ -12,7 +17,9 @@ const PLAY: Ports = 0b1;
 impl SampleKit {
     /// No slot sounds or fades, and no play waits to be taken.
     fn quiet(&self) -> bool {
-        !self.fresh_plays && !self.voices.iter().any(|voice| voice.audible())
+        !self.fresh_plays
+            && !self.voices.iter().any(|voice| voice.audible())
+            && self.outputs.ended_silent()
     }
 
     /// Still while quiet and `play` holds; never while a slot sounds.

@@ -2,6 +2,11 @@
 //! rest (see `crate::traits::rest`): once a one-shot has played through,
 //! or before it first plays, it sounds nothing and keeps no time until
 //! `play` rises. A looping sample keeps playing, so its voice stays awake.
+//!
+//! Its outputs must also have carried exactly zero on the last frame it
+//! played: a resting instance holds what each output last carried, and a
+//! sound or an `end` mark that finished on that frame would be held where
+//! playing on would have fallen to zero.
 
 use super::SamplePlayer;
 use crate::traits::rest::{Ports, Skip};
@@ -12,7 +17,7 @@ const PLAY: Ports = 0b1;
 impl SamplePlayer {
     /// Neither playing nor about to mark a start.
     fn stopped(&self) -> bool {
-        !self.playing && !self.pending_start_gate
+        !self.playing && !self.pending_start_gate && self.outputs.ended_silent()
     }
 
     /// Still while stopped and `play` holds; never while it plays.

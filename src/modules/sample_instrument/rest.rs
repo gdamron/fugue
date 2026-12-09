@@ -4,6 +4,11 @@
 //! level still listed as gliding lands on its target a frame later, so it
 //! rests only once that list is empty. `frequency` and `velocity` are read
 //! only as the gate rises, so they need not hold.
+//!
+//! Its outputs must also have carried exactly zero on the last frame it
+//! played: a resting instance holds what each output last carried, and a
+//! sound that finished on that frame would be held where
+//! playing on would have fallen to zero.
 
 use super::SampleInstrument;
 use crate::traits::rest::{Ports, Skip};
@@ -19,6 +24,7 @@ impl SampleInstrument {
             && !self.fresh_notes
             && !self.releasing
             && !self.voices.iter().any(|voice| voice.audible())
+            && self.outputs.ended_silent()
     }
 
     /// Still while quiet and `gate` holds; never while a note sounds.

@@ -1,12 +1,14 @@
 //! A voice that plays samples rests between notes and renders bit for bit
 //! as it does with resting off: a one-shot sample player, an instrument
 //! zone with a sustain loop, a kit slot and a slice, each under an
-//! envelope or alone. A looping sample keeps its voice awake.
+//! envelope or alone. A looping sample keeps its voice awake, and a mark
+//! one player sends another on a block's last frame is not held through a
+//! rest.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use fugue::{Invention, RenderEngine};
+use fugue::{ControlValue, Invention, RenderEngine};
 use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
@@ -175,4 +177,99 @@ fn a_looping_sample_keeps_its_voice_awake() {
     let looping = one_shot(json!({ "asset": sample(), "loop": true, "autoplay": true }));
     let rested = identical("a looping sample_player", voice(looping, "play", true));
     assert_eq!(rested, 0, "a looping sample never rests");
+}
+
+/// A 48 kHz mono file of `frames` frames at `level`, written once per name.
+fn flat(name: &str, frames: usize, level: f32) -> String {
+    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+    let path = DIR
+        .get_or_init(|| tempfile::tempdir().unwrap())
+        .path()
+        .join(name);
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    for _ in 0..frames {
+        writer.write_sample(level).unwrap();
+    }
+    writer.finalize().unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// Player `a`'s end mark plays `b`, a one-frame hit, through `mute`, a vca
+/// closed until `open` is written. `start` and `speed` play and pitch `a`.
+fn chained() -> Invention {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "a", "type": "sample_player",
+              "config": { "asset": flat("two.wav", 2, 0.25) } },
+            { "id": "b", "type": "sample_player",
+              "config": { "asset": flat("hit.wav", 1, 0.5) } },
+            { "id": "mute", "type": "vca", "config": { "level": 0.0 } }
+        ],
+        "connections": [
+            { "from": "a", "from_port": "end", "to": "b", "to_port": "play" },
+            { "from": "b", "from_port": "audio_left", "to": "mute", "to_port": "audio" }
+        ],
+        "outputs": [{ "name": "audio", "from": "mute", "from_port": "audio" }],
+        "controls": [
+            { "name": "start", "module": "a", "control": "play" },
+            { "name": "speed", "module": "a", "control": "pitch_ratio" },
+            { "name": "open", "module": "mute", "control": "level" }
+        ] });
+    let piece = json!({ "version": "1.0.0",
+        "developments": [{ "name": "chain", "definition": voice }],
+        "modules": [{ "id": "v", "type": "chain" }, { "id": "dac", "type": "dac" }],
+        "connections": [{ "from": "v", "from_port": "audio", "to": "dac", "to_port": "audio_left" }] });
+    Invention::from_json(&piece.to_string()).unwrap()
+}
+
+/// Block `FIRST` starts `a` slowly enough that its end mark, and so `b`'s
+/// muted hit, falls on the last frame of the block after; block `AGAIN`
+/// opens `mute` and starts `a` fast enough that both fall on that block's
+/// first frame.
+const FIRST: usize = 10;
+const AGAIN: usize = 40;
+
+fn render_chained(resting: bool) -> (Vec<f32>, usize) {
+    let mut engine = RenderEngine::new(RATE);
+    engine.set_resting(resting);
+    engine.load_invention(chained()).unwrap();
+    engine.set_block_size(BLOCK);
+    let (mut out, mut rested) = (Vec::new(), 0);
+    let mut block = [0.0f32; BLOCK * 2];
+    for b in 0..60 {
+        let write = |name: &str, value| engine.set_control("v", name, value).unwrap();
+        // A two-frame sample over two blocks, then over one frame.
+        if b == FIRST {
+            write("speed", ControlValue::Number(2.0 / (2 * BLOCK) as f32));
+            write("start", ControlValue::Bool(true));
+        }
+        if b == AGAIN {
+            write("open", ControlValue::Number(1.0));
+            write("speed", ControlValue::Number(2.0));
+            write("start", ControlValue::Bool(true));
+        }
+        engine.render_interleaved(&mut block).unwrap();
+        out.extend(block.iter().step_by(2));
+        rested += usize::from(engine.resting_instances() > 0);
+    }
+    (out, rested)
+}
+
+/// A player's end mark on a block's last frame, into another player that
+/// is muted then, is not held while the voice rests: the next mark, on
+/// the first frame it wakes in, still plays the other.
+#[test]
+fn a_mark_on_a_blocks_last_frame_is_not_held_through_a_rest() {
+    let (off, _) = render_chained(false);
+    let (on, rested) = render_chained(true);
+    let hits: Vec<usize> = (0..off.len()).filter(|&i| off[i] != 0.0).collect();
+    assert_eq!(hits, [AGAIN * BLOCK], "b plays as the voice opens");
+    assert!(rested > 0, "the voice rests between the marks");
+    assert_eq!(on, off);
 }
