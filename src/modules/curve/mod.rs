@@ -27,6 +27,7 @@ use crate::{Module, MAX_BLOCK};
 use self::line::{read_line, Line, POINTS_KEY};
 
 mod line;
+mod rest;
 #[cfg(test)]
 mod tests;
 
@@ -163,6 +164,14 @@ impl Module for Curve {
             }
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

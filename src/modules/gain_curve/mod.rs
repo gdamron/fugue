@@ -30,6 +30,7 @@ use crate::{Module, MAX_BLOCK};
 use self::controls::*;
 
 mod controls;
+mod rest;
 #[cfg(test)]
 mod tests;
 
@@ -154,6 +155,14 @@ impl Module for GainCurve {
             *out = gain_change(level_to_decibels(level), t, s, w);
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {
