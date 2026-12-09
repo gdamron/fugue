@@ -19,6 +19,8 @@
 //!   after it (on), or of the last block that sounded and the one before it
 //!   (off): a voice that falls asleep plays out the 24 frames it rendered
 //!   last, then exact silence, so it fell asleep in one of those two;
+//! - `deciding_ms` (on only): the block before the eight retired, in which
+//!   they were found past hearing (they are cleared as the next starts);
 //! - `ringing_ms`: the median block while all eight ring, for scale.
 
 use std::error::Error;
@@ -60,13 +62,13 @@ fn piece(model: &str) -> Value {
                 { "note": null }] } }),
         json!({ "id": "dac", "type": "dac", "config": { "soft_clip": false } }),
     ];
-    let mut connections = vec![
-        json!({ "from": "clock", "from_port": "beat", "to": "seq", "to_port": "clock" }),
-    ];
+    let mut connections =
+        vec![json!({ "from": "clock", "from_port": "beat", "to": "seq", "to_port": "clock" })];
     for v in 0..VOICES {
         let id = format!("v{v}");
         modules.push(json!({ "id": id, "type": "struck" }));
-        connections.push(json!({ "from": "seq", "from_port": "gate", "to": id, "to_port": "gate" }));
+        connections
+            .push(json!({ "from": "seq", "from_port": "gate", "to": id, "to_port": "gate" }));
         // Eight voices at -20 dBFS summed stay under full scale.
         connections.push(json!({ "from": id, "from_port": "audio", "to": "dac",
             "to_port": "audio_left" }));
@@ -76,8 +78,9 @@ fn piece(model: &str) -> Value {
         "modules": modules, "connections": connections })
 }
 
-/// One timed render: the event block and the median ringing block, in ms.
-fn run(json: &str, seconds: f64, retiring: bool) -> Result<(f64, f64), Box<dyn Error>> {
+/// One timed render: the event block, the deciding block (on) and the
+/// median ringing block, in ms.
+fn run(json: &str, seconds: f64, retiring: bool) -> Result<[f64; 3], Box<dyn Error>> {
     let mut engine = RenderEngine::new(RATE);
     engine.set_retiring(retiring);
     engine.load_json(json)?;
@@ -99,19 +102,21 @@ fn run(json: &str, seconds: f64, retiring: bool) -> Result<(f64, f64), Box<dyn E
     if !resting.iter().any(|&n| n >= VOICES) {
         return Err("the voices never rested".into());
     }
+    let mut deciding = 0.0;
     let event = if retiring {
-        let at = (retired.iter().position(|&n| n >= VOICES as u64))
-            .ok_or("the tails never retired")?;
+        let at =
+            (retired.iter().position(|&n| n >= VOICES as u64)).ok_or("the tails never retired")?;
         if retired[at] != VOICES as u64 || (at > 0 && retired[at - 1] != 0) {
             return Err("the eight did not retire in one block".into());
         }
+        deciding = times[at - 1];
         times[at].max(times[at + 1])
     } else {
         times[sounded].max(times[sounded - 1])
     };
     // While the eight ring: from 0.2 s on, a second's worth.
     let ringing = median(times[blocks / 20..blocks / 20 + 375].to_vec());
-    Ok((event, ringing))
+    Ok([event, deciding, ringing])
 }
 
 fn median(mut values: Vec<f64>) -> f64 {
@@ -134,20 +139,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     let seconds = if model == "modal" { 4.0 } else { 24.0 };
     let (mut on, mut off) = (Vec::new(), Vec::new());
     for n in 0..runs {
-        let order = if n % 2 == 0 { [true, false] } else { [false, true] };
+        let order = if n % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        };
         for retiring in order {
-            let (event, ringing) = run(&json, seconds, retiring)?;
+            let [event, deciding, ringing] = run(&json, seconds, retiring)?;
             println!(
                 "{}",
-                json!({ "retiring": retiring, "run": n, "event_ms": event, "ringing_ms": ringing })
+                json!({ "retiring": retiring, "run": n, "event_ms": event,
+                    "deciding_ms": deciding, "ringing_ms": ringing })
             );
-            if retiring { &mut on } else { &mut off }.push((event, ringing));
+            if retiring { &mut on } else { &mut off }.push([event, deciding, ringing]);
         }
     }
-    let summary = |runs: &[(f64, f64)]| {
+    let summary = |runs: &[[f64; 3]]| {
         json!({
-            "event_ms": median(runs.iter().map(|r| r.0).collect()),
-            "ringing_ms": median(runs.iter().map(|r| r.1).collect()),
+            "event_ms": median(runs.iter().map(|r| r[0]).collect()),
+            "deciding_ms": median(runs.iter().map(|r| r[1]).collect()),
+            "ringing_ms": median(runs.iter().map(|r| r[2]).collect()),
         })
     };
     println!(

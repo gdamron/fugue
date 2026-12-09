@@ -265,7 +265,8 @@ fn retiring_resonator_voices_keep_the_audio_thread_clean() {
     // 20 dB under its peak, a tail retires within the blocks a voice gets.
     let _retiring = RetiringScope::enter(Some(threshold(20.0)));
     let config = serde_json::json!({ "voice_count": 4 });
-    let reached = exercise_in(ringing_rig(), RINGING, &config).unwrap_or_else(|why| panic!("{why}"));
+    let reached =
+        exercise_in(ringing_rig(), RINGING, &config).unwrap_or_else(|why| panic!("{why}"));
     assert!(reached.retired >= 2, "tails retired: {}", reached.retired);
     assert!(!reached.allocated);
 }

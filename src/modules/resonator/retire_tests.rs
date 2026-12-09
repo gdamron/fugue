@@ -53,7 +53,11 @@ fn a_struck_resonator_tells_how_far_under_its_peak_it_is() {
         last = tail.level;
     }
     assert!(last < 1.0e-2, "half a second on it has fallen: {last}");
-    let cleared = r.tail().unwrap().cleared.expect("a modal tail can be cleared");
+    let cleared = r
+        .tail()
+        .unwrap()
+        .cleared
+        .expect("a modal tail can be cleared");
     assert_eq!(cleared.skip, r_rest_skip_once_asleep());
 }
 
@@ -78,7 +82,10 @@ fn a_retired_resonator_is_at_rest_with_its_grid_and_limiter_kept() {
         assert_eq!(r.limiter.peak(), peak, "the limiter is kept");
         assert_eq!(r.tail(), None, "it holds no tail");
         block(&mut r, audio, false);
-        assert!(r.audio[..HOST].iter().all(|&x| x == 0.0), "it plays silence");
+        assert!(
+            r.audio[..HOST].iter().all(|&x| x == 0.0),
+            "it plays silence"
+        );
         assert!(
             matches!(r.skip(&Unbounded), Skip::Exact(_)),
             "model {model}, audio {audio}: at rest"
@@ -148,7 +155,10 @@ fn a_tail_that_a_clear_would_change_cannot_be_cleared() {
     }
     assert!(cleared(&struck), "the glide arrived");
     struck.set_control("model", 2.0).unwrap();
-    assert!(cleared(&struck), "strings struck before keep ringing as they were");
+    assert!(
+        cleared(&struck),
+        "strings struck before keep ringing as they were"
+    );
 }
 
 #[test]
