@@ -16,10 +16,10 @@ use crate::traits::rest::{Ports, Skip};
 
 /// Every input, by bit: what it gathers while resting must be what it
 /// gathered last, so each must hold.
-const HELD: Ports = 1 << AUDIO_IN | 1 << FREQUENCY_IN | 1 << STRUM_IN | 1 << DAMPING_IN;
+pub(super) const HELD: Ports = 1 << AUDIO_IN | 1 << FREQUENCY_IN | 1 << STRUM_IN | 1 << DAMPING_IN;
 
 /// `audio`, by bit: sound into it would strike a voice.
-const AUDIO: Ports = 1 << AUDIO_IN;
+pub(super) const AUDIO: Ports = 1 << AUDIO_IN;
 
 impl Resonator {
     /// Whether it plays zeros and keeps nothing moving but its block grid

@@ -1,6 +1,7 @@
 //! The resonator's declared controls.
 
 use super::voices::{MODELS, VOICES};
+use super::Resonator;
 use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
 
 pub(super) const MODEL: ControlIndex = ControlIndex(0);
@@ -88,4 +89,24 @@ pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 /// Each control's starting value, in table order.
 pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
     DECLS.iter().map(|decl| decl.default)
+}
+
+impl Resonator {
+    /// Moves a shape control: at once before anything is heard, gliding after.
+    pub(super) fn shape(&mut self, control: ControlIndex, value: f32) -> f32 {
+        let value = value.clamp(0.0, 1.0);
+        let heard = self.heard;
+        let ramp = match control {
+            STRUCTURE => &mut self.structure,
+            BRIGHTNESS => &mut self.brightness,
+            DAMPING => &mut self.damping,
+            _ => &mut self.position,
+        };
+        if heard {
+            ramp.set_target(value);
+        } else {
+            ramp.snap(value);
+        }
+        value
+    }
 }

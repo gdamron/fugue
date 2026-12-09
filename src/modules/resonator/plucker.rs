@@ -56,6 +56,16 @@ impl Plucker {
         self.quiet = 0;
     }
 
+    /// Stops the pluck at once and empties the comb and filter, so the
+    /// next pluck starts clean. The noise source keeps its place: it is
+    /// read only during a burst.
+    pub(super) fn reset(&mut self) {
+        self.remaining = 0;
+        self.quiet = usize::MAX;
+        self.comb.clear();
+        self.filter.reset();
+    }
+
     /// Whether the plucker has anything left to play.
     pub(super) fn is_sounding(&self) -> bool {
         self.remaining > 0 || self.quiet < self.comb.len()
