@@ -198,7 +198,7 @@ impl Tails {
 impl Resting {
     /// As a block starts, before it is processed: clears the tails the last
     /// block found nobody can hear, unless a write reached the instance
-    /// since.
+    /// since or one waits to land in it.
     pub(in crate::invention::development) fn retire_due(
         &mut self,
         graph: &mut CompiledDevelopmentGraph,
@@ -207,7 +207,7 @@ impl Resting {
             return;
         }
         self.tails.quiet = 0;
-        if !self.dirty && !warming() && retiring().is_some() {
+        if !self.dirty && !warming() && retiring().is_some() && !automation_waiting(graph) {
             self.tails.retire(graph);
         }
     }
@@ -234,11 +234,15 @@ impl Resting {
         if !self.tails.ripe(graph, outputs, frames, threshold) {
             return;
         }
-        let waiting = (graph.modules.iter()).any(|m| m.module().automation_waiting());
-        let rests = !waiting
+        let rests = !automation_waiting(graph)
             && self.classify(graph, inputs, frames, true).is_some()
             && self.routes_silent(routes);
         self.tails.due = rests;
         self.tails.forget();
     }
+}
+
+/// Whether a write waits to land in a module of `graph`.
+fn automation_waiting(graph: &CompiledDevelopmentGraph) -> bool {
+    (graph.modules.iter()).any(|m| m.module().automation_waiting())
 }
