@@ -179,6 +179,12 @@ impl Svf {
         }
     }
 
+    /// Whether the filter holds nothing: fed zeros, it plays zeros and
+    /// stays as it is.
+    pub fn is_silent(&self) -> bool {
+        self.first == 0.0 && self.second == 0.0
+    }
+
     /// Clears the filter's memory.
     pub fn reset(&mut self) {
         self.first = 0.0;

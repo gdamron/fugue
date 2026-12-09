@@ -33,6 +33,7 @@ mod controls;
 mod damping_input_tests;
 mod limiter;
 mod plucker;
+mod rest;
 #[cfg(test)]
 mod string_tests;
 mod sympathetic;
@@ -162,6 +163,9 @@ pub struct Resonator {
     /// The last engine block, played out while the next one gathers.
     ready_odd: [f32; ENGINE_BLOCK],
     ready_even: [f32; ENGINE_BLOCK],
+    /// The last frame of the last block processed: what the inputs held as
+    /// it went to rest.
+    last_frame: usize,
 
     inputs: [[f32; MAX_BLOCK]; 4],
     connected: [bool; 4],
@@ -204,6 +208,7 @@ impl Resonator {
             excitation: [0.0; ENGINE_BLOCK],
             ready_odd: [0.0; ENGINE_BLOCK],
             ready_even: [0.0; ENGINE_BLOCK],
+            last_frame: 0,
             inputs: [[0.0; MAX_BLOCK]; 4],
             connected: [false; 4],
             odd: [0.0; MAX_BLOCK],
@@ -348,7 +353,22 @@ impl Module for Resonator {
                 self.render_block();
             }
         }
+        if frames > 0 {
+            self.last_frame = frames - 1;
+        }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest_advance(frames);
     }
 
     fn inputs(&self) -> &[&str] {

@@ -51,6 +51,12 @@ impl DcBlocker {
         self.pole = (-TAU * cutoff_hz.max(0.0) / sample_rate.max(1) as f32).exp();
     }
 
+    /// Whether the blocker holds nothing: fed zeros, it plays zeros and
+    /// stays as it is.
+    pub fn is_silent(&self) -> bool {
+        self.input == 0.0 && self.output == 0.0
+    }
+
     /// Filters one sample.
     #[inline]
     pub fn process(&mut self, input: f32) -> f32 {

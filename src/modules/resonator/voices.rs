@@ -166,6 +166,21 @@ impl Voices {
         self.frequency[v]
     }
 
+    /// Whether every voice sleeps and nothing would strike one: each
+    /// excitation filter, input blocker and plucker holds nothing, and no
+    /// voice is moving between stereo placements. A block rendered then,
+    /// fed silence and no strum, plays silence and changes nothing but the
+    /// active voice's pitch, which the next block sets again.
+    pub(super) fn at_rest(&self) -> bool {
+        (0..VOICES).all(|v| {
+            self.wake[v].iter().all(|w| !w.awake)
+                && self.excitation_filter[v].is_silent()
+                && self.input_blocker[v].is_silent()
+                && !self.plucker[v].is_sounding()
+                && !self.split[v].is_gliding()
+        })
+    }
+
     /// Sets voice `v` up for `polyphony`: how many modes and strings it
     /// rings, and where in the stereo field it sits.
     fn configure(&mut self, v: usize, polyphony: usize) {
