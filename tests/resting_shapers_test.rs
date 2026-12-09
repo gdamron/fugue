@@ -1,7 +1,7 @@
 //! A voice that shapes its sound rests once its shapers hold nothing, and
 //! renders bit for bit as it does with resting off: a gain, a curve
 //! through (0, 0), and a compressor (follower, gain curve and gain) after
-//! the voice's vca. Shapers that hold a tail (drive, limiter) or keep time
+//! the voice's vca. A curve that lifts zero keeps it awake. Shapers that hold a tail (drive, limiter) or keep time
 //! (contour), and the macro oscillator, keep their voice awake.
 
 use fugue::{Invention, RenderEngine};
@@ -53,6 +53,18 @@ fn between(shaper: Value, input: &str, output: &str) -> Value {
         vec![shaper],
         &[("osc.audio", &into), (&out, "vca.audio")],
         "vca.audio",
+    )
+}
+
+/// `shaper` after the vca, playing the voice's output: its silence is
+/// what lets the voice rest.
+fn after(shaper: Value, input: &str, output: &str) -> Value {
+    let into = format!("shaper.{input}");
+    voice(
+        saw(),
+        vec![shaper],
+        &[("osc.audio", "vca.audio"), ("vca.audio", &into)],
+        &format!("shaper.{output}"),
     )
 }
 
@@ -138,13 +150,23 @@ fn shapers_holding_nothing_rest_and_sound_the_same() {
         "stage.audio",
     );
     for (name, voice) in [
-        ("gain", between(gain, "audio", "audio")),
-        ("curve", between(curve, "value", "value")),
+        ("gain", after(gain, "audio", "audio")),
+        ("curve", after(curve, "value", "value")),
         ("compressor", compressor),
     ] {
         let rested = identical(name, voice, 4, 16);
         assert!(rested > 1_000, "{name} rested {rested} blocks");
     }
+}
+
+/// A curve that maps silence to something else plays it on between notes,
+/// so its voice never falls silent.
+#[test]
+fn a_curve_that_lifts_zero_keeps_its_voice_awake() {
+    let points = json!([[-1.0, -0.5], [0.0, 0.2], [1.0, 0.5]]);
+    let curve = json!({ "id": "shaper", "type": "curve", "config": { "points": points } });
+    let voice = after(curve, "value", "value");
+    assert_eq!(identical("lifted curve", voice, 3, 8), 0, "it never rests");
 }
 
 #[test]
