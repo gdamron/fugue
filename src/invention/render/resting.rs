@@ -49,8 +49,9 @@ impl RenderEngine {
 
     /// Sets whether development instances retire a tail nobody can hear
     /// while this engine renders: a module that rings down (a resonator, a
-    /// delay with feedback), once nothing feeds it and it has fallen far
-    /// enough under its own peak, is cleared so its instance can rest. Acts only while resting
+    /// delay with feedback, a reverb), once nothing feeds it and it has
+    /// fallen far enough under its own peak, is cleared so its instance can
+    /// rest. Acts only while resting
     /// is on. For benches and tests that compare retiring against not; on
     /// by default. Takes effect from the next block rendered.
     pub fn set_retiring(&mut self, on: bool) {
