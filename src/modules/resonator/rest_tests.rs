@@ -88,26 +88,35 @@ fn ring_out(r: &mut Resonator, drive: Drive) {
 
 /// Every model, each way of striking, with `frequency` and `damping`
 /// patched or not, at a host block of 128 and of 37 frames.
-const DRIVES: [(f32, bool, Option<(f32, f32)>, usize); 8] = [
-    (0.0, false, None, 128),
-    (0.0, true, Some((330.0, 0.15)), 37),
-    (1.0, false, Some((330.0, 0.0)), 37),
-    (1.0, true, None, 128),
-    (2.0, false, None, 37),
-    (2.0, true, Some((330.0, 0.15)), 128),
-    (2.0, false, Some((330.0, 0.15)), 128),
-    (0.0, true, None, 37),
+const DRIVES: [Drive; 8] = [
+    drive(0.0, false, None, 128),
+    drive(0.0, true, Some((330.0, 0.15)), 37),
+    drive(1.0, false, Some((330.0, 0.0)), 37),
+    drive(1.0, true, None, 128),
+    drive(2.0, false, None, 37),
+    drive(2.0, true, Some((330.0, 0.15)), 128),
+    drive(2.0, false, Some((330.0, 0.15)), 128),
+    drive(0.0, true, None, 37),
 ];
+
+const fn drive(model: f32, audio: bool, patched: Option<(f32, f32)>, host: usize) -> Drive {
+    Drive {
+        model,
+        audio,
+        patched,
+        host,
+    }
+}
 
 #[test]
 fn moving_on_through_a_rest_is_rendering_it() {
-    for (model, audio, patched, host) in DRIVES {
-        let drive = Drive {
+    for drive in DRIVES {
+        let Drive {
             model,
             audio,
             patched,
             host,
-        };
+        } = drive;
         let (mut played, mut moved) = (build(drive), build(drive));
         ring_out(&mut played, drive);
         ring_out(&mut moved, drive);
