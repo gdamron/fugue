@@ -61,7 +61,7 @@ fn sampled_rig() -> Rig {
             { "id": "sus", "type": "sustain" },
             { "id": "player", "type": "sample_player", "config": { "asset": wav } },
             { "id": "kit", "type": "sample_kit", "config": {
-                "samples": [{ "key": 0, "asset": wav }] } },
+                "samples": [{ "key": 1, "asset": wav }] } },
             { "id": "slicer", "type": "sample_slicer", "config": {
                 "asset": { "path": wav },
                 "slices": [{ "start_frames": 0, "end_frames": 8 }] } },
