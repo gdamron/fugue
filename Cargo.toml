@@ -100,10 +100,6 @@ path = "examples/examples.rs"
 name = "engine_timing"
 path = "examples/engine_timing.rs"
 
-[[example]]
-name = "retire_timing"
-path = "examples/retire_timing.rs"
-
 # Keep dev builds debuggable while giving the audio hot path enough headroom
 # for high-polyphony inventions. Debug info and debug assertions stay enabled.
 [profile.dev.package.fugue]
