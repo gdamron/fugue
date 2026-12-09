@@ -24,6 +24,7 @@ use self::table::{ASSET, LOOP, MIN_RATIO, PITCH_RATIO, PLAY, PLAYING, TIME_RATIO
 
 mod inputs;
 mod outputs;
+mod rest;
 mod table;
 
 pub struct SamplePlayerFactory;
@@ -309,6 +310,14 @@ impl Module for SamplePlayer {
             self.publish_playing();
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {

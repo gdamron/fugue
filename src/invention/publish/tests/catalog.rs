@@ -297,7 +297,7 @@ pub(super) fn exercise_in(
         subject.rig.live.write_input(SUBJECT, port, 0.5).unwrap();
     }
     subject.clean_blocks("input writes", 2)?;
-    if type_id == "divisi" || type_id == super::catalog_voices::VOICED {
+    if type_id == "divisi" || super::catalog_voices::voiced(type_id) {
         // Notes that reach the allocator: its gate must rise and fall, and
         // a pitch repeat, for the voice a reused pitch returns to.
         for (frequency, gate) in [(440.0, 1.0), (440.0, 0.0), (660.0, 1.0), (660.0, 0.0)]
@@ -309,7 +309,7 @@ pub(super) fn exercise_in(
             live.write_input(SUBJECT, "gate", gate).unwrap();
             subject.clean_block(&format!("note, gate {gate} at {frequency}"))?;
         }
-        let voiced = type_id == super::catalog_voices::VOICED;
+        let voiced = super::catalog_voices::voiced(type_id);
         if voiced && crate::invention::development::rest::resting_on() {
             super::catalog_voices::rest_and_wake(&mut subject)?;
         }

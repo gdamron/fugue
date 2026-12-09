@@ -4,34 +4,98 @@
 //! scheduler, contended, and given notes its allocator hands out. With
 //! resting on, its voices also rest, wake to an automation write and to a
 //! note, warm up and move on through the time they rested, all clean.
-//! Many voices on one gate reach the warm-up budget, and an instance can
-//! be taken out while it rests, both clean as well.
+//! A voice of sample players rests and wakes clean too. Many voices on one
+//! gate reach the warm-up budget, and an instance can be taken out while it
+//! rests, both clean as well.
 
 use super::catalog::{exercise_in, Subject, DAC_ONLY, SUBJECT};
 use super::migrated::block_while_held;
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::invention::development::rest::RestingScope;
-use crate::module_config::tests::registry::base_config;
+use crate::module_config::tests::registry::{base_config, eight_frame_wav};
 
 /// The development the rig declares: the bundled pad's voice.
 pub(super) const VOICED: &str = "voiced_pad";
 
+/// A development whose voice plays every sample player on one gate.
+const SAMPLED: &str = "sampled_voice";
+
 /// Blocks a released voice gets to come to rest in.
 const REST_WITHIN: usize = 400;
 
-fn pad_rig() -> Rig {
-    let voice: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/voices/pad_voice.json"
-    ))
-    .unwrap();
+/// Whether `type_id` is one of the developments the rigs declare, which
+/// get notes and, resting on, rest and wake.
+pub(super) fn voiced(type_id: &str) -> bool {
+    matches!(type_id, VOICED | SAMPLED)
+}
+
+/// A rig declaring `voice` as the development `name`, beside a dac.
+fn voice_rig(name: &str, voice: serde_json::Value) -> Rig {
     let rig = serde_json::json!({
         "version": "1.0.0",
-        "developments": [{ "name": VOICED, "definition": voice }],
+        "developments": [{ "name": name, "definition": voice }],
         "modules": [{ "id": "dac", "type": "dac", "config": { "soft_clip": false } }],
         "connections": []
     });
     Rig::new(&rig.to_string())
+}
+
+fn pad_rig() -> Rig {
+    let voice = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/voices/pad_voice.json"
+    ));
+    voice_rig(VOICED, voice.unwrap())
+}
+
+/// A voice whose gate plays a sample player, a kit slot, a slice and an
+/// instrument's zone, mixed under an envelope.
+/// It exposes the envelope's attack, not its release: the catalog writes
+/// each control to the middle of its range, and a five-second release would
+/// keep the voices awake past the blocks they get to rest in.
+fn sampled_rig() -> Rig {
+    let wav = eight_frame_wav();
+    let voice = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "sus", "type": "sustain" },
+            { "id": "player", "type": "sample_player", "config": { "asset": wav } },
+            { "id": "kit", "type": "sample_kit", "config": {
+                "samples": [{ "key": 1, "asset": wav }] } },
+            { "id": "slicer", "type": "sample_slicer", "config": {
+                "asset": { "path": wav },
+                "slices": [{ "start_frames": 0, "end_frames": 8 }] } },
+            { "id": "zones", "type": "sample_instrument", "config": {
+                "zones": [{ "root_note": 60, "key_range": [0, 127], "asset": wav }] } },
+            { "id": "mix", "type": "mixer", "config": { "channel_count": 4 } },
+            { "id": "env", "type": "adsr", "config": { "release": 0.01 } },
+            { "id": "vca", "type": "vca" }
+        ],
+        "connections": [
+            { "from": "sus", "from_port": "gate", "to": "player", "to_port": "play" },
+            { "from": "sus", "from_port": "gate", "to": "kit", "to_port": "play" },
+            { "from": "sus", "from_port": "gate", "to": "slicer", "to_port": "play" },
+            { "from": "sus", "from_port": "gate", "to": "zones", "to_port": "gate" },
+            { "from": "sus", "from_port": "gate", "to": "env", "to_port": "gate" },
+            { "from": "player", "from_port": "audio_left", "to": "mix", "to_port": "audio.0" },
+            { "from": "kit", "from_port": "audio_left", "to": "mix", "to_port": "audio.1" },
+            { "from": "slicer", "from_port": "audio_left", "to": "mix", "to_port": "audio.2" },
+            { "from": "zones", "from_port": "audio_left", "to": "mix", "to_port": "audio.3" },
+            { "from": "mix", "from_port": "audio_left", "to": "vca", "to_port": "audio" },
+            { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" }
+        ],
+        "inputs": [
+            { "name": "frequency", "to": "zones", "to_port": "frequency" },
+            { "name": "gate", "to": "sus", "to_port": "gate" },
+            { "name": "pedal", "to": "sus", "to_port": "pedal" }
+        ],
+        "outputs": [{ "name": "audio", "from": "vca", "from_port": "audio" }],
+        "controls": [
+            { "name": "attack", "module": "env", "control": "attack" },
+            { "name": "zone_release", "module": "zones", "control": "release" }
+        ]
+    });
+    voice_rig(SAMPLED, voice)
 }
 
 #[test]
@@ -59,6 +123,16 @@ fn resting_voices_and_a_resting_mixer_keep_the_audio_thread_clean() {
     assert!(!reached.allocated);
     let reached = exercise_in(Rig::new(DAC_ONLY), "mixer", &base_config("mixer"))
         .unwrap_or_else(|why| panic!("mixer: {why}"));
+    assert!(!reached.allocated);
+}
+
+#[test]
+fn resting_sample_voices_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let config = serde_json::json!({ "voice_count": 4 });
+    let reached =
+        exercise_in(sampled_rig(), SAMPLED, &config).unwrap_or_else(|why| panic!("{why}"));
+    assert!(reached.scheduled > 0, "a scheduler ramped them");
     assert!(!reached.allocated);
 }
 

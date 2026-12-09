@@ -9,6 +9,8 @@ pub struct SamplePlayerOutputs {
     audio_right: [f32; MAX_BLOCK],
     start: [f32; MAX_BLOCK],
     end: [f32; MAX_BLOCK],
+    /// The frame last written: the one a rest holds.
+    last: usize,
 }
 
 impl SamplePlayerOutputs {
@@ -18,6 +20,7 @@ impl SamplePlayerOutputs {
             audio_right: [0.0; MAX_BLOCK],
             start: [0.0; MAX_BLOCK],
             end: [0.0; MAX_BLOCK],
+            last: 0,
         }
     }
 
@@ -30,6 +33,7 @@ impl SamplePlayerOutputs {
         start_gate: f32,
         end_gate: f32,
     ) {
+        self.last = i;
         self.audio_left[i] = audio_left;
         self.audio_right[i] = audio_right;
         self.start[i] = start_gate;
@@ -45,6 +49,15 @@ impl SamplePlayerOutputs {
             2 => &self.start,
             _ => &self.end,
         }
+    }
+
+    /// Whether every output carried exactly zero on the last frame written,
+    /// so holding it while resting holds silence.
+    pub fn ended_silent(&self) -> bool {
+        self.audio_left[self.last] == 0.0
+            && self.audio_right[self.last] == 0.0
+            && self.start[self.last] == 0.0
+            && self.end[self.last] == 0.0
     }
 
     pub fn get(&self, port: &str) -> Result<f32, String> {

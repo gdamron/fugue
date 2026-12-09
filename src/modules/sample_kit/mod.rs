@@ -40,6 +40,7 @@ use self::voice::Voice;
 mod controls;
 mod inputs;
 mod outputs;
+mod rest;
 mod voice;
 
 pub struct SampleKitFactory;
@@ -267,6 +268,14 @@ impl Module for SampleKit {
             self.outputs.set(i, left, right);
         }
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
     }
 
     fn inputs(&self) -> &[&str] {
