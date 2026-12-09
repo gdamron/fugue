@@ -90,6 +90,7 @@ fn a_retired_delay_rests_and_plays_a_strike_as_a_fresh_one() {
     assert!(d.tail().unwrap().cleared.is_some());
     d.retire();
     assert_eq!(d.tail(), None, "nothing is left in the line");
+    assert!(!d.line.is_whole(), "the line refills masked");
     let out = run(&mut d, &silence(0.003));
     assert!(
         out.iter().all(|&x| x == 0.0),
@@ -105,6 +106,7 @@ fn a_retired_delay_rests_and_plays_a_strike_as_a_fresh_one() {
     let (after, never) = (run(&mut d, &strike), run(&mut fresh, &strike));
     let bits = |out: &[f32]| out.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&after), bits(&never));
+    assert!(d.line.is_whole(), "refilled, it plays on the plain path");
 }
 
 /// A line far longer than its time still holds the strike after the
