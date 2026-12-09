@@ -196,6 +196,13 @@ impl Tails {
 }
 
 impl Resting {
+    /// A block played with resting off: a retire decided before it is
+    /// called off, and every tail is weighed afresh.
+    pub(in crate::invention::development) fn retiring_paused(&mut self) {
+        self.tails.due = false;
+        self.tails.quiet = 0;
+    }
+
     /// As a block starts, before it is processed: clears the tails the last
     /// block found nobody can hear, unless a write reached the instance
     /// since or one waits to land in it.

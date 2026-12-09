@@ -135,6 +135,41 @@ fn a_ringing_voice_retires_each_tail_then_rests() {
     assert_eq!(played.out, off.out);
 }
 
+/// A retire decided just before resting is turned off is called off: a
+/// strike played with resting off, its tail is weighed afresh once resting
+/// is back on.
+#[test]
+fn turning_resting_off_calls_off_a_retire_decided_before() {
+    let piece = rung(json!({ "decay": DECAY, "hold": 2400 }));
+    let first = render(&piece, ON, blocks(1)).retired_by(1).unwrap() / BLOCK;
+    let mut registry = ModuleRegistry::default();
+    registry.register(ResterFactory);
+    registry.register(RingerFactory);
+    let mut engine = RenderEngine::new(RATE);
+    engine.load_with(piece, registry).unwrap();
+    engine.set_block_size(BLOCK);
+    let mut block = [0.0f32; BLOCK * 2];
+    // Up to the block that decides the first retire.
+    for _ in 0..first - 1 {
+        engine.render_interleaved(&mut block).unwrap();
+    }
+    let mut played = (first - 1) * BLOCK;
+    assert_eq!(engine.tails_retired(), 0);
+    engine.set_resting(false);
+    // Through the next strike, until its gate has fallen.
+    while played < CYCLE + FALLS + BLOCK {
+        engine.render_interleaved(&mut block).unwrap();
+        played += BLOCK;
+    }
+    engine.set_resting(true);
+    // The new tail is far above the threshold: nothing retires until it
+    // has fallen 80 dB and held there.
+    for _ in 0..(9_206 / BLOCK) {
+        engine.render_interleaved(&mut block).unwrap();
+        assert_eq!(engine.tails_retired(), 0, "the new tail is cut");
+    }
+}
+
 /// A tail retires at the threshold the engine is given.
 #[test]
 fn the_threshold_sets_how_far_a_tail_falls() {

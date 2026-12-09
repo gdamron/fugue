@@ -339,6 +339,7 @@ impl Module for DevelopmentModule {
             }
         } else {
             self.rest.dirty = false;
+            self.rest.retiring_paused();
         }
         true
     }
