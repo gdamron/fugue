@@ -4,7 +4,7 @@
 //! scheduler, contended, and given notes its allocator hands out. With
 //! resting on, its voices also rest, wake to an automation write and to a
 //! note, warm up and move on through the time they rested, all clean.
-//! A voice of sample players rests and wakes clean too. Many voices on one
+//! A voice of sample players, and one of shapers, rest and wake clean too. Many voices on one
 //! gate reach the warm-up budget, and an instance can be taken out while it
 //! rests, both clean as well.
 
@@ -21,13 +21,17 @@ pub(super) const VOICED: &str = "voiced_pad";
 /// A development whose voice plays every sample player on one gate.
 const SAMPLED: &str = "sampled_voice";
 
+/// A development whose voice shapes a sawtooth: a gain and a curve before
+/// its vca, and a compressor after it.
+const SHAPED: &str = "shaped_voice";
+
 /// Blocks a released voice gets to come to rest in.
 const REST_WITHIN: usize = 400;
 
 /// Whether `type_id` is one of the developments the rigs declare, which
 /// get notes and, resting on, rest and wake.
 pub(super) fn voiced(type_id: &str) -> bool {
-    matches!(type_id, VOICED | SAMPLED)
+    matches!(type_id, VOICED | SAMPLED | SHAPED)
 }
 
 /// A rig declaring `voice` as the development `name`, beside a dac.
@@ -123,6 +127,57 @@ fn resting_voices_and_a_resting_mixer_keep_the_audio_thread_clean() {
     assert!(!reached.allocated);
     let reached = exercise_in(Rig::new(DAC_ONLY), "mixer", &base_config("mixer"))
         .unwrap_or_else(|why| panic!("mixer: {why}"));
+    assert!(!reached.allocated);
+}
+
+/// The shaped voice. Its follower releases fast enough to fall to zero
+/// within the blocks the voices get to rest in.
+fn shaped_rig() -> Rig {
+    let voice = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "sus", "type": "sustain" },
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sawtooth" } },
+            { "id": "trim", "type": "gain", "config": { "decibels": -6.0 } },
+            { "id": "bend", "type": "curve", "config": { "points": [[-1, -1], [0, 0], [1, 0.5]] } },
+            { "id": "env", "type": "adsr", "config": { "release": 0.01 } },
+            { "id": "vca", "type": "vca" },
+            { "id": "detector", "type": "follower", "config": { "release": 0.005 } },
+            { "id": "knee", "type": "gain_curve", "config": { "threshold": -24.0 } },
+            { "id": "stage", "type": "gain" }
+        ],
+        "connections": [
+            { "from": "sus", "from_port": "gate", "to": "env", "to_port": "gate" },
+            { "from": "osc", "from_port": "audio", "to": "trim", "to_port": "audio" },
+            { "from": "trim", "from_port": "audio", "to": "bend", "to_port": "value" },
+            { "from": "bend", "from_port": "value", "to": "vca", "to_port": "audio" },
+            { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" },
+            { "from": "vca", "from_port": "audio", "to": "detector", "to_port": "audio_left" },
+            { "from": "detector", "from_port": "level", "to": "knee", "to_port": "level" },
+            { "from": "knee", "from_port": "decibels", "to": "stage", "to_port": "decibels_mod" },
+            { "from": "vca", "from_port": "audio", "to": "stage", "to_port": "audio" }
+        ],
+        "inputs": [
+            { "name": "frequency", "to": "osc", "to_port": "frequency" },
+            { "name": "gate", "to": "sus", "to_port": "gate" },
+            { "name": "pedal", "to": "sus", "to_port": "pedal" }
+        ],
+        "outputs": [{ "name": "audio", "from": "stage", "from_port": "audio" }],
+        "controls": [
+            { "name": "attack", "module": "env", "control": "attack" },
+            { "name": "trim", "module": "trim", "control": "decibels" },
+            { "name": "ratio", "module": "knee", "control": "ratio" }
+        ]
+    });
+    voice_rig(SHAPED, voice)
+}
+
+#[test]
+fn resting_shaper_voices_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let config = serde_json::json!({ "voice_count": 4 });
+    let reached = exercise_in(shaped_rig(), SHAPED, &config).unwrap_or_else(|why| panic!("{why}"));
+    assert!(reached.scheduled > 0, "a scheduler ramped them");
     assert!(!reached.allocated);
 }
 
