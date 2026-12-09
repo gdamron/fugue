@@ -276,3 +276,23 @@ fn a_resumed_pluck_takes_the_pitch_its_voice_held_through_the_rest() {
         assert!(same, "block {n}");
     }
 }
+
+/// Whatever `audio` holds is gathered into every block a rest skips, so a
+/// sound held there, however quiet, keeps it awake: a block played on it
+/// could strike a voice. Ending on the voices' block grid, nothing of it is
+/// left gathered, and the sample is too quiet to stay in the excitation
+/// filter: only what is held says it.
+#[test]
+fn anything_held_at_audio_keeps_it_awake() {
+    let drive = drive(0.0, true, None, 128);
+    let mut r = build(drive);
+    ring_out(&mut r, drive);
+    let frames = ENGINE_BLOCK - r.gathered;
+    r.inputs[AUDIO_IN][..frames].fill(0.0);
+    r.inputs[AUDIO_IN][frames - 1] = 1.0e-30;
+    r.inputs[STRUM_IN][..frames].fill(0.0);
+    r.process(frames);
+    assert_eq!(r.gathered, 0, "ends on the grid");
+    assert_eq!(r.skip(&Unbounded), Skip::Never);
+    assert_eq!(r.silent_while(2), None);
+}
