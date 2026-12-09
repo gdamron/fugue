@@ -6,7 +6,7 @@
 //! note, warm up and move on through the time they rested, all clean.
 //! A voice of sample players, one of shapers, and one striking a resonator,
 //! rest and wake clean too, and a resonator's tail retires, clears and
-//! wakes clean. Many voices on one
+//! wakes clean, and so do a delay's. Many voices on one
 //! gate reach the warm-up budget, and an instance can be taken out while it
 //! rests, both clean as well.
 
@@ -30,6 +30,9 @@ const STRUCK: &str = "struck_voice";
 /// A development whose voice strikes a resonator that rings for seconds.
 const RINGING: &str = "ringing_voice";
 
+/// A development whose voice strikes a delay that repeats its strike.
+const ECHOING: &str = "echoing_voice";
+
 /// A development whose voice shapes a sawtooth: a gain and a curve before
 /// its vca, and a compressor after it.
 const SHAPED: &str = "shaped_voice";
@@ -40,7 +43,10 @@ const REST_WITHIN: usize = 400;
 /// Whether `type_id` is one of the developments the rigs declare, which
 /// get notes and, resting on, rest and wake.
 pub(super) fn voiced(type_id: &str) -> bool {
-    matches!(type_id, VOICED | SAMPLED | SHAPED | STRUCK | RINGING)
+    matches!(
+        type_id,
+        VOICED | SAMPLED | SHAPED | STRUCK | RINGING | ECHOING
+    )
 }
 
 /// A rig declaring `voice` as the development `name`, beside a dac.
@@ -269,6 +275,52 @@ fn retiring_resonator_voices_keep_the_audio_thread_clean() {
         exercise_in(ringing_rig(), RINGING, &config).unwrap_or_else(|why| panic!("{why}"));
     // A tail retires and is cleared before the automation write and the
     // note that follow wake the voices.
+    assert!(reached.retired >= 1, "tails retired: {}", reached.retired);
+    assert!(!reached.allocated);
+}
+
+/// A voice whose gate shapes a sine burst into a short delay that repeats
+/// it: the repeats fall away only slowly, so a voice rests once its tail
+/// retires. It exposes the delay's `time_mod_depth`, which moves nothing
+/// with `time_mod` unpatched: the catalog drives every exposed control to
+/// its ends, and feedback past 1 would never die away. Its time and length
+/// stay short, so a tail retires within the blocks a voice gets to rest in.
+fn echoing_rig() -> Rig {
+    let voice = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "sus", "type": "sustain" },
+            { "id": "env", "type": "adsr", "config": {
+                "attack": 0.001, "decay": 0.01, "sustain": 0.0, "release": 0.01 } },
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sine" } },
+            { "id": "vca", "type": "vca" },
+            { "id": "echo", "type": "delay",
+                "config": { "max_time": 0.02, "time": 0.01, "feedback": 0.5 } }
+        ],
+        "connections": [
+            { "from": "sus", "from_port": "gate", "to": "env", "to_port": "gate" },
+            { "from": "osc", "from_port": "audio", "to": "vca", "to_port": "audio" },
+            { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" },
+            { "from": "vca", "from_port": "audio", "to": "echo", "to_port": "audio" }
+        ],
+        "inputs": [
+            { "name": "frequency", "to": "osc", "to_port": "frequency" },
+            { "name": "gate", "to": "sus", "to_port": "gate" },
+            { "name": "pedal", "to": "sus", "to_port": "pedal" }
+        ],
+        "outputs": [{ "name": "audio", "from": "echo", "from_port": "audio" }],
+        "controls": [{ "name": "depth", "module": "echo", "control": "time_mod_depth" }]
+    });
+    voice_rig(ECHOING, voice)
+}
+
+#[test]
+fn retiring_delay_voices_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let _retiring = RetiringScope::enter(Some(threshold(20.0)));
+    let config = serde_json::json!({ "voice_count": 4 });
+    let reached =
+        exercise_in(echoing_rig(), ECHOING, &config).unwrap_or_else(|why| panic!("{why}"));
     assert!(reached.retired >= 1, "tails retired: {}", reached.retired);
     assert!(!reached.allocated);
 }

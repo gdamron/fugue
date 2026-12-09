@@ -3,8 +3,14 @@
 //! themselves (retiring off), on the native engine:
 //!
 //! ```text
-//! cargo run --release --example retire_timing -- [--runs N] [--model modal|sympathetic_strings]
+//! cargo run --release --example retire_timing -- [--runs N] [--model modal|sympathetic_strings|delay]
 //! ```
+//!
+//! `--model delay` times eight voices each striking a delay a minute long
+//! (`time` 0.3 s, feedback 0.3) instead: clearing a line that long must
+//! cost no more than a short one. A delay never falls silent by itself
+//! within the render, so it runs with retiring on only, and the block the
+//! eight retire in is weighed against the blocks in which they ring.
 //!
 //! Eight development instances, each a voice that strikes a resonator
 //! (damping 0.3) through `audio` with a short burst at about -20 dBFS, share
@@ -33,6 +39,34 @@ const RATE: u32 = 48_000;
 const BLOCK: usize = 128;
 const VOICES: usize = 8;
 
+/// The module each voice strikes, as a document module with id `res`.
+fn ringing(model: &str) -> Value {
+    match model {
+        "delay" => json!({ "id": "res", "type": "delay",
+            "config": { "max_time": 60.0, "time": 0.3, "feedback": 0.3 } }),
+        _ => json!({ "id": "res", "type": "resonator", "config": { "model": model,
+            "damping": 0.3, "brightness": 0.3, "frequency": 220.0 } }),
+    }
+}
+
+/// Whether `model` rings only by retiring within the render, so is timed
+/// with retiring on alone.
+fn retires_only(model: &str) -> bool {
+    model == "delay"
+}
+
+/// How long one run renders, in seconds: long enough for the tails to
+/// retire, or fall asleep.
+fn seconds(model: &str) -> f64 {
+    match model {
+        "modal" => 4.0,
+        // A minute-long line retires a minute after its last loud repeat.
+        "delay" => 64.0,
+        // The sympathetic strings ring for about twenty seconds.
+        _ => 24.0,
+    }
+}
+
 fn piece(model: &str) -> Value {
     let voice = json!({ "version": "1.0.0",
         "modules": [
@@ -42,8 +76,7 @@ fn piece(model: &str) -> Value {
             { "id": "trim", "type": "vca", "config": { "level": 0.1 } },
             { "id": "osc", "type": "oscillator",
                 "config": { "waveform": "sine", "frequency": 660.0 } },
-            { "id": "res", "type": "resonator", "config": { "model": model,
-                "damping": 0.3, "brightness": 0.3, "frequency": 220.0 } }
+            ringing(model)
         ],
         "connections": [
             { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" },
@@ -54,8 +87,9 @@ fn piece(model: &str) -> Value {
         "inputs": [{ "name": "gate", "to": "env", "to_port": "gate" }],
         "outputs": [{ "name": "audio", "from": "res", "from_port": "audio" }] });
     let mut modules = vec![
-        json!({ "id": "clock", "type": "clock", "config": { "bpm": 15 } }),
-        // One strike, then 28 s of nothing.
+        // One strike, then 28 s of nothing; for the delay, whose render is
+        // longer, 64 s.
+        json!({ "id": "clock", "type": "clock", "config": { "bpm": if retires_only(model) { 7.5 } else { 15.0 } } }),
         json!({ "id": "seq", "type": "step_sequencer", "config": { "step_count": 8,
             "gate_length": 0.1, "pattern": [{ "note": 0 }, { "note": null }, { "note": null },
                 { "note": null }, { "note": null }, { "note": null }, { "note": null },
@@ -135,8 +169,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let json = piece(&model).to_string();
-    // The sympathetic strings ring for about twenty seconds.
-    let seconds = if model == "modal" { 4.0 } else { 24.0 };
+    let seconds = seconds(&model);
     let (mut on, mut off) = (Vec::new(), Vec::new());
     for n in 0..runs {
         let order = if n % 2 == 0 {
@@ -145,6 +178,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             [false, true]
         };
         for retiring in order {
+            if !retiring && retires_only(&model) {
+                continue;
+            }
             let [event, deciding, ringing] = run(&json, seconds, retiring)?;
             println!(
                 "{}",
@@ -163,7 +199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     println!(
         "{}",
-        json!({ "summary": { "model": model, "on": summary(&on), "off": summary(&off) } })
+        json!({ "summary": { "model": model, "on": summary(&on), "off": (!off.is_empty()).then(|| summary(&off)) } })
     );
     Ok(())
 }
