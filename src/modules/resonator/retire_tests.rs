@@ -221,6 +221,29 @@ fn a_retire_keeps_what_the_model_in_use_passes_by() {
     assert!(most <= 1.0e-6, "differs by {most}");
 }
 
+/// Its level raised as it rings, what it plays out rises with it: the
+/// tail it holds is measured against what was heard at the strike.
+#[test]
+fn a_level_raised_as_it_rings_raises_its_tail() {
+    let mut r = build(0.0, true);
+    r.set_control("level", 0.01).unwrap();
+    for _ in 0..20 {
+        block(&mut r, true, false);
+    }
+    block(&mut r, true, true);
+    let mut before = r.tail().unwrap().level;
+    while before > 1.0e-3 {
+        block(&mut r, true, false);
+        before = r.tail().unwrap().level;
+    }
+    r.set_control("level", 1.0).unwrap();
+    for _ in 0..20 {
+        block(&mut r, true, false);
+    }
+    let after = r.tail().unwrap().level;
+    assert!(after > 10.0 * before, "{before} then {after}");
+}
+
 #[test]
 fn a_reset_plucker_plays_nothing_and_a_cleared_line_holds_nothing() {
     let mut plucker = super::plucker::Plucker::new(48_000, 1);

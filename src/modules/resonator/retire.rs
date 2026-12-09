@@ -42,6 +42,8 @@ pub(super) struct Ringing {
     /// The loudest its voices held, and played, through the last block.
     held: f32,
     played: f32,
+    /// The loudest its outputs carried through the last block.
+    out: f32,
     /// Whether a strum or sound at `audio` reached it in the last block, or
     /// anything struck a voice: what its filter, blocker or plucker still
     /// carries counts as much as what arrives.
@@ -53,6 +55,7 @@ impl Ringing {
     pub(super) fn begin(&mut self) {
         self.held = 0.0;
         self.played = 0.0;
+        self.out = 0.0;
         self.fed = false;
     }
 
@@ -76,11 +79,14 @@ impl Ringing {
 
     /// Its outputs carried `outputs` through the block.
     pub(super) fn heard(&mut self, outputs: [&[f32]; 3]) {
-        self.out_peak = self.out_peak.max(loudest(&outputs));
+        self.out = loudest(&outputs);
+        self.out_peak = self.out_peak.max(self.out);
     }
 
-    /// The nearer to its peak of what it held and what it played, as a
-    /// fraction of that peak; infinite before it has sounded.
+    /// The nearest to its peak of what it held, what it played and what
+    /// its outputs carried (after its `level` and limiter, so a level
+    /// raised as it rings counts), as a fraction of that peak; infinite
+    /// before it has sounded.
     fn level(&self) -> f32 {
         let under = |loudest: f32, peak: f32| match peak > 0.0 {
             true => loudest / peak,
@@ -90,7 +96,9 @@ impl Ringing {
         if self.held_peak == 0.0 && self.played_peak == 0.0 {
             return f32::INFINITY;
         }
-        under(self.held, self.held_peak).max(under(self.played, self.played_peak))
+        (under(self.held, self.held_peak))
+            .max(under(self.played, self.played_peak))
+            .max(under(self.out, self.out_peak))
     }
 }
 
