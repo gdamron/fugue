@@ -765,6 +765,35 @@ pub trait Module: Send {
     /// with the inputs `skip` named holding the values they had.
     fn advance(&mut self, _frames: u64) {}
 
+    /// For resting (see [`rest`]): whether this module rings down, a body
+    /// or an echo that never reaches silence by itself, or only long after
+    /// anyone can hear it, so that the instance holding it may retire its
+    /// tail (see [`rest::Tail`]). Asked once, as its holder is built.
+    fn rings_down(&self) -> bool {
+        false
+    }
+
+    /// For a module that [`rings down`](Module::rings_down): the tail it
+    /// holds now, or `None` when it holds none (it is at rest, or was
+    /// never struck). Asked on the audio thread after a block the module
+    /// processed: it must not allocate, lock or free.
+    fn tail(&self) -> Option<rest::Tail> {
+        None
+    }
+
+    /// Retires the tail [`Module::tail`] said could be cleared: puts the
+    /// module where it would be had the tail rung out, so that it answers
+    /// as [`rest::Tail::cleared`] said. Called on the audio thread, in
+    /// bounded time, with nothing allocated, locked or freed.
+    fn retire(&mut self) {}
+
+    /// How many times the development instances in this module, itself
+    /// included and at any depth, retired a tail since it was built. For
+    /// tests and benches.
+    fn tails_retired(&self) -> u64 {
+        0
+    }
+
     /// How many development instances in this module, itself included and
     /// at any depth, rested through the last block (see [`rest`]). For
     /// tests and benches.

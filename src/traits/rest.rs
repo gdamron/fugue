@@ -9,6 +9,11 @@
 //!    is heard later ([`Module::skip`](crate::Module::skip)): it is
 //!    [`Skip::Still`], [`Skip::Exact`] or [`Skip::Settles`].
 //!
+//! A module that rings down (a resonator's body, never quite silent by
+//! itself) also says so ([`Module::rings_down`](crate::Module::rings_down))
+//! and describes the tail it holds ([`Tail`]), so that its holder can
+//! retire a tail nobody can hear: clear it, and then rest by the rule.
+//!
 //! A module that declares nothing keeps its holder awake, so a type is safe
 //! until it declares. Both answers are asked on the audio thread after a
 //! block the module processed: they must not allocate, lock or free.
@@ -61,4 +66,43 @@ impl InputBounds for Unbounded {
     fn bounds(&self, _port: usize) -> Option<(f32, f32)> {
         None
     }
+}
+
+/// What a module that rings down says about the tail it holds (see
+/// [`Module::tail`](crate::Module::tail)): a ringing body or an echo never
+/// reaches silence by itself, or only long after anyone can hear it. Once
+/// nothing has fed it and it has stayed far enough under its own peak for
+/// long enough, its holder may retire the tail: clear the module
+/// ([`Module::retire`](crate::Module::retire)) so the holder can rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tail {
+    /// Its loudest through the last block, as a fraction of its own peak
+    /// since it last woke: what it plays and what it holds (a ringing
+    /// body's state, a delay line's whole length), each against its own
+    /// peak, whichever is nearer. Infinite while it has not sounded since
+    /// it last woke, so it never retires.
+    pub level: f32,
+    /// The peak of what it played since it last woke, at its outputs: the
+    /// holder's outputs must be as far under it as `level` is under 1.
+    pub peak: f32,
+    /// Whether anything fed it in the last block: a strike, or sound at an
+    /// input it rings from.
+    pub fed: bool,
+    /// How many frames it must stay quiet before it retires: the longer of
+    /// 50 ms and the longest a sound takes to pass through it.
+    pub hold: u64,
+    /// How it answers once cleared, when clearing it now would leave it at
+    /// rest and change nothing heard but the tail itself. `None` when a
+    /// clear would change what it plays later (a noise it draws while it
+    /// rings), or when something in it still moves (a glide).
+    pub cleared: Option<Cleared>,
+}
+
+/// How a module answers [`Module::skip`](crate::Module::skip) and
+/// [`Module::silent_while`](crate::Module::silent_while) (for every
+/// output) once its tail is retired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cleared {
+    pub skip: Skip,
+    pub silent_while: Option<Ports>,
 }
