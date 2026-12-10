@@ -8,9 +8,11 @@
 //! note it holds, at its frame (`divisi` keeps it for that voice: see its
 //! `carry`). The instance sums it into its outputs at the gain its channel
 //! was last heard at, and its channel's departure is dropped, so it is not
-//! heard twice. It gets no new notes, so once it rests it is taken not to
-//! wake: from then on it costs one check a block, and the instance may rest
-//! again. (An instance input that would have woken it, one that silenced it
+//! heard twice. Writes to the instance's settings that reach every voice
+//! reach it too (an event, a payload such as a sample to play, and
+//! automation, which lands in the voices' own slots, do not). It gets no
+//! new notes, so once it rests it is taken not to wake: from then on it
+//! costs one check a block, and the instance may rest again. (An instance input that would have woken it, one that silenced it
 //! mid-release and then let it sound, no longer reaches it: every bundled
 //! instrument's only such input is its pedal, which cannot sound a note
 //! that has ended.) It is freed with the instance, on a control thread.
@@ -32,7 +34,7 @@ use super::super::compiled_graph::{CompiledDevelopmentGraph, Source};
 use super::super::rest::warming;
 use super::super::DevelopmentModule;
 use super::{development, sum, voice, DIVISI};
-use crate::control_request::take_automation;
+use crate::control_request::{apply_declared, take_automation, ControlIndex, RtValue};
 use crate::factory::GraphModule;
 use crate::invention::graph::vacant;
 use crate::modules::divisi::{Divisi, MAX_VOICES};
@@ -53,6 +55,8 @@ pub(in crate::invention::development) struct Leaving {
     feeds: Box<[(usize, Feed)]>,
     /// Each output's port on a voice.
     ports: Box<[usize]>,
+    /// The instance's voice count.
+    count: usize,
     /// Its voices `..heard` have played into a block: in an instance it
     /// took them over from. Until it plays, the others, which a grow
     /// added, have sounded nothing.
@@ -147,6 +151,7 @@ impl Leaving {
             awake: 0,
             feeds,
             ports,
+            count,
             heard: 0,
         })
     }
@@ -313,6 +318,30 @@ impl DevelopmentModule {
                 s += 1;
             }
         }
+    }
+
+    /// Hands a write of `control` reaching every voice of the pool to the
+    /// voices still ringing, as the pool they left would have taken it.
+    /// Audio thread: allocation-, free- and lock-free as long as the
+    /// voices' `apply` are.
+    pub(in crate::invention::development) fn write_leaving(
+        &mut self,
+        control: ControlIndex,
+        value: RtValue,
+    ) {
+        let (Some(controls), Some(leaving)) = (&self.controls, self.carry.leaving.as_mut()) else {
+            return;
+        };
+        let (awake, count) = (leaving.awake, leaving.count);
+        if awake == 0 {
+            return;
+        }
+        let slots = &mut leaving.slots[..awake];
+        controls.for_each_voice_alias(control, value, voice(0)..voice(count), |index, value| {
+            for slot in slots.iter_mut() {
+                let _ = apply_declared(slot.voice.module_mut(), index, value);
+            }
+        });
     }
 
     /// Ends the events the voices still ringing took this block.
