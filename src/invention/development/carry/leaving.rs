@@ -19,8 +19,9 @@
 //! takes over, and leaves those that rest in the old one, freed with it. No
 //! more than [`BUDGET`] voices leave at once: past it, the oldest leaving
 //! voice fades out as a mixer channel an edit removes does. A voice that
-//! never rests (see `rest`), and any voice of a change that rebuilds fresh,
-//! fades at the change as before.
+//! never rests (see `rest`), or holds a development that never does, and
+//! any voice of a change that rebuilds fresh, fades at the change as
+//! before.
 //!
 //! The slots, the placeholders they hold and what they record are sized to
 //! the budget on the control thread as the change is prepared (it knows
@@ -36,6 +37,7 @@ use crate::factory::GraphModule;
 use crate::invention::graph::vacant;
 use crate::modules::divisi::{Divisi, MAX_VOICES};
 use crate::modules::mixer::{Heard, Mixer};
+use crate::Module;
 
 /// The most voices an instance has leaving at once.
 pub(crate) const BUDGET: usize = MAX_VOICES;
@@ -51,11 +53,9 @@ pub(in crate::invention::development) struct Leaving {
     feeds: Box<[(usize, Feed)]>,
     /// Each output's port on a voice.
     ports: Box<[usize]>,
-    /// The instance has processed a block since it took over.
-    played: bool,
-    /// Its voices `..heard` have played into a block: in it, or in an
-    /// instance it took them over from. Until it plays, the others, which
-    /// a grow added, have sounded nothing.
+    /// Its voices `..heard` have played into a block: in an instance it
+    /// took them over from. Until it plays, the others, which a grow
+    /// added, have sounded nothing.
     heard: usize,
 }
 
@@ -90,12 +90,20 @@ impl Leaving {
     /// Leaving slots for an instance whose inner graph is `graph`, playing
     /// `count` voices with `outputs` outputs; `None` if voice 0 is not fed
     /// and summed as the wrapper does, and nothing then rings out. Control
-    /// thread: allocates.
+    /// thread: allocates. `None` too when its voices can never rest, down
+    /// through the developments inside them: those fade at a shrink.
     pub(super) fn new(
         graph: &CompiledDevelopmentGraph,
         count: usize,
         outputs: usize,
     ) -> Option<Self> {
+        if graph
+            .modules
+            .get(voice(0))
+            .is_none_or(|v| never_rests(v.module()))
+        {
+            return None;
+        }
         let feeds = graph.routes[voice(0)]
             .iter()
             .map(|route| {
@@ -139,7 +147,6 @@ impl Leaving {
             awake: 0,
             feeds,
             ports,
-            played: false,
             heard: 0,
         })
     }
@@ -175,20 +182,21 @@ impl DevelopmentModule {
         mine.held = 0;
         let (graph, old) = (&mut self.graph, &mut previous.graph);
         // Which of the old voices have played into a block: not one a grow
-        // added since, even if a write has woken it.
-        let heard = match previous.carry.leaving.as_ref() {
-            Some(theirs) if !theirs.played => theirs.heard.min(old_count),
-            _ => old_count,
+        // added since, or one of an instance that never played, even if a
+        // write has woken it.
+        let played = previous.carry.played;
+        let heard = match (played, previous.carry.leaving.as_ref()) {
+            (true, _) => old_count,
+            (false, theirs) => theirs.map_or(0, |theirs| theirs.heard.min(old_count)),
         };
         mine.heard = heard.min(count);
-        // A voice rings out if it may still sound and can rest one day.
+        // A voice rings out if it may still sound.
         let mut dropped = [false; BUDGET];
         if let Some(old_divisi) = divisi(old) {
             let leaves = dropped.iter_mut().enumerate();
             for (v, rings) in leaves.take(heard).skip(count) {
-                *rings = development(old.modules[voice(v)].module()).is_some_and(|voice| {
-                    !voice.rest.never() && (!voice.rest.resting || old_divisi.holds_last_note(v))
-                });
+                *rings = development(old.modules[voice(v)].module())
+                    .is_some_and(|voice| !voice.rest.resting || old_divisi.holds_last_note(v));
             }
         }
         let dropping = dropped.iter().filter(|&&rings| rings).count();
@@ -199,7 +207,7 @@ impl DevelopmentModule {
             for slot in &mut theirs.slots[..theirs.awake] {
                 // Heard on a channel whose departure still waits: the
                 // channel's own departure fades it, or is dropped here.
-                let channel = slot.channel.filter(|_| !theirs.played);
+                let channel = slot.channel.filter(|_| !played);
                 if over > 0 {
                     over -= 1;
                     if channel.is_none() {
@@ -252,10 +260,10 @@ impl DevelopmentModule {
     /// into the outputs. One that rests, holding no note, stops ringing.
     /// Audio thread: allocates, frees and locks nothing.
     pub(in crate::invention::development) fn ring_leaving(&mut self, frames: usize) {
+        self.carry.played |= frames > 0;
         let Some(leaving) = self.carry.leaving.as_mut() else {
             return;
         };
-        leaving.played = true;
         if leaving.awake == 0 || frames == 0 {
             return;
         }
@@ -322,6 +330,14 @@ impl DevelopmentModule {
     pub(crate) fn leaving_voices(&self) -> (usize, usize) {
         self.carry.leaving.as_ref().map_or((0, 0), Leaving::counts)
     }
+}
+
+/// Whether `module` can never rest by its definition, or holds a
+/// development, at any depth, that can never (see `rest`).
+fn never_rests(module: &dyn Module) -> bool {
+    development(module).is_some_and(|inner| {
+        inner.rest.never() || (inner.graph.modules.iter()).any(|m| never_rests(m.module()))
+    })
 }
 
 /// The `divisi` giving out an instance's notes.

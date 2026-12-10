@@ -49,6 +49,8 @@ pub(crate) struct Carry {
     /// The voices a count change dropped, ringing out; set on an instance
     /// built to take another over (see [`carry_over`]).
     leaving: Option<leaving::Leaving>,
+    /// It has processed a block since it was built.
+    played: bool,
 }
 
 impl Carry {
