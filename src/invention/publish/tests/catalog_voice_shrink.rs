@@ -221,29 +221,36 @@ fn leaving_voices_rest_and_then_the_instance_rests() {
     assert!(pad.resting_instances() > 8, "the instance itself rests");
 }
 
-/// 16 to 1, to 16 and back to 1 with no block between: the voices the
-/// grow adds never sound, so only the 15 that played leave.
+/// 16 to 1, to 16 and back to 1 with no block between, a write to the
+/// whole pool waking the voices the grow added before the last: they have
+/// never sounded, so only the 15 that played leave.
 fn grown_and_dropped_unplayed() -> Result<(), String> {
     let mut rig = sounding();
-    for count in [1, 16, 1] {
+    for (step, count) in [1, 16, 1].into_iter().enumerate() {
         let built = rig.build("pad", VOICED, pad_at(count));
+        if step == 2 {
+            let surface = rig.live.control_surfaces.lock().unwrap()["pad"].clone();
+            surface.set_control("warmth", 300.0.into()).unwrap();
+        }
         rig.live
             .edit(|change| {
                 change.upsert_carried("pad", built);
                 Ok(())
             })
             .unwrap();
-        let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
-        if (allocs, frees) != (0, 0) {
-            return Err(format!("to {count}: {allocs} allocations, {frees} frees"));
+        if step < 2 {
+            let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
+            if (allocs, frees) != (0, 0) {
+                return Err(format!("to {count}: {allocs} allocations, {frees} frees"));
+            }
         }
-        eprintln!("DEBUG to {count}: {:?}", leaving(&rig));
+    }
+    // The write applies as the block starts, before the last change.
+    for block in 0..4 {
+        clean_block(&mut rig, &format!("block {block}"))?;
     }
     if leaving(&rig) != (15, 15) {
         return Err(format!("{:?} leave, not the 15 that played", leaving(&rig)));
-    }
-    for block in 0..4 {
-        clean_block(&mut rig, &format!("block {block}"))?;
     }
     Ok(())
 }
@@ -254,4 +261,101 @@ fn voices_grown_and_dropped_before_they_play_do_not_leave() {
         let _on = RestingScope::enter(resting);
         grown_and_dropped_unplayed().unwrap_or_else(|why| panic!("resting {resting}: {why}"));
     }
+}
+
+#[test]
+fn an_instance_that_never_played_has_no_voices_to_leave() {
+    let _on = RestingScope::enter(true);
+    let mut rig = pad_rig();
+    rig.render(1);
+    let built = rig.build("pad", VOICED, pad_at(16));
+    rig.live
+        .edit(|change| {
+            change.upsert("pad", built);
+            change.connect(edge("pad", "audio", "dac", "audio"))
+        })
+        .unwrap();
+    rig.graph.ensure_process_order();
+    // A write wakes its voices, but none has sounded.
+    let surface = rig.live.control_surfaces.lock().unwrap()["pad"].clone();
+    surface.set_control("warmth", 300.0.into()).unwrap();
+    let built = rig.build("pad", VOICED, pad_at(1));
+    rig.live
+        .edit(|change| {
+            change.upsert_carried("pad", built);
+            Ok(())
+        })
+        .unwrap();
+    for block in 0..4 {
+        clean_block(&mut rig, &format!("block {block}")).unwrap();
+    }
+    assert_eq!(leaving(&rig), (0, 0));
+}
+
+/// A rig whose `pad` plays the pad voice into a development holding a
+/// feedback loop: a voice that can never rest, a development deep.
+fn nested_loop_rig() -> Rig {
+    let mut voice: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/voices/pad_voice.json"
+    ))
+    .unwrap();
+    voice["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!(
+            { "id": "echo", "type": "echo_loop" }
+        ));
+    voice["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!(
+            { "from": "vca", "from_port": "audio", "to": "echo", "to_port": "audio" }
+        ));
+    voice["outputs"] =
+        serde_json::json!([{ "name": "audio", "from": "echo", "from_port": "audio" }]);
+    let echo = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "delay", "type": "delay", "config": { "time": 0.01, "feedback": 0.0 } },
+            { "id": "back", "type": "vca", "config": { "level": 0.3 } }
+        ],
+        "connections": [
+            { "from": "delay", "from_port": "audio", "to": "back", "to_port": "audio" },
+            { "from": "back", "from_port": "audio", "to": "delay", "to_port": "audio" }
+        ],
+        "inputs": [{ "name": "audio", "to": "delay", "to_port": "audio" }],
+        "outputs": [{ "name": "audio", "from": "delay", "from_port": "audio" }]
+    });
+    let rig = serde_json::json!({
+        "version": "1.0.0",
+        "developments": [
+            { "name": "echo_loop", "definition": echo },
+            { "name": VOICED, "definition": voice }
+        ],
+        "modules": [{ "id": "dac", "type": "dac", "config": { "soft_clip": false } }],
+        "connections": []
+    });
+    Rig::new(&rig.to_string())
+}
+
+#[test]
+fn a_voice_holding_a_development_that_never_rests_fades_at_the_shrink() {
+    let _on = RestingScope::enter(true);
+    let mut rig = nested_loop_rig();
+    rig.render(1);
+    let built = rig.build("pad", VOICED, pad_at(16));
+    rig.live
+        .edit(|change| {
+            change.upsert("pad", built);
+            change.connect(edge("pad", "audio", "dac", "audio"))
+        })
+        .unwrap();
+    rig.render(2);
+    strike(&mut rig, 16).unwrap();
+    change(&mut rig, 8, false).unwrap();
+    assert_eq!(
+        leaving(&rig),
+        (0, 0),
+        "the dropped voices fade at the change"
+    );
 }

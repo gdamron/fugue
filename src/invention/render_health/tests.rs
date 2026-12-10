@@ -16,15 +16,15 @@ use crate::{
 };
 
 const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
-const SECOND: usize = RATE as usize;
+pub(super) const BLOCK: usize = 128;
+pub(super) const SECOND: usize = RATE as usize;
 
 fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
     json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
 }
 
 /// A sine into the output.
-fn quiet() -> Invention {
+pub(super) fn quiet() -> Invention {
     serde_json::from_value(json!({ "version": "1.0.0",
         "modules": [
             { "id": "osc", "type": "oscillator", "config": { "frequency": 220.0 } },
@@ -36,7 +36,7 @@ fn quiet() -> Invention {
 
 /// Two voices of a struck resonator, struck at 0.25 s and 1.75 s of each
 /// 4 s, whose tails ring down and retire.
-fn ringing() -> Invention {
+pub(super) fn ringing() -> Invention {
     serde_json::from_value(ringing_document()).unwrap()
 }
 
@@ -134,7 +134,7 @@ fn callbacks(render: &Mutex<Option<BlockRenderFn>>, frames: usize) {
     }
 }
 
-fn engine(piece: Invention, paced: bool) -> RenderEngine {
+pub(super) fn engine(piece: Invention, paced: bool) -> RenderEngine {
     let mut engine = RenderEngine::new(RATE);
     engine.load_invention(piece).unwrap();
     engine.set_block_size(BLOCK);
@@ -142,7 +142,7 @@ fn engine(piece: Invention, paced: bool) -> RenderEngine {
     engine
 }
 
-fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
+pub(super) fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; frames * 2];
     for chunk in out.chunks_mut(BLOCK * 2) {
         engine.render_interleaved(chunk).unwrap();
@@ -288,7 +288,7 @@ fn an_unpaced_stream_reports_no_share() {
 }
 
 /// [`ringing`] with `voices` voices of bells ringing at `frequency`.
-fn ringing_with(voices: usize, frequency: f64) -> Invention {
+pub(super) fn ringing_with(voices: usize, frequency: f64) -> Invention {
     let mut document = ringing_document();
     document["modules"][2]["config"]["voice_count"] = json!(voices);
     document["developments"][0]["definition"]["modules"][3]["config"]["frequency"] =
@@ -298,7 +298,7 @@ fn ringing_with(voices: usize, frequency: f64) -> Invention {
 
 /// The tails retired as the status and the engine's own count tell them,
 /// after the next block (which lands a reload's install).
-fn tails_after_a_block(engine: &mut RenderEngine) -> (u64, u64) {
+pub(super) fn tails_after_a_block(engine: &mut RenderEngine) -> (u64, u64) {
     render(engine, BLOCK);
     let status = engine.status().render.unwrap().tails_retired;
     (status, engine.tails_retired())
