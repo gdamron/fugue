@@ -171,6 +171,9 @@ pub(crate) fn carry_over(
     };
     mine.from = Some(voiced.token);
     built.follow(running, mine.count.min(voiced.count));
+    if let (Some(built), Some(running)) = (&built.declared, &running.declared) {
+        built.take_states_from(running);
+    }
     true
 }
 

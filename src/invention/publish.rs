@@ -851,8 +851,11 @@ impl LiveGraph {
             }
             for (id, module) in &published.built {
                 state.modules.insert(id.clone(), module.info.clone());
-                state.written_since.forget(id);
-                state.performed.forget(id);
+                // A carried instance plays on with what was written to it.
+                if !module.carried {
+                    state.written_since.forget(id);
+                    state.performed.forget(id);
+                }
                 state.document_upsert_module(id, &module.info.module_type, &module.info.config);
             }
             state.connections = mirror.edges.iter().map(connection_info).collect();

@@ -268,8 +268,9 @@ impl Publisher {
     }
 
     /// What the timed edit waiting, if any, does to module `id`: removes
-    /// it (`Some(true)`) or rebuilds it (`Some(false)`). `None` when it
-    /// keeps it, or none waits.
+    /// it (`Some(true)`) or rebuilds it fresh (`Some(false)`). `None` when
+    /// it keeps it, or rebuilds it taking over the running instance, or
+    /// none waits.
     pub(crate) fn timed_replaces(&self, id: &str) -> Option<bool> {
         let waiting = self.timed.as_ref()?;
         if !self.mirror.modules.contains_key(id) {
@@ -278,7 +279,13 @@ impl Publisher {
         if !waiting.mirror.modules.contains_key(id) {
             return Some(true);
         }
-        waiting.built.contains_key(id).then_some(false)
+        // A module it rebuilds taking over the running instance plays on
+        // with what is written to it meanwhile: it keeps it.
+        waiting
+            .built
+            .get(id)
+            .filter(|module| !module.carried)
+            .map(|_| false)
     }
 
     /// Folds an authored write to a module the timed edit waiting keeps

@@ -2,11 +2,13 @@
 //! of the values the instance it replaces holds (see `super::super::carry`).
 
 use super::*;
+use crate::control_request::holds_state;
 
 impl DevelopmentControls {
     /// Copies each value `previous` holds into its own cells, and applies
     /// it to each declared alias in a module from `first` on: the voices a
-    /// count change added, built from the config rather than played. An
+    /// count change added, built from the config rather than played. Takes
+    /// its holds too, so a control held against automation stays held. An
     /// event fires nothing and a payload is left as built. Audio thread:
     /// allocation-, free- and lock-free as long as the inner modules'
     /// `apply` are.
@@ -16,9 +18,10 @@ impl DevelopmentControls {
         modules: &mut [GraphModule],
         first: usize,
     ) {
+        self.cells.holds.copy_from(&previous.cells.holds);
         for index in 0..self.aliases.len().min(previous.aliases.len()) {
             let control = ControlIndex(index as u16);
-            if self.table.decl(control).is_none_or(|(decl, _)| decl.event) {
+            if !holds_state(&self.table, control) {
                 continue;
             }
             let Some(value) = previous.cells.load(control) else {

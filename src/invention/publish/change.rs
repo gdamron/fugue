@@ -545,6 +545,8 @@ impl GraphChange {
         let ramp_room = self.grow_ramp_room();
         let mut publication = build_publication(&self.mirror, &mut instances, self.block_size);
         publication.ramp_room = ramp_room;
+        let carried = |id: &String| self.built.get(id).is_some_and(|module| module.carried);
+        publication.carried = publication.modules.keys().map(carried).collect();
         PreparedChange {
             base_generation: self.base_generation,
             mirror: self.mirror,
@@ -695,10 +697,12 @@ fn build_publication(
         crate::invention::graph::feedback_chunks(),
     );
     let inherited = vec![false; survivor.len()];
+    let carried = vec![false; survivor.len()];
     Box::new(Publication {
         modules,
         survivor,
         inherited,
+        carried,
         sinks,
         edges: mirror.edges.clone(),
         topology,

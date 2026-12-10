@@ -64,6 +64,11 @@ pub(crate) struct Publication {
     /// audio thread installs the publication; prepared at full length, so
     /// marking an entry never allocates.
     pub(crate) inherited: Vec<bool>,
+    /// Whether each entry of `modules` (by index) was built to take over
+    /// the running instance it replaces with the same controls (see
+    /// `GraphChange::upsert_carried`): once it has (`inherited`), what was
+    /// waiting for that instance goes on to it.
+    pub(crate) carried: Vec<bool>,
     /// Sink module ids, in module order.
     pub(crate) sinks: Vec<String>,
     /// The string-keyed edge list the topology was compiled from.
@@ -393,7 +398,9 @@ impl SignalGraph {
     /// Decides where a write or request resolved against module `old` of
     /// `generation` goes, given the installed generation and, in a block
     /// that installed, the generation installed before it with the retired
-    /// publication (whose remap maps from that generation's order).
+    /// publication (whose remap maps from that generation's order). One
+    /// for a module rebuilt taking over its running instance goes on to
+    /// the new instance, once it has taken over.
     pub(super) fn dispose(
         &self,
         generation: u64,
@@ -426,7 +433,17 @@ impl SignalGraph {
             {
                 Disposition::Apply(new)
             }
-            _ => Disposition::Drop,
+            // A module rebuilt taking over the running instance has its
+            // controls: what waited for that instance goes on to it.
+            _ => match old_id.and_then(|id| self.modules.get_index_of(id.as_str())) {
+                Some(new)
+                    if retired.carried.get(new) == Some(&true)
+                        && retired.inherited.get(new) == Some(&true) =>
+                {
+                    Disposition::Apply(new)
+                }
+                _ => Disposition::Drop,
+            },
         }
     }
 

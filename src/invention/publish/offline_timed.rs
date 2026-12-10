@@ -64,8 +64,10 @@ impl OfflineAdoption {
         if !self.previous.iter().any(|id| id == module_id) {
             return None;
         }
-        if self.prepared.built.contains_key(module_id) {
-            Some(Touched::Rebuilt)
+        if let Some(module) = self.prepared.built.get(module_id) {
+            // One taking over the running instance keeps what is written
+            // to it meanwhile.
+            (!module.carried).then_some(Touched::Rebuilt)
         } else if !self.prepared.mirror.modules.contains_key(module_id) {
             Some(Touched::Removed)
         } else {
