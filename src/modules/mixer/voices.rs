@@ -43,8 +43,9 @@ impl Mixer {
         )
     }
 
-    /// Channel `ch`, which this mixer lacks, goes on being heard elsewhere:
-    /// the tail waiting for it is dropped. Audio thread.
+    /// The voice whose departure waits on channel `ch` goes on being heard
+    /// elsewhere (the channel may be fed by a new voice by now): the tail
+    /// waiting for it is dropped. Audio thread.
     pub(crate) fn keep_heard(&mut self, ch: usize) {
         self.tails.cover(ch);
     }
