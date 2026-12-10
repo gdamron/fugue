@@ -7,7 +7,7 @@ use crate::{ControlMeta, ControlValue};
 
 impl OrchestrationRuntime for RunningInvention {
     fn status(&self) -> RuntimeStatus {
-        self.with_audio_diagnostics(self.snapshot().status())
+        self.with_render_report(self.with_audio_diagnostics(self.snapshot().status()))
     }
 
     fn list_modules(&self) -> Vec<RuntimeModuleInfo> {

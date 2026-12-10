@@ -524,6 +524,20 @@ impl SignalGraph {
         publication
     }
 
+    /// Keeps the tails retired by the modules an install took out, from
+    /// the previous map `publication` holds once swapped: removed and
+    /// replaced instances, less what a rebuilt instance took over from one
+    /// (voices moved into it count there), and vacant placeholders where
+    /// survivors were, which count none. So each tail counts once and the
+    /// graph's count never falls with an edit. Audio thread: one virtual
+    /// call per previous module.
+    fn keep_tails_retired(&mut self, previous: &Publication) {
+        let gone: u64 = (previous.modules.values())
+            .map(|instance| instance.module().tails_retired())
+            .sum();
+        self.tails_retired_gone += gone;
+    }
+
     /// Swaps a prepared publication in. Afterwards `publication` holds the
     /// previous module map (with removed and replaced instances, and vacant
     /// placeholders where survivors were) and the previous derived state.
@@ -555,6 +569,7 @@ impl SignalGraph {
         let expected = publication.survivor_count();
 
         std::mem::swap(&mut self.modules, &mut publication.modules);
+        self.keep_tails_retired(publication);
         std::mem::swap(&mut self.sinks, &mut publication.sinks);
         std::mem::swap(&mut self.edges, &mut publication.edges);
         publication.topology.swap_with(self);

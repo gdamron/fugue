@@ -375,6 +375,13 @@ impl Module for DevelopmentModule {
         usize::from(self.rest.resting) + inner
     }
 
+    fn development_instances(&self) -> usize {
+        let inner: usize = (self.graph.modules.iter())
+            .map(|m| m.module().development_instances())
+            .sum();
+        1 + inner
+    }
+
     fn tails_retired(&self) -> u64 {
         let inner: u64 = (self.graph.modules.iter())
             .map(|m| m.module().tails_retired())

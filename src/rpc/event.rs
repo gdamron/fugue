@@ -106,6 +106,27 @@ pub enum RpcEventPayload {
     /// replaced and rewired, between two revisions. Sent before the
     /// `TopologyChanged` of the same edit; `GetGraphChange` reads the latest.
     GraphChanged(super::GraphChange),
+    /// The render became short of time: it spends over 70% of its audio's
+    /// duration rendering it, so tails retire earlier (see
+    /// [`RenderReport`](crate::RenderReport)). Once per crossing.
+    TimeShort {
+        /// The share of the 1 s window that made it so.
+        time_share: f64,
+    },
+    /// The render is no longer short of time: five 1 s windows in a row
+    /// each took under 50%. Once per crossing.
+    TimeRecovered {
+        /// The share of the window that ended it.
+        time_share: f64,
+    },
+    /// Renders finished after their audio was due: natively the device's
+    /// xruns and missed deadlines, in a browser the player's audio falling
+    /// behind the wall clock. At most one a second; the counts add up to
+    /// the status's `render.late_renders`.
+    LateRender {
+        /// Late renders since the previous `late_render` event.
+        count: u64,
+    },
 }
 
 /// Minimal sink interface for transports that collect or broadcast RPC events.

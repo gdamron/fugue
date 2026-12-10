@@ -329,6 +329,7 @@ impl RenderEngine {
             }
             done += n;
         }
+        self.health.count_tails(&graph);
         drop(graph);
         self.health.end(started, frames_total);
 
@@ -460,10 +461,6 @@ impl RenderEngine {
         Ok(control_surface.get_control(key)?)
     }
 
-    pub fn status(&self) -> RuntimeStatus {
-        self.snapshot().status()
-    }
-
     pub fn list_modules(&self) -> Vec<RuntimeModuleInfo> {
         self.snapshot().list_modules()
     }
@@ -528,7 +525,7 @@ impl RenderEngine {
 
 impl OrchestrationRuntime for RenderEngine {
     fn status(&self) -> RuntimeStatus {
-        self.snapshot().status()
+        RenderEngine::status(self)
     }
 
     fn list_modules(&self) -> Vec<RuntimeModuleInfo> {

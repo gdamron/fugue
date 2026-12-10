@@ -21,10 +21,16 @@
 //!
 //! [`ForcedSlow`] makes renders slow on purpose, for tests.
 
+mod report;
 mod slowing;
+mod watch;
 mod windows;
 
 pub(crate) mod live;
+
+pub use report::RenderReport;
+pub(crate) use report::{GraphCounts, TailCount};
+pub use watch::RenderHealthWatch;
 
 use crate::invention::development::rest::retire::{threshold, RetiringScope};
 use crate::ForcedSlow;
@@ -107,6 +113,11 @@ impl Pacing {
     /// The last completed window's share, `None` before the first.
     pub(crate) fn share(&self) -> Option<f64> {
         self.windows.share()
+    }
+
+    /// Whether measuring a render of `frames` frames would close a window.
+    pub(crate) fn closes_with(&self, frames: usize) -> bool {
+        self.windows.closes_with(frames as u64)
     }
 
     /// As a render starts: when it started, if it is measured (`paced`) or

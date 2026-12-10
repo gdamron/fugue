@@ -61,6 +61,13 @@ pub struct RuntimeStatus {
     /// from the runtime itself, which saves nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<crate::rpc::SessionDurability>,
+    /// How the render keeps up with its device, and what it did about it:
+    /// voices resting and awake, tails retired, short of time, late
+    /// renders. Present whenever a piece is loaded; `None` from the shared
+    /// runtime state alone, which renders nothing. Left out on the wire
+    /// when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render: Option<crate::RenderReport>,
 }
 
 impl RuntimeStatus {
@@ -216,6 +223,7 @@ impl RuntimeState {
             connection_count: self.connections.len(),
             diagnostics: None,
             session: None,
+            render: None,
         }
     }
 

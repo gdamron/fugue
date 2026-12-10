@@ -239,6 +239,7 @@ mod tests {
             connection_count: 0,
             diagnostics: None,
             session: None,
+            render: None,
         }
     }
 

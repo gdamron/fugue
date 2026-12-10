@@ -4,15 +4,18 @@
 //! short of time.
 
 use super::RenderEngine;
-use crate::invention::render_health::Pacing;
-use crate::ForcedSlow;
+use crate::invention::graph::SignalGraph;
+use crate::invention::render_health::{GraphCounts, Pacing, TailCount};
+use crate::{ForcedSlow, RenderReport, RuntimeStatus};
 
-/// An engine's pacing, its hook, and what it measured since the invention
+/// An engine's pacing, its hook, and what it counted since the invention
 /// loaded.
 pub(super) struct EngineHealth {
     paced: bool,
     forced_slow: ForcedSlow,
     pacing: Pacing,
+    tails: TailCount,
+    late_renders: u64,
 }
 
 impl EngineHealth {
@@ -21,17 +24,44 @@ impl EngineHealth {
             paced: false,
             forced_slow: ForcedSlow::Off,
             pacing: Pacing::new(sample_rate),
+            tails: TailCount::default(),
+            late_renders: 0,
         }
     }
 
-    /// A new invention: windows start again from its first render.
+    /// A new invention: windows start again from its first render, and
+    /// every count from 0. A reload never comes here, so keeps them.
     pub(super) fn loaded(&mut self, sample_rate: u32) {
         self.pacing = Pacing::new(sample_rate);
+        self.tails = TailCount::default();
+        self.late_renders = 0;
     }
 
-    /// Whether the render is short of time.
+    /// Whether the render is short of time: only ever while paced.
     pub(super) fn short(&self) -> bool {
-        self.pacing.short()
+        self.paced && self.pacing.short()
+    }
+
+    /// After a render of `graph`, before its window is counted: takes in
+    /// the tails it retired, as retired short of time when it was.
+    pub(super) fn count_tails(&mut self, graph: &SignalGraph) {
+        let short = self.short();
+        self.tails.fold(GraphCounts::of(graph).tails_retired, short);
+    }
+
+    /// The report for `graph` now.
+    fn report(&self, graph: &SignalGraph) -> RenderReport {
+        let counts = GraphCounts::of(graph);
+        let tails = self.tails.folded(counts.tails_retired, self.short());
+        RenderReport {
+            voices_resting: counts.resting,
+            voices_awake: counts.awake(),
+            tails_retired: tails.total,
+            tails_retired_short_of_time: tails.short,
+            short_of_time: self.short(),
+            time_share: self.pacing.share().filter(|_| self.paced),
+            late_renders: self.late_renders,
+        }
     }
 
     /// As a render starts: when, if it is measured or slowed.
@@ -72,9 +102,26 @@ impl RenderEngine {
         self.health.forced_slow = slow.bounded();
     }
 
+    /// Notes that a render ran late: its audio reached the device after it
+    /// was due. The host that plays the render can tell; the engine cannot.
+    /// Counted in [`RenderReport::late_renders`] until the next load.
+    pub fn record_late_render(&mut self) {
+        self.health.late_renders += 1;
+    }
+
+    /// The runtime's status, with the render's report while an invention
+    /// is loaded.
+    pub fn status(&self) -> RuntimeStatus {
+        let mut status = self.snapshot().status();
+        status.render =
+            (self.graph.as_ref()).map(|graph| self.health.report(&graph.lock().unwrap()));
+        status
+    }
+
     /// Whether the render is short of time, and its last 1 s share.
     #[cfg(test)]
     pub(crate) fn time_health(&self) -> (bool, Option<f64>) {
-        (self.health.pacing.short(), self.health.pacing.share())
+        let report = self.status().render.unwrap_or_default();
+        (report.short_of_time, report.time_share)
     }
 }

@@ -236,6 +236,10 @@ pub(crate) struct SignalGraph {
     /// What the development instances resting in it owed through the last
     /// block (see `crate::invention::development::rest::budget`).
     pub(crate) warm_owed: u64,
+    /// Tails retired by the modules installed edits replaced or removed,
+    /// each counting the tails it retired since it was built: the graph
+    /// keeps what they took with them (see `render_health::GraphCounts`).
+    pub(crate) tails_retired_gone: u64,
     /// The sum of every clock's tempo-change count when the modules
     /// measuring a clock input were last told its step length.
     pub(crate) tempo_changes_seen: u64,
@@ -327,6 +331,7 @@ impl SignalGraph {
             tables_stale: true,
             clock_steps_stale: true,
             warm_owed: 0,
+            tails_retired_gone: 0,
             tempo_changes_seen: 0,
             installing: None,
             failed: false,

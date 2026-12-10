@@ -449,6 +449,7 @@ fn receipt(state: ControlRequestState, requested: bool) -> RpcResponsePayload {
             connection_count: 0,
             diagnostics: None,
             session: None,
+            render: None,
         },
         controls: vec![control],
         warnings: Vec::new(),

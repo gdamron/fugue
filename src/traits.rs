@@ -809,6 +809,14 @@ pub trait Module: Send {
         0
     }
 
+    /// How many development instances this module is, itself included and
+    /// at any depth (each voice of a voiced instance counts): the voices a
+    /// render reports as resting or awake. Asked on the audio thread, where
+    /// it must not allocate, lock or free.
+    fn development_instances(&self) -> usize {
+        0
+    }
+
     /// The warm-up, in module-frames, the development instances resting
     /// in this module (itself included) owe, at any depth. Asked on the
     /// audio thread as the instance holding it goes to rest.
