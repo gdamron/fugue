@@ -13,8 +13,11 @@
 //! built holds the running one's token and the pairs; as it installs, on
 //! the audio thread, it takes over only the instance holding that token
 //! (`Module::take_over`), swapping each kept module, its buffers and its
-//! feedback carry in for the one it built. The inner modules the change
-//! did change start fresh, as any rebuilt module does.
+//! feedback carry in for the one it built. An inner module the change did
+//! change is rebuilt as a top-level module is: one of the same type takes
+//! over the one it replaces as it can (`Module::take_over`: a mixer glides
+//! from the levels it was heard at), with its feedback carry and its
+//! inputs connected again, and any other starts fresh.
 //!
 //! Values follow the document: a kept module is given the values the one
 //! built in its place holds, those of the new config, and its holds are
@@ -40,20 +43,24 @@ use crate::invention::runtime::ControlSurfaceInstance;
 use crate::{Invention, Module, MAX_BLOCK};
 
 /// What the surface of an instance knows of how it was built: its token,
-/// a fingerprint of each inner module, in module order, and one of its
-/// input and output ports.
+/// the type and a fingerprint of each inner module, in module order, and a
+/// fingerprint of its input and output ports.
 #[derive(Clone)]
 pub(in crate::invention::development) struct Shape {
     pub(super) token: u64,
+    types: Box<[String]>,
     prints: Box<[u64]>,
     ports: u64,
 }
 
 /// The inner modules an instance takes over from the running instance
-/// holding token `from`: `(at, from)` pairs of indexes, its own first.
+/// holding token `from`, as `(at, from)` pairs of indexes, its own first:
+/// those it keeps (`moves`), and those of the same type it rebuilt, which
+/// take over the ones they replace as they can (`takes`).
 pub(super) struct Keep {
     from: u64,
     moves: Box<[(usize, usize)]>,
+    takes: Box<[(usize, usize)]>,
     /// Shared with its surface, cleared once it has taken them over.
     waiting: Arc<AtomicBool>,
 }
@@ -83,10 +90,22 @@ pub(in crate::invention::development) fn mark_inner(
     let prints = (surface.order.ids.iter())
         .map(|id| print(factory, id))
         .collect();
+    let types = (surface.order.ids.iter())
+        .map(|id| {
+            let spec = factory
+                .definition
+                .modules
+                .iter()
+                .find(|spec| spec.id == *id);
+            spec.map(|spec| spec.module_type.clone())
+                .unwrap_or_default()
+        })
+        .collect();
     let ports = hash(&(&module.input_ports, &module.output_ports));
     module.carry.token = token;
     surface.shape = Some(Shape {
         token,
+        types,
         prints,
         ports,
     });
@@ -173,12 +192,13 @@ pub(crate) fn keep_over(
         return false;
     };
     let ids = &running.order.ids;
-    let moves: Box<[(usize, usize)]> = (built.order.ids.iter().enumerate())
-        .filter_map(|(at, id)| {
-            let from = ids.iter().position(|theirs| theirs == id)?;
-            (mine.prints.get(at) == theirs.prints.get(from)).then_some((at, from))
-        })
+    let pairs: Vec<(usize, usize)> = (built.order.ids.iter().enumerate())
+        .filter_map(|(at, id)| Some((at, ids.iter().position(|theirs| theirs == id)?)))
+        .filter(|&(at, from)| mine.types.get(at) == theirs.types.get(from))
         .collect();
+    let same = |&(at, from): &(usize, usize)| mine.prints.get(at) == theirs.prints.get(from);
+    let moves: Box<[(usize, usize)]> = pairs.iter().copied().filter(same).collect();
+    let takes = pairs.iter().copied().filter(|pair| !same(pair)).collect();
     if moves.is_empty() {
         return false;
     }
@@ -191,6 +211,7 @@ pub(crate) fn keep_over(
     module.carry.keep = Some(Keep {
         from: theirs.token,
         moves,
+        takes,
         waiting,
     });
     true
@@ -229,6 +250,22 @@ impl DevelopmentModule {
             std::mem::swap(&mut graph.out_prev[at], &mut old.out_prev[from]);
             let built = old.modules[from].module();
             follow_document(graph.modules[at].module_mut(), built);
+        }
+        for &(at, from) in keep.takes.iter() {
+            let previous = old.modules[from].module_mut();
+            if !graph.modules[at].module_mut().take_over(previous) {
+                continue;
+            }
+            if graph.out_prev[at].len() == old.out_prev[from].len() {
+                graph.out_prev[at].copy_from_slice(&old.out_prev[from]);
+            }
+            // It takes its sources for replaced (a mixer departs each
+            // channel it heard): those still wired play on, as the outer
+            // graph's install connects them again.
+            let module = graph.modules[at].module_mut();
+            for route in &graph.routes[at] {
+                module.set_input_connected(route.to_port, true);
+            }
         }
         self.graph.current_sample = previous.graph.current_sample;
         self.output_buffers

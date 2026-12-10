@@ -115,7 +115,9 @@ same type (a change to its definition, or to a config key no control
 takes), keeps the inner modules the change leaves as they were, as a
 reload keeps the top-level modules it leaves alone: an inner module whose
 type, config in the definition and inner wiring are unchanged plays on,
-so a held note goes on sounding, while one the change touched starts
+so a held note goes on sounding, while one the change touched is rebuilt
+as a top-level module would be: a mixer glides from the levels it was
+heard at to its new ones, sounding no channel twice, and any other starts
 fresh. The instance's values follow the document: a value written to it
 before the change returns to the new config's, its holds are cleared and
 the requests waiting for it are refused, as for any rebuild, so the reply

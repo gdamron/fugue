@@ -17,7 +17,35 @@ const PAD: &str = "pad_voice";
 /// edit of the pad's definition that changes nothing heard.
 const SPARE: &str = "spare_pad_voice";
 
-/// A rig declaring the pad voice and its spare edit, beside a dac.
+/// The pad voice through an inner mixer, at full and at half level: an
+/// edit between them changes the mixer, which takes over the one it
+/// replaces.
+const MIXED: &str = "mixed_pad_voice";
+const QUIET: &str = "quiet_pad_voice";
+
+/// The pad voice through an inner mixer at `master`.
+fn mixed(pad: &serde_json::Value, master: f64) -> serde_json::Value {
+    let mut mixed = pad.clone();
+    mixed["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "out", "type": "mixer",
+            "config": { "channel_count": 1, "levels": [1.0], "master": master }
+        }));
+    mixed["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "from": "vca", "from_port": "audio", "to": "out", "to_port": "audio.0"
+        }));
+    mixed["outputs"] = serde_json::json!([
+        { "name": "audio", "from": "out", "from_port": "audio_left" }
+    ]);
+    mixed
+}
+
+/// A rig declaring the pad voice and its edits, beside a dac.
 fn rig() -> Rig {
     let pad: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/voices/pad_voice.json"
@@ -34,7 +62,9 @@ fn rig() -> Rig {
         "version": "1.0.0",
         "developments": [
             { "name": PAD, "definition": pad },
-            { "name": SPARE, "definition": spare }
+            { "name": SPARE, "definition": spare },
+            { "name": MIXED, "definition": mixed(&pad, 1.0) },
+            { "name": QUIET, "definition": mixed(&pad, 0.5) }
         ],
         "modules": [{ "id": "dac", "type": "dac", "config": { "soft_clip": false } }],
         "connections": []
@@ -42,14 +72,14 @@ fn rig() -> Rig {
     Rig::new(&rig.to_string())
 }
 
-/// A rig playing the pad voice as `pad` into the dac, one note held.
-fn playing() -> Rig {
+/// A rig playing `module_type` as `pad` into the dac, one note held.
+fn playing(module_type: &str) -> Rig {
     let mut rig = rig();
     rig.render(1);
-    let built = rig.build("pad", PAD, serde_json::json!({}));
+    let built = rig.build("pad", module_type, serde_json::json!({}));
     rig.live
         .edit(|change| {
-            change.upsert_kept("pad", built);
+            change.upsert("pad", built);
             change.connect(edge("pad", "audio", "dac", "audio"))
         })
         .unwrap();
@@ -111,16 +141,26 @@ fn keep(rig: &mut Rig, module_type: &str) -> Result<(), String> {
 fn keeping_inner_modules_keeps_the_audio_thread_clean() {
     for resting in [false, true] {
         let _on = RestingScope::enter(resting);
-        let mut rig = playing();
+        let mut rig = playing(PAD);
         keep(&mut rig, SPARE).unwrap_or_else(|why| panic!("resting {resting}: {why}"));
         keep(&mut rig, PAD).unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
     }
 }
 
 #[test]
+fn a_changed_inner_mixer_takes_over_cleanly() {
+    for resting in [false, true] {
+        let _on = RestingScope::enter(resting);
+        let mut rig = playing(MIXED);
+        keep(&mut rig, QUIET).unwrap_or_else(|why| panic!("resting {resting}: {why}"));
+        keep(&mut rig, MIXED).unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
+    }
+}
+
+#[test]
 fn a_resting_instance_catches_up_and_keeps_its_modules_clean() {
     let _on = RestingScope::enter(true);
-    let mut rig = playing();
+    let mut rig = playing(PAD);
     rig.live.write_input("pad", "gate", 0.0).unwrap();
     let mut block = 0;
     while rig.graph.modules["pad"].module().resting_instances() == 0 && block < 20_000 {
