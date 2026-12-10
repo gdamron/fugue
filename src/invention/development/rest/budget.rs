@@ -112,6 +112,11 @@ impl WarmBudgetScope {
     pub(crate) fn owed(&self) -> u64 {
         OWED.with(|owed| owed.get().tally)
     }
+
+    /// What the instances that went to rest in the callback so far owe.
+    pub(crate) fn admitted(&self) -> u64 {
+        OWED.with(|owed| owed.get().admitted)
+    }
 }
 
 impl Drop for WarmBudgetScope {

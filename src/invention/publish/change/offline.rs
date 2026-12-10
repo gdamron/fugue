@@ -270,6 +270,9 @@ pub(in crate::invention::publish) fn commit_mirrors(
         if previous.contains(&id) {
             committed.stopped.push(id.clone());
         }
+        if module.carried {
+            committed.carried.push(id.clone());
+        }
         for (name, handle) in module.handles {
             committed.handles.insert(format!("{id}.{name}"), handle);
         }

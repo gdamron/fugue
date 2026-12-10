@@ -88,6 +88,8 @@ pub(super) struct DevelopmentControlSurface {
     /// it records or writes anything (see `DeclaredSurface::admits`), and
     /// the order each payload write carries counts every write before it.
     writing: Mutex<()>,
+    /// Set when `voice_count` built it (see `carry`).
+    pub(super) voiced: Option<super::carry::VoicedSurface>,
 }
 
 impl DevelopmentControlSurface {
@@ -172,6 +174,7 @@ impl DevelopmentControlSurface {
             listed,
             payloads,
             writing: Mutex::new(()),
+            voiced: None,
         })
     }
 
@@ -364,6 +367,14 @@ impl ControlSurface for DevelopmentControlSurface {
         } else {
             Err(format!("Unknown control: {}", key))
         }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn bind(&self, route: Route, module: &mut dyn Module) {

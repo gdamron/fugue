@@ -63,11 +63,12 @@ impl SignalGraph {
         // pause or resume is taken in the block that sees it: a write made
         // while held and then resumed applies before the first frame plays.
         let paused = self.transport.pause_requested();
-        self.ensure_process_order();
         // What resting instances owe as they wake, once a callback however
         // many segments it splits into, catch-ups for writes included (see
-        // the budget).
+        // the budget). Entered before an edit installs, so voices a count
+        // change adds are admitted against it too.
         let warm_budget = WarmBudgetScope::enter(self.warm_owed);
+        self.ensure_process_order();
 
         let frames = left.len().min(right.len()).min(self.block_capacity);
         // A paused graph plays only what is left of its fade out, and holds
@@ -106,9 +107,12 @@ impl SignalGraph {
         self.flush_all_staged();
         self.transport.publish(self.current_sample);
         // Held by a pause, no instance slept through this callback, and
-        // those resting owe what they did.
+        // those resting owe what they did, with any admitted as an edit
+        // installed while held.
         if frames > 0 {
             self.warm_owed = warm_budget.owed();
+        } else {
+            self.warm_owed = self.warm_owed.saturating_add(warm_budget.admitted());
         }
     }
 

@@ -69,6 +69,7 @@ mod inputs;
 mod outputs;
 mod skip;
 mod tail;
+mod voices;
 
 pub use self::factory::MixerFactory;
 
@@ -488,6 +489,10 @@ impl Module for Mixer {
     }
 
     fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
         Some(self)
     }
 

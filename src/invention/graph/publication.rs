@@ -34,6 +34,7 @@ use super::onsets::moved_to;
 use super::releases::{id_at, Previous};
 use super::{RoutingConnection, SignalGraph};
 use crate::control_request::RampRoom;
+use crate::invention::development::rest::budget::WarmBudgetScope;
 use crate::invention::publish::CancelCause;
 use crate::invention::runtime::ModuleInstance;
 use crate::spsc::{Consumer, Producer};
@@ -481,7 +482,14 @@ impl SignalGraph {
         self.cancel_offline_edit(|| CancelCause::Commit);
         let installed = self.requests.as_ref().map_or(0, |drain| drain.installed);
         let mut publication = self.play_before_offline_install(publication, landing);
+        // Between blocks, voices a take-over adds are admitted against what
+        // resting instances owe, and owe from the next block; landing, they
+        // are admitted in the block's own budget.
+        let warm_budget = (!landing).then(|| WarmBudgetScope::enter(self.warm_owed));
         self.install(&mut publication);
+        if let Some(warm_budget) = warm_budget {
+            self.warm_owed = self.warm_owed.saturating_add(warm_budget.admitted());
+        }
         // The render's own generations: what was resolved against the
         // order just retired maps through its remap.
         self.remap_requests(installed + 1, Some((installed, &*publication)));
@@ -501,7 +509,7 @@ impl SignalGraph {
     /// Survivors keep their feedback carry and every input that stays
     /// unconnected, with any value written to it; added and rebuilt modules
     /// start from zero, though a rebuilt one may first take over what the
-    /// instance it replaces was playing (see [`Module::inherit`]), and then
+    /// instance it replaces was playing (see [`Module::take_over`]), and then
     /// keeps that instance's feedback carry as a survivor does. A loop is
     /// sample-identical across the install as long as the edit leaves its
     /// per-sample order (and so its delayed edge) as it was. Last, each
@@ -516,7 +524,7 @@ impl SignalGraph {
                 if publication.survivor[idx] {
                     std::mem::swap(slot, instance);
                     moved += 1;
-                } else if slot.module_mut().inherit(instance.module()) {
+                } else if slot.module_mut().take_over(instance.module_mut()) {
                     // Rebuilt in place, carrying on from what the running
                     // instance was playing: its feedback carry follows too.
                     publication.inherited[idx] = true;

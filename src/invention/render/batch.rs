@@ -282,15 +282,16 @@ fn apply_one(
             let module = built
                 .take()
                 .expect("each swapped-in module is built before the change")?;
-            let removed = change
-                .swap(id, module)
-                .into_iter()
-                .map(|wire| RuntimeConnectionInfo {
-                    from: wire.from_module,
-                    from_port: wire.from_port,
-                    to: wire.to_module,
-                    to_port: wire.to_port,
-                });
+            let removed =
+                change
+                    .swap(id, module, false)
+                    .into_iter()
+                    .map(|wire| RuntimeConnectionInfo {
+                        from: wire.from_module,
+                        from_port: wire.from_port,
+                        to: wire.to_module,
+                        to_port: wire.to_port,
+                    });
             swapped.push(SwappedModule {
                 edit_index: index,
                 module_id: id.clone(),
