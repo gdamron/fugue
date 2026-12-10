@@ -409,10 +409,14 @@ impl Module for DevelopmentModule {
 
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
         self.wake_for_write();
-        match &self.controls {
+        let applied = match &self.controls {
             Some(controls) => controls.apply(&mut self.graph.modules, control, value),
             None => Err(Refusal::Unsupported),
+        };
+        if applied.is_ok() {
+            self.write_leaving(control, value);
         }
+        applied
     }
 
     fn enclosure(&self) -> Option<&Arc<Enclosure>> {

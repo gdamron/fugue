@@ -221,6 +221,21 @@ fn leaving_voices_rest_and_then_the_instance_rests() {
     assert!(pad.resting_instances() > 8, "the instance itself rests");
 }
 
+#[test]
+fn a_write_to_the_whole_pool_reaches_the_voices_ringing_out() {
+    let _on = RestingScope::enter(true);
+    let (mut shrunk, mut kept) = (sounding(), sounding());
+    change(&mut shrunk, 8, false).unwrap();
+    kept.render(6);
+    for rig in [&mut shrunk, &mut kept] {
+        let surface = rig.live.control_surfaces.lock().unwrap()["pad"].clone();
+        surface.set_control("warmth", 300.0.into()).unwrap();
+    }
+    let (heard, unchanged) = (shrunk.render(200), kept.render(200));
+    let worst = (heard.iter().zip(&unchanged)).fold(0.0f32, |w, (a, b)| w.max((a - b).abs()));
+    assert!(worst < 1e-6, "the pad left at 16 voices differs by {worst}");
+}
+
 /// 16 to 1, to 16 and back to 1 with no block between, a write to the
 /// whole pool waking the voices the grow added before the last: they have
 /// never sounded, so only the 15 that played leave.
