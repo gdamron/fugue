@@ -37,6 +37,21 @@ fn quiet() -> Invention {
 /// Two voices of a struck resonator, struck at 0.25 s and 1.75 s of each
 /// 4 s, whose tails ring down and retire.
 fn ringing() -> Invention {
+    serde_json::from_value(ringing_document()).unwrap()
+}
+
+/// [`ringing`] with a second bank of bells struck alike, into the right.
+fn ringing_twice() -> Invention {
+    let mut document = ringing_document();
+    let bells = json!({ "id": "more", "type": "bell", "config": { "voice_count": 2 } });
+    document["modules"].as_array_mut().unwrap().push(bells);
+    let connections = document["connections"].as_array_mut().unwrap();
+    connections.push(wire("seq", "gate", "more", "gate"));
+    connections.push(wire("more", "audio", "dac", "audio_right"));
+    serde_json::from_value(document).unwrap()
+}
+
+fn ringing_document() -> Value {
     let voice = json!({ "version": "1.0.0",
         "modules": [
             { "id": "env", "type": "adsr", "config": {
@@ -56,7 +71,7 @@ fn ringing() -> Invention {
     let mut pattern = vec![json!({ "note": null }); 16];
     pattern[1] = json!({ "note": 0 });
     pattern[7] = json!({ "note": 0 });
-    serde_json::from_value(json!({ "version": "1.0.0",
+    json!({ "version": "1.0.0",
         "developments": [{ "name": "bell", "definition": voice }],
         "modules": [
             { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
@@ -69,8 +84,7 @@ fn ringing() -> Invention {
             wire("clock", "beat_x2", "seq", "clock"),
             wire("seq", "gate", "bells", "gate"),
             wire("bells", "audio", "dac", "audio_left"),
-        ] }))
-    .unwrap()
+        ] })
 }
 
 /// A device that reports diagnostics, so the render is paced, whose
@@ -271,4 +285,20 @@ fn an_unpaced_stream_reports_no_share() {
         .unwrap();
     assert_eq!((report.short_of_time, report.time_share), (false, None));
     assert_eq!(report.voices_resting + report.voices_awake, 3);
+}
+
+/// A reload that removes a bank keeps the tails it retired, and counts what
+/// the bank it keeps retires before the next fold: here all of a 4 s render
+/// in one call.
+#[test]
+fn a_reload_keeps_the_tails_a_removed_module_retired() {
+    let mut engine = engine(ringing_twice(), false);
+    render(&mut engine, 4 * SECOND);
+    let before = engine.status().render.unwrap().tails_retired;
+    assert_eq!(before, 4, "two banks each retire two tails");
+    engine.reload(ringing()).unwrap();
+    let mut out = vec![0.0f32; 4 * SECOND * 2];
+    engine.render_interleaved(&mut out).unwrap();
+    let after = engine.status().render.unwrap().tails_retired;
+    assert_eq!(after, before + 2, "the bank kept retires two more");
 }

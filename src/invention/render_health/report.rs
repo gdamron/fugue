@@ -36,8 +36,9 @@ pub struct RenderReport {
     pub late_renders: u64,
 }
 
-/// What a graph's modules count now, in one pass: tails retired since each
-/// was built, instances resting, and instances. Audio thread: one virtual
+/// What a graph's modules count now, in one pass: tails retired (by its
+/// modules since each was built, and by those edits replaced or removed),
+/// instances resting, and instances. Audio thread: one virtual
 /// call per module and count, recursing into developments; nothing
 /// allocated, freed or locked.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -49,7 +50,10 @@ pub(crate) struct GraphCounts {
 
 impl GraphCounts {
     pub(crate) fn of(graph: &SignalGraph) -> Self {
-        let mut counts = Self::default();
+        let mut counts = Self {
+            tails_retired: graph.tails_retired_gone,
+            ..Self::default()
+        };
         for instance in graph.modules.values() {
             let module = instance.module();
             counts.tails_retired += module.tails_retired();
@@ -65,9 +69,11 @@ impl GraphCounts {
     }
 }
 
-/// Tails retired since a piece loaded, counted across changes to its graph:
-/// a module counts the tails it retired since it was built, so a rebuilt
-/// or removed one takes its count with it, and this keeps what it had.
+/// Tails retired since a piece loaded, counted across changes to its graph,
+/// as retired short of time or not. The graph keeps what a replaced or
+/// removed module retired (see [`GraphCounts`]), so its count only grows;
+/// what a removed module retired since the last fold is counted under the
+/// short flag at the next.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TailCount {
     pub(crate) total: u64,
@@ -79,7 +85,7 @@ pub(crate) struct TailCount {
 impl TailCount {
     /// Takes in what the graph's modules count `now`: the tails retired
     /// since the last fold, counted as retired short of time when `short`.
-    /// A count that fell (a module rebuilt or removed) is the new start.
+    /// A count that fell (never, short of a new graph) is the new start.
     pub(crate) fn fold(&mut self, now: u64, short: bool) {
         let retired = now.saturating_sub(self.seen);
         self.total += retired;

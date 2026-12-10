@@ -524,6 +524,21 @@ impl SignalGraph {
         publication
     }
 
+    /// Keeps the tails retired by each running module `publication` does
+    /// not keep (replaced, rebuilt in place, or removed), as it installs:
+    /// the graph's count of tails retired never falls with an edit. Audio
+    /// thread: one virtual call per running module.
+    fn keep_tails_retired(&mut self, publication: &Publication) {
+        let gone: u64 = (self.modules.iter())
+            .filter(|(id, _)| {
+                let at = publication.modules.get_index_of(id.as_str());
+                at.and_then(|at| publication.survivor.get(at)) != Some(&true)
+            })
+            .map(|(_, instance)| instance.module().tails_retired())
+            .sum();
+        self.tails_retired_gone += gone;
+    }
+
     /// Swaps a prepared publication in. Afterwards `publication` holds the
     /// previous module map (with removed and replaced instances, and vacant
     /// placeholders where survivors were) and the previous derived state.
@@ -539,6 +554,7 @@ impl SignalGraph {
     /// for the tables' ramps.
     fn install(&mut self, publication: &mut Publication) {
         self.flush_replaced(publication);
+        self.keep_tails_retired(publication);
         let mut moved = 0;
         for (id, instance) in self.modules.iter_mut() {
             if let Some((idx, _, slot)) = publication.modules.get_full_mut(id.as_str()) {
