@@ -113,8 +113,8 @@ impl RenderEngine {
     /// is loaded.
     pub fn status(&self) -> RuntimeStatus {
         let mut status = self.snapshot().status();
-        status.render = (self.graph.as_ref())
-            .map(|graph| self.health.report(&graph.lock().unwrap()));
+        status.render =
+            (self.graph.as_ref()).map(|graph| self.health.report(&graph.lock().unwrap()));
         status
     }
 

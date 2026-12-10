@@ -247,7 +247,9 @@ fn a_live_render_reports_its_voices_and_the_tails_retired_while_short() {
     callbacks(&render, SECOND);
     running.set_forced_slow(ForcedSlow::Off);
     callbacks(&render, 3 * SECOND);
-    let report = crate::OrchestrationRuntime::status(&running).render.unwrap();
+    let report = crate::OrchestrationRuntime::status(&running)
+        .render
+        .unwrap();
     assert!(report.short_of_time, "four calm seconds are not five");
     assert_eq!(report.voices_resting + report.voices_awake, 3);
     assert_eq!(report.voices_awake, 0, "both tails retired: {report:?}");
@@ -264,7 +266,9 @@ fn an_unpaced_stream_reports_no_share() {
     let (running, pump) = crate::invention::manual_backend::start_manual(runtime);
     running.set_forced_slow(ForcedSlow::Share(2.0));
     pump.render(48_000 / 64);
-    let report = crate::OrchestrationRuntime::status(&running).render.unwrap();
+    let report = crate::OrchestrationRuntime::status(&running)
+        .render
+        .unwrap();
     assert_eq!((report.short_of_time, report.time_share), (false, None));
     assert_eq!(report.voices_resting + report.voices_awake, 3);
 }

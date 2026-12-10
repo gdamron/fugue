@@ -29,8 +29,8 @@ mod windows;
 pub(crate) mod live;
 
 pub use report::RenderReport;
-pub use watch::RenderHealthWatch;
 pub(crate) use report::{GraphCounts, TailCount};
+pub use watch::RenderHealthWatch;
 
 use crate::invention::development::rest::retire::{threshold, RetiringScope};
 use crate::ForcedSlow;
