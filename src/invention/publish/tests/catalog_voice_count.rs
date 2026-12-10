@@ -13,7 +13,7 @@ use crate::invention::development::rest::RestingScope;
 
 /// A rig playing the pad voice as `pad` at `count` voices into the dac,
 /// with notes struck on several voices and the last still held.
-fn playing(count: usize) -> Rig {
+pub(super) fn playing(count: usize) -> Rig {
     let mut rig = pad_rig();
     rig.render(1);
     let built = rig.build("pad", VOICED, serde_json::json!({ "voice_count": count }));
