@@ -14,6 +14,7 @@
 //! [`RenderEngine::apply_reload`].
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use super::super::timed_edits::status_of;
 use super::super::RenderEngine;
@@ -140,6 +141,9 @@ impl RenderEngine {
         let stopped = (plan.removed.iter().cloned())
             .chain(plan.swapped.iter().map(|spec| spec.id.clone()))
             .collect();
+        // Known once it is staged: the modules taking over their instance
+        // play on, so what was authored to them while it waited stays.
+        let carried = Arc::new(Mutex::new(Vec::new()));
         let landing = Landing {
             patch,
             presentation: change.presentation.take(),
@@ -149,6 +153,7 @@ impl RenderEngine {
                 .map(|(module_id, key, _)| (module_id.clone(), key.clone()))
                 .collect(),
             stopped,
+            carried: Arc::clone(&carried),
             since: (epoch, origin),
         };
         let retain: OfflineRetain = Box::new(move |state: &mut RuntimeState| landing.adopt(state));
@@ -165,6 +170,7 @@ impl RenderEngine {
             let writes =
                 (updates.iter()).map(|(id, key, value)| (id.as_str(), key.as_str(), value));
             stage(change, &plan, swapped, added, writes)?;
+            *carried.lock().unwrap() = change.carried().map(String::from).collect();
             validate_control_updates(change.surfaces(), updates.clone())
         });
         // Modules built for a change that never got its turn drop here,
@@ -189,6 +195,8 @@ struct Landing {
     updated: Vec<(String, String)>,
     /// The modules it removes or rebuilds.
     stopped: Vec<String>,
+    /// Of those, the ones rebuilt taking over the instance they replace.
+    carried: Arc<Mutex<Vec<String>>>,
     /// How many authored writes the document had recorded as it was
     /// queued, and the file it was then read from.
     since: (u64, Option<PathBuf>),
@@ -215,9 +223,12 @@ impl Landing {
         state.written_since.clear();
         state.developments = state.developments.with_dropped(self.dropped);
         patch_document(state, self.patch, self.presentation.as_deref());
+        let carried = std::mem::take(&mut *self.carried.lock().unwrap());
         let replaced = |module_id: &str, key: &str| {
             let updated = |(id, updated): &(String, String)| id == module_id && updated == key;
-            self.stopped.iter().any(|id| id == module_id) || self.updated.iter().any(updated)
+            let stopped = self.stopped.iter().any(|id| id == module_id)
+                && !carried.iter().any(|id| id == module_id);
+            stopped || self.updated.iter().any(updated)
         };
         for (module_id, key, value) in since {
             if replaced(&module_id, &key) {

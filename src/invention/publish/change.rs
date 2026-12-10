@@ -344,6 +344,13 @@ impl GraphChange {
     /// that running instance as it installs, and its surface reads the
     /// voices it takes over (see `crate::invention::development::carry`).
     /// Rebuilt fresh, as by `upsert`, when it cannot.
+    /// The modules it rebuilds taking over the instance they replace, so
+    /// far (see [`Self::upsert_carried`]).
+    pub(crate) fn carried(&self) -> impl Iterator<Item = &str> {
+        let carried = self.built.iter().filter(|(_, module)| module.carried);
+        carried.map(|(id, _)| id.as_str())
+    }
+
     pub(crate) fn upsert_carried(&mut self, id: &str, mut module: BuiltModule) {
         let running = self
             .surfaces

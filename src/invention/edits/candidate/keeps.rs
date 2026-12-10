@@ -7,10 +7,11 @@ use super::{Candidate, EditFacts};
 
 impl<F: EditFacts> Candidate<'_, F> {
     /// Whether swapping module `id` to `module_type` with `config` changes
-    /// only its voice count, apart from the keys this batch wrote to it
-    /// before: then those writes are kept, made on the instance as on one
-    /// the batch keeps. Only a module running when the batch began, not
-    /// swapped or removed since, has an instance to take over.
+    /// only its voice count from the config it had as the batch began: then
+    /// the batch's earlier writes to it are kept, made on the instance as on
+    /// one the batch keeps. Only a module running when the batch began, not
+    /// swapped or removed since, has an instance to take over; a swap that
+    /// states any other value of its own rebuilds it fresh, its writes gone.
     pub(super) fn keeps_writes(
         &self,
         id: &str,
@@ -20,18 +21,16 @@ impl<F: EditFacts> Candidate<'_, F> {
         if !self.original.contains(id) || self.removed_originals.contains(id) {
             return false;
         }
-        let Some(spec) = self.document.modules.iter().find(|spec| spec.id == id) else {
+        let spec = self.document.modules.iter().find(|spec| spec.id == id);
+        let Some(original) = self
+            .original_configs
+            .get(id)
+            .filter(|_| spec.is_some_and(|spec| spec.module_type == module_type))
+        else {
             return false;
         };
-        if spec.module_type != module_type {
-            return false;
-        }
-        let written: Vec<&str> = (self.control_writes.iter())
-            .filter(|candidate| candidate.write.module_id == id)
-            .map(|candidate| candidate.write.key.as_str())
-            .collect();
         let keys = self.facts.config_keys(module_type);
         let kind = |key: &str| keys.iter().find(|k| k.key == key).map(|k| k.kind);
-        crate::invention::reload::count_only_apart_from(&spec.config, config, &written, &kind)
+        crate::invention::reload::count_only(original, config, &kind)
     }
 }

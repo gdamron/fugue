@@ -365,7 +365,7 @@ impl SignalGraph {
         let installed = link.installed;
         // Held writes came off the queue first, so they go first.
         link.pending.retain(|write| {
-            match self.dispose(write.generation, write.module_idx, installed, retired) {
+            match self.dispose(write.generation, write.module_idx, installed, retired, true) {
                 Disposition::Apply(module_idx) => {
                     self.apply_input(module_idx, write.port_idx, write.value);
                     false
@@ -384,7 +384,7 @@ impl SignalGraph {
             let Some(write) = link.inputs.pop() else {
                 return true;
             };
-            match self.dispose(write.generation, write.module_idx, installed, retired) {
+            match self.dispose(write.generation, write.module_idx, installed, retired, true) {
                 Disposition::Apply(module_idx) => {
                     self.apply_input(module_idx, write.port_idx, write.value)
                 }
@@ -400,13 +400,16 @@ impl SignalGraph {
     /// that installed, the generation installed before it with the retired
     /// publication (whose remap maps from that generation's order). One
     /// for a module rebuilt taking over its running instance goes on to
-    /// the new instance, once it has taken over.
+    /// the new instance, once it has taken over, when it `follows_carry`:
+    /// a payload prepared for the instance's old shape (a sample fanned out
+    /// to each voice) does not, and is refused as for a module rebuilt.
     pub(super) fn dispose(
         &self,
         generation: u64,
         old: usize,
         installed: u64,
         retired: Option<(u64, &Publication)>,
+        follows_carry: bool,
     ) -> Disposition {
         if generation == installed {
             return Disposition::Apply(old);
@@ -437,7 +440,8 @@ impl SignalGraph {
             // controls: what waited for that instance goes on to it.
             _ => match old_id.and_then(|id| self.modules.get_index_of(id.as_str())) {
                 Some(new)
-                    if retired.carried.get(new) == Some(&true)
+                    if follows_carry
+                        && retired.carried.get(new) == Some(&true)
                         && retired.inherited.get(new) == Some(&true) =>
                 {
                     Disposition::Apply(new)
@@ -639,22 +643,32 @@ impl SignalGraph {
         }
         for mi in 0..self.modules.len() {
             let survivor = retired.survivor.get(mi).copied().unwrap_or(false);
-            if !(vouched && survivor) {
+            let kept = survivor || took_over(&self.modules, retired, mi).is_some();
+            if !(vouched && kept) {
                 self.reset_module_inputs(mi, None);
             }
         }
         if vouched {
             let topology = &retired.topology;
-            for (old, new) in remap.survivors() {
-                let was = topology.connected_in_ports.get(old).map(|ports| Previous {
+            let was = |old: usize| {
+                topology.connected_in_ports.get(old).map(|ports| Previous {
                     ports,
                     routes: topology.compiled_routes.get(old).map_or(&[], Vec::as_slice),
                     carry: &topology.out_prev,
                     everyone: &topology.compiled_routes,
                     index: old,
                     modules: Some(&retired.modules),
-                });
-                self.reset_module_inputs(new, was);
+                })
+            };
+            for (old, new) in remap.survivors() {
+                self.reset_module_inputs(new, was(old));
+            }
+            // A module rebuilt taking over the running instance keeps its
+            // inputs as a survivor does.
+            for new in 0..self.modules.len() {
+                if let Some(old) = took_over(&self.modules, retired, new) {
+                    self.reset_module_inputs(new, was(old));
+                }
             }
             let (modules, retired_modules) = (&self.modules, &retired.modules);
             self.onsets
@@ -715,3 +729,18 @@ impl SignalGraph {
 
 #[cfg(test)]
 mod tests;
+
+/// The index in `retired`'s map of the running instance that the module at
+/// `new` in `modules` took over as it installed, carrying on with its
+/// controls and inputs (see `GraphChange::upsert_carried`): none for any
+/// other module.
+fn took_over(
+    modules: &IndexMap<String, ModuleInstance>,
+    retired: &Publication,
+    new: usize,
+) -> Option<usize> {
+    let carried = retired.carried.get(new) == Some(&true);
+    let inherited = retired.inherited.get(new) == Some(&true);
+    let old = || id_at(modules, new).and_then(|id| retired.modules.get_index_of(id));
+    (carried && inherited).then(old).flatten()
+}

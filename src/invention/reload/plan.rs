@@ -259,17 +259,6 @@ pub(crate) fn count_only(
         )
 }
 
-/// [`count_only`], apart from the keys `written`: a batch's earlier writes
-/// to the module, which the instance taking over keeps.
-pub(crate) fn count_only_apart_from(
-    previous: &serde_json::Value,
-    new: &serde_json::Value,
-    written: &[&str],
-    kind: &dyn Fn(&str) -> Option<ConfigKind>,
-) -> bool {
-    count_only(&without(previous, written), &without(new, written), kind)
-}
-
 /// The write that returns control `key` of a kept module to what a fresh
 /// build of `config` plays. A key one of the module's `wholes` (its
 /// replacing keys that are controls) replaces, a melody's `note_weight.3`

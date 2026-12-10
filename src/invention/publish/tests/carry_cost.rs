@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use super::catalog_voice_count::playing;
 use super::catalog_voices::VOICED;
-use super::*;
 use crate::invention::development::rest::RestingScope;
 
 /// Rigs timed for each way, after as many to warm up.

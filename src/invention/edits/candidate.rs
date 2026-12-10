@@ -38,6 +38,8 @@ pub(super) struct Candidate<'f, F> {
     named_modules: BTreeSet<String>,
     /// Ids in the document the batch started from.
     original: BTreeSet<String>,
+    /// Each of their configs as the batch found it.
+    original_configs: HashMap<String, serde_json::Value>,
     /// Ids from `original` that an edit removed or swapped.
     removed_originals: BTreeSet<String>,
     presentation: PresentationChanges,
@@ -51,7 +53,11 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             .iter()
             .map(|spec| spec.id.clone())
             .collect();
+        let original_configs = (document.modules.iter())
+            .map(|spec| (spec.id.clone(), spec.config.clone()))
+            .collect();
         Self {
+            original_configs,
             document,
             facts,
             added: HashMap::new(),
