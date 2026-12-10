@@ -15,7 +15,8 @@
 //! peak). Nothing else changes: no sounding voice is taken, and a render no
 //! device paces (an offline render, a bench, a preview) reads no clock and
 //! is never short of time. A tail found due at 60 dB in the block that
-//! closes the fifth calm window still clears in the next block, at 80, and
+//! closes the fifth calm window is a pending retirement: it can clear in
+//! the next block, after recovery, without being checked again at 80, and
 //! counts as retired while not short of time; accepted as rare.
 //!
 //! [`ForcedSlow`] makes renders slow on purpose, for tests.
