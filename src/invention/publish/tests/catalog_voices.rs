@@ -6,7 +6,7 @@
 //! note, warm up and move on through the time they rested, all clean.
 //! A voice of sample players, one of shapers, and one striking a resonator,
 //! rest and wake clean too, and a resonator's tail retires, clears and
-//! wakes clean, and so do a delay's. Many voices on one
+//! wakes clean, and so do a delay's and a reverb's. Many voices on one
 //! gate reach the warm-up budget, and an instance can be taken out while it
 //! rests, both clean as well.
 
@@ -33,6 +33,9 @@ const RINGING: &str = "ringing_voice";
 /// A development whose voice strikes a delay that repeats its strike.
 const ECHOING: &str = "echoing_voice";
 
+/// A development whose voice strikes a reverb.
+const ROOM: &str = "room_voice";
+
 /// A development whose voice shapes a sawtooth: a gain and a curve before
 /// its vca, and a compressor after it.
 const SHAPED: &str = "shaped_voice";
@@ -45,7 +48,7 @@ const REST_WITHIN: usize = 400;
 pub(super) fn voiced(type_id: &str) -> bool {
     matches!(
         type_id,
-        VOICED | SAMPLED | SHAPED | STRUCK | RINGING | ECHOING
+        VOICED | SAMPLED | SHAPED | STRUCK | RINGING | ECHOING | ROOM
     )
 }
 
@@ -321,6 +324,48 @@ fn retiring_delay_voices_keep_the_audio_thread_clean() {
     let config = serde_json::json!({ "voice_count": 4 });
     let reached =
         exercise_in(echoing_rig(), ECHOING, &config).unwrap_or_else(|why| panic!("{why}"));
+    assert!(reached.retired >= 1, "tails retired: {}", reached.retired);
+    assert!(!reached.allocated);
+}
+
+/// A voice whose gate shapes a sine burst into a small, short reverb:
+/// its tail falls away long before it flushes itself to silence, so a
+/// voice rests once its tail retires. It exposes the reverb's damping,
+/// which at either end still lets the tail fall away.
+fn room_rig() -> Rig {
+    let voice = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "sus", "type": "sustain" },
+            { "id": "env", "type": "adsr", "config": {
+                "attack": 0.001, "decay": 0.01, "sustain": 0.0, "release": 0.01 } },
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sine" } },
+            { "id": "vca", "type": "vca" },
+            { "id": "room", "type": "reverb", "config": { "room_size": 0.0, "decay": 0.0 } }
+        ],
+        "connections": [
+            { "from": "sus", "from_port": "gate", "to": "env", "to_port": "gate" },
+            { "from": "osc", "from_port": "audio", "to": "vca", "to_port": "audio" },
+            { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" },
+            { "from": "vca", "from_port": "audio", "to": "room", "to_port": "audio_left" }
+        ],
+        "inputs": [
+            { "name": "frequency", "to": "osc", "to_port": "frequency" },
+            { "name": "gate", "to": "sus", "to_port": "gate" },
+            { "name": "pedal", "to": "sus", "to_port": "pedal" }
+        ],
+        "outputs": [{ "name": "audio", "from": "room", "from_port": "audio_left" }],
+        "controls": [{ "name": "damping", "module": "room", "control": "damping" }]
+    });
+    voice_rig(ROOM, voice)
+}
+
+#[test]
+fn retiring_reverb_voices_keep_the_audio_thread_clean() {
+    let _on = RestingScope::enter(true);
+    let _retiring = RetiringScope::enter(Some(threshold(20.0)));
+    let config = serde_json::json!({ "voice_count": 4 });
+    let reached = exercise_in(room_rig(), ROOM, &config).unwrap_or_else(|why| panic!("{why}"));
     assert!(reached.retired >= 1, "tails retired: {}", reached.retired);
     assert!(!reached.allocated);
 }

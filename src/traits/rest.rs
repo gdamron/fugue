@@ -9,8 +9,8 @@
 //!    is heard later ([`Module::skip`](crate::Module::skip)): it is
 //!    [`Skip::Still`], [`Skip::Exact`] or [`Skip::Settles`].
 //!
-//! A module that rings down (a resonator's body or a delay's repeats,
-//! never quite silent by themselves) also says so ([`Module::rings_down`](crate::Module::rings_down))
+//! A module that rings down (a resonator's body, a delay's repeats or a
+//! reverb's tail, never quite silent by themselves) also says so ([`Module::rings_down`](crate::Module::rings_down))
 //! and describes the tail it holds ([`Tail`]), so that its holder can
 //! retire a tail nobody can hear: clear it, and then rest by the rule.
 //!

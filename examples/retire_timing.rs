@@ -3,7 +3,7 @@
 //! themselves (retiring off), on the native engine:
 //!
 //! ```text
-//! cargo run --release --example retire_timing -- [--runs N] [--model modal|sympathetic_strings|delay]
+//! cargo run --release --example retire_timing -- [--runs N] [--model modal|sympathetic_strings|delay|reverb]
 //! ```
 //!
 //! `--model delay` times eight voices each striking a delay a minute long
@@ -11,6 +11,8 @@
 //! cost no more than a short one. A delay never falls silent by itself
 //! within the render, so it runs with retiring on only, and the block the
 //! eight retire in is weighed against the blocks in which they ring.
+//! `--model reverb` does the same for eight reverbs (the largest room,
+//! RT60 under 1.5 s), whose forty lines each are emptied as they retire.
 //!
 //! Eight development instances, each a voice that strikes a resonator
 //! (damping 0.3) through `audio` with a short burst at about -20 dBFS, share
@@ -44,22 +46,32 @@ fn ringing(model: &str) -> Value {
     match model {
         "delay" => json!({ "id": "res", "type": "delay",
             "config": { "max_time": 60.0, "time": 0.3, "feedback": 0.3 } }),
+        "reverb" => json!({ "id": "res", "type": "reverb",
+            "config": { "room_size": 1.0, "decay": 0.087 } }),
         _ => json!({ "id": "res", "type": "resonator", "config": { "model": model,
             "damping": 0.3, "brightness": 0.3, "frequency": 220.0 } }),
+    }
+}
+
+/// The port `model` is struck at and plays from.
+fn port(model: &str) -> &'static str {
+    match model {
+        "reverb" => "audio_left",
+        _ => "audio",
     }
 }
 
 /// Whether `model` rings only by retiring within the render, so is timed
 /// with retiring on alone.
 fn retires_only(model: &str) -> bool {
-    model == "delay"
+    matches!(model, "delay" | "reverb")
 }
 
 /// How long one run renders, in seconds: long enough for the tails to
 /// retire, or fall asleep.
 fn seconds(model: &str) -> f64 {
     match model {
-        "modal" => 4.0,
+        "modal" | "reverb" => 4.0,
         // A minute-long line retires a minute after its last loud repeat.
         "delay" => 64.0,
         // The sympathetic strings ring for about twenty seconds.
@@ -82,10 +94,10 @@ fn piece(model: &str) -> Value {
             { "from": "env", "from_port": "envelope", "to": "vca", "to_port": "level" },
             { "from": "osc", "from_port": "audio", "to": "trim", "to_port": "audio" },
             { "from": "trim", "from_port": "audio", "to": "vca", "to_port": "audio" },
-            { "from": "vca", "from_port": "audio", "to": "res", "to_port": "audio" }
+            { "from": "vca", "from_port": "audio", "to": "res", "to_port": port(model) }
         ],
         "inputs": [{ "name": "gate", "to": "env", "to_port": "gate" }],
-        "outputs": [{ "name": "audio", "from": "res", "from_port": "audio" }] });
+        "outputs": [{ "name": "audio", "from": "res", "from_port": port(model) }] });
     let mut modules = vec![
         // One strike, then 28 s of nothing; for the delay, whose render is
         // longer, 64 s.

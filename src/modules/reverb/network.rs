@@ -109,21 +109,53 @@ impl Diffuser {
         }
     }
 
+    /// The longest a sample takes to pass through every stage: once its
+    /// input has been silent this long, every line holds only zeros.
+    pub(super) fn longest_pass(&self) -> usize {
+        (self.stages.iter())
+            .map(|lines| lines.iter().map(DelayLine::len).max().unwrap_or(0))
+            .sum()
+    }
+
+    /// Empties every line, in the same time however long they are; read
+    /// and written `EMPTIED` until [`Self::is_whole`].
+    pub(super) fn clear(&mut self) {
+        self.stages
+            .iter_mut()
+            .flatten()
+            .for_each(DelayLine::clear_lazily);
+    }
+
+    /// Whether every line refilled since it was emptied.
+    pub(super) fn is_whole(&self) -> bool {
+        self.stages.iter().flatten().all(DelayLine::is_whole)
+    }
+
     /// Diffuses `frame` in place, reading under `to` with weight `s` and
-    /// under `from` for the rest.
+    /// under `from` for the rest; `EMPTIED` while a line refills.
     #[inline]
-    pub(super) fn process(&mut self, frame: &mut Frame, from: &Tuning, to: &Tuning, s: f32) {
+    pub(super) fn process<const EMPTIED: bool>(
+        &mut self,
+        frame: &mut Frame,
+        from: &Tuning,
+        to: &Tuning,
+        s: f32,
+    ) {
         let settled = s >= 1.0;
         for (stage, lines) in self.stages.iter_mut().enumerate() {
             let offsets = &to.diffusion[stage];
             for (ch, line) in lines.iter_mut().enumerate() {
-                let new = line.read(offsets[ch]);
+                let new = line.read_as::<EMPTIED>(offsets[ch]);
                 let delayed = if settled {
                     new
                 } else {
-                    blend(s, || line.read(from.diffusion[stage][ch]), new)
+                    blend(
+                        s,
+                        || line.read_as::<EMPTIED>(from.diffusion[stage][ch]),
+                        new,
+                    )
                 };
-                line.write_and_advance(frame[ch]);
+                line.write_as::<EMPTIED>(frame[ch]);
                 frame[ch] = delayed * POLARITY[stage][ch];
             }
             hadamard(frame);
@@ -151,33 +183,61 @@ impl FeedbackNetwork {
         }
     }
 
+    /// The longest a sample stays in one of its lines.
+    pub(super) fn longest_line(&self) -> usize {
+        self.lines.iter().map(DelayLine::len).max().unwrap_or(0)
+    }
+
+    /// Whether every damper holds exactly zero.
+    pub(super) fn dampers_silent(&self) -> bool {
+        self.dampers.iter().all(|damper| damper.state() == 0.0)
+    }
+
+    /// Empties every line and damper, in the same time however long the
+    /// lines are; read and written `EMPTIED` until [`Self::is_whole`].
+    pub(super) fn clear(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::clear_lazily);
+        self.dampers.iter_mut().for_each(Damper::reset);
+    }
+
+    /// Whether every line refilled since it was emptied.
+    pub(super) fn is_whole(&self) -> bool {
+        self.lines.iter().all(DelayLine::is_whole)
+    }
+
     /// Feeds `input` into the network and returns what each line puts out
-    /// this sample, decayed and damped: the tail before it is tapped for
-    /// the outputs.
+    /// this sample, decayed and damped (the tail before it is tapped for
+    /// the outputs), and the loudest it wrote into a line; `EMPTIED` while
+    /// a line refills.
     #[inline]
-    pub(super) fn process(
+    pub(super) fn process<const EMPTIED: bool>(
         &mut self,
         input: &Frame,
         from: &Tuning,
         to: &Tuning,
         s: f32,
         damping: f32,
-    ) -> Frame {
+    ) -> (Frame, f32) {
         let mut out = [0.0; CHANNELS];
         let settled = s >= 1.0;
         for (ch, line) in self.lines.iter().enumerate() {
             // The gain goes on before the damper, which is linear, so the
             // two tunings blend before the filter sees them.
-            let new = line.read(to.lines[ch]) * to.gains[ch];
+            let new = line.read_as::<EMPTIED>(to.lines[ch]) * to.gains[ch];
             let decayed = if settled {
                 new
             } else {
-                blend(s, || line.read(from.lines[ch]) * from.gains[ch], new)
+                blend(
+                    s,
+                    || line.read_as::<EMPTIED>(from.lines[ch]) * from.gains[ch],
+                    new,
+                )
             };
             out[ch] = self.dampers[ch].tick(decayed, damping);
         }
         let mut feedback = out;
         householder(&mut feedback);
+        let mut loudest = 0.0f32;
         for ch in 0..CHANNELS {
             let value = feedback[ch] + input[ch];
             let value = if value.abs() < SUBNORMAL_FLUSH {
@@ -185,9 +245,10 @@ impl FeedbackNetwork {
             } else {
                 value
             };
-            self.lines[ch].write_and_advance(value);
+            loudest = loudest.max(value.abs());
+            self.lines[ch].write_as::<EMPTIED>(value);
         }
-        out
+        (out, loudest)
     }
 }
 
@@ -229,7 +290,7 @@ mod tests {
                 if i == 0 {
                     frame[ch] = 1.0;
                 }
-                diffuser.process(&mut frame, &tuning, &tuning, 1.0);
+                diffuser.process::<false>(&mut frame, &tuning, &tuning, 1.0);
                 energy_out += energy(&frame);
             }
             assert!(

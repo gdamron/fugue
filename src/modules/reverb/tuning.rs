@@ -183,6 +183,11 @@ impl Retuning {
         t * t * (3.0 - 2.0 * t)
     }
 
+    /// Whether it is settled on one tuning, with no fade under way or due.
+    pub(super) fn is_settled(&self) -> bool {
+        self.remaining == 0 && self.waiting.is_none()
+    }
+
     /// The tuning being faded from.
     pub(super) fn from(&self) -> &Tuning {
         &self.from

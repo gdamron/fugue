@@ -51,6 +51,11 @@ impl ReverbInputs {
         }
     }
 
+    /// The left and right input blocks.
+    pub fn blocks(&self) -> (&[f32], &[f32]) {
+        (&self.left, &self.right)
+    }
+
     #[inline]
     pub fn left(&self, i: usize) -> f32 {
         self.left[i]
