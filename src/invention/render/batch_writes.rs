@@ -125,11 +125,16 @@ impl RenderEngine {
                 }
             }
             let previous = state.document.replace(candidate.document.clone());
-            // A carried module's document entry is the swap's config, which
-            // lacks the batch's earlier writes the instance plays on with.
-            let carried_writes = (candidate.control_writes.iter().map(|c| &c.write))
-                .filter(|write| carried.contains(&write.module_id));
-            for write in carried_writes {
+            // A swapped module's document entry is the swap's config, which
+            // lacks the batch's writes kept across the swap.
+            let swapped = |id: &str| {
+                edits.iter().any(|edit| {
+                    matches!(edit, StructuralEdit::SwapModule { id: swap, .. } if swap == id)
+                })
+            };
+            let swapped_writes = (candidate.control_writes.iter().map(|c| &c.write))
+                .filter(|write| swapped(&write.module_id));
+            for write in swapped_writes {
                 state.document_write_control(&write.module_id, &write.key, &write.value);
             }
             previous

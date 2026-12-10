@@ -91,7 +91,7 @@ impl LiveGraph {
         now: Option<&Authoring>,
     ) {
         let mut publisher = self.lock();
-        let touches = match publisher.timed_replaces(module_id) {
+        let touches = match publisher.timed_replaces(module_id, key) {
             Some(true) => Some(Touched::Removed),
             Some(false) => Some(Touched::Rebuilt),
             None => (publisher.timed_chains(module_id, key) && publisher.timed_id() != safe)
@@ -350,7 +350,7 @@ impl Since {
     /// module it rebuilds or a control it writes as it lands.
     pub(super) fn fold_into(self, publisher: &mut Publisher) {
         for (module_id, key, value) in self.writes {
-            let replaced = publisher.timed_replaces(&module_id).is_some();
+            let replaced = publisher.timed_replaces(&module_id, &key).is_some();
             if !replaced && !publisher.timed_chains(&module_id, &key) {
                 publisher.fold_timed(&module_id, &key, &value);
             }
@@ -435,7 +435,7 @@ fn record(
     // as it applies, replaces it then, and leaves it should it never apply.
     let mut record = |key: &str, value: &ControlValue| {
         let chained = !authoring.timed && publisher.timed_chains(module_id, key);
-        if publisher.timed_replaces(module_id).is_none() && !chained {
+        if publisher.timed_replaces(module_id, key).is_none() && !chained {
             publisher.fold_timed(module_id, key, value);
         }
         state.record_authored_control(module_id, key, value);

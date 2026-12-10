@@ -212,6 +212,20 @@ pub(crate) struct BuiltModule {
     pub(crate) carried: bool,
 }
 
+impl BuiltModule {
+    /// Whether its control `key` is a payload (a sample a development's
+    /// voices play), which an instance taking over seeds no voice it adds
+    /// with: they keep the one they were built with.
+    pub(crate) fn takes_payload(&self, key: &str) -> bool {
+        let declaration = self
+            .surface
+            .as_ref()
+            .and_then(|surface| surface.declaration(key));
+        declaration
+            .is_some_and(|d| matches!(d.decl.kind, crate::control_request::DeclKind::Payload))
+    }
+}
+
 /// A structural change being prepared against a snapshot of the mirror.
 pub(crate) struct GraphChange {
     pub(crate) base_generation: u64,

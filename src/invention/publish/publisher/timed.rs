@@ -267,11 +267,13 @@ impl Publisher {
         (waiting.fate.settled() == Some(true)).then_some(waiting.id)
     }
 
-    /// What the timed edit waiting, if any, does to module `id`: removes
-    /// it (`Some(true)`) or rebuilds it fresh (`Some(false)`). `None` when
-    /// it keeps it, or rebuilds it taking over the running instance, or
-    /// none waits.
-    pub(crate) fn timed_replaces(&self, id: &str) -> Option<bool> {
+    /// What the timed edit waiting, if any, does to module `id` as a write
+    /// to its control `key` meets it: removes it (`Some(true)`) or rebuilds
+    /// it fresh (`Some(false)`). `None` when it keeps it, or rebuilds it
+    /// taking over the running instance, or none waits. A payload written
+    /// to an instance taken over (a sample its voices play) meets the
+    /// voices it adds built with the one before, so that counts as fresh.
+    pub(crate) fn timed_replaces(&self, id: &str, key: &str) -> Option<bool> {
         let waiting = self.timed.as_ref()?;
         if !self.mirror.modules.contains_key(id) {
             return None;
@@ -284,7 +286,7 @@ impl Publisher {
         waiting
             .built
             .get(id)
-            .filter(|module| !module.carried)
+            .filter(|module| !module.carried || module.takes_payload(key))
             .map(|_| false)
     }
 

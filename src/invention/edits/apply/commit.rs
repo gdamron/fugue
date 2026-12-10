@@ -128,6 +128,7 @@ impl RunningInvention {
             .map(|spec| spec.id.as_str())
             .filter(|id| !plan.carried.iter().any(|carried| carried == id))
             .collect();
+        let swapped = |id: &str| plan.swapped.iter().any(|spec| spec.id == id);
         let mut previous = None;
         // Authored writes wait from the commit to its last survivor write,
         // so none lands between what the commit reads of them and its own
@@ -147,15 +148,14 @@ impl RunningInvention {
             // each control ends at its last write.
             for candidate in &batch.candidate.control_writes {
                 let write = &candidate.write;
-                if built.contains(write.module_id.as_str()) {
-                    continue;
-                }
-                // A carried module's document entry is the swap's config,
-                // which lacks the batch's earlier writes it plays on with.
-                if plan.carried.contains(&write.module_id) {
+                // A swapped module's document entry is the swap's config,
+                // which lacks the batch's writes kept across the swap.
+                if swapped(&write.module_id) {
                     state.document_write_control(&write.module_id, &write.key, &write.value);
                 }
-                state.write_stored_control(&write.module_id, &write.key, &write.value);
+                if !built.contains(write.module_id.as_str()) {
+                    state.write_stored_control(&write.module_id, &write.key, &write.value);
+                }
             }
         })?;
 

@@ -59,15 +59,16 @@ pub(crate) struct OfflineAdoption {
 
 impl OfflineAdoption {
     /// What the edit does to module `module_id` as it lands, if it removes
-    /// or rebuilds it.
-    pub(crate) fn touches(&self, module_id: &str) -> Option<Touched> {
+    /// or rebuilds it, as a write to its control `key` meets it (see
+    /// `Publisher::timed_replaces`).
+    pub(crate) fn touches(&self, module_id: &str, key: &str) -> Option<Touched> {
         if !self.previous.iter().any(|id| id == module_id) {
             return None;
         }
         if let Some(module) = self.prepared.built.get(module_id) {
             // One taking over the running instance keeps what is written
             // to it meanwhile.
-            (!module.carried).then_some(Touched::Rebuilt)
+            (!module.carried || module.takes_payload(key)).then_some(Touched::Rebuilt)
         } else if !self.prepared.mirror.modules.contains_key(module_id) {
             Some(Touched::Removed)
         } else {
@@ -277,7 +278,8 @@ fn submit(
 /// commits the runtime's mirrors and document to it, as an untimed edit
 /// commits as it installs, records the schedules it handed over, takes
 /// its built modules' handles, and records it adopted. Returns the modules
-/// it stopped. Control thread, off the graph's lock.
+/// whose controls it discarded (see `Committed::discarded`). Control
+/// thread, off the graph's lock.
 pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit) -> Vec<String> {
     let WaitingEdit { id, adoption, .. } = landed;
     let OfflineAdoption {
@@ -319,7 +321,9 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
         }
         handles.merge(InventionHandles::new(built));
     }
-    let stopped = committed.stopped.clone();
+    // Authorship goes only with the modules whose controls went; one
+    // taking over its instance plays on with what was written to it.
+    let stopped = committed.discarded();
     if let Some(offline) = locked.offline.as_mut() {
         offline.edits.ledger.adopted(id, committed);
     }
@@ -345,8 +349,11 @@ pub(crate) fn reconcile_offline(
         let chained = |(module, control): &(String, String)| module == module_id && control == key;
         (!spared && edit.chained.iter().any(chained)).then_some(Touched::Written)
     };
-    let touches = (offline.edits.waiting())
-        .and_then(|edit| edit.adoption.touches(module_id).or_else(|| chains(edit)));
+    let touches = (offline.edits.waiting()).and_then(|edit| {
+        edit.adoption
+            .touches(module_id, key)
+            .or_else(|| chains(edit))
+    });
     if let Some(touches) = touches {
         offline.cancel_edit(|| CancelCause::AuthoredWrite {
             module_id: module_id.to_string(),
