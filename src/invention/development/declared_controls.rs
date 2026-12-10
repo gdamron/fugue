@@ -43,6 +43,7 @@ use super::ranges::{self, Ranges};
 use crate::{GraphModule, Invention};
 
 mod seed;
+mod voice_alias;
 
 /// The events a development whose aliases queue them keeps for a block,
 /// as many as a sample instrument does.

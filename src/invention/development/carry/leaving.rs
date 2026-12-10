@@ -10,9 +10,9 @@
 //! was last heard at, and its channel's departure is dropped, so it is not
 //! heard twice. Writes to the instance's settings that reach every voice
 //! reach it too (an event, a payload such as a sample to play, and
-//! automation, which lands in the voices' own slots, do not). It gets no new notes, so once it rests it is taken not to
-//! wake: from then on it costs one check a block, and the instance may rest
-//! again. (An instance input that would have woken it, one that silenced it
+//! automation, which lands in the voices' own slots, do not). It gets no
+//! new notes, so once it rests it is taken not to wake: from then on it
+//! costs one check a block, and the instance may rest again. (An instance input that would have woken it, one that silenced it
 //! mid-release and then let it sound, no longer reaches it: every bundled
 //! instrument's only such input is its pedal, which cannot sound a note
 //! that has ended.) It is freed with the instance, on a control thread.
