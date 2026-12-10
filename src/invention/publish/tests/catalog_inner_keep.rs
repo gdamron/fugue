@@ -4,67 +4,60 @@
 //! and locks nothing, the modules it built in their place leave with the
 //! old instance on the retire ring, and the blocks after it stay clean, a
 //! write to the kept modules and a new note included. Playing or resting.
+//! Instances playing voices: see `catalog_inner_keep_voiced`.
 
 use super::catalog_voices::clean_block;
 use super::*;
 use crate::alloc_counter::allocator_events;
+use crate::control_request::When;
 use crate::invention::development::rest::RestingScope;
+use serde_json::json;
 
-/// The pad voice, as declared.
-const PAD: &str = "pad_voice";
+/// The pad voice, as declared, or with one more inner module, an lfo
+/// wired to nothing, once edited: an edit of its definition that changes
+/// nothing heard.
+pub(super) const PAD: &str = "pad_voice";
 
-/// The pad voice with one more inner module, an lfo wired to nothing: an
-/// edit of the pad's definition that changes nothing heard.
-const SPARE: &str = "spare_pad_voice";
-
-/// The pad voice through an inner mixer, at full and at half level: an
-/// edit between them changes the mixer, which takes over the one it
+/// The pad voice through an inner mixer at full level, or at half once
+/// edited: an edit that changes the mixer, which takes over the one it
 /// replaces.
 const MIXED: &str = "mixed_pad_voice";
-const QUIET: &str = "quiet_pad_voice";
 
 /// The pad voice through an inner mixer at `master`.
 fn mixed(pad: &serde_json::Value, master: f64) -> serde_json::Value {
     let mut mixed = pad.clone();
-    mixed["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "id": "out", "type": "mixer",
-            "config": { "channel_count": 1, "levels": [1.0], "master": master }
-        }));
-    mixed["connections"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "from": "vca", "from_port": "audio", "to": "out", "to_port": "audio.0"
-        }));
-    mixed["outputs"] = serde_json::json!([
-        { "name": "audio", "from": "out", "from_port": "audio_left" }
-    ]);
+    mixed["modules"].as_array_mut().unwrap().push(json!({
+        "id": "out", "type": "mixer",
+        "config": { "channel_count": 1, "levels": [1.0], "master": master }
+    }));
+    mixed["connections"].as_array_mut().unwrap().push(json!({
+        "from": "vca", "from_port": "audio", "to": "out", "to_port": "audio.0"
+    }));
+    mixed["outputs"] = json!([{ "name": "audio", "from": "out", "from_port": "audio_left" }]);
     mixed
 }
 
-/// A rig declaring the pad voice and its edits, beside a dac.
-fn rig() -> Rig {
+/// A rig declaring the developments, as declared or `edited`, beside a
+/// dac: an edit rebuilds an instance from the edited rig's registry, under
+/// the same names, as a reload does.
+fn rig(edited: bool) -> Rig {
     let pad: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/voices/pad_voice.json"
     ))
     .unwrap();
     let mut spare = pad.clone();
-    spare["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "id": "spare", "type": "lfo", "config": { "rate": 2.0 }
-        }));
-    let rig = serde_json::json!({
+    spare["modules"].as_array_mut().unwrap().push(json!({
+        "id": "spare", "type": "lfo", "config": { "rate": 2.0 }
+    }));
+    let (pad, master) = match edited {
+        true => (spare, 0.5),
+        false => (pad, 1.0),
+    };
+    let rig = json!({
         "version": "1.0.0",
         "developments": [
             { "name": PAD, "definition": pad },
-            { "name": SPARE, "definition": spare },
-            { "name": MIXED, "definition": mixed(&pad, 1.0) },
-            { "name": QUIET, "definition": mixed(&pad, 0.5) }
+            { "name": MIXED, "definition": mixed(&pad, master) }
         ],
         "modules": [{ "id": "dac", "type": "dac", "config": { "soft_clip": false } }],
         "connections": []
@@ -72,11 +65,12 @@ fn rig() -> Rig {
     Rig::new(&rig.to_string())
 }
 
-/// A rig playing `module_type` as `pad` into the dac, one note held.
-fn playing(module_type: &str) -> Rig {
-    let mut rig = rig();
+/// A rig playing `module_type` as `pad`, built from `config`, into the
+/// dac, one note held.
+pub(super) fn playing(module_type: &str, config: serde_json::Value) -> Rig {
+    let mut rig = rig(false);
     rig.render(1);
-    let built = rig.build("pad", module_type, serde_json::json!({}));
+    let built = rig.build("pad", module_type, config);
     rig.live
         .edit(|change| {
             change.upsert("pad", built);
@@ -90,27 +84,56 @@ fn playing(module_type: &str) -> Rig {
     rig
 }
 
-/// Rebuilds `pad` as `module_type` keeping what the edit left of it, and
-/// installs it: clean, kept and not carried. Returns the blocks after it
-/// clean.
-fn keep(rig: &mut Rig, module_type: &str) -> Result<(), String> {
+/// Rebuilds `pad` as `module_type` from `config`, `edited` or as declared
+/// (see [`rig`]), keeping what the edit left of it, and installs it at once or `timed` two blocks on: clean,
+/// kept and not carried, its note playing on. Then the blocks after it, a
+/// write to the kept modules, a note off and a new note, all clean.
+pub(super) fn keep(
+    rig: &mut Rig,
+    edited: bool,
+    (module_type, config): (&str, serde_json::Value),
+    timed: bool,
+) -> Result<(), String> {
     let peak = |block: Vec<f32>| block.iter().fold(0.0f32, |peak, x| peak.max(x.abs()));
-    let before = peak(rig.render(1));
-    let built = rig.build("pad", module_type, serde_json::json!({}));
-    let committed = rig
-        .live
-        .edit(|change| {
-            change.upsert_kept("pad", built);
-            Ok(())
-        })
-        .unwrap();
-    if !committed.carried.is_empty() {
-        return Err(format!("carried: {:?}", committed.carried));
-    }
-    let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
-    if (allocs, frees) != (0, 0) {
-        return Err(format!("keeping made {allocs} allocations, {frees} frees"));
-    }
+    let built = self::rig(edited).build("pad", module_type, config);
+    let before = if timed {
+        let mut publisher = rig.live.publisher().lock().unwrap();
+        let mut change = rig.live.change_on(&publisher);
+        change.upsert_kept("pad", built);
+        let prepared = change.prepare().map_err(|e| e.to_string())?;
+        let at = rig.graph.current_sample + 64 * 2;
+        let retain = (
+            Box::new(|_: &mut RuntimeState| {}) as _,
+            rig.live.port(),
+            Default::default(),
+        );
+        let published =
+            publisher.publish_timed(prepared, When::AtSample(at), None, retain, |_| Ok(()));
+        drop(publisher);
+        published.map_err(|_| "the timed change was refused".to_string())?;
+        clean_block(rig, "waiting")?;
+        let before = peak(rig.render(1));
+        clean_block(rig, "landing")?;
+        rig.live.adopt_landed();
+        before
+    } else {
+        let before = peak(rig.render(1));
+        let committed = rig
+            .live
+            .edit(|change| {
+                change.upsert_kept("pad", built);
+                Ok(())
+            })
+            .unwrap();
+        if !committed.carried.is_empty() {
+            return Err(format!("carried: {:?}", committed.carried));
+        }
+        let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
+        if (allocs, frees) != (0, 0) {
+            return Err(format!("keeping made {allocs} allocations, {frees} frees"));
+        }
+        before
+    };
     // The note plays on: a fresh instance would start it again from silence.
     let after = peak(rig.render(1));
     if after < 0.5 * before {
@@ -141,9 +164,11 @@ fn keep(rig: &mut Rig, module_type: &str) -> Result<(), String> {
 fn keeping_inner_modules_keeps_the_audio_thread_clean() {
     for resting in [false, true] {
         let _on = RestingScope::enter(resting);
-        let mut rig = playing(PAD);
-        keep(&mut rig, SPARE).unwrap_or_else(|why| panic!("resting {resting}: {why}"));
-        keep(&mut rig, PAD).unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
+        let mut rig = playing(PAD, json!({}));
+        keep(&mut rig, true, (PAD, json!({})), false)
+            .unwrap_or_else(|why| panic!("resting {resting}: {why}"));
+        keep(&mut rig, false, (PAD, json!({})), false)
+            .unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
     }
 }
 
@@ -151,16 +176,18 @@ fn keeping_inner_modules_keeps_the_audio_thread_clean() {
 fn a_changed_inner_mixer_takes_over_cleanly() {
     for resting in [false, true] {
         let _on = RestingScope::enter(resting);
-        let mut rig = playing(MIXED);
-        keep(&mut rig, QUIET).unwrap_or_else(|why| panic!("resting {resting}: {why}"));
-        keep(&mut rig, MIXED).unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
+        let mut rig = playing(MIXED, json!({}));
+        keep(&mut rig, true, (MIXED, json!({})), false)
+            .unwrap_or_else(|why| panic!("resting {resting}: {why}"));
+        keep(&mut rig, false, (MIXED, json!({})), false)
+            .unwrap_or_else(|why| panic!("resting {resting}, back: {why}"));
     }
 }
 
 #[test]
 fn a_resting_instance_catches_up_and_keeps_its_modules_clean() {
     let _on = RestingScope::enter(true);
-    let mut rig = playing(PAD);
+    let mut rig = playing(PAD, json!({}));
     rig.live.write_input("pad", "gate", 0.0).unwrap();
     let mut block = 0;
     while rig.graph.modules["pad"].module().resting_instances() == 0 && block < 20_000 {
@@ -171,5 +198,5 @@ fn a_resting_instance_catches_up_and_keeps_its_modules_clean() {
         rig.graph.modules["pad"].module().resting_instances() > 0,
         "the pad rests"
     );
-    keep(&mut rig, SPARE).unwrap();
+    keep(&mut rig, true, (PAD, json!({})), false).unwrap();
 }
