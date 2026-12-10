@@ -324,6 +324,37 @@ impl DevelopmentModule {
         }
     }
 
+    /// What the voices still ringing out add to the instance's counts:
+    /// development instances, and those resting (see
+    /// [`Module::development_instances`]). One that has come to rest is
+    /// not counted. Audio thread: allocation-, free- and lock-free.
+    pub(in crate::invention::development) fn leaving_instances(&self) -> (usize, usize) {
+        let Some(leaving) = &self.carry.leaving else {
+            return (0, 0);
+        };
+        let ringing = leaving.slots[..leaving.awake]
+            .iter()
+            .map(|slot| slot.voice.module());
+        ringing.fold((0, 0), |(instances, resting), voice| {
+            (
+                instances + voice.development_instances(),
+                resting + voice.resting_instances(),
+            )
+        })
+    }
+
+    /// The tails every voice it holds leaving retired, ringing or rested:
+    /// a voice that moves on to another instance takes its count with it,
+    /// and one left behind is counted as the instance goes. Audio thread.
+    pub(in crate::invention::development) fn leaving_tails_retired(&self) -> u64 {
+        let held = self
+            .carry
+            .leaving
+            .iter()
+            .flat_map(|leaving| &leaving.slots[..leaving.held]);
+        held.map(|slot| slot.voice.module().tails_retired()).sum()
+    }
+
     /// How many voices this instance has leaving that still ring, and how
     /// many it holds, resting ones included.
     #[cfg(test)]

@@ -164,4 +164,6 @@ impl Pacing {
 }
 
 #[cfg(test)]
+mod shrink_tests;
+#[cfg(test)]
 mod tests;

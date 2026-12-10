@@ -377,21 +377,21 @@ impl Module for DevelopmentModule {
         let inner: usize = (self.graph.modules.iter())
             .map(|m| m.module().resting_instances())
             .sum();
-        usize::from(self.rest.resting) + inner
+        usize::from(self.rest.resting) + inner + self.leaving_instances().1
     }
 
     fn development_instances(&self) -> usize {
         let inner: usize = (self.graph.modules.iter())
             .map(|m| m.module().development_instances())
             .sum();
-        1 + inner
+        1 + inner + self.leaving_instances().0
     }
 
     fn tails_retired(&self) -> u64 {
         let inner: u64 = (self.graph.modules.iter())
             .map(|m| m.module().tails_retired())
             .sum();
-        self.rest.tails_retired() + inner
+        self.rest.tails_retired() + inner + self.leaving_tails_retired()
     }
 
     fn warm_owed(&self) -> u64 {
