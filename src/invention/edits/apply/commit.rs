@@ -120,11 +120,13 @@ impl RunningInvention {
         // built (see `write_built`), and their stored configs are the configs
         // they were built from, which hold them. Only survivors are written,
         // right after the publication is queued.
+        // One taking over the running instance is written as one kept.
         let built: HashSet<&str> = plan
             .added
             .iter()
             .chain(&plan.swapped)
             .map(|spec| spec.id.as_str())
+            .filter(|id| !plan.carried.iter().any(|carried| carried == id))
             .collect();
         let mut previous = None;
         // Authored writes wait from the commit to its last survivor write,

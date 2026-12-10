@@ -22,6 +22,8 @@ use crate::rpc::{
 use crate::traits::exact_number;
 use crate::{ControlKind, ControlValue, RuntimeConnectionInfo};
 
+mod keeps;
+
 type Applied = Result<(), Refusal>;
 
 pub(super) struct Candidate<'f, F> {
@@ -197,7 +199,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
     /// Replaces module `id` with a fresh one of `module_type`, keeping its
     /// id, name and position, and each connection the new type has the
     /// port for (see [`kept_by_swap`]). The writes made to the instance it
-    /// replaces go with that instance, as for `remove_module`.
+    /// replaces go with that instance, as for `remove_module`, unless the
+    /// swap changes only its voice count (see [`Self::keeps_writes`]).
     fn swap_module(
         &mut self,
         index: usize,
@@ -212,6 +215,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         if !self.facts.has_type(module_type) {
             return Err(unknown_module_type(module_type));
         }
+        let keeps_writes = self.keeps_writes(id, module_type, config);
         // Nothing kept for the instance replaced is checked against again.
         self.facts.forget(id);
         let facts = self
@@ -248,8 +252,10 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         self.controls_now.remove(id);
         self.added.insert(id.to_string(), facts);
-        self.control_writes
-            .retain(|candidate| candidate.write.module_id != id);
+        if !keeps_writes {
+            self.control_writes
+                .retain(|candidate| candidate.write.module_id != id);
+        }
         self.swaps.push(SwappedModule {
             edit_index: index,
             module_id: id.to_string(),

@@ -127,7 +127,9 @@ impl RenderEngine {
                 let carried = std::mem::take(&mut committed.carried);
                 self.follow_up(committed);
                 let mut report = match candidate {
-                    Some(candidate) if writes => self.commit_writes(edits, candidate, &contested),
+                    Some(candidate) if writes => {
+                        self.commit_writes(edits, (candidate, &carried), &contested)
+                    }
                     Some(candidate) => {
                         self.retain(candidate.document);
                         RenderEditsReport::default()

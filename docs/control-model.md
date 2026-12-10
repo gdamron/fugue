@@ -86,6 +86,20 @@ requests are mapped onto the new graph as it installs, and refused
 `TargetGone` when their module was removed or rebuilt. Part of the queue is
 reserved for edits, so control traffic cannot starve one.
 
+One rebuild keeps what the instance holds: a change to a development
+instance's `voice_count` alone (a `swap_module` to the same type, a reload
+or an edit batch whose config differs from the running one only in that
+key). The instance built at the new count takes over the running one as it
+installs: the voices it keeps go on sounding, and it keeps the instance's
+control values, its written and performed record, its holds and the
+requests waiting for it, which apply to it as to a survivor. Earlier
+writes in the same batch are kept, and an authored write made while such a
+timed change waits does not cancel it. The reply lists it in `carried` as
+well as in `swapped`. The decision is made once, as the change is planned,
+against the instance then running; if that instance is no longer the one
+playing when the change lands, the module is rebuilt fresh. The change is
+still a rebuild in every other respect, so it can be timed.
+
 An edit may be applied at once, or timed like a control request on a
 sample, a beat or a condition (`swap_module_at`, `apply_edits_at`,
 `reload_at`; the wire's `EditWhen`). A timed edit's document change is
@@ -226,7 +240,8 @@ scheduler ramps a count while a higher tier holds one of the positions it
 reveals, the ramp runs on and the held position keeps its value: the hold
 wins, and nothing re-derives it. Events are never held. Hold state is one word per declared control,
 allocated when the module is built, and belongs to the instance: a module
-that survives an edit keeps its holds; one rebuilt starts with none.
+that survives an edit keeps its holds; one rebuilt starts with none, unless
+it takes over the running instance on a change to its voice count alone.
 
 ## Automation on the audio thread
 
@@ -319,8 +334,9 @@ edit stale. `ApplyEdits`'s `set_control` is otherwise always authoring.
 The choice is made in `RunningInvention::set_control_with_intent`
 ([`orchestration.rs`](../src/invention/orchestration.rs)). An authored
 write and a waiting timed edit are reconciled so that what is recorded is
-what plays: the write cancels an edit that would rebuild its module, and is
-kept over an edit that writes the same control as it lands.
+what plays: the write cancels an edit that would rebuild its module (but
+not one that takes over the running instance, which plays the write on),
+and is kept over an edit that writes the same control as it lands.
 
 How revisions and preconditions protect concurrent editors is covered in
 [`shared-runtime.md`](shared-runtime.md).

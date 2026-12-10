@@ -231,12 +231,12 @@ impl ControlSurface for DevelopmentControlSurface {
         (self.listed.iter())
             .map(|&at| {
                 let mut meta = self.controls[at].meta.clone();
-                // A payload key lists what it was last written as.
-                if let Some(declared) = self.declared(&meta.key) {
-                    if declared.is_payload(&meta.key) {
-                        if let Ok(shown) = declared.get_control(&meta.key) {
-                            meta.default = shown;
-                        }
+                // Each key lists the value it holds now, as a module's own
+                // surface does, a payload key what it was last written as;
+                // an event holds none.
+                if !meta.event {
+                    if let Ok(now) = self.get_control(&meta.key) {
+                        meta.default = now;
                     }
                 }
                 meta

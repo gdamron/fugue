@@ -103,16 +103,19 @@ impl RenderEngine {
     /// document, and each module that survived the change is written, in
     /// batch order, unrecorded unless `contested` says a timed authored
     /// write contests it. Modules the batch added, swapped or rebuilt were built
-    /// with their writes. A write that fails as it is made is reported, and
-    /// the document takes back what it held for the control.
+    /// with their writes, but for those `carried`, which took over the
+    /// running instance and are written as survivors are. A write that
+    /// fails as it is made is reported, and the document takes back what it
+    /// held for the control.
     pub(super) fn commit_writes(
         &self,
         edits: &[StructuralEdit],
-        candidate: EditedCandidate,
+        (candidate, carried): (EditedCandidate, &[String]),
         contested: &Contested,
     ) -> RenderEditsReport {
         let built: HashSet<&str> = (edits.iter())
             .filter_map(|edit| super::batch::builds_module(edit).map(|(id, ..)| id))
+            .filter(|id| !carried.iter().any(|carried| carried == id))
             .collect();
         let previous = {
             let mut state = self.state.lock().unwrap();

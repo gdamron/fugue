@@ -23,7 +23,9 @@ pub(crate) use developments::{
     changed_development_types, inline_definition_mut, DevelopmentHome, LoadedDevelopments,
 };
 pub(crate) use document::ValidatedDocument;
-pub(crate) use plan::{count_only, plan_reload, scalar_control_value, Implicit, ReloadPlan};
+pub(crate) use plan::{
+    count_only, count_only_apart_from, plan_reload, scalar_control_value, Implicit, ReloadPlan,
+};
 
 /// What a successful diff-applied reload did to the running graph.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
