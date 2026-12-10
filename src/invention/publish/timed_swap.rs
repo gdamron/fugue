@@ -52,7 +52,10 @@ impl LiveGraph {
             if !preserve_connections {
                 change.disconnect_module(id);
             }
-            change.upsert(id, built);
+            match self.count_only_swap(&registry, id, &built) {
+                true => change.upsert_carried(id, built),
+                false => change.upsert(id, built),
+            }
             let prepared = change.prepare()?;
             // The swap's document change is the module's, which adopting
             // it records (see `commit_mirrors`): nothing more to retain.

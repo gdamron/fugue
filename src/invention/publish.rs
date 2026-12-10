@@ -42,6 +42,7 @@ mod announce;
 mod authored;
 mod change;
 mod contested;
+mod count_only;
 mod held;
 mod offline_chain;
 mod offline_timed;
@@ -73,6 +74,7 @@ pub(crate) use change::{
     SurfaceMap, TopologyMirror,
 };
 pub(crate) use contested::Contested;
+pub(crate) use count_only::count_only_swap;
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
     adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline, OfflineAdoption,
@@ -914,11 +916,14 @@ impl LiveGraph {
         module_type: &str,
         config: &serde_json::Value,
     ) -> Result<Committed, GraphCommandError> {
-        self.build_then(sample_rate, id, module_type, config, |_| Ok(()))
+        let swap = (id, module_type, config, false);
+        self.build_then(sample_rate, swap, |_| Ok(()))
     }
 
     /// Replaces an existing module. Compatible connections survive when
     /// `preserve_connections` is true; otherwise all of its connections go.
+    /// A count-only change of a development instance playing voices takes
+    /// over the running instance (see [`count_only_swap`]).
     pub(crate) fn swap_module(
         &self,
         sample_rate: u32,
@@ -927,7 +932,8 @@ impl LiveGraph {
         config: &serde_json::Value,
         preserve_connections: bool,
     ) -> Result<Committed, GraphCommandError> {
-        self.build_then(sample_rate, id, module_type, config, |change| {
+        let swap = (id, module_type, config, true);
+        self.build_then(sample_rate, swap, |change| {
             if !change.contains(id) {
                 return Err(GraphCommandError::UnknownModule(id.to_string()));
             }
@@ -944,12 +950,12 @@ impl LiveGraph {
     /// development's definition, say), the module is dropped and built again
     /// against the new one, up to [`BUILD_ATTEMPTS`] times in all, after
     /// which the edit fails with [`GraphCommandError::TopologyMoved`].
+    /// With `carry`, a count-only change of the running module takes it
+    /// over (see [`count_only_swap`]).
     fn build_then(
         &self,
         sample_rate: u32,
-        id: &str,
-        module_type: &str,
-        config: &serde_json::Value,
+        (id, module_type, config, carry): (&str, &str, &serde_json::Value, bool),
         edit: impl Fn(&mut GraphChange) -> Result<(), GraphCommandError>,
     ) -> Result<Committed, GraphCommandError> {
         let mut attempt = 1;
@@ -976,7 +982,11 @@ impl LiveGraph {
                     return Err(GraphCommandError::TopologyMoved);
                 }
                 edit(change)?;
-                change.upsert(id, built.take().expect("upserted once"));
+                let built = built.take().expect("upserted once");
+                match carry && self.count_only_swap(&registry, id, &built) {
+                    true => change.upsert_carried(id, built),
+                    false => change.upsert(id, built),
+                }
                 Ok(())
             });
             drop(built);

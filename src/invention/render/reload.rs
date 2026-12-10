@@ -153,6 +153,7 @@ impl RenderEngine {
             if drifted {
                 return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));
             }
+            carried_here(&mut plan, &state, &self.registry);
             // Only a change to the developments reads the whole document.
             let whole = change.developments.then(|| state.document.clone());
             let replaced = patch.held(document, &plan.control_updates);
@@ -302,4 +303,28 @@ impl RenderEngine {
             report,
         )
     }
+}
+
+/// Keeps, of what `plan` carries, only the modules whose change is
+/// count-only against this render's own config too: a change planned on
+/// another render compared its config, which this one's may not match (a
+/// value authored here alone), and the configs are not in the digest.
+pub(super) fn carried_here(
+    plan: &mut crate::invention::reload::ReloadPlan,
+    state: &crate::invention::state::RuntimeState,
+    registry: &crate::ModuleRegistry,
+) {
+    let swapped = &plan.swapped;
+    plan.carried.retain(|id| {
+        let (Some(running), Some(spec)) = (
+            state.modules.get(id),
+            swapped.iter().find(|spec| spec.id == *id),
+        ) else {
+            return false;
+        };
+        let keys = registry.config_keys(&running.module_type);
+        let kind = |key: &str| keys.iter().find(|k| k.key == key).map(|k| k.kind);
+        running.module_type == spec.module_type
+            && crate::invention::reload::count_only(&running.config, &spec.config, &kind)
+    });
 }

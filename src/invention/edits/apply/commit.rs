@@ -26,7 +26,8 @@ impl RunningInvention {
     /// rebuilt modules from their final configs, prepares the next topology,
     /// and checks every control write against the directory the change will
     /// leave. Changes nothing in the running invention: the modules are built
-    /// for real, but a recorder opens its file only once it plays.
+    /// for real, but a recorder opens its file only once it plays. A
+    /// `timed` batch rebuilds fresh any module it writes.
     ///
     /// `base_generation` is read before planning; a change published since
     /// is [`Refused::Moved`], and so is an authored write recorded since the
@@ -35,17 +36,29 @@ impl RunningInvention {
         &self,
         base_generation: u64,
         batch: &Batch,
+        timed: bool,
     ) -> Result<PreparedEdits, Refused> {
         // Only a reload adopts a registry, and it cannot run alongside a
         // batch (both take `&mut self`), so this one stays current.
         let registry = self.registry();
-        let plan = {
+        let mut plan = {
             let state = self.state.lock().unwrap();
             if state.authored_epoch != batch.authored_at {
                 return Err(Refused::Moved);
             }
             super::plan::plan_edits(&state, &batch.candidate, &registry)?
         };
+        // A timed batch writes a module it rebuilds as it builds it, and
+        // the instance taking over would play on without those writes: a
+        // module the batch writes is rebuilt fresh, as with no take-over.
+        if timed {
+            let writes = &batch.candidate.control_writes;
+            plan.carried.retain(|id| {
+                !writes
+                    .iter()
+                    .any(|candidate| candidate.write.module_id == *id)
+            });
+        }
         let build = |spec: &ModuleSpec| -> Result<BuiltModule, Refused> {
             let config = batch.resolved.get(&spec.id).unwrap_or(&spec.config);
             let mut module = GraphChange::build(

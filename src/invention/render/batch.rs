@@ -35,7 +35,7 @@ use crate::invention::edits::refusals::{
 };
 use crate::invention::edits::{build_failed, graph_refusal, write_built, EditedCandidate};
 use crate::invention::edits::{only_presentation, refuse_mixed};
-use crate::invention::publish::{edge, BuiltModule, CancelCause, GraphChange};
+use crate::invention::publish::{count_only_swap, edge, BuiltModule, CancelCause, GraphChange};
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
     check_edit_batch, ApplyEditsReport, EditFailure, RpcError, StructuralEdit, SwappedModule,
@@ -105,8 +105,15 @@ impl RenderEngine {
         let mut built = self.build_added(edits, candidate.as_ref().filter(|_| writes))?;
         let mut failure = None;
         let mut swapped = Vec::new();
+        let carries = self.carries(edits, &built);
         let committed = self.edit(graph, |change| {
-            apply_all(change, edits, &mut built, &mut swapped, &mut failure)
+            apply_all(
+                change,
+                (edits, &carries),
+                &mut built,
+                &mut swapped,
+                &mut failure,
+            )
         });
         // A module built for an edit that never got its turn drops here,
         // after the graph's lock.
@@ -187,6 +194,42 @@ impl RenderEngine {
     }
 }
 
+impl RenderEngine {
+    /// Which of `edits` are swaps, built as `built`, that change the voice
+    /// count alone of the running module they replace, as a reload's plan
+    /// finds them (see `crate::invention::reload::count_only`): those take
+    /// over the instance they replace. Only a module's last build in the
+    /// batch, of one running before it, can.
+    pub(super) fn carries(&self, edits: &[StructuralEdit], built: &[Build]) -> Vec<bool> {
+        let state = self.state.lock().unwrap();
+        let carries = |index: usize, edit: &StructuralEdit| {
+            let StructuralEdit::SwapModule {
+                id, module_type, ..
+            } = edit
+            else {
+                return false;
+            };
+            let touched_before = edits[..index].iter().any(|earlier| match earlier {
+                StructuralEdit::AddModule { id: other, .. }
+                | StructuralEdit::RemoveModule { id: other }
+                | StructuralEdit::SwapModule { id: other, .. } => other == id,
+                _ => false,
+            });
+            let Some(Some(Ok(module))) = built.get(index) else {
+                return false;
+            };
+            !touched_before
+                && module.info.module_type == *module_type
+                && count_only_swap(&self.registry, state.modules.get(id), module)
+        };
+        edits
+            .iter()
+            .enumerate()
+            .map(|(index, edit)| carries(index, edit))
+            .collect()
+    }
+}
+
 /// Refuses the first edit whose names or positions cannot be used, with
 /// its index, as the daemon checks each edit before applying any.
 pub(super) fn check_names(edits: &[StructuralEdit]) -> Result<(), RpcError> {
@@ -201,13 +244,14 @@ pub(super) fn check_names(edits: &[StructuralEdit]) -> Result<(), RpcError> {
 /// swap removed and in `failure` the first edit that cannot apply.
 pub(super) fn apply_all(
     change: &mut GraphChange,
-    edits: &[StructuralEdit],
+    (edits, carries): (&[StructuralEdit], &[bool]),
     built: &mut [Build],
     swapped: &mut Vec<SwappedModule>,
     failure: &mut Option<EditFailure>,
 ) -> Result<(), GraphCommandError> {
     for (index, edit) in edits.iter().enumerate() {
-        let made = apply_one(change, (index, edit), &mut built[index], swapped);
+        let carry = carries.get(index).copied().unwrap_or(false);
+        let made = apply_one(change, (index, edit, carry), &mut built[index], swapped);
         if let Err(Refusal(reason, message)) = made {
             *failure = Some(EditFailure::new(index, edit.op(), reason, message.clone()));
             return Err(GraphCommandError::ControlError(message));
@@ -251,11 +295,12 @@ pub(super) fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde
 
 /// Makes `edit`, the batch's edit at `index`, in `change`, with `built`,
 /// what building its module came to, checking in the order `ApplyEdits`
-/// does, and records in `swapped` what a swap removed. The change is
-/// dropped whole when any edit fails.
+/// does, and records in `swapped` what a swap removed. A swap that `carry`
+/// marks takes over the running instance (see [`RenderEngine::carries`]).
+/// The change is dropped whole when any edit fails.
 fn apply_one(
     change: &mut GraphChange,
-    (index, edit): (usize, &StructuralEdit),
+    (index, edit, carry): (usize, &StructuralEdit, bool),
     built: &mut Build,
     swapped: &mut Vec<SwappedModule>,
 ) -> Result<(), Refusal> {
@@ -284,7 +329,7 @@ fn apply_one(
                 .expect("each swapped-in module is built before the change")?;
             let removed =
                 change
-                    .swap(id, module, false)
+                    .swap(id, module, carry)
                     .into_iter()
                     .map(|wire| RuntimeConnectionInfo {
                         from: wire.from_module,

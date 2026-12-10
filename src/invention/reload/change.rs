@@ -43,6 +43,11 @@ pub struct ReloadChange {
     /// resolved).
     pub(crate) added: Vec<ModuleSpec>,
     pub(crate) swapped: Vec<ModuleSpec>,
+    /// The ids in `swapped` whose change is to the voice count alone,
+    /// which take over the instance they replace (see
+    /// [`count_only`](super::count_only)).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) carried: Vec<String>,
     pub(crate) removed: Vec<String>,
     pub(crate) connections_added: Vec<RuntimeConnectionInfo>,
     pub(crate) connections_removed: Vec<RuntimeConnectionInfo>,
@@ -82,6 +87,7 @@ impl ReloadChange {
             from,
             added: plan.added.clone(),
             swapped: plan.swapped.clone(),
+            carried: plan.carried.clone(),
             removed: plan.removed.clone(),
             connections_added: plan.added_connections.clone(),
             connections_removed: plan.removed_connections.clone(),
@@ -103,6 +109,7 @@ impl ReloadChange {
             added: std::mem::take(&mut self.added),
             removed: std::mem::take(&mut self.removed),
             swapped: std::mem::take(&mut self.swapped),
+            carried: std::mem::take(&mut self.carried),
             control_updates: std::mem::take(&mut self.control_updates),
             refreshed_configs: std::mem::take(&mut self.refreshed),
             removed_connections: std::mem::take(&mut self.connections_removed),

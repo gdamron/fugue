@@ -131,6 +131,7 @@ impl RenderEngine {
             if drifted {
                 return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));
             }
+            super::carried_here(&mut plan, &state, &self.registry);
             let origin = state.source_path().map(PathBuf::from);
             (state.authored_epoch, origin)
         };
