@@ -438,7 +438,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         // An event fires as the batch commits; it holds no state for the
         // document to author.
-        if !self.facts.is_event(module_id, key) {
+        let event = self.facts.is_event(module_id, key);
+        if !event {
             let facts = &self.facts;
             let keys = |type_id: &str| facts.config_keys(type_id);
             authored_document::write_control(&mut self.document, module_id, key, &applied, keys);
@@ -447,6 +448,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             edit_index: index,
             write: ControlWrite::new(module_id, key, applied),
             asset,
+            event,
             clamped,
         });
         Ok(())

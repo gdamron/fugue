@@ -221,3 +221,38 @@ fn a_write_kept_across_a_count_only_swap_is_saved() {
         "the write plays on and is saved: {pad}"
     );
 }
+
+#[test]
+fn the_last_write_around_a_count_only_swap_is_saved() {
+    use fugue::rpc::StructuralEdit;
+    let document = written(8, json!({}), &[]);
+    let mut engine = engine(&document);
+    render(&mut engine, 0.2);
+    let mut config = document["modules"][2]["config"].clone();
+    config["voice_count"] = json!(16);
+    let warmth = |value: f32| StructuralEdit::SetControl {
+        module_id: "pad".into(),
+        key: "warmth".into(),
+        value: fugue::ControlValue::Number(value),
+    };
+    let swap = StructuralEdit::SwapModule {
+        id: "pad".into(),
+        module_type: "pad".into(),
+        config,
+    };
+    // A write after the swap leaves its final config other than the
+    // running one's but for the count: it is rebuilt fresh, with every
+    // write, carried or not.
+    engine
+        .apply_edits(&[warmth(900.0), swap, warmth(1500.0)])
+        .unwrap();
+    let (saved, _) = engine.document_with_epoch();
+    let saved = serde_json::to_value(saved.expect("a document")).unwrap();
+    let modules = saved["modules"].as_array().unwrap();
+    let pad = &modules.iter().find(|m| m["id"] == "pad").unwrap()["config"];
+    assert_eq!(
+        pad["warmth"].as_f64(),
+        Some(1500.0),
+        "the last write stands: {pad}"
+    );
+}
