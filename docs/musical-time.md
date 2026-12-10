@@ -306,9 +306,34 @@ stays low and a note attacks.
 The rule generalises: any module that gates or retriggers on musical steps
 must not assume a step is a whole number of samples.
 
+## Timing inside a development
+
+A schedule at the top level of an invention is exact to the sample, offline and
+live, at any block size. The audio thread splits the block at the sample each
+entry is due on.
+
+Automation inside a development is not. A `control_scheduler` inside a
+development counts its clock's gates itself, and its writes reach their
+targets only as each target starts a block, so an entry due partway through a
+block lands at the target's first frame of that block. It is up to one block
+early: about 1.3 ms at 64-frame blocks, 2.7 ms at 128 and 10.7 ms at 512, at
+48 kHz.
+
+You hear it when blocks are large, and more in a continuous change, such as a
+level glide that starts early, than in a gated note. A note's timing comes
+from the clock's gate, which stays exact, and the early write usually lands in
+the silence before the attack.
+
+Until that changes, keep a schedule that must be exact at the top level of the
+invention, not inside a development. A development that needs exact
+automation of its own would split its processing at the sample each write is
+due; that is not built yet.
+
 ## Not built yet
 
 - Naming a clock inside a development from a request.
+- Sample-exact automation inside a development (see
+  [Timing inside a development](#timing-inside-a-development)).
 - OR, NOT and sequence joins for conditions.
 - Repeating grids, beat ramps and signal or control conditions on the
   wire: they exist in the engine and its in-process API, but a control
