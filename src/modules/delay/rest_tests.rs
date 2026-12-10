@@ -196,6 +196,15 @@ fn feedback_that_could_grow_a_tail_back_cannot_be_cleared() {
     run(&mut d, &silence(0.5));
     assert!(!d.feedback.is_gliding());
     assert_eq!(d.tail().unwrap().cleared, None, "feedback 1");
+
+    // A read that time_mod moves each frame can amplify by 1.25.
+    let mut d = delay(0.5, 0.1, 0.85);
+    run(&mut d, &burst());
+    run(&mut d, &silence(0.01));
+    assert!(d.tail().unwrap().cleared.is_some(), "unmodulated, 0.85");
+    d.set_input_connected(inputs::TIME_MOD, true);
+    run(&mut d, &silence(0.01));
+    assert_eq!(d.tail().unwrap().cleared, None, "modulated, 0.85");
 }
 
 /// A run plays its first frame's tempo: a patched tempo that moves on a

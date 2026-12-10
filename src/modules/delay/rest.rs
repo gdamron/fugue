@@ -156,10 +156,15 @@ impl Delay {
     }
 
     /// Whether a clear changes nothing anyone could hear: it is still, and
-    /// its feedback is under 1. At 1 or more a quiet tail could grow back
-    /// as loud as the line can hold.
+    /// its loop cannot grow a quiet tail back as loud as the line can hold.
+    /// A read between samples never amplifies while it stays put, but one
+    /// that a patched `time_mod` moves every frame can by up to 1.25 (the
+    /// cubic's weights at its midpoint), so a modulated loop must keep its
+    /// feedback under 0.8.
     fn clearable(&self) -> bool {
-        self.still() && self.feedback.value() < 1.0
+        let moving = self.inputs.time_mod_connected && self.time_mod_depth != 0.0;
+        let gain = if moving { 1.25 } else { 1.0 };
+        self.still() && self.feedback.value().abs() * gain < 1.0
     }
 
     /// Whether it plays zeros and keeps nothing moving.

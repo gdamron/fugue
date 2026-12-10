@@ -3,6 +3,7 @@
 use crate::MAX_BLOCK;
 
 pub(super) const INPUTS: [&str; 3] = ["audio", "time_mod", "bpm"];
+pub(super) const TIME_MOD: usize = 1;
 pub(super) const BPM: usize = 2;
 
 pub(super) struct DelayInputs {
@@ -12,6 +13,9 @@ pub(super) struct DelayInputs {
     /// Whether the `bpm` input is patched (or written), so it, not the
     /// `bpm` control, sets the tempo.
     pub(super) bpm_connected: bool,
+    /// Whether the `time_mod` input is patched (or written), so it can
+    /// move the reads.
+    pub(super) time_mod_connected: bool,
 }
 
 impl DelayInputs {
@@ -21,6 +25,7 @@ impl DelayInputs {
             time_mod: [0.0; MAX_BLOCK],
             bpm: [0.0; MAX_BLOCK],
             bpm_connected: false,
+            time_mod_connected: false,
         }
     }
 
@@ -31,8 +36,10 @@ impl DelayInputs {
             .position(|name| *name == port)
             .ok_or_else(|| format!("Unknown input port: {port}"))?;
         self.block_mut(index).fill(value);
-        if index == BPM {
-            self.bpm_connected = true;
+        match index {
+            BPM => self.bpm_connected = true,
+            TIME_MOD => self.time_mod_connected = true,
+            _ => {}
         }
         Ok(())
     }
@@ -48,8 +55,10 @@ impl DelayInputs {
     }
 
     pub(super) fn set_connected(&mut self, index: usize, connected: bool) {
-        if index == BPM {
-            self.bpm_connected = connected;
+        match index {
+            BPM => self.bpm_connected = connected,
+            TIME_MOD => self.time_mod_connected = connected,
+            _ => {}
         }
     }
 }
