@@ -140,14 +140,26 @@ impl Delay {
     }
 
     /// Whether nothing in it moves and nothing is about to be written:
-    /// what it plays from now on depends only on what its line holds.
+    /// what it plays from now on depends only on what its line holds. A
+    /// run plays the tempo of its first frame, so a patched tempo must end
+    /// the run where it began: one that moved on its last frame has yet
+    /// to move the heads.
     fn still(&self) -> bool {
+        let bpm = &self.inputs.bpm;
         self.heard
             && self.emitted == 0
             && self.inputs.audio[self.last_frame] == 0.0
+            && (!self.inputs.bpm_connected || bpm[self.last_frame] == bpm[0])
             && self.hold.released()
             && self.heads.settled()
             && !self.feedback.is_gliding()
+    }
+
+    /// Whether a clear changes nothing anyone could hear: it is still, and
+    /// its feedback is under 1. At 1 or more a quiet tail could grow back
+    /// as loud as the line can hold.
+    fn clearable(&self) -> bool {
+        self.still() && self.feedback.value() < 1.0
     }
 
     /// Whether it plays zeros and keeps nothing moving.
@@ -181,7 +193,7 @@ impl Delay {
             peak: self.ringing.out_peak,
             fed: self.ringing.fed,
             hold: (self.line.len() as u64).max(shortest),
-            cleared: self.still().then_some(CLEARED),
+            cleared: self.clearable().then_some(CLEARED),
         })
     }
 

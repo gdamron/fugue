@@ -4,6 +4,7 @@
 
 use super::tests::{run, RATE};
 use super::*;
+use crate::modules::note_division::DIVISIONS;
 use crate::traits::rest::{Skip, Unbounded};
 
 /// A delay of `max_time` seconds at `time` with `feedback`, its controls
@@ -181,6 +182,40 @@ fn moving_heads_or_feedback_cannot_be_cleared() {
     d.set_control("feedback", 0.1).unwrap();
     run(&mut d, &silence(0.001));
     assert_eq!(d.tail().unwrap().cleared, None, "feedback gliding");
+}
+
+/// Feedback at 1 or more could grow a quiet tail back, so even once it
+/// settles no clear is offered.
+#[test]
+fn feedback_that_could_grow_a_tail_back_cannot_be_cleared() {
+    let mut d = delay(0.5, 0.1, 0.3);
+    run(&mut d, &burst());
+    run(&mut d, &silence(0.5));
+    assert!(d.tail().unwrap().cleared.is_some());
+    d.set_control("feedback", 1.0).unwrap();
+    run(&mut d, &silence(0.5));
+    assert!(!d.feedback.is_gliding());
+    assert_eq!(d.tail().unwrap().cleared, None, "feedback 1");
+}
+
+/// A run plays its first frame's tempo: a patched tempo that moves on a
+/// run's last frame has yet to move the heads, so it keeps the delay
+/// awake until they have.
+#[test]
+fn a_tempo_that_moves_on_the_last_frame_keeps_it_awake() {
+    let mut d = delay(0.5, 0.1, 0.3);
+    let division = DIVISIONS.iter().position(|&d| d == "32nd_note").unwrap();
+    d.set_control("division", division as f32).unwrap();
+    d.set_input_connected(inputs::BPM, true);
+    d.input_block_mut(inputs::BPM).fill(120.0);
+    run(&mut d, &silence(0.1));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    d.input_block_mut(inputs::BPM)[MAX_BLOCK - 1] = 240.0;
+    run(&mut d, &silence(MAX_BLOCK as f32 / RATE as f32));
+    assert_eq!(d.skip(&Unbounded), Skip::Never, "the new tempo is to come");
+    d.input_block_mut(inputs::BPM).fill(240.0);
+    run(&mut d, &silence(0.1));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
 }
 
 /// Its tail is what it played and wrote since its holder last asked: a
