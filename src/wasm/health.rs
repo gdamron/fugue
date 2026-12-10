@@ -11,7 +11,9 @@ use crate::ForcedSlow;
 impl WasmFugueEngine {
     #[wasm_bindgen(js_name = setPaced)]
     /// Marks this engine as one the audio device waits on (the player's
-    /// worklet). Off by default.
+    /// worklet), so it measures each render against `Date.now()` and is
+    /// short of time when renders take over 70% of their audio's duration.
+    /// Off by default.
     pub fn set_paced(&mut self, on: bool) {
         self.inner.set_paced(on);
     }

@@ -82,7 +82,7 @@ pub struct RenderEngine {
     /// Whether instances retire inaudible tails as it renders, and how far
     /// under its peak a tail falls first (see [`Self::set_retiring`]).
     retiring: resting::Retiring,
-    /// Whether a device waits on it, and the forced-slow hook (see
+    /// Whether a device waits on it, and what it measured (see
     /// [`Self::set_paced`]). Boxed, so an engine stays the size it was.
     health: Box<health::EngineHealth>,
 }
@@ -279,8 +279,8 @@ impl RenderEngine {
             .ok_or_else(|| "no invention loaded".to_string())?;
         let mut graph = shared.lock().unwrap();
         let _resting = RestingScope::enter(self.resting);
-        let _retiring = self.retiring.enter();
         let started = self.health.begin();
+        let _retiring = self.retiring.enter(self.health.short());
 
         let frames_total = output.len() / 2;
         let block = graph.block_size.clamp(1, crate::MAX_BLOCK);

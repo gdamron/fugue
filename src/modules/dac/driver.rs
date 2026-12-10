@@ -111,6 +111,8 @@ pub trait AudioBackend: Send {
     fn stop(&mut self);
 
     /// Returns live callback diagnostics when the backend can collect them.
+    /// A backend that has them is a device that paces the render: the
+    /// runtime measures how much of each callback's time rendering takes.
     fn diagnostics(&self) -> Option<Arc<AudioDiagnostics>> {
         None
     }

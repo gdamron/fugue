@@ -157,9 +157,11 @@ impl InventionRuntime {
         // Pause and resume reach the audio thread through the transport.
         let transport = graph.transport.clone();
 
-        // The forced-slow hook a control thread sets (see `render_health`).
+        // A device that reports its callbacks' timing waits on the render,
+        // which then measures itself (see `render_health`).
         let health = Arc::new(LiveHealth::default());
-        let mut render_health = LiveRender::new(health.clone(), backend.sample_rate());
+        let paced = backend.diagnostics().is_some();
+        let mut render_health = LiveRender::new(health.clone(), backend.sample_rate(), paced);
 
         // Requests timed by wall clock are placed on the transport through
         // an anchor at each device callback. wasm32 has no `Instant` clock.
@@ -307,8 +309,8 @@ pub struct RunningInvention {
     /// Whether scripts and agents run: false when started with
     /// [`InventionRuntime::start_without_hosts`].
     hosts: bool,
-    /// The forced-slow hook the render function reads (see
-    /// [`Self::set_forced_slow`]).
+    /// What the render function publishes about keeping up, and the
+    /// forced-slow hook (see [`Self::set_forced_slow`]).
     health: Arc<LiveHealth>,
 }
 
