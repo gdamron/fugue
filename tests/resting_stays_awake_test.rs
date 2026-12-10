@@ -262,12 +262,15 @@ fn an_engine_never_told_rests_sample_and_oscillator_voices() {
 
 #[test]
 fn a_type_that_says_nothing_about_resting_keeps_its_voice_awake() {
-    let module = json!({ "id": "src", "type": "delay" });
+    let module = json!({ "id": "src", "type": "phaser" });
     let ringing = voice(
         vec![module],
-        &[("osc.audio", "src.audio"), ("src.audio", "vca.audio")],
+        &[
+            ("osc.audio", "src.audio_left"),
+            ("src.audio_left", "vca.audio"),
+        ],
     );
-    stays_awake("delay", ringing, 0.001);
+    stays_awake("phaser", ringing, 0.001);
 }
 
 /// Bounds as a resting voice gives them to a module fed only silence.
@@ -309,7 +312,7 @@ fn each_says_it_cannot_be_skipped() {
         ("limiter", json!({})),
         ("contour", json!({ "mode": "ad" })),
         ("macro_oscillator", json!({})),
-        ("delay", json!({})),
+        ("phaser", json!({})),
     ];
     for (kind, config) in types {
         let mut built = registry.build(kind, RATE, &config).unwrap();
