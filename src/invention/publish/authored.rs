@@ -120,6 +120,27 @@ impl LiveGraph {
             self.settle();
         }
     }
+
+    /// Cancels the timed edit waiting when it takes over module
+    /// `module_id`'s instance and timed authored write to its payload
+    /// control `key` was just queued: whenever it applies, the voices the
+    /// edit adds keep the payload they were built with (see
+    /// `Publisher::timed_payload_to_carried`).
+    pub(crate) fn reconcile_timed_payload(&self, (module_id, key): (&str, &str)) {
+        let mut publisher = self.lock();
+        if !publisher.timed_payload_to_carried(module_id, key) {
+            return;
+        }
+        let cause = || CancelCause::AuthoredWrite {
+            module_id: module_id.to_string(),
+            key: key.to_string(),
+            touches: Touched::Rebuilt,
+        };
+        if publisher.cancel_timed(cause) {
+            drop(publisher);
+            self.settle();
+        }
+    }
 }
 
 /// Takes the timed edits' outcomes into the ledger, then every step the

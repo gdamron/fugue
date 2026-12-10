@@ -127,15 +127,16 @@ impl RenderEngine {
             let previous = state.document.replace(candidate.document.clone());
             // A swapped module's document entry is the swap's config, which
             // lacks the batch's writes kept across the swap.
-            let swapped = |id: &str| {
-                edits.iter().any(|edit| {
-                    matches!(edit, StructuralEdit::SwapModule { id: swap, .. } if swap == id)
-                })
-            };
-            let swapped_writes = (candidate.control_writes.iter().map(|c| &c.write))
-                .filter(|write| swapped(&write.module_id));
-            for write in swapped_writes {
+            let kept_across = (candidate.control_writes.iter())
+                .filter(|c| candidate.kept_across_swap(c))
+                .map(|c| &c.write);
+            for write in kept_across {
                 state.document_write_control(&write.module_id, &write.key, &write.value);
+                // Its stored config too, so a later reload compares with
+                // what it plays (a survivor's was written above).
+                if built.contains(write.module_id.as_str()) {
+                    state.write_stored_control(&write.module_id, &write.key, &write.value);
+                }
             }
             previous
         };

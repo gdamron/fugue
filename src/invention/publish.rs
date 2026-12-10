@@ -77,8 +77,8 @@ pub(crate) use contested::Contested;
 pub(crate) use count_only::count_only_swap;
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
-    adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline, OfflineAdoption,
-    OfflineRetain, QueueRefused,
+    adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline,
+    reconcile_offline_payload, OfflineAdoption, OfflineRetain, QueueRefused,
 };
 pub(crate) use pending::{Announcement, Authoring, DocumentStep, PendingLog, PendingWrite};
 pub(crate) use publisher::{kept_until, Publisher, Refused};

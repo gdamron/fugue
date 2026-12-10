@@ -414,6 +414,8 @@ impl RuntimeSnapshot {
                 // One kept over the timed edit, or lost, leaves it waiting.
                 let spared = queued.safe.is_some() || queued.lost;
                 self.reconcile_offline_edit((module_id, key), spared);
+            } else {
+                self.reconcile_offline_payload((module_id, key));
             }
             if queued.id.is_none() && !queued.lost {
                 self.settle_offline_authored();
@@ -447,6 +449,8 @@ impl RuntimeSnapshot {
         if !authoring.timed {
             let now = queued.id.is_none().then_some(&authoring);
             live.reconcile_authored((module_id, key), queued.safe, now);
+        } else {
+            live.reconcile_timed_payload((module_id, key));
         }
         Ok(ControlAck::new(authoring.value, &queued))
     }

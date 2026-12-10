@@ -290,6 +290,16 @@ impl Publisher {
             .map(|_| false)
     }
 
+    /// Whether the timed edit waiting rebuilds module `id` taking over its
+    /// running instance and `key` is a payload (a sample its voices play):
+    /// a write to it, timed or not, leaves the voices the edit adds on the
+    /// payload they were built with.
+    pub(crate) fn timed_payload_to_carried(&self, id: &str, key: &str) -> bool {
+        let waiting = self.timed.as_ref();
+        let built = waiting.and_then(|waiting| waiting.built.get(id));
+        built.is_some_and(|module| module.carried && module.takes_payload(key))
+    }
+
     /// Folds an authored write to a module the timed edit waiting keeps
     /// into it, so its retained document records the write again as it is
     /// adopted rather than lose it. The last write to each control stands.

@@ -256,6 +256,15 @@ impl EditedCandidate {
         }
         finals
     }
+
+    /// Whether `candidate` is a write the batch made before a later swap of
+    /// its module and kept across it (a count-only swap keeps them): the
+    /// swapped module's document entry is the swap's config, which lacks it.
+    pub(crate) fn kept_across_swap(&self, candidate: &CandidateWrite) -> bool {
+        self.swaps.iter().any(|swap| {
+            swap.module_id == candidate.write.module_id && candidate.edit_index < swap.edit_index
+        })
+    }
 }
 
 /// Applies `edits` in order to a copy of `document`, the retained authored

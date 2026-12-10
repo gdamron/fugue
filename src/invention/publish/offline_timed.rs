@@ -76,6 +76,13 @@ impl OfflineAdoption {
         }
     }
 
+    /// Whether it takes over module `module_id`'s instance and `key` is a
+    /// payload (see `Publisher::timed_payload_to_carried`).
+    pub(crate) fn payload_to_carried(&self, module_id: &str, key: &str) -> bool {
+        let built = self.prepared.built.get(module_id);
+        built.is_some_and(|module| module.carried && module.takes_payload(key))
+    }
+
     /// Whether a schedule write to `module_id`, resolved against the graph
     /// playing to write `targets`, races the edit, as on a live graph (see
     /// `Publisher::timed_races`).
@@ -359,6 +366,29 @@ pub(crate) fn reconcile_offline(
             module_id: module_id.to_string(),
             key: key.to_string(),
             touches,
+        });
+    }
+}
+
+/// Cancels the timed edit waiting on an offline render's `graph` when it
+/// takes over module `module_id`'s instance and a timed authored write to
+/// its payload control `key` was just queued, as on a live graph (see
+/// `LiveGraph::reconcile_timed_payload`). Control thread.
+pub(crate) fn reconcile_offline_payload(
+    graph: &Mutex<SignalGraph>,
+    (module_id, key): (&str, &str),
+) {
+    let mut locked = graph.lock().unwrap();
+    let Some(offline) = locked.offline.as_mut() else {
+        return;
+    };
+    offline.settle();
+    let waiting = offline.edits.waiting();
+    if waiting.is_some_and(|edit| edit.adoption.payload_to_carried(module_id, key)) {
+        offline.cancel_edit(|| CancelCause::AuthoredWrite {
+            module_id: module_id.to_string(),
+            key: key.to_string(),
+            touches: Touched::Rebuilt,
         });
     }
 }
