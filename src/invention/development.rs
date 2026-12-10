@@ -326,10 +326,15 @@ impl Module for DevelopmentModule {
             self.rest.retire_due(&mut self.graph);
         }
         self.process_graph(frames);
+        self.ring_leaving(frames);
         if resting_on {
             let (graph, inputs) = (&self.graph, &self.input_buffers);
             let (outputs, routes) = (&self.output_buffers, &self.outputs);
-            self.rest.consider(graph, inputs, outputs, routes, frames);
+            // Never at rest while a voice a count change dropped rings.
+            match self.carry.rings() {
+                true => self.rest.dirty = false,
+                false => self.rest.consider(graph, inputs, outputs, routes, frames),
+            }
             if !self.rest.resting {
                 self.rest
                     .consider_tails(graph, inputs, outputs, routes, frames);
@@ -451,6 +456,7 @@ impl Module for DevelopmentModule {
         for module in &mut self.graph.modules {
             module.module_mut().finish_events();
         }
+        self.finish_leaving_events();
     }
 
     fn for_each_alias(

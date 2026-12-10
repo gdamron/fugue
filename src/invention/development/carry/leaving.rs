@@ -1,0 +1,355 @@
+//! The voices a count change drops ring out, as they would have.
+//!
+//! A shrink keeps voices `0..new` and drops the rest. A dropped voice that
+//! may still sound (one that is not resting, or that holds the last note)
+//! leaves the pool but goes on playing in the instance that took over, in
+//! a leaving slot: it gets the pitch, level and gate it held, the
+//! instance's other inputs as every voice does, and the gate-off for the
+//! note it holds, at its frame (`divisi` keeps it for that voice: see its
+//! `carry`). The instance sums it into its outputs at the gain its channel
+//! was last heard at, and its channel's departure is dropped, so it is not
+//! heard twice. It gets no new notes, so once it rests it is taken not to
+//! wake: from then on it costs one check a block, and the instance may rest
+//! again. (An instance input that would have woken it, one that silenced it
+//! mid-release and then let it sound, no longer reaches it: every bundled
+//! instrument's only such input is its pedal, which cannot sound a note
+//! that has ended.) It is freed with the instance, on a control thread.
+//!
+//! A later change carries the voices still ringing on to the instance that
+//! takes over, and leaves those that rest in the old one, freed with it. No
+//! more than [`BUDGET`] voices leave at once: past it, the oldest leaving
+//! voice fades out as a mixer channel an edit removes does. A voice that
+//! never rests (see `rest`), and any voice of a change that rebuilds fresh,
+//! fades at the change as before.
+//!
+//! The slots, the placeholders they hold and what they record are sized to
+//! the budget on the control thread as the change is prepared (it knows
+//! the running instance's count, but not how many voices it still has
+//! leaving); the audio thread only swaps boxes into and out of them.
+
+use super::super::compiled_graph::{CompiledDevelopmentGraph, Source};
+use super::super::rest::warming;
+use super::super::DevelopmentModule;
+use super::{development, sum, voice, DIVISI};
+use crate::control_request::take_automation;
+use crate::factory::GraphModule;
+use crate::invention::graph::vacant;
+use crate::modules::divisi::{Divisi, MAX_VOICES};
+use crate::modules::mixer::{Heard, Mixer};
+
+/// The most voices an instance has leaving at once.
+pub(crate) const BUDGET: usize = MAX_VOICES;
+
+/// An instance's leaving slots.
+pub(in crate::invention::development) struct Leaving {
+    slots: Vec<Slot>,
+    /// Slots holding a voice: `..awake` still ring, oldest first, and
+    /// `awake..held` rest.
+    held: usize,
+    awake: usize,
+    /// What reaches each voice input, as voice 0 of this instance is fed.
+    feeds: Box<[(usize, Feed)]>,
+    /// Each output's port on a voice.
+    ports: Box<[usize]>,
+    /// The instance has processed a block since it took over.
+    played: bool,
+}
+
+/// What feeds one input of a leaving voice.
+#[derive(Clone, Copy)]
+enum Feed {
+    Frequency,
+    Gate,
+    Velocity,
+    /// The instance's input, which reaches every voice.
+    Input(usize),
+}
+
+struct Slot {
+    /// The voice, or a placeholder.
+    voice: GraphModule,
+    frequency: f32,
+    velocity: f32,
+    gate: f32,
+    /// Holds the last note: the next gate-off is its own.
+    holds: bool,
+    /// Per output: its channel's left gain as last heard, and the master.
+    gains: Box<[(f32, f32)]>,
+    /// Per output: what was last heard of it, to fade from.
+    heard: Box<[Heard]>,
+    /// The sum channel it was heard on, while no instance has played a
+    /// block since it left: a departure for it may still wait.
+    channel: Option<usize>,
+}
+
+impl Leaving {
+    /// Leaving slots for an instance whose inner graph is `graph`, playing
+    /// `count` voices with `outputs` outputs; `None` if voice 0 is not fed
+    /// and summed as the wrapper does, and nothing then rings out. Control
+    /// thread: allocates.
+    pub(super) fn new(
+        graph: &CompiledDevelopmentGraph,
+        count: usize,
+        outputs: usize,
+    ) -> Option<Self> {
+        let feeds = graph.routes[voice(0)]
+            .iter()
+            .map(|route| {
+                let feed = match route.source {
+                    Source::Input(input) => Feed::Input(input),
+                    Source::Module { module, port } if module == DIVISI => match port / count {
+                        0 => Feed::Frequency,
+                        1 => Feed::Gate,
+                        _ => Feed::Velocity,
+                    },
+                    Source::Module { .. } => return None,
+                };
+                Some((route.to_port, feed))
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        let ports = (0..outputs)
+            .map(|o| {
+                graph.routes[sum(count, o)]
+                    .iter()
+                    .find_map(|route| match route.source {
+                        Source::Module { module, port } if module == voice(0) => Some(port),
+                        _ => None,
+                    })
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        let slots = (0..BUDGET)
+            .map(|_| Slot {
+                voice: vacant(),
+                frequency: 0.0,
+                velocity: 0.0,
+                gate: 0.0,
+                holds: false,
+                gains: vec![(0.0, 0.0); outputs].into_boxed_slice(),
+                heard: vec![Heard::default(); outputs].into_boxed_slice(),
+                channel: None,
+            })
+            .collect();
+        Some(Self {
+            slots,
+            held: 0,
+            awake: 0,
+            feeds,
+            ports,
+            played: false,
+        })
+    }
+
+    /// How many voices ring out, and how many it holds (resting ones too).
+    #[cfg(test)]
+    fn counts(&self) -> (usize, usize) {
+        (self.awake, self.held)
+    }
+
+    /// Whether a leaving voice still rings.
+    pub(in crate::invention::development) fn rings(&self) -> bool {
+        self.awake > 0
+    }
+}
+
+impl DevelopmentModule {
+    /// Takes the voices leaving `previous` that may still sound, as this
+    /// instance takes it over at `count` voices from `old_count`: those
+    /// it had leaving still ringing, oldest first, then its voices
+    /// `count..old_count`. Past the budget the oldest fade out. Audio
+    /// thread, after the summing mixers took over: allocates, frees and
+    /// locks nothing.
+    pub(super) fn take_leaving(
+        &mut self,
+        previous: &mut DevelopmentModule,
+        count: usize,
+        old_count: usize,
+    ) {
+        let Some(mine) = self.carry.leaving.as_mut() else {
+            return;
+        };
+        mine.held = 0;
+        let (graph, old) = (&mut self.graph, &mut previous.graph);
+        // A voice rings out if it may still sound and can rest one day. A
+        // voice a grow adds is built at rest, so one dropped again before
+        // it plays leaves nothing.
+        let mut dropped = [false; BUDGET];
+        if let Some(old_divisi) = divisi(old) {
+            let leaves = dropped.iter_mut().enumerate();
+            for (v, rings) in leaves.take(old_count).skip(count) {
+                *rings = development(old.modules[voice(v)].module()).is_some_and(|voice| {
+                    !voice.rest.never() && (!voice.rest.resting || old_divisi.holds_last_note(v))
+                });
+            }
+        }
+        let dropping = dropped.iter().filter(|&&rings| rings).count();
+        let theirs = previous.carry.leaving.as_mut();
+        let ringing = theirs.as_ref().map_or(0, |theirs| theirs.awake);
+        let mut over = (ringing + dropping).saturating_sub(BUDGET);
+        if let Some(theirs) = theirs {
+            for slot in &mut theirs.slots[..theirs.awake] {
+                // Heard on a channel whose departure still waits: the
+                // channel's own departure fades it, or is dropped here.
+                let channel = slot.channel.filter(|_| !theirs.played);
+                if over > 0 {
+                    over -= 1;
+                    if channel.is_none() {
+                        fade(graph, count, slot);
+                    }
+                    continue;
+                }
+                let into = &mut mine.slots[mine.held];
+                std::mem::swap(&mut into.voice, &mut slot.voice);
+                into.frequency = slot.frequency;
+                into.velocity = slot.velocity;
+                into.gate = slot.gate;
+                into.holds = slot.holds;
+                into.gains.copy_from_slice(&slot.gains);
+                into.heard.copy_from_slice(&slot.heard);
+                into.channel = channel;
+                if let Some(ch) = channel {
+                    keep_heard(graph, count, ch);
+                }
+                mine.held += 1;
+            }
+        }
+        for v in (count..old_count).filter(|&v| v < BUDGET && dropped[v]) {
+            if over > 0 {
+                over -= 1;
+                continue;
+            }
+            let into = &mut mine.slots[mine.held];
+            if let Some(old_divisi) = divisi(old) {
+                (into.frequency, into.velocity, into.gate) = old_divisi.latched(v);
+                into.holds = old_divisi.holds_last_note(v);
+            }
+            for (o, (gains, heard)) in into.gains.iter_mut().zip(&mut into.heard).enumerate() {
+                let sum = old.modules[sum(old_count, o)].module().as_any();
+                if let Some(old_sum) = sum.and_then(|any| any.downcast_ref::<Mixer>()) {
+                    *gains = old_sum.heard_left(v);
+                    *heard = old_sum.channel_heard(v);
+                }
+            }
+            std::mem::swap(&mut into.voice, &mut old.modules[voice(v)]);
+            into.channel = Some(v);
+            keep_heard(graph, count, v);
+            mine.held += 1;
+        }
+        mine.awake = mine.held;
+    }
+
+    /// Plays the voices still ringing out over `frames` frames, after the
+    /// inner graph has (so `divisi` has seen this block's gate), summed
+    /// into the outputs. One that rests, holding no note, stops ringing.
+    /// Audio thread: allocates, frees and locks nothing.
+    pub(in crate::invention::development) fn ring_leaving(&mut self, frames: usize) {
+        let Some(leaving) = self.carry.leaving.as_mut() else {
+            return;
+        };
+        leaving.played = true;
+        if leaving.awake == 0 || frames == 0 {
+            return;
+        }
+        let released = divisi(&self.graph).and_then(Divisi::away_released);
+        let warming = warming();
+        let mut s = 0;
+        while s < leaving.awake {
+            let slot = &mut leaving.slots[s];
+            let voice = slot.voice.module_mut();
+            for &(port, feed) in leaving.feeds.iter() {
+                let into = &mut voice.input_block_mut(port)[..frames];
+                match feed {
+                    Feed::Frequency => into.fill(slot.frequency),
+                    Feed::Velocity => into.fill(slot.velocity),
+                    Feed::Gate => {
+                        into.fill(slot.gate);
+                        if let Some(at) = released.filter(|_| slot.holds) {
+                            into[at.min(frames)..].fill(0.0);
+                        }
+                    }
+                    Feed::Input(input) => {
+                        into.copy_from_slice(&self.input_buffers[input][..frames])
+                    }
+                }
+            }
+            if !warming {
+                take_automation(voice);
+            }
+            voice.process(frames);
+            for (o, &port) in leaving.ports.iter().enumerate() {
+                let (gain, master) = slot.gains[o];
+                let block = &voice.output_block(port)[..frames];
+                for (out, x) in self.output_buffers[o][..frames].iter_mut().zip(block) {
+                    *out += x * gain * master;
+                }
+                slot.heard[o] = slot.heard[o].after(block);
+            }
+            if slot.holds && released.is_some() {
+                slot.holds = false;
+                slot.gate = 0.0;
+            }
+            let rests = development(voice).is_some_and(|voice| voice.rest.resting);
+            if rests && !slot.holds {
+                leaving.slots[s..leaving.awake].rotate_left(1);
+                leaving.awake -= 1;
+            } else {
+                s += 1;
+            }
+        }
+    }
+
+    /// Ends the events the voices still ringing took this block.
+    pub(in crate::invention::development) fn finish_leaving_events(&mut self) {
+        if let Some(leaving) = &mut self.carry.leaving {
+            for slot in &mut leaving.slots[..leaving.awake] {
+                slot.voice.module_mut().finish_events();
+            }
+        }
+    }
+
+    /// How many voices this instance has leaving that still ring, and how
+    /// many it holds, resting ones included.
+    #[cfg(test)]
+    pub(crate) fn leaving_voices(&self) -> (usize, usize) {
+        self.carry.leaving.as_ref().map_or((0, 0), Leaving::counts)
+    }
+}
+
+/// The `divisi` giving out an instance's notes.
+fn divisi(graph: &CompiledDevelopmentGraph) -> Option<&Divisi> {
+    graph.modules[DIVISI]
+        .module()
+        .as_any()?
+        .downcast_ref::<Divisi>()
+}
+
+/// The summing mixers of an instance playing `count` voices, each with
+/// its output's index.
+fn sums(
+    graph: &mut CompiledDevelopmentGraph,
+    count: usize,
+) -> impl Iterator<Item = (usize, &mut Mixer)> + '_ {
+    (graph.modules[sum(count, 0)..].iter_mut())
+        .enumerate()
+        .filter_map(|(o, module)| {
+            let mixer = module.module_mut().as_any_mut()?.downcast_mut::<Mixer>()?;
+            Some((o, mixer))
+        })
+}
+
+/// Channel `ch` of the summing mixers rings out instead of departing.
+fn keep_heard(graph: &mut CompiledDevelopmentGraph, count: usize, ch: usize) {
+    for (_, mixer) in sums(graph, count) {
+        mixer.keep_heard(ch);
+    }
+}
+
+/// The voice in `slot` stops ringing: it leaves through the summing mixers
+/// as a removed channel does, from what was last heard of it.
+fn fade(graph: &mut CompiledDevelopmentGraph, count: usize, slot: &Slot) {
+    for (o, mixer) in sums(graph, count) {
+        let (Some(&heard), Some(&(gain, _))) = (slot.heard.get(o), slot.gains.get(o)) else {
+            continue;
+        };
+        mixer.depart_voice(heard, gain);
+    }
+}

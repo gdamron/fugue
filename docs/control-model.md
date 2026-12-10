@@ -92,13 +92,21 @@ or an edit batch whose config differs from the running one only in that
 key). The instance built at the new count takes over the running one as it
 installs: the voices it keeps go on sounding, and it keeps the instance's
 control values, its written and performed record, its holds and the
-requests waiting for it, which apply to it as to a survivor. Earlier
-writes in the same batch are kept, and an authored write made while such a
-timed change waits does not cancel it. The reply lists it in `carried` as
-well as in `swapped`. The decision is made once, as the change is planned,
-against the instance then running; if that instance is no longer the one
-playing when the change lands, the module is rebuilt fresh. The change is
-still a rebuild in every other respect, so it can be timed.
+requests waiting for it, which apply to it as to a survivor. On a shrink,
+the voices it drops ring out as they would have: each keeps its note, a
+held one ends at its own note-off, and none gets a new note; once one
+rests it costs one check a block, and it is freed with the instance on a
+control thread. No more than 16 voices leave at once: past that the oldest
+fades out, as does a voice that never rests (one with no outputs or more
+than 64 inputs, or holding a sink, a module that writes controls, a beat
+table or a feedback loop), as a removed mixer channel fades. A change
+rebuilt fresh rings nothing out. Earlier writes in the same batch are
+kept, and an authored write made while such a timed change waits does not
+cancel it. The reply lists it in `carried` as well as in `swapped`. The
+decision is made once, as the change is planned, against the instance then
+running; if that instance is no longer the one playing when the change
+lands, the module is rebuilt fresh. The change is still a rebuild in every
+other respect, so it can be timed.
 
 An edit may be applied at once, or timed like a control request on a
 sample, a beat or a condition (`swap_module_at`, `apply_edits_at`,

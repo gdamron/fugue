@@ -20,7 +20,8 @@
 //! `carry_voices_from`). The instance's values are copied into its cells,
 //! and the voices it adds are given them, then join as voices that have
 //! rested since the instance began: a note struck on one at once plays as
-//! on a voice that had always been there.
+//! on a voice that had always been there. The voices a shrink drops ring
+//! out in the instance that took over (see [`leaving`]).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -35,6 +36,8 @@ use crate::modules::divisi::Divisi;
 use crate::modules::mixer::Mixer;
 use crate::{Module, MAX_BLOCK};
 
+mod leaving;
+
 /// How an instance plays voices and takes them over.
 #[derive(Default)]
 pub(crate) struct Carry {
@@ -43,6 +46,16 @@ pub(crate) struct Carry {
     /// Frames a voice added by a count change that could not join resting
     /// owes as rested, taken as it first rests.
     joined_late: u64,
+    /// The voices a count change dropped, ringing out; set on an instance
+    /// built to take another over (see [`carry_over`]).
+    leaving: Option<leaving::Leaving>,
+}
+
+impl Carry {
+    /// Whether a voice a count change dropped still rings in it.
+    pub(super) fn rings(&self) -> bool {
+        self.leaving.as_ref().is_some_and(leaving::Leaving::rings)
+    }
 }
 
 /// What an instance playing voices is.
@@ -170,7 +183,9 @@ pub(crate) fn carry_over(
         return false;
     };
     mine.from = Some(voiced.token);
-    built.follow(running, mine.count.min(voiced.count));
+    let (count, outputs) = (mine.count, mine.outputs);
+    built.follow(running, count.min(voiced.count));
+    module.carry.leaving = leaving::Leaving::new(&module.graph, count, outputs);
     if let (Some(built), Some(running)) = (&built.declared, &running.declared) {
         built.take_states_from(running);
     }
@@ -198,6 +213,11 @@ impl DevelopmentControlSurface {
 /// `module` as a development instance, to take voices from or give them to.
 fn development_mut(module: &mut dyn Module) -> Option<&mut DevelopmentModule> {
     module.as_any_mut()?.downcast_mut::<DevelopmentModule>()
+}
+
+/// `module` as a development instance, to read.
+fn development(module: &dyn Module) -> Option<&DevelopmentModule> {
+    module.as_any()?.downcast_ref::<DevelopmentModule>()
 }
 
 impl DevelopmentModule {
@@ -268,6 +288,7 @@ impl DevelopmentModule {
                 }
             }
         }
+        self.take_leaving(previous, count, old_count);
         let age = previous.graph.current_sample;
         self.graph.current_sample = age;
         self.output_buffers
