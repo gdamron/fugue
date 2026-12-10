@@ -248,6 +248,15 @@ impl Holds {
         }
     }
 
+    /// Takes every hold `other` keeps, control by control, for an instance
+    /// taking over from the one `other` belongs to: the same controls, so
+    /// what holds there holds here. Allocation- and lock-free.
+    pub(crate) fn copy_from(&self, other: &Holds) {
+        for (mine, theirs) in self.0.iter().zip(other.0.iter()) {
+            mine.store(theirs.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
+
     /// Whether a write of `standing` may apply to `index`, or what it
     /// reports: it loses only to a higher-ranked write due at or after its
     /// own due sample (the same sample, when both are on time). A write

@@ -9,6 +9,15 @@ use super::request::{ControlIndex, RtValue};
 use super::staged::Staged;
 use crate::Module;
 
+/// Whether control `index` of `table` holds a state an instance taking over
+/// carries on with: not an event, which fires once, nor a payload, which
+/// its module keeps apart from its cell.
+pub(crate) fn holds_state(table: &super::ControlTable, index: ControlIndex) -> bool {
+    table
+        .decl(index)
+        .is_some_and(|(decl, _)| !decl.event && decl.kind != super::DeclKind::Payload)
+}
+
 /// The value each of a module's declared controls holds, published for
 /// control threads to read back (`get_control`, describe).
 ///
@@ -103,6 +112,21 @@ impl ControlCells {
     /// Publishes `value` as the value `index` holds. Wait-free, allocation-
     /// and lock-free; an index past the table is ignored.
     #[inline]
+    /// Takes `other`'s value of every control of `table` that holds a
+    /// state, the cells of an instance taking over from the one `other`
+    /// belongs to (the same table): an event's and a payload's are left as
+    /// built. Allocation- and lock-free.
+    pub(crate) fn take_states_from(&self, other: &ControlCells, table: &super::ControlTable) {
+        for index in (0..self.len().min(other.len())).map(|i| ControlIndex(i as u16)) {
+            if !holds_state(table, index) {
+                continue;
+            }
+            if let Some(value) = other.load(index) {
+                self.publish(index, value);
+            }
+        }
+    }
+
     pub(crate) fn publish(&self, index: ControlIndex, value: RtValue) {
         if let Some(cell) = self.cells.get(usize::from(index.0)) {
             cell.store(encode(value), Ordering::Release);

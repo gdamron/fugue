@@ -95,6 +95,14 @@ impl RunningInvention {
             .filter(|write| kept(&write.module_id))
             .map(|write| triple(&write.module_id, &write.key, &write.value))
             .collect();
+        // A swapped module's document entry is the swap's config, which
+        // lacks the batch's writes kept across the swap: it was built with
+        // them, and its entry takes them as it lands.
+        let rebuilt: Vec<_> = (batch.candidate.control_writes.iter())
+            .filter(|candidate| batch.candidate.kept_across_swap(candidate))
+            .map(|candidate| &candidate.write)
+            .map(|write| triple(&write.module_id, &write.key, &write.value))
+            .collect();
         let mut document = batch.candidate.document.clone();
         let presentation = batch.candidate.presentation.clone();
         // Adopted with the layout and names the retained document has as it
@@ -106,6 +114,10 @@ impl RunningInvention {
                 document.carry_development_layouts(current, None);
             }
             state.document = Some(document);
+            for (module_id, key, value) in &rebuilt {
+                state.document_write_control(module_id, key, value);
+                state.write_stored_control(module_id, key, value);
+            }
             for (module_id, key, value) in &stored {
                 state.write_stored_control(module_id, key, value);
             }

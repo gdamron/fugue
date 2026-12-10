@@ -103,16 +103,19 @@ impl RenderEngine {
     /// document, and each module that survived the change is written, in
     /// batch order, unrecorded unless `contested` says a timed authored
     /// write contests it. Modules the batch added, swapped or rebuilt were built
-    /// with their writes. A write that fails as it is made is reported, and
-    /// the document takes back what it held for the control.
+    /// with their writes, but for those `carried`, which took over the
+    /// running instance and are written as survivors are. A write that
+    /// fails as it is made is reported, and the document takes back what it
+    /// held for the control.
     pub(super) fn commit_writes(
         &self,
         edits: &[StructuralEdit],
-        candidate: EditedCandidate,
+        (candidate, carried): (EditedCandidate, &[String]),
         contested: &Contested,
     ) -> RenderEditsReport {
         let built: HashSet<&str> = (edits.iter())
             .filter_map(|edit| super::batch::builds_module(edit).map(|(id, ..)| id))
+            .filter(|id| !carried.iter().any(|carried| carried == id))
             .collect();
         let previous = {
             let mut state = self.state.lock().unwrap();
@@ -121,7 +124,21 @@ impl RenderEngine {
                     state.write_stored_control(&write.module_id, &write.key, &write.value);
                 }
             }
-            state.document.replace(candidate.document.clone())
+            let previous = state.document.replace(candidate.document.clone());
+            // A swapped module's document entry is the swap's config, which
+            // lacks the batch's writes kept across the swap.
+            let kept_across = (candidate.control_writes.iter())
+                .filter(|c| candidate.kept_across_swap(c))
+                .map(|c| &c.write);
+            for write in kept_across {
+                state.document_write_control(&write.module_id, &write.key, &write.value);
+                // Its stored config too, so a later reload compares with
+                // what it plays (a survivor's was written above).
+                if built.contains(write.module_id.as_str()) {
+                    state.write_stored_control(&write.module_id, &write.key, &write.value);
+                }
+            }
+            previous
         };
         let snapshot = self.snapshot();
         let source_path = candidate.document.source_path.as_deref();

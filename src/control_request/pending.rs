@@ -492,8 +492,9 @@ impl PendingStore {
     }
 
     /// Maps every entry resolved against a generation older than
-    /// `installed` into it: `map` gives the module's index in the installed
-    /// order, or `None` when its module went away, which settles the entry
+    /// `installed` into it: `map`, given its target and whether it carries
+    /// a payload, gives the module's index in the installed order, or
+    /// `None` when its module went away, which settles the entry
     /// refused ([`Refusal::TargetGone`]). Then settles refused
     /// ([`Refusal::Expired`]) every entry of the installed generation that
     /// can no longer apply by its `expires` sample, due or not: a request
@@ -508,15 +509,16 @@ impl PendingStore {
         &mut self,
         installed: u64,
         now: u64,
-        mut map: impl FnMut(&ControlTarget) -> Option<usize>,
+        mut map: impl FnMut(&ControlTarget, bool) -> Option<usize>,
     ) {
         let gone = self.entries.extract_if(.., |e| {
+            let payload = e.request.value.is_payload();
             let target = &mut e.request.target;
             if target.generation > installed {
                 return false;
             }
             if target.generation < installed {
-                let Some(module_idx) = map(target) else {
+                let Some(module_idx) = map(target, payload) else {
                     return true;
                 };
                 target.generation = installed;

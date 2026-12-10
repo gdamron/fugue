@@ -139,7 +139,9 @@ fn remapping_rewrites_or_refuses_older_entries_only() {
     store.insert(request(3, target(INSTALLED + 1, 4, 0), 3.0), 10);
     store.insert(request(4, target(INSTALLED, 4, 0), 4.0), 10);
     // Module 3 moved to 1; module 4 went away.
-    store.remap(INSTALLED, 0, |target| (target.module_idx == 3).then_some(1));
+    store.remap(INSTALLED, 0, |target, _| {
+        (target.module_idx == 3).then_some(1)
+    });
     assert_eq!(log(&outcomes), [(2, Outcome::Refused(Refusal::TargetGone))]);
     assert_eq!(apply_at(&mut store, 10), [(1, 0, 1.0), (4, 0, 4.0)]);
     assert_eq!(store.len(), 1, "the held entry stays");
@@ -180,7 +182,7 @@ fn pending_payloads_reserve_retire_room_until_they_settle() {
     assert!(!store.outcomes.has_room_for_payload());
     // Superseding one, or refusing one, retires it and releases its room.
     store.insert(request(5, target(INSTALLED, 0, 0), 2.0), 10);
-    let gone = |t: &ControlTarget| (t.module_idx != 1).then_some(t.module_idx);
+    let gone = |t: &ControlTarget, _| (t.module_idx != 1).then_some(t.module_idx);
     store.remap(INSTALLED + 1, 0, gone);
     assert!(store.outcomes.has_room_for_payload());
     take_payload(&mut store, 6, target(INSTALLED + 1, 6, 0), 10);
@@ -257,7 +259,7 @@ fn edits_never_coalesce_and_a_refused_one_retires_its_publication() {
     assert_eq!(store.len(), 2, "two edits at one sample are two edits");
     // Settled refused (their generation went away), each retires its
     // publication and releases its room.
-    let ((), allocs, frees) = allocator_events(|| store.remap(INSTALLED + 1, 0, |_| None));
+    let ((), allocs, frees) = allocator_events(|| store.remap(INSTALLED + 1, 0, |_, _| None));
     assert_eq!((allocs, frees), (0, 0));
     let gone = Outcome::Refused(Refusal::TargetGone);
     assert_eq!(log(&outcomes), [(1, gone), (2, gone)]);

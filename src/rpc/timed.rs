@@ -160,4 +160,9 @@ pub struct RequestStatus {
     /// Modules it removed, once adopted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// The modules it rebuilt that kept their notes and values (see
+    /// [`ReloadReport::carried`](crate::ReloadReport::carried)), once it
+    /// has landed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
 }

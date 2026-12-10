@@ -212,6 +212,20 @@ pub(crate) struct BuiltModule {
     pub(crate) carried: bool,
 }
 
+impl BuiltModule {
+    /// Whether its control `key` is a payload (a sample a development's
+    /// voices play), which an instance taking over seeds no voice it adds
+    /// with: they keep the one they were built with.
+    pub(crate) fn takes_payload(&self, key: &str) -> bool {
+        let declaration = self
+            .surface
+            .as_ref()
+            .and_then(|surface| surface.declaration(key));
+        declaration
+            .is_some_and(|d| matches!(d.decl.kind, crate::control_request::DeclKind::Payload))
+    }
+}
+
 /// A structural change being prepared against a snapshot of the mirror.
 pub(crate) struct GraphChange {
     pub(crate) base_generation: u64,
@@ -344,6 +358,13 @@ impl GraphChange {
     /// that running instance as it installs, and its surface reads the
     /// voices it takes over (see `crate::invention::development::carry`).
     /// Rebuilt fresh, as by `upsert`, when it cannot.
+    /// The modules it rebuilds taking over the instance they replace, so
+    /// far (see [`Self::upsert_carried`]).
+    pub(crate) fn carried(&self) -> impl Iterator<Item = &str> {
+        let carried = self.built.iter().filter(|(_, module)| module.carried);
+        carried.map(|(id, _)| id.as_str())
+    }
+
     pub(crate) fn upsert_carried(&mut self, id: &str, mut module: BuiltModule) {
         let running = self
             .surfaces
@@ -545,6 +566,8 @@ impl GraphChange {
         let ramp_room = self.grow_ramp_room();
         let mut publication = build_publication(&self.mirror, &mut instances, self.block_size);
         publication.ramp_room = ramp_room;
+        let carried = |id: &String| self.built.get(id).is_some_and(|module| module.carried);
+        publication.carried = publication.modules.keys().map(carried).collect();
         PreparedChange {
             base_generation: self.base_generation,
             mirror: self.mirror,
@@ -595,6 +618,13 @@ pub(crate) struct PreparedChange {
 }
 
 impl PreparedChange {
+    /// The modules it rebuilds taking over the instance they replace (see
+    /// [`GraphChange::upsert_carried`]), in build order.
+    pub(crate) fn carried(&self) -> Vec<String> {
+        let carried = self.built.iter().filter(|(_, module)| module.carried);
+        carried.map(|(id, _)| id.clone()).collect()
+    }
+
     /// Whether the change edits nothing.
     pub(crate) fn is_empty(&self) -> bool {
         self.publication.is_none()
@@ -688,10 +718,12 @@ fn build_publication(
         crate::invention::graph::feedback_chunks(),
     );
     let inherited = vec![false; survivor.len()];
+    let carried = vec![false; survivor.len()];
     Box::new(Publication {
         modules,
         survivor,
         inherited,
+        carried,
         sinks,
         edges: mirror.edges.clone(),
         topology,

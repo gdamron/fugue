@@ -202,6 +202,7 @@ impl RunningInvention {
             }
         })?;
 
+        report.carried = committed.carried.clone();
         let snapshot = self.snapshot();
         let read = |module_id: &str, key: &str| self.get_control(module_id, key);
         let kept = write_updates(
@@ -330,6 +331,7 @@ pub(crate) fn planned_report(
         added: plan.added.iter().map(|spec| spec.id.clone()).collect(),
         removed: plan.removed.clone(),
         swapped: plan.swapped.iter().map(|spec| spec.id.clone()).collect(),
+        carried: plan.carried.clone(),
         controls_updated: control_updates
             .iter()
             .map(|(module_id, key, _)| format!("{module_id}.{key}"))

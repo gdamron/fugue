@@ -202,6 +202,9 @@ pub(crate) struct CandidateWrite {
     pub(crate) write: ControlWrite,
     /// Whether the control written loads the audio its value names.
     pub(crate) asset: bool,
+    /// Whether the control written is an event, which holds no state for
+    /// the document to author.
+    pub(crate) event: bool,
     /// Whether the number written lay outside the range its control holds,
     /// so the write carries the nearer limit.
     pub(crate) clamped: bool,
@@ -255,6 +258,28 @@ impl EditedCandidate {
             }
         }
         finals
+    }
+
+    /// Whether `candidate` is to be written again into its module's
+    /// document entry and stored config as the batch commits: a stateful
+    /// write to a module the batch swapped after writing it, keeping the
+    /// writes (a count-only swap does). That entry is the swap's config,
+    /// which lacks the writes before it; every stateful write to the
+    /// module is made again in batch order, so the last one stands.
+    pub(crate) fn kept_across_swap(&self, candidate: &CandidateWrite) -> bool {
+        let module = &candidate.write.module_id;
+        let kept = |swap: &crate::rpc::SwappedModule| {
+            (self.control_writes.iter()).any(|earlier| {
+                !earlier.event
+                    && earlier.write.module_id == *module
+                    && earlier.edit_index < swap.edit_index
+            })
+        };
+        !candidate.event
+            && self
+                .swaps
+                .iter()
+                .any(|swap| swap.module_id == *module && kept(swap))
     }
 }
 

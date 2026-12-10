@@ -253,6 +253,11 @@ pub(in crate::invention::publish) fn commit_mirrors(
             }
         }
         for (id, module) in &built {
+            // A carried instance plays on with what was written to it.
+            if module.carried {
+                state.carry_module(id, &module.info, adopting);
+                continue;
+            }
             state.modules.insert(id.clone(), module.info.clone());
             state.written_since.forget(id);
             state.performed.forget(id);

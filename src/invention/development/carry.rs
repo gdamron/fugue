@@ -171,6 +171,9 @@ pub(crate) fn carry_over(
     };
     mine.from = Some(voiced.token);
     built.follow(running, mine.count.min(voiced.count));
+    if let (Some(built), Some(running)) = (&built.declared, &running.declared) {
+        built.take_states_from(running);
+    }
     true
 }
 
@@ -287,6 +290,21 @@ impl DevelopmentModule {
             return;
         };
         controls.seed_from(theirs, &mut self.graph.modules, voice(kept));
+        // Each added voice holds its controls as a kept voice does, so
+        // automation reaching them is held off alike.
+        let count = self.carry.voiced.as_ref().map_or(0, |voiced| voiced.count);
+        let modules = &self.graph.modules;
+        let Some((_, kept_cells)) = (kept > 0)
+            .then(|| modules[voice(0)].module().declared())
+            .flatten()
+        else {
+            return;
+        };
+        for v in kept..count {
+            if let Some((_, cells)) = modules[voice(v)].module().declared() {
+                cells.holds.copy_from(&kept_cells.holds);
+            }
+        }
     }
 
     /// Lets the voices from `kept` on, just added, join as voices that have

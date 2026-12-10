@@ -267,10 +267,13 @@ impl Publisher {
         (waiting.fate.settled() == Some(true)).then_some(waiting.id)
     }
 
-    /// What the timed edit waiting, if any, does to module `id`: removes
-    /// it (`Some(true)`) or rebuilds it (`Some(false)`). `None` when it
-    /// keeps it, or none waits.
-    pub(crate) fn timed_replaces(&self, id: &str) -> Option<bool> {
+    /// What the timed edit waiting, if any, does to module `id` as a write
+    /// to its control `key` meets it: removes it (`Some(true)`) or rebuilds
+    /// it fresh (`Some(false)`). `None` when it keeps it, or rebuilds it
+    /// taking over the running instance, or none waits. A payload written
+    /// to an instance taken over (a sample its voices play) meets the
+    /// voices it adds built with the one before, so that counts as fresh.
+    pub(crate) fn timed_replaces(&self, id: &str, key: &str) -> Option<bool> {
         let waiting = self.timed.as_ref()?;
         if !self.mirror.modules.contains_key(id) {
             return None;
@@ -278,7 +281,23 @@ impl Publisher {
         if !waiting.mirror.modules.contains_key(id) {
             return Some(true);
         }
-        waiting.built.contains_key(id).then_some(false)
+        // A module it rebuilds taking over the running instance plays on
+        // with what is written to it meanwhile: it keeps it.
+        waiting
+            .built
+            .get(id)
+            .filter(|module| !module.carried || module.takes_payload(key))
+            .map(|_| false)
+    }
+
+    /// Whether the timed edit waiting rebuilds module `id` taking over its
+    /// running instance and `key` is a payload (a sample its voices play):
+    /// a write to it, timed or not, leaves the voices the edit adds on the
+    /// payload they were built with.
+    pub(crate) fn timed_payload_to_carried(&self, id: &str, key: &str) -> bool {
+        let waiting = self.timed.as_ref();
+        let built = waiting.and_then(|waiting| waiting.built.get(id));
+        built.is_some_and(|module| module.carried && module.takes_payload(key))
     }
 
     /// Folds an authored write to a module the timed edit waiting keeps

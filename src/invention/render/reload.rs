@@ -106,6 +106,7 @@ impl RenderEngine {
         plan.refreshed_configs = refreshed;
         let change = ReloadChange::of(&plan, from, patch, (developments, dropped, unplaced));
         let mut report = planned_report(&plan, &control_updates, warnings);
+        report.carried = committed.carried.clone();
         let kept = self.write(control_updates, &committed, &mut report);
         keep_failed(&self.state, kept, previous, true);
         self.follow_up(committed);
@@ -199,6 +200,7 @@ impl RenderEngine {
 
         let mut report = planned_report(&plan, &control_updates, warnings);
         report.unchanged = change.unchanged;
+        report.carried = committed.carried.clone();
         let kept = self.write(control_updates, &committed, &mut report);
         if previous.is_none() && !kept.is_empty() {
             // What the document held before, only for a write that failed.

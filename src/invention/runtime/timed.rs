@@ -169,12 +169,14 @@ fn forgotten(id: RequestId) -> RequestStatus {
         reason: None,
         built: Vec::new(),
         removed: Vec::new(),
+        carried: Vec::new(),
     }
 }
 
 /// `status` in the wire's terms.
 pub(crate) fn wire_status(status: EditStatus) -> RequestStatus {
     let kept = kept(&status.kept, status.state == EditState::Queued);
+    let landed = matches!(status.state, EditState::Landed | EditState::Adopted);
     let (state, reason) = match status.state {
         EditState::Queued => (RequestState::Queued, kept),
         EditState::Landed => (RequestState::Landed, kept),
@@ -201,6 +203,10 @@ pub(crate) fn wire_status(status: EditStatus) -> RequestStatus {
         reason,
         built: status.built,
         removed: status.removed,
+        carried: match landed {
+            true => status.carried,
+            false => Vec::new(),
+        },
     }
 }
 

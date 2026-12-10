@@ -22,6 +22,8 @@ use crate::rpc::{
 use crate::traits::exact_number;
 use crate::{ControlKind, ControlValue, RuntimeConnectionInfo};
 
+mod keeps;
+
 type Applied = Result<(), Refusal>;
 
 pub(super) struct Candidate<'f, F> {
@@ -36,6 +38,8 @@ pub(super) struct Candidate<'f, F> {
     named_modules: BTreeSet<String>,
     /// Ids in the document the batch started from.
     original: BTreeSet<String>,
+    /// Each of their configs as the batch found it.
+    original_configs: HashMap<String, serde_json::Value>,
     /// Ids from `original` that an edit removed or swapped.
     removed_originals: BTreeSet<String>,
     presentation: PresentationChanges,
@@ -49,7 +53,11 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             .iter()
             .map(|spec| spec.id.clone())
             .collect();
+        let original_configs = (document.modules.iter())
+            .map(|spec| (spec.id.clone(), spec.config.clone()))
+            .collect();
         Self {
+            original_configs,
             document,
             facts,
             added: HashMap::new(),
@@ -197,7 +205,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
     /// Replaces module `id` with a fresh one of `module_type`, keeping its
     /// id, name and position, and each connection the new type has the
     /// port for (see [`kept_by_swap`]). The writes made to the instance it
-    /// replaces go with that instance, as for `remove_module`.
+    /// replaces go with that instance, as for `remove_module`, unless the
+    /// swap changes only its voice count (see [`Self::keeps_writes`]).
     fn swap_module(
         &mut self,
         index: usize,
@@ -212,6 +221,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         if !self.facts.has_type(module_type) {
             return Err(unknown_module_type(module_type));
         }
+        let keeps_writes = self.keeps_writes(id, module_type, config);
         // Nothing kept for the instance replaced is checked against again.
         self.facts.forget(id);
         let facts = self
@@ -248,8 +258,10 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         self.controls_now.remove(id);
         self.added.insert(id.to_string(), facts);
-        self.control_writes
-            .retain(|candidate| candidate.write.module_id != id);
+        if !keeps_writes {
+            self.control_writes
+                .retain(|candidate| candidate.write.module_id != id);
+        }
         self.swaps.push(SwappedModule {
             edit_index: index,
             module_id: id.to_string(),
@@ -426,7 +438,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         // An event fires as the batch commits; it holds no state for the
         // document to author.
-        if !self.facts.is_event(module_id, key) {
+        let event = self.facts.is_event(module_id, key);
+        if !event {
             let facts = &self.facts;
             let keys = |type_id: &str| facts.config_keys(type_id);
             authored_document::write_control(&mut self.document, module_id, key, &applied, keys);
@@ -435,6 +448,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             edit_index: index,
             write: ControlWrite::new(module_id, key, applied),
             asset,
+            event,
             clamped,
         });
         Ok(())

@@ -462,8 +462,14 @@ impl SignalGraph {
             // already waiting, so it replaces a write it coalesces with
             // rather than needing room of its own.
             if Some(target.generation) == bridged {
-                let disposed =
-                    graph.dispose(target.generation, target.module_idx, installed, bridge);
+                let follows_carry = !request.value.is_payload();
+                let disposed = graph.dispose(
+                    target.generation,
+                    target.module_idx,
+                    installed,
+                    bridge,
+                    follows_carry,
+                );
                 let Disposition::Apply(module_idx) = disposed else {
                     return Err(Refusal::TargetGone);
                 };
@@ -675,29 +681,33 @@ impl SignalGraph {
     ) {
         drain.installed = installed;
         let now = self.current_sample;
-        let map = |graph: &Self, generation, module_idx| match graph
-            .dispose(generation, module_idx, installed, retired)
-        {
+        let map = |graph: &Self, generation, module_idx, follows_carry| match graph.dispose(
+            generation,
+            module_idx,
+            installed,
+            retired,
+            follows_carry,
+        ) {
             Disposition::Apply(new) => Some(new),
             Disposition::Hold | Disposition::Drop => None,
         };
-        drain.pending.remap(installed, now, |target| {
-            map(self, target.generation, target.module_idx)
+        drain.pending.remap(installed, now, |target, payload| {
+            map(self, target.generation, target.module_idx, !payload)
         });
         // A watch's clock maps with its target: a clock removed or rebuilt
         // refuses it (`Refusal::TimelineGone`).
         let outcomes = &mut drain.pending.outcomes;
         drain
             .watches
-            .remap(installed, outcomes, |generation, module_idx| {
-                map(self, generation, module_idx)
+            .remap(installed, outcomes, |generation, module_idx, payload| {
+                map(self, generation, module_idx, !payload)
             });
         // A condition's sources map with its target: one removed or rebuilt
         // refuses it (`Refusal::SourceGone`).
         drain
             .conditions
             .remap(installed, outcomes, |generation, module_idx| {
-                map(self, generation, module_idx)
+                map(self, generation, module_idx, true)
             });
     }
 

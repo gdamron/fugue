@@ -120,11 +120,13 @@ impl RunningInvention {
         // built (see `write_built`), and their stored configs are the configs
         // they were built from, which hold them. Only survivors are written,
         // right after the publication is queued.
+        // One taking over the running instance is written as one kept.
         let built: HashSet<&str> = plan
             .added
             .iter()
             .chain(&plan.swapped)
             .map(|spec| spec.id.as_str())
+            .filter(|id| !plan.carried.iter().any(|carried| carried == id))
             .collect();
         let mut previous = None;
         // Authored writes wait from the commit to its last survivor write,
@@ -145,7 +147,15 @@ impl RunningInvention {
             // each control ends at its last write.
             for candidate in &batch.candidate.control_writes {
                 let write = &candidate.write;
-                if !built.contains(write.module_id.as_str()) {
+                // A swapped module's document entry is the swap's config,
+                // which lacks the batch's writes kept across the swap.
+                // Its stored config too, so a later reload compares with
+                // what it plays.
+                let kept_across = batch.candidate.kept_across_swap(candidate);
+                if kept_across {
+                    state.document_write_control(&write.module_id, &write.key, &write.value);
+                }
+                if !built.contains(write.module_id.as_str()) || kept_across {
                     state.write_stored_control(&write.module_id, &write.key, &write.value);
                 }
             }
@@ -154,6 +164,7 @@ impl RunningInvention {
         let snapshot = self.snapshot();
         let mut report = report_for(&plan, batch.edit_count);
         report.swapped = batch.candidate.swaps.clone();
+        report.carried = committed.carried.clone();
         // Every write, in batch order, so each lands on the module as the
         // writes before it left it, as they were checked. Each control is
         // then settled by its last write: an earlier failure a later write
@@ -294,6 +305,7 @@ pub(crate) fn report_for(plan: &ReloadPlan, edit_count: usize) -> ApplyEditsRepo
         added: ids(&plan.added),
         removed: plan.removed.clone(),
         rebuilt: ids(&plan.swapped),
+        carried: plan.carried.clone(),
         controls_written: Vec::new(),
         controls_failed: Vec::new(),
         swapped: Vec::new(),

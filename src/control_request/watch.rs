@@ -378,12 +378,14 @@ impl Watches {
     /// `installed` into it, its target and its clock alike: `map` gives a
     /// module's index in the installed order, or `None` when it went away,
     /// which settles the watch refused ([`Refusal::TargetGone`], or
-    /// [`Refusal::TimelineGone`] for its clock). Allocation- and free-free.
+    /// [`Refusal::TimelineGone`] for its clock). `map` is told whether the
+    /// module mapped is a payload's target (not a clock, nor a ramp's).
+    /// Allocation- and free-free.
     pub(crate) fn remap(
         &mut self,
         installed: u64,
         outcomes: &mut Outcomes,
-        mut map: impl FnMut(u64, usize) -> Option<usize>,
+        mut map: impl FnMut(u64, usize, bool) -> Option<usize>,
     ) {
         let mut i = 0;
         while i < self.entries.len() {
@@ -393,8 +395,9 @@ impl Watches {
                 i += 1;
                 continue;
             }
-            let module = map(generation, watch.request.target.module_idx);
-            let clock = map(generation, watch.clock);
+            let payload = watch.request.value.is_payload();
+            let module = map(generation, watch.request.target.module_idx, payload);
+            let clock = map(generation, watch.clock, false);
             let refusal = match (module, clock) {
                 (Some(module), Some(clock)) => {
                     watch.request.target.generation = installed;
@@ -409,7 +412,9 @@ impl Watches {
             self.end(i, outcomes, Outcome::Refused(refusal));
         }
         // A ramp maps with its target and clock: one gone ends it.
-        self.ramps.remap(installed, map);
+        self.ramps.remap(installed, |generation, module| {
+            map(generation, module, false)
+        });
     }
 
     /// Removes watch `i`, settling it with `outcome`, unless it repeats and

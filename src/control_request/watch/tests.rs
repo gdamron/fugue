@@ -366,10 +366,14 @@ fn an_install_maps_target_and_clock_or_refuses_what_went_away() {
     held.target.generation = INSTALLED + 1;
     watches.insert(held, 0, &mut store.outcomes);
     // Module 9 went away; the others moved up by one.
-    watches.remap(INSTALLED, &mut store.outcomes, |generation, module_idx| {
-        assert_eq!(generation, INSTALLED - 1);
-        (module_idx != 9).then_some(module_idx + 1)
-    });
+    watches.remap(
+        INSTALLED,
+        &mut store.outcomes,
+        |generation, module_idx, _| {
+            assert_eq!(generation, INSTALLED - 1);
+            (module_idx != 9).then_some(module_idx + 1)
+        },
+    );
     assert_eq!(
         log(&outcomes),
         [
@@ -522,7 +526,7 @@ fn a_repeat_that_applied_ends_silently_and_one_that_did_not_is_refused() {
     watches.pass(51, INSTALLED, &mut host, &mut store.outcomes);
     assert!(log(&outcomes).is_empty());
     // The other never applied: its clock going away refuses it.
-    watches.remap(INSTALLED, &mut store.outcomes, |_, _| None);
+    watches.remap(INSTALLED, &mut store.outcomes, |_, _, _| None);
     let gone = Outcome::Refused(Refusal::TargetGone);
     assert_eq!(log(&outcomes), [(2, gone)]);
     assert!(watches.is_empty());

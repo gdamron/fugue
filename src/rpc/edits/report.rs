@@ -39,6 +39,11 @@ pub struct ApplyEditsReport {
     /// removed. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub swapped: Vec<SwappedModule>,
+    /// The ids of the modules the batch rebuilt that kept their notes and
+    /// values (see [`ReloadReport::carried`](crate::ReloadReport::carried)):
+    /// each is listed in `rebuilt` too. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
     pub connections_added: usize,
     /// Connections removed, against the piece before the batch: a swap's
     /// removals count; one the batch both made and removed, or one that went

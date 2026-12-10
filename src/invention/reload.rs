@@ -36,6 +36,12 @@ pub struct ReloadReport {
     /// Module ids rebuilt in place (type, config, or development definition
     /// changed); their internal state restarts, everything else keeps playing.
     pub swapped: Vec<String>,
+    /// The ids in `swapped` that kept their notes and values: a change to
+    /// the voice count alone of a development instance playing voices
+    /// rebuilds it at the new count taking over the voices sounding, its
+    /// control values, holds and waiting requests. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
     /// Config deltas applied live as `module.key` control updates.
     pub controls_updated: Vec<String>,
     /// Config-as-control updates that passed validation but failed when

@@ -91,7 +91,7 @@ impl LiveGraph {
         now: Option<&Authoring>,
     ) {
         let mut publisher = self.lock();
-        let touches = match publisher.timed_replaces(module_id) {
+        let touches = match publisher.timed_replaces(module_id, key) {
             Some(true) => Some(Touched::Removed),
             Some(false) => Some(Touched::Rebuilt),
             None => (publisher.timed_chains(module_id, key) && publisher.timed_id() != safe)
@@ -116,6 +116,27 @@ impl LiveGraph {
             // A graph with no clock renders only when asked: what waits on
             // the edit is refused now, not at the next write, so nothing is
             // left listed pending meanwhile.
+            drop(publisher);
+            self.settle();
+        }
+    }
+
+    /// Cancels the timed edit waiting when it takes over module
+    /// `module_id`'s instance and timed authored write to its payload
+    /// control `key` was just queued: whenever it applies, the voices the
+    /// edit adds keep the payload they were built with (see
+    /// `Publisher::timed_payload_to_carried`).
+    pub(crate) fn reconcile_timed_payload(&self, (module_id, key): (&str, &str)) {
+        let mut publisher = self.lock();
+        if !publisher.timed_payload_to_carried(module_id, key) {
+            return;
+        }
+        let cause = || CancelCause::AuthoredWrite {
+            module_id: module_id.to_string(),
+            key: key.to_string(),
+            touches: Touched::Rebuilt,
+        };
+        if publisher.cancel_timed(cause) {
             drop(publisher);
             self.settle();
         }
@@ -350,7 +371,7 @@ impl Since {
     /// module it rebuilds or a control it writes as it lands.
     pub(super) fn fold_into(self, publisher: &mut Publisher) {
         for (module_id, key, value) in self.writes {
-            let replaced = publisher.timed_replaces(&module_id).is_some();
+            let replaced = publisher.timed_replaces(&module_id, &key).is_some();
             if !replaced && !publisher.timed_chains(&module_id, &key) {
                 publisher.fold_timed(&module_id, &key, &value);
             }
@@ -435,7 +456,7 @@ fn record(
     // as it applies, replaces it then, and leaves it should it never apply.
     let mut record = |key: &str, value: &ControlValue| {
         let chained = !authoring.timed && publisher.timed_chains(module_id, key);
-        if publisher.timed_replaces(module_id).is_none() && !chained {
+        if publisher.timed_replaces(module_id, key).is_none() && !chained {
             publisher.fold_timed(module_id, key, value);
         }
         state.record_authored_control(module_id, key, value);

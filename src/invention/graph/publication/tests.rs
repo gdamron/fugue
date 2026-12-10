@@ -98,10 +98,12 @@ fn publication(next: Vec<(&str, Next)>, edges: Vec<RoutingConnection>) -> Box<Pu
         .map(|((id, instance), &is_survivor)| (id, if is_survivor { vacant() } else { instance }))
         .collect();
     let inherited = vec![false; survivor.len()];
+    let survivor_len = survivor.len();
     Box::new(Publication {
         modules,
         survivor,
         inherited,
+        carried: vec![false; survivor_len],
         sinks,
         edges,
         topology,

@@ -9,6 +9,7 @@ use crate::{Invention, InventionBuilder};
 mod alloc;
 mod asset_payloads;
 mod carry;
+mod carry_cost;
 mod catalog;
 mod catalog_choices;
 mod catalog_voice_count;
@@ -77,6 +78,7 @@ mod timed_writes;
 mod timelines;
 mod unwind;
 mod values_across_edits;
+mod voice_count_held;
 #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
 mod wasm_failure;
 mod writes;

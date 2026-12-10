@@ -77,8 +77,8 @@ pub(crate) use contested::Contested;
 pub(crate) use count_only::count_only_swap;
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
-    adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline, OfflineAdoption,
-    OfflineRetain, QueueRefused,
+    adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline,
+    reconcile_offline_payload, OfflineAdoption, OfflineRetain, QueueRefused,
 };
 pub(crate) use pending::{Announcement, Authoring, DocumentStep, PendingLog, PendingWrite};
 pub(crate) use publisher::{kept_until, Publisher, Refused};
@@ -266,6 +266,20 @@ pub(crate) struct Committed {
     /// Its caller's writes to modules it kept that a timed authored write
     /// contests, recorded as they apply (see [`Contested`]).
     pub(crate) contested: Contested,
+}
+
+impl Committed {
+    /// The modules whose controls went with the instance it stopped: those
+    /// removed or replaced, but not those taking over the instance they
+    /// replace, whose controls play on (and whose waiting writes apply).
+    pub(crate) fn discarded(&self) -> Vec<String> {
+        let carried = |id: &&String| self.carried.contains(id);
+        self.stopped
+            .iter()
+            .filter(|id| !carried(id))
+            .cloned()
+            .collect()
+    }
 }
 
 impl LiveGraph {
@@ -763,13 +777,14 @@ impl LiveGraph {
         // forgotten (see `authored::Fence`).
         let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
         let mut committed = self.commit_published(&publisher, published, &self.port(), retain);
-        since.rebase(&self.state, (&committed.stopped, &writes));
+        let discarded = committed.discarded();
+        since.rebase(&self.state, (&discarded, &writes));
         fence.close(
             (&self.pending, &self.state),
-            (&committed.stopped, &writes),
+            (&discarded, &writes),
             (&mut VecDeque::new(), None),
         );
-        committed.contested = self.contested(&committed.stopped, &writes);
+        committed.contested = self.contested(&discarded, &writes);
         drop(publisher);
         #[cfg(test)]
         tests::after_commit();
@@ -850,6 +865,11 @@ impl LiveGraph {
                 state.document_remove_module(id);
             }
             for (id, module) in &published.built {
+                // A carried instance plays on with what was written to it.
+                if module.carried {
+                    state.carry_module(id, &module.info, false);
+                    continue;
+                }
                 state.modules.insert(id.clone(), module.info.clone());
                 state.written_since.forget(id);
                 state.performed.forget(id);

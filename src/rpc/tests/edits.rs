@@ -142,6 +142,7 @@ fn edits_applied_response_is_compact_and_flat() {
         added: vec!["lfo".into()],
         removed: vec![],
         rebuilt: vec![],
+        carried: vec![],
         controls_written: vec![WrittenControl::new("osc", "frequency")],
         controls_failed: vec![],
         swapped: vec![],

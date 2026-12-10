@@ -124,9 +124,12 @@ impl RenderEngine {
                 // that changes no structure, as a live batch's commit does.
                 (graph.lock().unwrap()).cancel_offline_edit(|| CancelCause::Commit);
                 let contested = std::mem::take(&mut committed.contested);
+                let carried = std::mem::take(&mut committed.carried);
                 self.follow_up(committed);
                 let mut report = match candidate {
-                    Some(candidate) if writes => self.commit_writes(edits, candidate, &contested),
+                    Some(candidate) if writes => {
+                        self.commit_writes(edits, (candidate, &carried), &contested)
+                    }
                     Some(candidate) => {
                         self.retain(candidate.document);
                         RenderEditsReport::default()
@@ -142,6 +145,7 @@ impl RenderEngine {
                 }
                 report.batch.edit_count = edits.len();
                 report.batch.swapped = swapped;
+                report.batch.carried = carried;
                 Ok(report)
             }
             (Err(error), failure) => Err(batch_refusal(error, failure)),

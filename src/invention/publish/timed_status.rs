@@ -95,6 +95,9 @@ pub(crate) struct EditStatus {
     pub(crate) built: Vec<String>,
     /// Modules it removed (not rebuilt), once adopted.
     pub(crate) removed: Vec<String>,
+    /// Modules it rebuilds taking over the instance they replace: decided
+    /// as it was planned, and reported once it lands.
+    pub(crate) carried: Vec<String>,
     /// Controls (`module.key`) it was to write as it landed that an
     /// authored write made while it waited took instead: it lands without
     /// its own write to them.
@@ -131,6 +134,7 @@ impl Ledger {
                 beat,
                 built: Vec::new(),
                 removed: Vec::new(),
+                carried: Vec::new(),
                 kept: Vec::new(),
             },
             committed: None,
@@ -172,6 +176,14 @@ impl Ledger {
         if let Some(status) = self.status_mut(id).filter(|status| status.state.open()) {
             status.state = EditState::Cancelled(cause);
             self.touch(id);
+        }
+    }
+
+    /// Records the modules edit `id`, just queued, rebuilds taking over the
+    /// instance they replace.
+    pub(crate) fn carries(&mut self, id: RequestId, carried: Vec<String>) {
+        if let Some(status) = self.status_mut(id) {
+            status.carried = carried;
         }
     }
 

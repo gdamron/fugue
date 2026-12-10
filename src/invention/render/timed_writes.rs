@@ -125,6 +125,15 @@ impl RuntimeSnapshot {
         }
     }
 
+    /// Cancels the timed edit waiting on the offline render if it takes
+    /// over `module_id`'s instance and a timed authored write to its
+    /// payload control `key` was just queued. Control thread.
+    pub(crate) fn reconcile_offline_payload(&self, control: (&str, &str)) {
+        if let Some(graph) = self.offline.as_ref().and_then(|graph| graph.upgrade()) {
+            crate::invention::publish::reconcile_offline_payload(&graph, control);
+        }
+    }
+
     /// Records `authored`, the authored timed writes that applied, in the
     /// order they applied.
     pub(crate) fn record_offline_authored(&self, authored: Vec<AuthoredWrite>) {

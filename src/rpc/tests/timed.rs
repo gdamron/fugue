@@ -86,6 +86,7 @@ fn a_status_reads_back_as_written() {
         reason: None,
         built: vec!["fx".to_string()],
         removed: Vec::new(),
+        carried: Vec::new(),
     };
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["state"], "adopted");
@@ -126,6 +127,7 @@ fn a_status_reply_and_a_get_request_keep_their_envelopes_request_id() {
         reason: None,
         built: Vec::new(),
         removed: Vec::new(),
+        carried: Vec::new(),
     };
     let reply = RpcResponse::ok(Some("r1".to_string()), RpcResponsePayload::Request(status));
     let json = serde_json::to_string(&reply).unwrap();
@@ -160,6 +162,7 @@ fn a_retried_timed_edit_replays_the_request_it_queued() {
         reason: None,
         built: Vec::new(),
         removed: Vec::new(),
+        carried: Vec::new(),
     });
     ledger.record(pending, &queued, revisions.current());
     match ledger.admit(&ticket, &apply, &revisions).unwrap() {
@@ -209,6 +212,7 @@ fn a_queued_edit_never_expires_the_tickets_minted_at_the_revision_still_current(
         reason: None,
         built: Vec::new(),
         removed: Vec::new(),
+        carried: Vec::new(),
     });
     let refused = RpcResponsePayload::Error(RpcError::new(RpcErrorCode::ControlError, "no"));
 
@@ -258,6 +262,7 @@ fn timed_edits_that_expire_at_one_revision_never_expire_its_tickets() {
             reason: None,
             built: Vec::new(),
             removed: Vec::new(),
+            carried: Vec::new(),
         })
     };
 
