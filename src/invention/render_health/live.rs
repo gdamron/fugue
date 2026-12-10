@@ -4,12 +4,14 @@
 //! of what it holds (voices resting, tails retired) are published from
 //! there too, never read by locking the graph. Each publication is one
 //! coherent snapshot: a seqlock, whose writer never waits and whose reader
-//! retries until it reads a publication whole.
+//! retries a bounded number of times to read a publication whole, then
+//! falls back to the last it read whole.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::{retire_fractions, GraphCounts, Pacing, RenderReport, TailCount};
+use crate::audio_thread::ControlLock;
 use crate::invention::development::rest::retire::DEFAULT_THRESHOLD_DB;
 use crate::invention::graph::SignalGraph;
 use crate::modules::dac::ForcedSlowCell;
@@ -20,6 +22,10 @@ const NO_SHARE: u64 = u64::MAX;
 
 /// Publications of the graph's counts a second of audio.
 const PUBLISHED_PER_SECOND: u32 = 10;
+
+/// Reads a report tries, yielding between them, before it gives up on a
+/// publication left half written (an audio thread suspended or gone).
+const READ_TRIES: u32 = 1000;
 
 /// What a live render shares with control threads: the hook they set, and
 /// what the audio thread last published. Atomics only.
@@ -38,6 +44,9 @@ pub(crate) struct LiveHealth {
     device: Option<Arc<AudioDiagnostics>>,
     /// The device's late renders before the piece started.
     late_before: u64,
+    /// The last report read whole, for a read that finds a publication
+    /// half written. Control threads only: the audio thread never takes it.
+    last: ControlLock<RenderReport>,
 }
 
 /// The renders `device` counts late: its xruns and missed deadlines.
@@ -61,6 +70,7 @@ impl LiveHealth {
             tails_retired_short: AtomicU64::new(0),
             late_before: device.as_deref().map_or(0, late_renders),
             device,
+            last: ControlLock::default(),
         }
     }
 
@@ -84,21 +94,33 @@ impl LiveHealth {
 
     /// What the audio thread last published, whole, and the device's late
     /// renders since the piece started. Control thread: retries while a
-    /// publication is being written.
+    /// publication is being written, yielding between tries; after
+    /// [`READ_TRIES`], the last report it read whole (all zeros before the
+    /// first), so a publication the audio thread left half written never
+    /// holds up a status.
     pub(crate) fn report(&self) -> RenderReport {
         let late = (self.device.as_deref()).map_or(0, |device| {
             late_renders(device).saturating_sub(self.late_before)
         });
-        loop {
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for _ in 0..READ_TRIES {
             let generation = self.generation.load(Ordering::Acquire);
             if generation & 1 == 0 {
                 let report = self.read(late);
                 fence(Ordering::Acquire);
                 if self.generation.load(Ordering::Relaxed) == generation {
+                    *last = report.clone();
                     return report;
                 }
             }
-            std::hint::spin_loop();
+            std::thread::yield_now();
+        }
+        RenderReport {
+            late_renders: late,
+            ..last.clone()
         }
     }
 
@@ -244,5 +266,23 @@ mod tests {
         }
         writer.join().unwrap();
         assert_eq!(mixed, 0, "reports that mixed two publications");
+    }
+
+    /// The audio thread stops halfway through a publication: a report
+    /// still returns, with the last publication it read whole.
+    #[test]
+    fn a_report_returns_while_a_publication_is_left_half_written() {
+        let health = Arc::new(LiveHealth::new(None));
+        health.publish(|health| health.tails_retired.store(5, Ordering::Relaxed));
+        assert_eq!(health.report().tails_retired, 5);
+        // Paused after its odd store, partway through its own stores.
+        health.generation.fetch_add(1, Ordering::Relaxed);
+        health.tails_retired.store(6, Ordering::Relaxed);
+        let (done, reported) = std::sync::mpsc::channel();
+        let reader = health.clone();
+        std::thread::spawn(move || done.send(reader.report()).unwrap());
+        let report = reported.recv_timeout(std::time::Duration::from_secs(10));
+        let report = report.expect("a report waited on a stopped publication");
+        assert_eq!(report.tails_retired, 5, "the last publication read whole");
     }
 }
