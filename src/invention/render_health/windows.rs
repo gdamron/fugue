@@ -55,6 +55,11 @@ impl TimeWindows {
         self.share
     }
 
+    /// Whether a render of `frames` frames would close a window.
+    pub(crate) fn closes_with(&self, frames: u64) -> bool {
+        frames >= self.window - self.frames
+    }
+
     /// Counts a render of `frames` frames that took `ms` milliseconds. A
     /// render that straddles windows is shared between them by frames.
     /// Returns whether a window closed.

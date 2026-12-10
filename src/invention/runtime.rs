@@ -159,7 +159,7 @@ impl InventionRuntime {
 
         // A device that reports its callbacks' timing waits on the render,
         // which then measures itself (see `render_health`).
-        let health = Arc::new(LiveHealth::default());
+        let health = Arc::new(LiveHealth::new(backend.diagnostics()));
         let paced = backend.diagnostics().is_some();
         let mut render_health = LiveRender::new(health.clone(), backend.sample_rate(), paced);
 
@@ -184,9 +184,10 @@ impl InventionRuntime {
                 // A backend with no clock settling a change (see
                 // `NullBackend`); a device stream never asks for this.
                 graph.process_block(left, right);
+                render_health.publish(&graph);
                 return;
             }
-            render_health.render(frames, || {
+            render_health.render(&mut graph, frames, |graph| {
                 let block = graph.block_size.clamp(1, crate::MAX_BLOCK);
                 let mut done = 0;
                 while done < frames {

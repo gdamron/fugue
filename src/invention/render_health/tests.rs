@@ -34,8 +34,8 @@ fn quiet() -> Invention {
     .unwrap()
 }
 
-/// Two voices of a struck resonator, struck at 0.25 s and 1.75 s, whose
-/// tails ring down and retire.
+/// Two voices of a struck resonator, struck at 0.25 s and 1.75 s of each
+/// 4 s, whose tails ring down and retire.
 fn ringing() -> Invention {
     let voice = json!({ "version": "1.0.0",
         "modules": [
@@ -53,7 +53,7 @@ fn ringing() -> Invention {
         ],
         "inputs": [{ "name": "gate", "to": "env", "to_port": "gate" }],
         "outputs": [{ "name": "audio", "from": "body", "from_port": "audio" }] });
-    let mut pattern = vec![json!({ "note": null }); 8];
+    let mut pattern = vec![json!({ "note": null }); 16];
     pattern[1] = json!({ "note": 0 });
     pattern[7] = json!({ "note": 0 });
     serde_json::from_value(json!({ "version": "1.0.0",
@@ -61,7 +61,7 @@ fn ringing() -> Invention {
         "modules": [
             { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
             { "id": "seq", "type": "step_sequencer", "config": {
-                "step_count": 8, "gate_length": 0.4, "pattern": pattern } },
+                "step_count": 16, "gate_length": 0.4, "pattern": pattern } },
             { "id": "bells", "type": "bell", "config": { "voice_count": 2 } },
             { "id": "dac", "type": "dac" }
         ],
@@ -237,4 +237,34 @@ fn an_unreachable_hook_is_off_at_every_setter() {
     });
     let waited = finished.recv_timeout(std::time::Duration::from_secs(20));
     assert!(waited.is_ok(), "a render spun on an unreachable hook");
+}
+
+/// The audio thread publishes what the graph counts: every voice and the
+/// instance holding them, and the tails retired, here both while short.
+#[test]
+fn a_live_render_reports_its_voices_and_the_tails_retired_while_short() {
+    let (running, render) = on_a_device(ringing());
+    callbacks(&render, SECOND);
+    running.set_forced_slow(ForcedSlow::Off);
+    callbacks(&render, 3 * SECOND);
+    let report = crate::OrchestrationRuntime::status(&running).render.unwrap();
+    assert!(report.short_of_time, "four calm seconds are not five");
+    assert_eq!(report.voices_resting + report.voices_awake, 3);
+    assert_eq!(report.voices_awake, 0, "both tails retired: {report:?}");
+    assert_eq!(report.tails_retired, 2);
+    assert_eq!(report.tails_retired_short_of_time, 2);
+    assert_eq!(report.late_renders, 0, "the test device records no timing");
+    render.lock().unwrap().take();
+}
+
+/// A stream no device paces reports its counts and measures nothing.
+#[test]
+fn an_unpaced_stream_reports_no_share() {
+    let (runtime, _) = InventionBuilder::new(RATE).build(ringing()).unwrap();
+    let (running, pump) = crate::invention::manual_backend::start_manual(runtime);
+    running.set_forced_slow(ForcedSlow::Share(2.0));
+    pump.render(48_000 / 64);
+    let report = crate::OrchestrationRuntime::status(&running).render.unwrap();
+    assert_eq!((report.short_of_time, report.time_share), (false, None));
+    assert_eq!(report.voices_resting + report.voices_awake, 3);
 }

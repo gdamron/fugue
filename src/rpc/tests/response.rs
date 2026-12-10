@@ -9,6 +9,7 @@ fn status(module_count: usize, connection_count: usize) -> crate::RuntimeStatus 
         connection_count,
         diagnostics: None,
         session: None,
+        render: None,
     }
 }
 

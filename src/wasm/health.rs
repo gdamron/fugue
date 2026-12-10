@@ -1,6 +1,8 @@
-//! `FugueEngine.setPaced` and `setForcedSlow`: whether the page's audio
-//! thread waits on this engine, and the test hook that slows it (see
-//! `RenderEngine::set_paced` and `RenderEngine::set_forced_slow`).
+//! `FugueEngine.setPaced`, `setForcedSlow` and `recordLateRender`: whether
+//! the page's audio thread waits on this engine, the test hook that slows
+//! it, and the renders the page saw run late (see `RenderEngine::set_paced`,
+//! `RenderEngine::set_forced_slow` and `RenderEngine::record_late_render`).
+//! What they come to is in `status()`'s `render`.
 
 use wasm_bindgen::prelude::*;
 
@@ -31,6 +33,14 @@ impl WasmFugueEngine {
     /// turns it off.
     pub fn set_forced_slow(&mut self, share: f32, stall_ms: f32) {
         self.inner.set_forced_slow(forced_slow(share, stall_ms));
+    }
+
+    #[wasm_bindgen(js_name = recordLateRender)]
+    /// Notes one render that ran late (the audio fell behind the wall
+    /// clock), counted in `status()`'s `render.late_renders` until the next
+    /// load.
+    pub fn record_late_render(&mut self) {
+        self.inner.record_late_render();
     }
 }
 

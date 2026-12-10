@@ -2,7 +2,7 @@
 //! [`crate::invention::render_health`]).
 
 use super::RunningInvention;
-use crate::ForcedSlow;
+use crate::{ForcedSlow, RuntimeStatus};
 
 impl RunningInvention {
     /// Test hook: makes each render slow on purpose (see [`ForcedSlow`]),
@@ -17,6 +17,14 @@ impl RunningInvention {
     /// published, and its last 1 s share.
     #[cfg(test)]
     pub(crate) fn time_health(&self) -> (bool, Option<f64>) {
-        (self.health.short_of_time(), self.health.time_share())
+        let report = self.health.report();
+        (report.short_of_time, report.time_share)
+    }
+
+    /// `status` with the render's report, which a running invention always
+    /// has.
+    pub(super) fn with_render_report(&self, mut status: RuntimeStatus) -> RuntimeStatus {
+        status.render = Some(self.health.report());
+        status
     }
 }

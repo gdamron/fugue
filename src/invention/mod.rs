@@ -74,6 +74,7 @@ pub use render::{
     AuthoredConfig, CodeModuleRuntimeInfo, OfflineLevels, RenderEditsReport, RenderEngine,
     ViewReading,
 };
+pub use render_health::{RenderHealthWatch, RenderReport};
 pub use request_log::{
     LoggedBeat, LoggedConnection, LoggedEdit, LoggedEditOutcome, LoggedLatch, LoggedModule,
     LoggedRequest, LoggedSetting, LoggedValue, LoggedWhen, RequestLog, REQUEST_LOG_CAPACITY,

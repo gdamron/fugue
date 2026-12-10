@@ -422,6 +422,7 @@ fn runtime_status_carries_session_durability_only_when_set() {
         connection_count: 0,
         diagnostics: None,
         session: None,
+        render: None,
     };
     // A status without it reads exactly as before.
     let json = serde_json::to_value(&status).unwrap();

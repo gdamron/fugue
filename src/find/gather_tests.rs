@@ -57,6 +57,7 @@ fn snapshot(running: bool, modules: Vec<RuntimeModuleSnapshot>) -> RuntimeFullSn
             connection_count: 0,
             diagnostics: None,
             session: None,
+            render: None,
         },
         modules,
         connections: Vec::new(),
