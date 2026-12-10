@@ -138,8 +138,14 @@ pub struct Divisi {
     gate_state: Vec<f32>,
     /// Round-robin allocation cursor: the next voice to claim.
     cursor: usize,
-    /// Voice holding the most recent note-on (receives the gate-off).
+    /// Voice holding the most recent note-on (receives the gate-off);
+    /// `voices` once that voice left the pool in a carry (see `carry`).
     active: usize,
+    /// The voice holding the most recent note left the pool in a carry
+    /// with its gate still held: the next gate-off is its own.
+    away: bool,
+    /// The frame of this block's gate-off for the voice that left, if any.
+    away_off: Option<usize>,
     last_gate_in: f32,
     /// Whether a note goes to the voice last given its pitch (`reuse_pitch`).
     reuse_pitch: bool,
@@ -169,6 +175,8 @@ impl Divisi {
             gate_state: vec![0.0; voices],
             cursor: 0,
             active: 0,
+            away: false,
+            away_off: None,
             last_gate_in: 0.0,
             reuse_pitch: false,
             strikes: 0,
@@ -250,6 +258,7 @@ impl Module for Divisi {
             self.outputs[vi][..frames].fill(velocity);
         }
 
+        self.away_off = None;
         let mut last = self.last_gate_in;
         for i in 0..frames {
             let gate_in = self.gate_in[i];
@@ -293,11 +302,15 @@ impl Module for Divisi {
             } else if gate_in <= 0.5 && last > 0.5 {
                 // Note-off: gate off the most recent note; older ringing
                 // voices keep whatever their envelopes are doing.
-                // None when the voice holding it went in a carry.
+                // The voice holding it may have left the pool in a carry,
+                // to ring out where the carry put it.
                 if self.active < self.voices {
                     let gi = self.gate_index(self.active);
                     self.outputs[gi][i..frames].fill(0.0);
                     self.gate_state[self.active] = 0.0;
+                } else if self.away {
+                    self.away = false;
+                    self.away_off = Some(i);
                 }
             }
             last = gate_in;

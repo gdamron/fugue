@@ -223,3 +223,16 @@ fn a_silent_channel_with_a_cv_that_is_not_a_number_still_mixes() {
     };
     assert_eq!(mix(true), mix(false));
 }
+
+#[test]
+fn a_source_followed_block_by_block_is_heard_as_a_channel_is() {
+    // A long block, then one a frame long: the frame before it is kept.
+    let blocks: [&[f32]; 2] = [&[0.5, -0.25, 0.75, 0.125], &[0.375]];
+    let mut tails = tail::Tails::new(64);
+    let mut followed = tail::Heard::default();
+    for block in blocks {
+        tails.remember(1, block.len(), |_, i| block[i]);
+        followed = followed.after(block);
+    }
+    assert_eq!(followed, tails.heard(0));
+}

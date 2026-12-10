@@ -8,8 +8,10 @@
 //! have gone in a pool that had always been the new size, as far as the
 //! old pool's history allows: a grown pool whose old voices have all been
 //! struck plays its new, never-struck voices next; one that has not yet
-//! gone round carries on from its cursor. A shrunk pool wraps its cursor,
-//! and a note held on a voice that went is no longer one a gate-off ends.
+//! gone round carries on from its cursor. A shrunk pool wraps its cursor.
+//! A note held on a voice that went is still the one the next gate-off
+//! ends: the instance rings that voice out, and reads the gate-off's frame
+//! here ([`Divisi::away_released`]).
 
 use super::Divisi;
 
@@ -32,12 +34,36 @@ impl Divisi {
         } else {
             previous.cursor % self.voices
         };
-        // The voice holding the last note went: no kept voice is gated by
-        // it, so a gate-off ends nothing.
-        self.active = match previous.active < self.voices {
+        // The voice holding the last note went, here or in an earlier
+        // carry: no kept voice is gated by it, and the next gate-off is
+        // that voice's, wherever it rings out.
+        let held = previous.active < previous.voices;
+        let went = held && previous.active >= self.voices;
+        self.away = previous.away || (went && previous.gate_state[previous.active] > 0.5);
+        self.active = match held && !went {
             true => previous.active,
             false => self.voices,
         };
+    }
+
+    /// Voice `v`'s latched pitch, level and gate. `v` must be in the pool.
+    pub(crate) fn latched(&self, v: usize) -> (f32, f32, f32) {
+        (
+            self.latched_frequency[v],
+            self.latched_velocity[v],
+            self.gate_state[v],
+        )
+    }
+
+    /// Whether voice `v` holds the most recent note, its gate still high.
+    pub(crate) fn holds_last_note(&self, v: usize) -> bool {
+        v < self.voices && self.active == v && self.gate_state[v] > 0.5
+    }
+
+    /// The frame of the last block's gate-off for a note held on a voice
+    /// that left the pool in a carry, if one came.
+    pub(crate) fn away_released(&self) -> Option<usize> {
+        self.away_off
     }
 }
 
@@ -90,17 +116,55 @@ mod tests {
     }
 
     #[test]
-    fn a_note_held_on_a_voice_a_shrink_drops_is_no_longer_ended() {
+    fn a_note_held_on_a_voice_a_shrink_drops_is_ended_where_it_went() {
         let mut sixteen = Divisi::new(16);
         strike(&mut sixteen, 10);
         sixteen.set_input("gate", 1.0).unwrap();
         sixteen.process(4);
         assert_eq!(sixteen.active, 10);
+        assert!(sixteen.holds_last_note(10));
         let mut eight = Divisi::new(8);
         eight.carry_voices_from(&sixteen);
+        eight.set_input("gate", 1.0).unwrap();
+        eight.process(4);
+        assert_eq!(eight.away_released(), None, "still held");
         eight.set_input("gate", 0.0).unwrap();
         eight.process(4);
         assert!(eight.gate_state.iter().all(|&gate| gate == 0.0));
+        assert_eq!(eight.away_released(), Some(0));
         assert_eq!(eight.cursor, 3);
+        // Ended once only.
+        eight.process(4);
+        assert_eq!(eight.away_released(), None);
+    }
+
+    #[test]
+    fn a_note_away_stays_away_through_a_grow() {
+        let mut sixteen = Divisi::new(16);
+        strike(&mut sixteen, 10);
+        sixteen.set_input("gate", 1.0).unwrap();
+        sixteen.process(4);
+        let mut eight = Divisi::new(8);
+        eight.carry_voices_from(&sixteen);
+        let mut grown = Divisi::new(16);
+        grown.carry_voices_from(&eight);
+        assert_eq!(grown.active, 16, "no voice of the grown pool holds it");
+        grown.set_input("gate", 0.0).unwrap();
+        grown.process(4);
+        assert_eq!(grown.away_released(), Some(0));
+        assert!(grown.gate_state.iter().all(|&gate| gate == 0.0));
+    }
+
+    #[test]
+    fn a_released_note_on_a_voice_that_went_is_not_away() {
+        let mut sixteen = Divisi::new(16);
+        strike(&mut sixteen, 11);
+        let mut eight = Divisi::new(8);
+        eight.carry_voices_from(&sixteen);
+        eight.set_input("gate", 1.0).unwrap();
+        eight.process(4);
+        eight.set_input("gate", 0.0).unwrap();
+        eight.process(4);
+        assert_eq!(eight.away_released(), None);
     }
 }

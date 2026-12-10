@@ -161,6 +161,11 @@ impl Resting {
         }
     }
 
+    /// Whether it never rests (see the module docs).
+    pub(super) fn never(&self) -> bool {
+        self.never
+    }
+
     /// The inputs a resting instance wakes on: those that must stay quiet
     /// and those that must hold their value.
     pub(super) fn wake_inputs(&self) -> Ports {

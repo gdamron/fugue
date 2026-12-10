@@ -72,6 +72,7 @@ mod tail;
 mod voices;
 
 pub use self::factory::MixerFactory;
+pub(crate) use self::tail::Heard;
 
 /// Maximum number of mixer channels supported.
 pub const MAX_CHANNELS: usize = 64;

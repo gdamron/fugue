@@ -97,12 +97,38 @@ struct Departure {
 }
 
 /// What a mixer last heard of a channel's input (after its level CV).
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Heard {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Heard {
     last: f32,
     before_last: f32,
     /// The largest magnitude over the block's last [`PEAK_FRAMES`] frames.
     peak: f32,
+}
+
+impl Heard {
+    /// What is heard of a source once `block`, its latest, follows what
+    /// was heard of it before: as [`Tails::remember`] takes a channel's, a
+    /// block shorter than two frames keeping the sample before it.
+    pub(crate) fn after(self, block: &[f32]) -> Self {
+        let frames = block.len();
+        let Some(&last) = block.last() else {
+            return self;
+        };
+        let before_last = if frames > 1 {
+            block[frames - 2]
+        } else {
+            self.last
+        };
+        let mut peak = last.abs().max(before_last.abs());
+        for x in &block[frames.saturating_sub(PEAK_FRAMES)..frames.saturating_sub(2)] {
+            peak = peak.max(x.abs());
+        }
+        Self {
+            last,
+            before_last,
+            peak,
+        }
+    }
 }
 
 /// A mixer's departing channels: those waiting for the next block, and the
@@ -245,6 +271,20 @@ impl Tails {
             right: Coast::leaving(last, slope, gains.1),
         };
         self.any_waiting = true;
+    }
+
+    /// Starts a source that is no channel of this mixer leaving, as
+    /// [`Self::depart`] does a channel, in the first departure slot from
+    /// `from` on that nothing waits in. Returns whether one was free.
+    pub(super) fn depart_spare(&mut self, from: usize, heard: Heard, gains: (f32, f32)) -> bool {
+        let free = (from..MAX_CHANNELS).find(|&ch| self.departures[ch].waiting == Waiting::None);
+        match free {
+            Some(ch) => {
+                self.depart(ch, heard, gains);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Before a block: folds every tail still waiting into the one playing
