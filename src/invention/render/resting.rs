@@ -3,7 +3,8 @@
 //! reachable from a document or a tool.
 
 use super::RenderEngine;
-use crate::invention::development::rest::retire::{threshold, RetiringScope, DEFAULT_THRESHOLD_DB};
+use crate::invention::development::rest::retire::{RetiringScope, DEFAULT_THRESHOLD_DB};
+use crate::invention::render_health::retire_fractions;
 
 /// Whether instances retire tails, and at how many decibels under a
 /// tail's own peak.
@@ -11,8 +12,9 @@ use crate::invention::development::rest::retire::{threshold, RetiringScope, DEFA
 pub(super) struct Retiring {
     on: bool,
     decibels: f32,
-    /// `decibels` as a fraction of the peak.
-    fraction: f32,
+    /// `decibels` as a fraction of the peak, and the fraction a render
+    /// short of time retires at (see `crate::invention::render_health`).
+    fractions: (f32, f32),
 }
 
 impl Default for Retiring {
@@ -20,16 +22,20 @@ impl Default for Retiring {
         Self {
             on: true,
             decibels: DEFAULT_THRESHOLD_DB,
-            fraction: threshold(DEFAULT_THRESHOLD_DB),
+            fractions: retire_fractions(DEFAULT_THRESHOLD_DB),
         }
     }
 }
 
 impl Retiring {
-    /// Retires tails as this says for the renders on this thread until
-    /// dropped.
-    pub(super) fn enter(&self) -> RetiringScope {
-        RetiringScope::enter(self.on.then_some(self.fraction))
+    /// Retires tails as this says, at the tighter threshold when `short`
+    /// of time, for the renders on this thread until dropped.
+    pub(super) fn enter(&self, short: bool) -> RetiringScope {
+        let fraction = match short {
+            true => self.fractions.1,
+            false => self.fractions.0,
+        };
+        RetiringScope::enter(self.on.then_some(fraction))
     }
 }
 
@@ -66,12 +72,14 @@ impl RenderEngine {
 
     /// Sets how many decibels under its own peak a tail must fall before it
     /// retires; 80 by default, which every render not played to a device
-    /// keeps. A value that is not a positive number is ignored. For tests
-    /// and benches. Takes effect from the next block rendered.
+    /// keeps. A paced render short of time retires at 60 dB, or at this
+    /// when it is fewer (see [`Self::set_paced`]). A value that is not a
+    /// positive number is ignored. For tests and benches. Takes effect from
+    /// the next block rendered.
     pub fn set_retire_threshold(&mut self, decibels: f32) {
         if decibels > 0.0 && decibels.is_finite() {
             self.retiring.decibels = decibels;
-            self.retiring.fraction = threshold(decibels);
+            self.retiring.fractions = retire_fractions(decibels);
         }
     }
 

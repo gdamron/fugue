@@ -1,13 +1,14 @@
-//! The forced-slow hook natively and on an engine: a render takes what the
-//! hook asks, plays what it would without it, and allocates, frees and
-//! locks nothing on the audio thread along the way.
+//! A render's pacing natively and on an engine: short of time when the hook
+//! makes it so, never when nothing paces it, and nothing allocated, freed or
+//! locked on the audio thread along the way.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::retire_fractions;
 use crate::alloc_counter::allocator_events;
+use crate::invention::development::rest::retire::threshold;
 use crate::modules::dac::BlockRenderFn;
 use crate::{
     AudioBackend, AudioDiagnostics, ForcedSlow, Invention, InventionBuilder, RenderEngine,
@@ -33,7 +34,46 @@ fn quiet() -> Invention {
     .unwrap()
 }
 
-/// A device that reports diagnostics and asks for a 90% hook, whose
+/// Two voices of a struck resonator, struck at 0.25 s and 1.75 s, whose
+/// tails ring down and retire.
+fn ringing() -> Invention {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "env", "type": "adsr", "config": {
+                "attack": 0.001, "decay": 0.02, "sustain": 0.0, "release": 0.02 } },
+            { "id": "burst", "type": "oscillator", "config": { "frequency": 660.0 } },
+            { "id": "strike", "type": "vca" },
+            { "id": "body", "type": "resonator", "config": {
+                "model": "modal", "damping": 0.3, "frequency": 220.0 } }
+        ],
+        "connections": [
+            wire("env", "envelope", "strike", "level"),
+            wire("burst", "audio", "strike", "audio"),
+            wire("strike", "audio", "body", "audio"),
+        ],
+        "inputs": [{ "name": "gate", "to": "env", "to_port": "gate" }],
+        "outputs": [{ "name": "audio", "from": "body", "from_port": "audio" }] });
+    let mut pattern = vec![json!({ "note": null }); 8];
+    pattern[1] = json!({ "note": 0 });
+    pattern[7] = json!({ "note": 0 });
+    serde_json::from_value(json!({ "version": "1.0.0",
+        "developments": [{ "name": "bell", "definition": voice }],
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
+            { "id": "seq", "type": "step_sequencer", "config": {
+                "step_count": 8, "gate_length": 0.4, "pattern": pattern } },
+            { "id": "bells", "type": "bell", "config": { "voice_count": 2 } },
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": [
+            wire("clock", "beat_x2", "seq", "clock"),
+            wire("seq", "gate", "bells", "gate"),
+            wire("bells", "audio", "dac", "audio_left"),
+        ] }))
+    .unwrap()
+}
+
+/// A device that reports diagnostics, so the render is paced, whose
 /// callbacks the test makes.
 struct Device {
     render: Arc<Mutex<Option<BlockRenderFn>>>,
@@ -80,10 +120,11 @@ fn callbacks(render: &Mutex<Option<BlockRenderFn>>, frames: usize) {
     }
 }
 
-fn engine(piece: Invention) -> RenderEngine {
+fn engine(piece: Invention, paced: bool) -> RenderEngine {
     let mut engine = RenderEngine::new(RATE);
     engine.load_invention(piece).unwrap();
     engine.set_block_size(BLOCK);
+    engine.set_paced(paced);
     engine
 }
 
@@ -95,56 +136,88 @@ fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
     out
 }
 
-/// How long `f` takes.
-fn timed(f: impl FnOnce()) -> Duration {
-    let started = Instant::now();
-    f();
-    started.elapsed()
+#[test]
+fn short_of_time_tightens_the_threshold_to_60_db_or_keeps_a_tighter_one() {
+    assert_eq!(retire_fractions(80.0), (threshold(80.0), threshold(60.0)));
+    assert_eq!(retire_fractions(30.0), (threshold(30.0), threshold(30.0)));
 }
 
 /// The driver's hook applies from the first callback after the stream
-/// starts: a second of audio at 90% takes at least 0.9 s, less what the
-/// last render spun over.
+/// starts; a device-paced stream measures it, and is short of time after
+/// a second of it.
 #[test]
-fn a_live_render_takes_the_backends_hook() {
-    let (_running, render) = on_a_device(quiet());
-    let took = timed(|| callbacks(&render, SECOND));
-    assert!(took >= Duration::from_millis(850), "{took:?}");
+fn a_device_paced_stream_takes_the_backends_hook_and_is_short_of_time() {
+    let (running, render) = on_a_device(quiet());
+    assert_eq!(running.time_health(), (false, None));
+    callbacks(&render, SECOND);
+    let (short, share) = running.time_health();
+    assert!(short, "short at a 90% hook");
+    // Over 90% when the machine is busy: a callback held up runs long.
+    assert!(share.unwrap() >= 0.85, "{share:?}");
+    // With the hook off, calm seconds bring it back after the fifth.
+    running.set_forced_slow(ForcedSlow::Off);
+    callbacks(&render, 4 * SECOND);
+    assert!(running.time_health().0, "short after four calm seconds");
+    callbacks(&render, SECOND);
+    assert!(!running.time_health().0, "not short after the fifth");
     render.lock().unwrap().take();
 }
 
-/// The callbacks that spin a share and a stall allocate and free nothing.
+/// Criterion 7: the callbacks that measure, slow, close windows, turn short
+/// of time, retire a tail under the tighter threshold and recover allocate
+/// and free nothing.
 #[test]
-fn slowing_a_live_render_allocates_and_frees_nothing() {
-    let (running, render) = on_a_device(quiet());
+fn measuring_and_slowing_a_live_render_allocates_and_frees_nothing() {
+    let (running, render) = on_a_device(ringing());
     // The first callback settles whatever is set up lazily.
     callbacks(&render, BLOCK);
-    let ((), allocs, frees) = allocator_events(|| callbacks(&render, SECOND / 2));
-    assert_eq!((allocs, frees), (0, 0), "a share");
+    let ((), allocs, frees) = allocator_events(|| callbacks(&render, 2 * SECOND - BLOCK));
+    assert_eq!((allocs, frees), (0, 0), "short of time");
+    assert!(running.time_health().0);
     running.set_forced_slow(ForcedSlow::StallEverySecond { ms: 2.0 });
-    let ((), allocs, frees) = allocator_events(|| callbacks(&render, 2 * SECOND));
-    assert_eq!((allocs, frees), (0, 0), "stalls");
+    let ((), allocs, frees) = allocator_events(|| callbacks(&render, 6 * SECOND));
+    assert_eq!((allocs, frees), (0, 0), "stalls and the recovery");
+    assert!(!running.time_health().0);
     render.lock().unwrap().take();
 }
 
-/// An engine slowed to 150% takes that long, and renders exactly what it
-/// renders with the hook off; the hook stays across a load.
+/// A paced engine is short of time at 90%; the same piece unpaced at 150%
+/// is never short, measures nothing, and renders what it renders with the
+/// hook off.
 #[test]
-fn a_slowed_engine_renders_what_it_would_without_the_hook() {
-    let mut plain = engine(quiet());
-    let expected = render(&mut plain, SECOND / 4);
-    let mut slow = engine(quiet());
+fn an_engine_is_short_only_when_paced() {
+    let mut paced = engine(quiet(), true);
+    paced.set_forced_slow(ForcedSlow::Share(0.9));
+    render(&mut paced, SECOND);
+    assert!(paced.time_health().0);
+
+    let mut plain = engine(ringing(), false);
+    let expected = render(&mut plain, SECOND / 2);
+    let mut slow = engine(ringing(), false);
     slow.set_forced_slow(ForcedSlow::Share(1.5));
-    let mut heard = Vec::new();
-    let took = timed(|| heard = render(&mut slow, SECOND / 4));
-    assert!(took >= Duration::from_millis(350), "{took:?}");
+    let heard = render(&mut slow, SECOND / 2);
+    assert_eq!(slow.time_health(), (false, None));
     assert!(expected
         .iter()
         .zip(&heard)
         .all(|(a, b)| a.to_bits() == b.to_bits()));
-    slow.load_invention(quiet()).unwrap();
-    let took = timed(|| drop(render(&mut slow, SECOND / 4)));
-    assert!(took >= Duration::from_millis(350), "{took:?}");
+}
+
+/// A load starts the windows over; the hook stays.
+#[test]
+fn a_load_starts_an_engines_windows_over() {
+    let mut engine = engine(quiet(), true);
+    engine.set_forced_slow(ForcedSlow::Share(0.9));
+    render(&mut engine, SECOND);
+    assert!(engine.time_health().0);
+    engine.load_invention(quiet()).unwrap();
+    engine.set_block_size(BLOCK);
+    assert_eq!(engine.time_health(), (false, None));
+    render(&mut engine, SECOND);
+    assert!(
+        engine.time_health().0,
+        "the hook is the engine's, not the piece's"
+    );
 }
 
 /// A hook no spin can reach (an infinite share, from any setter) is off:
@@ -153,7 +226,7 @@ fn a_slowed_engine_renders_what_it_would_without_the_hook() {
 fn an_unreachable_hook_is_off_at_every_setter() {
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut engine = engine(quiet());
+        let mut engine = engine(quiet(), true);
         engine.set_forced_slow(ForcedSlow::Share(f32::INFINITY));
         render(&mut engine, BLOCK);
         let (running, render) = on_a_device(quiet());
@@ -162,6 +235,6 @@ fn an_unreachable_hook_is_off_at_every_setter() {
         render.lock().unwrap().take();
         done.send(()).unwrap();
     });
-    let waited = finished.recv_timeout(Duration::from_secs(20));
+    let waited = finished.recv_timeout(std::time::Duration::from_secs(20));
     assert!(waited.is_ok(), "a render spun on an unreachable hook");
 }
