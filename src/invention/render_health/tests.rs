@@ -146,3 +146,22 @@ fn a_slowed_engine_renders_what_it_would_without_the_hook() {
     let took = timed(|| drop(render(&mut slow, SECOND / 4)));
     assert!(took >= Duration::from_millis(350), "{took:?}");
 }
+
+/// A hook no spin can reach (an infinite share, from any setter) is off:
+/// the render returns instead of spinning forever.
+#[test]
+fn an_unreachable_hook_is_off_at_every_setter() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut engine = engine(quiet());
+        engine.set_forced_slow(ForcedSlow::Share(f32::INFINITY));
+        render(&mut engine, BLOCK);
+        let (running, render) = on_a_device(quiet());
+        running.set_forced_slow(ForcedSlow::StallEverySecond { ms: f32::NAN });
+        callbacks(&render, SECOND);
+        render.lock().unwrap().take();
+        done.send(()).unwrap();
+    });
+    let waited = finished.recv_timeout(Duration::from_secs(20));
+    assert!(waited.is_ok(), "a render spun on an unreachable hook");
+}

@@ -15,9 +15,10 @@ pub(crate) struct LiveHealth {
 }
 
 impl LiveHealth {
-    /// Sets the hook, from the next render. Control thread.
+    /// Sets the hook, bounded (see [`ForcedSlow::bounded`]), from the next
+    /// render. Control thread.
     pub(crate) fn set_forced_slow(&self, slow: ForcedSlow) {
-        self.forced_slow.set(slow);
+        self.forced_slow.set(slow.bounded());
     }
 }
 

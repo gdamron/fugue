@@ -8,6 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// How a test that runs a whole daemon turns the hook on.
 pub const FORCED_SLOW_ENV: &str = "FUGUE_FORCED_SLOW";
 
+/// The largest share of its audio's duration the hook makes a render take.
+const MAX_SHARE: f32 = 10.0;
+
+/// The most extra milliseconds the hook stalls a render for.
+const MAX_STALL_MS: f32 = 1000.0;
+
 /// Test hook: makes renders slow on purpose. Applies whether or not the
 /// render is paced: a render no device paces only spins, and what it plays
 /// stays bit-identical.
@@ -17,11 +23,12 @@ pub enum ForcedSlow {
     #[default]
     Off,
     /// Each render takes this share of its audio's duration (0.9 = 90%,
-    /// 1.5 = 150%), spun on the clock the render is measured by. The spin
+    /// 1.5 = 150%; at most 10), spun on the clock the render is measured by. The spin
     /// carries what it owes or overshot from one render to the next, so a
     /// coarse clock (whole milliseconds, in a browser) averages out.
     Share(f32),
-    /// One render per second of audio takes this many extra milliseconds.
+    /// One render per second of audio takes this many extra milliseconds
+    /// (at most 1000).
     StallEverySecond {
         /// The extra milliseconds.
         ms: f32,
@@ -31,7 +38,8 @@ pub enum ForcedSlow {
 impl ForcedSlow {
     /// Reads `share:<f>` (each render takes `f` of its audio's duration) or
     /// `stall:<ms>` (one render a second takes `ms` more); anything else,
-    /// a negative or a non-finite number included, is `None`.
+    /// a negative or a non-finite number included, is `None`. A value over
+    /// the bound is capped (see [`Self::bounded`]).
     pub fn parse(text: &str) -> Option<Self> {
         let (kind, value) = text.trim().split_once(':')?;
         let value: f32 = value.trim().parse().ok()?;
@@ -39,9 +47,23 @@ impl ForcedSlow {
             return None;
         }
         match kind.trim() {
-            "share" => Some(Self::Share(value)),
-            "stall" => Some(Self::StallEverySecond { ms: value }),
+            "share" => Some(Self::Share(value).bounded()),
+            "stall" => Some(Self::StallEverySecond { ms: value }.bounded()),
             _ => None,
+        }
+    }
+
+    /// What every setter applies: a share capped at 10 and a stall at
+    /// 1000 ms, and off for a negative or non-finite value, so a spin always
+    /// has a target it can reach.
+    pub fn bounded(self) -> Self {
+        let reachable = |value: f32| value.is_finite() && value >= 0.0;
+        match self {
+            Self::Share(share) if reachable(share) => Self::Share(share.min(MAX_SHARE)),
+            Self::StallEverySecond { ms } if reachable(ms) => Self::StallEverySecond {
+                ms: ms.min(MAX_STALL_MS),
+            },
+            _ => Self::Off,
         }
     }
 
@@ -115,6 +137,21 @@ mod tests {
         ] {
             assert_eq!(ForcedSlow::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_hook_is_bounded_and_off_when_it_cannot_be_reached() {
+        assert_eq!(ForcedSlow::parse("share:50"), Some(ForcedSlow::Share(10.0)));
+        assert_eq!(
+            ForcedSlow::parse("stall:5000"),
+            Some(ForcedSlow::StallEverySecond { ms: 1000.0 })
+        );
+        for unreachable in [f32::INFINITY, f32::NAN, -1.0] {
+            assert_eq!(ForcedSlow::Share(unreachable).bounded(), ForcedSlow::Off);
+            let stall = ForcedSlow::StallEverySecond { ms: unreachable };
+            assert_eq!(stall.bounded(), ForcedSlow::Off);
+        }
+        assert_eq!(ForcedSlow::Share(0.9).bounded(), ForcedSlow::Share(0.9));
     }
 
     #[test]

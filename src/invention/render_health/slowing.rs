@@ -21,7 +21,9 @@ impl Slowing {
     /// covers the render's own time; a stall spins its extra milliseconds
     /// after it, on one render per second of audio. What one spin overshoots
     /// (a coarse clock steps past the mark) the next spins less, by at
-    /// most one render's due.
+    /// most one render's due. A clock that goes back (a wall clock set
+    /// back, as `Date.now()` can be) ends the spin and what it owes, rather
+    /// than waiting for the clock to catch up.
     pub(crate) fn spin(
         &mut self,
         slow: ForcedSlow,
@@ -54,12 +56,21 @@ impl Slowing {
             }
         };
         self.owed += due;
-        let mut spent = now() - from;
-        while spent < self.owed {
+        let mut last = from;
+        loop {
+            let at = now();
+            if at < last {
+                self.owed = 0.0;
+                return;
+            }
+            let spent = at - from;
+            if spent >= self.owed {
+                self.owed = (self.owed - spent).max(-due);
+                return;
+            }
+            last = at;
             std::hint::spin_loop();
-            spent = now() - from;
         }
-        self.owed = (self.owed - spent).max(-due);
     }
 }
 
@@ -127,6 +138,26 @@ mod tests {
             }
         }
         assert_eq!(long, 3);
+    }
+
+    /// The clock is set back an hour mid-spin: the spin ends instead of
+    /// spinning out the hour, and owes nothing after.
+    #[test]
+    fn a_clock_set_back_ends_the_spin() {
+        let reads = Cell::new(0u32);
+        let clock = || {
+            let n = reads.get() + 1;
+            reads.set(n);
+            assert!(n < 10_000, "spun on after the clock went back");
+            match n {
+                ..=10 => f64::from(n) * 0.1,
+                _ => f64::from(n) * 0.1 - 3_600_000.0,
+            }
+        };
+        let mut slowing = Slowing::default();
+        let stall = ForcedSlow::StallEverySecond { ms: 25.0 };
+        slowing.spin(stall, 0.0, 48_000, 48_000, clock);
+        assert_eq!(slowing.owed, 0.0);
     }
 
     #[test]

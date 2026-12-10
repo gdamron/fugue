@@ -53,9 +53,9 @@ impl RenderEngine {
     }
 
     /// Test hook: makes each render slow on purpose (see [`ForcedSlow`]),
-    /// from the next render. The render only spins, and renders exactly
-    /// what it would without it.
+    /// from the next render, bounded (see [`ForcedSlow::bounded`]). The
+    /// render only spins, and renders exactly what it would without it.
     pub fn set_forced_slow(&mut self, slow: ForcedSlow) {
-        self.health.forced_slow = slow;
+        self.health.forced_slow = slow.bounded();
     }
 }
