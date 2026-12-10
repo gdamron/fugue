@@ -8,9 +8,9 @@ use super::device::{output_device, requested_output_device};
 use super::diagnostics::StreamErrorKind;
 use super::output_stage::device_sample;
 use super::supervisor::Supervisor;
-use super::AudioDiagnostics;
 #[cfg(doc)]
 use super::OUTPUT_DEVICE_ENV;
+use super::{AudioDiagnostics, ForcedSlow};
 
 /// Renders a block of `frames` planar stereo samples, where
 /// `frames == left.len() == right.len()`. Called from the audio thread.
@@ -114,6 +114,12 @@ pub trait AudioBackend: Send {
     fn diagnostics(&self) -> Option<Arc<AudioDiagnostics>> {
         None
     }
+
+    /// The test hook the backend asks the render to start with, once
+    /// started (see [`ForcedSlow`]); off unless a test says otherwise.
+    fn forced_slow(&self) -> ForcedSlow {
+        ForcedSlow::Off
+    }
 }
 
 /// Default audio backend using the cpal library.
@@ -134,6 +140,9 @@ pub struct AudioDriver {
     /// opens on this choice.
     device_name: Option<String>,
     diagnostics: Arc<AudioDiagnostics>,
+    /// The hook [`FORCED_SLOW_ENV`](super::FORCED_SLOW_ENV) asked for when
+    /// the stream last started.
+    forced_slow: ForcedSlow,
 }
 
 impl AudioDriver {
@@ -154,6 +163,7 @@ impl AudioDriver {
             sample_rate,
             device_name,
             diagnostics: Arc::new(AudioDiagnostics::new()),
+            forced_slow: ForcedSlow::Off,
         })
     }
 }
@@ -166,6 +176,7 @@ impl AudioBackend for AudioDriver {
     fn start(&mut self, render: BlockRenderFn) -> Result<(), Box<dyn std::error::Error>> {
         self.stop();
         let log_missed_deadlines = std::env::var_os("FUGUE_AUDIO_DIAGNOSTICS_LOG").is_some();
+        self.forced_slow = ForcedSlow::from_env();
         self.output = Some(Supervisor::start(
             render,
             self.diagnostics.clone(),
@@ -182,6 +193,10 @@ impl AudioBackend for AudioDriver {
 
     fn diagnostics(&self) -> Option<Arc<AudioDiagnostics>> {
         Some(self.diagnostics.clone())
+    }
+
+    fn forced_slow(&self) -> ForcedSlow {
+        self.forced_slow
     }
 }
 

@@ -20,6 +20,12 @@ pub trait AudioBackend: Send {
     fn diagnostics(&self) -> Option<std::sync::Arc<super::AudioDiagnostics>> {
         None
     }
+
+    /// The test hook the render starts with; off on wasm32, where the page
+    /// sets it on the engine.
+    fn forced_slow(&self) -> super::ForcedSlow {
+        super::ForcedSlow::Off
+    }
 }
 
 /// Stub backend for wasm builds.

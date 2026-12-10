@@ -7,6 +7,7 @@ use crate::{ControlValue, RenderEngine};
 
 mod difference;
 mod edits;
+mod health;
 mod inspection;
 mod notes;
 mod preview;

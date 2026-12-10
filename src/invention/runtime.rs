@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use super::graph::{RoutingConnection, SignalGraph};
 use super::orchestration::{ModulePorts, RuntimeController, RuntimeSnapshot};
 use super::publish::LiveGraph;
+use super::render_health::live::{LiveHealth, LiveRender};
 use super::state::{RuntimeState, RuntimeStatus};
 
 /// Type alias for module instances stored in the runtime.
@@ -24,6 +25,7 @@ mod controls;
 mod describe;
 mod editing;
 mod error;
+mod health;
 mod notes;
 mod orchestration;
 mod pause;
@@ -155,6 +157,10 @@ impl InventionRuntime {
         // Pause and resume reach the audio thread through the transport.
         let transport = graph.transport.clone();
 
+        // The forced-slow hook a control thread sets (see `render_health`).
+        let health = Arc::new(LiveHealth::default());
+        let mut render_health = LiveRender::new(health.clone(), backend.sample_rate());
+
         // Requests timed by wall clock are placed on the transport through
         // an anchor at each device callback. wasm32 has no `Instant` clock.
         let mut clock = (!cfg!(target_arch = "wasm32")).then(|| {
@@ -178,14 +184,19 @@ impl InventionRuntime {
                 graph.process_block(left, right);
                 return;
             }
-            let block = graph.block_size.clamp(1, crate::MAX_BLOCK);
-            let mut done = 0;
-            while done < frames {
-                let n = (frames - done).min(block);
-                graph.process_block(&mut left[done..done + n], &mut right[done..done + n]);
-                done += n;
-            }
+            render_health.render(frames, || {
+                let block = graph.block_size.clamp(1, crate::MAX_BLOCK);
+                let mut done = 0;
+                while done < frames {
+                    let n = (frames - done).min(block);
+                    graph.process_block(&mut left[done..done + n], &mut right[done..done + n]);
+                    done += n;
+                }
+            });
         }))?;
+        // From the next callback, the hook the backend asks for (a test
+        // device's, or the driver's environment).
+        health.set_forced_slow(backend.forced_slow());
 
         {
             self.state.lock().unwrap().running = true;
@@ -205,6 +216,7 @@ impl InventionRuntime {
             master,
             transport,
             hosts,
+            health,
         };
         if hosts {
             running.scripts.start_all(running.controller());
@@ -295,6 +307,9 @@ pub struct RunningInvention {
     /// Whether scripts and agents run: false when started with
     /// [`InventionRuntime::start_without_hosts`].
     hosts: bool,
+    /// The forced-slow hook the render function reads (see
+    /// [`Self::set_forced_slow`]).
+    health: Arc<LiveHealth>,
 }
 
 impl RunningInvention {

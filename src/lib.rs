@@ -79,11 +79,11 @@ pub use modules::{
     AudioFileSinkHandle, AudioFileSinkStats, Chance, ChanceFactory, Clock, ClockFactory,
     CodeControls, CodeFactory, ControlScheduler, ControlSchedulerControls, ControlSchedulerFactory,
     DacFactory, DacModule, Delay, DelayFactory, Drive, DriveFactory, Filter, FilterFactory,
-    FilterType, Follower, FollowerFactory, Gain, GainCurve, GainCurveFactory, GainFactory, Lfo,
-    LfoFactory, Limiter, LimiterFactory, MelodyFactory, MelodyGenerator, Mixer, MixerFactory,
-    Noise, NoiseFactory, NullBackend, Oscillator, OscillatorFactory, OscillatorType, SampleKit,
-    SampleKitFactory, SamplePlayer, SamplePlayerFactory, SampleSlicer, SampleSlicerFactory,
-    StreamErrorKind, Vca, VcaFactory,
+    FilterType, Follower, FollowerFactory, ForcedSlow, Gain, GainCurve, GainCurveFactory,
+    GainFactory, Lfo, LfoFactory, Limiter, LimiterFactory, MelodyFactory, MelodyGenerator, Mixer,
+    MixerFactory, Noise, NoiseFactory, NullBackend, Oscillator, OscillatorFactory, OscillatorType,
+    SampleKit, SampleKitFactory, SamplePlayer, SamplePlayerFactory, SampleSlicer,
+    SampleSlicerFactory, StreamErrorKind, Vca, VcaFactory, FORCED_SLOW_ENV,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
