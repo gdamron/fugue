@@ -95,7 +95,7 @@ pub use dac::OUTPUT_DEVICE_ENV;
 #[allow(deprecated)]
 pub use dac::{
     default_sample_rate, AudioBackend, AudioDiagnostics, AudioDiagnosticsSnapshot, AudioDriver,
-    DacModule, NullBackend, StreamErrorKind,
+    DacModule, ForcedSlow, NullBackend, StreamErrorKind, FORCED_SLOW_ENV,
 };
 pub use delay::{Delay, DelayFactory};
 pub use filter::{Filter, FilterType};

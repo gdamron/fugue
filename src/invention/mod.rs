@@ -41,6 +41,7 @@ pub mod preview;
 pub(crate) mod publish;
 pub mod reload;
 pub mod render;
+pub(crate) mod render_health;
 pub mod request_log;
 pub mod rpc_snapshot;
 pub mod runtime;

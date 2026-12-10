@@ -23,6 +23,7 @@ mod batch_writes;
 mod code_modules;
 mod control_writes;
 mod editing;
+mod health;
 mod levels;
 mod notes;
 mod options;
@@ -81,6 +82,9 @@ pub struct RenderEngine {
     /// Whether instances retire inaudible tails as it renders, and how far
     /// under its peak a tail falls first (see [`Self::set_retiring`]).
     retiring: resting::Retiring,
+    /// Whether a device waits on it, and the forced-slow hook (see
+    /// [`Self::set_paced`]). Boxed, so an engine stays the size it was.
+    health: Box<health::EngineHealth>,
 }
 
 impl RenderEngine {
@@ -109,6 +113,7 @@ impl RenderEngine {
             edit_changes: Default::default(),
             resting: crate::invention::development::rest::DEFAULT_ON,
             retiring: resting::Retiring::default(),
+            health: Box::new(health::EngineHealth::new(sample_rate)),
         }
     }
 
@@ -275,6 +280,7 @@ impl RenderEngine {
         let mut graph = shared.lock().unwrap();
         let _resting = RestingScope::enter(self.resting);
         let _retiring = self.retiring.enter();
+        let started = self.health.begin();
 
         let frames_total = output.len() / 2;
         let block = graph.block_size.clamp(1, crate::MAX_BLOCK);
@@ -323,6 +329,8 @@ impl RenderEngine {
             }
             done += n;
         }
+        drop(graph);
+        self.health.end(started, frames_total);
 
         Ok(frames_total)
     }
@@ -503,6 +511,7 @@ impl RenderEngine {
         super::declared::bind_offline(&graph, &runtime.control_surfaces);
         self.graph = Some(graph);
         self.clamp_counts = levels::ClampCounts::default();
+        self.health.loaded(self.sample_rate);
         self.registry = Arc::new(runtime.registry);
         self.state = runtime.state;
         // Adopt the runtime's directory (rather than copying its contents)

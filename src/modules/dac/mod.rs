@@ -15,6 +15,7 @@ mod diagnostics;
 mod driver;
 #[cfg(target_arch = "wasm32")]
 mod driver_wasm;
+mod forced_slow;
 mod inputs;
 mod module;
 mod null;
@@ -30,6 +31,8 @@ pub use diagnostics::{AudioDiagnostics, AudioDiagnosticsSnapshot, StreamErrorKin
 pub use driver::{default_sample_rate, AudioBackend, AudioDriver, BlockRenderFn};
 #[cfg(target_arch = "wasm32")]
 pub use driver_wasm::{default_sample_rate, AudioBackend, AudioDriver, BlockRenderFn};
+pub(crate) use forced_slow::ForcedSlowCell;
+pub use forced_slow::{ForcedSlow, FORCED_SLOW_ENV};
 pub use module::{DacFactory, DacModule};
 pub use null::NullBackend;
 pub(crate) use null::Settle;
