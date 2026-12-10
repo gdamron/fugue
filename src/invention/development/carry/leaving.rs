@@ -53,6 +53,10 @@ pub(in crate::invention::development) struct Leaving {
     ports: Box<[usize]>,
     /// The instance has processed a block since it took over.
     played: bool,
+    /// Its voices `..heard` have played into a block: in it, or in an
+    /// instance it took them over from. Until it plays, the others, which
+    /// a grow added, have sounded nothing.
+    heard: usize,
 }
 
 /// What feeds one input of a leaving voice.
@@ -136,6 +140,7 @@ impl Leaving {
             feeds,
             ports,
             played: false,
+            heard: 0,
         })
     }
 
@@ -169,13 +174,18 @@ impl DevelopmentModule {
         };
         mine.held = 0;
         let (graph, old) = (&mut self.graph, &mut previous.graph);
-        // A voice rings out if it may still sound and can rest one day. A
-        // voice a grow adds is built at rest, so one dropped again before
-        // it plays leaves nothing.
+        // Which of the old voices have played into a block: not one a grow
+        // added since, even if a write has woken it.
+        let heard = match previous.carry.leaving.as_ref() {
+            Some(theirs) if !theirs.played => theirs.heard.min(old_count),
+            _ => old_count,
+        };
+        mine.heard = heard.min(count);
+        // A voice rings out if it may still sound and can rest one day.
         let mut dropped = [false; BUDGET];
         if let Some(old_divisi) = divisi(old) {
             let leaves = dropped.iter_mut().enumerate();
-            for (v, rings) in leaves.take(old_count).skip(count) {
+            for (v, rings) in leaves.take(heard).skip(count) {
                 *rings = development(old.modules[voice(v)].module()).is_some_and(|voice| {
                     !voice.rest.never() && (!voice.rest.resting || old_divisi.holds_last_note(v))
                 });

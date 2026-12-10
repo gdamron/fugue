@@ -221,29 +221,36 @@ fn leaving_voices_rest_and_then_the_instance_rests() {
     assert!(pad.resting_instances() > 8, "the instance itself rests");
 }
 
-/// 16 to 1, to 16 and back to 1 with no block between: the voices the
-/// grow adds never sound, so only the 15 that played leave.
+/// 16 to 1, to 16 and back to 1 with no block between, a write to the
+/// whole pool waking the voices the grow added before the last: they have
+/// never sounded, so only the 15 that played leave.
 fn grown_and_dropped_unplayed() -> Result<(), String> {
     let mut rig = sounding();
-    for count in [1, 16, 1] {
+    for (step, count) in [1, 16, 1].into_iter().enumerate() {
         let built = rig.build("pad", VOICED, pad_at(count));
+        if step == 2 {
+            let surface = rig.live.control_surfaces.lock().unwrap()["pad"].clone();
+            surface.set_control("warmth", 300.0.into()).unwrap();
+        }
         rig.live
             .edit(|change| {
                 change.upsert_carried("pad", built);
                 Ok(())
             })
             .unwrap();
-        let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
-        if (allocs, frees) != (0, 0) {
-            return Err(format!("to {count}: {allocs} allocations, {frees} frees"));
+        if step < 2 {
+            let ((), allocs, frees) = allocator_events(|| rig.graph.ensure_process_order());
+            if (allocs, frees) != (0, 0) {
+                return Err(format!("to {count}: {allocs} allocations, {frees} frees"));
+            }
         }
-        eprintln!("DEBUG to {count}: {:?}", leaving(&rig));
+    }
+    // The write applies as the block starts, before the last change.
+    for block in 0..4 {
+        clean_block(&mut rig, &format!("block {block}"))?;
     }
     if leaving(&rig) != (15, 15) {
         return Err(format!("{:?} leave, not the 15 that played", leaving(&rig)));
-    }
-    for block in 0..4 {
-        clean_block(&mut rig, &format!("block {block}"))?;
     }
     Ok(())
 }
