@@ -595,6 +595,13 @@ pub(crate) struct PreparedChange {
 }
 
 impl PreparedChange {
+    /// The modules it rebuilds taking over the instance they replace (see
+    /// [`GraphChange::upsert_carried`]), in build order.
+    pub(crate) fn carried(&self) -> Vec<String> {
+        let carried = self.built.iter().filter(|(_, module)| module.carried);
+        carried.map(|(id, _)| id.clone()).collect()
+    }
+
     /// Whether the change edits nothing.
     pub(crate) fn is_empty(&self) -> bool {
         self.publication.is_none()

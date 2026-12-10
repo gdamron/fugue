@@ -204,6 +204,7 @@ impl LiveGraph {
             Ok(())
         };
         let parts = (Box::new(retain) as _, port, packed);
+        let carried = prepared.carried();
         match publisher.publish_timed(prepared, when, ttl, parts, before) {
             Ok(id) => {
                 let (chained, short) = submitted;
@@ -214,6 +215,7 @@ impl LiveGraph {
                     _ => None,
                 };
                 publisher.ledger().queued(id, sample, beat);
+                publisher.ledger().carries(id, carried);
                 // Short of its chain only if a submission raced this one
                 // outside the publisher, which none does: then the edit is
                 // cancelled, refusing the writes queued with it. One that

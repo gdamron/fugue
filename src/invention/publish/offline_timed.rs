@@ -226,6 +226,7 @@ fn submit(
         packed,
         previous,
     } = prepared.take().expect("a structural change");
+    let carried = prepared.carried();
     let fate = Fate::default();
     publication.generation = generation.1;
     publication.fate = Some(fate.guard());
@@ -266,6 +267,7 @@ fn submit(
         chained,
     };
     offline.edits.queued(edit, gates, (sample, beat));
+    offline.edits.ledger.carries(id, carried);
     Ok(id)
 }
 
