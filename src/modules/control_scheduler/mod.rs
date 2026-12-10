@@ -9,8 +9,9 @@
 //!
 //! A step is one gate of the clock output patched into `clock` — the same
 //! clock gate that drives the sequencers: `beat` for beats, `beat_x4` for
-//! quarter beats, and so on. Every schedule entry fires on the exact sample
-//! its step falls on, as a request timed in beats applies.
+//! quarter beats, and so on. At the top level of an invention, every schedule
+//! entry fires on the exact sample its step falls on, as a request timed in
+//! beats applies. Inside a development it does not: see below.
 //!
 //! In an invention's top level the graph's request drain plays the
 //! schedule in place. On one clock's gate output it plays on the clock's
@@ -57,7 +58,10 @@
 //! Inside a development, or in a feedback group at the top level, the
 //! scheduler plays the schedule itself: it counts rising edges of its
 //! `clock` input, the first being step 0, and a rising edge on `reset`
-//! restarts the schedule from step 0.
+//! restarts the schedule from step 0. Its writes reach a target only as the
+//! target starts a block, so an entry due partway through a block lands up to
+//! one block early, at the target's first frame of it. A schedule that must
+//! be exact stays at the top level.
 //!
 //! A target is written through its automation slots, which the graph
 //! applies just before the target processes (see
