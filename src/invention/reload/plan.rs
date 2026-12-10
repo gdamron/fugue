@@ -20,6 +20,11 @@ pub(crate) struct ReloadPlan {
     pub(crate) added: Vec<ModuleSpec>,
     pub(crate) removed: Vec<String>,
     pub(crate) swapped: Vec<ModuleSpec>,
+    /// The ids in `swapped` whose change is to the voice count alone (see
+    /// [`count_only`]): each is rebuilt at its new count taking over the
+    /// running instance's voices and values, when that instance is still
+    /// the one planned from.
+    pub(crate) carried: Vec<String>,
     pub(crate) control_updates: Vec<(String, String, ControlValue)>,
     /// New configs for modules whose delta lands as control updates, so the
     /// runtime's stored config tracks the document and the next reload does
@@ -134,6 +139,9 @@ pub(crate) fn plan_reload(
                         &restore,
                     );
                     if planned.is_none() {
+                        if count_only(&previous, &config, &kind) {
+                            plan.carried.push(spec.id.clone());
+                        }
                         plan.swapped.push(spec.clone());
                         continue;
                     }
@@ -225,6 +233,30 @@ pub(crate) fn plan_reload(
         .collect();
 
     Ok(plan)
+}
+
+/// Whether `new`, a config of a module of the same type and definition as
+/// the one `previous` built, changes the voice count alone: both state
+/// `voice_count`, the counts differ, and every other key is the same.
+/// Such a change rebuilds the instance at its new count taking over the
+/// voices it plays (see `crate::invention::development::carry`); any other
+/// rebuilds it fresh.
+pub(crate) fn count_only(
+    previous: &serde_json::Value,
+    new: &serde_json::Value,
+    kind: &dyn Fn(&str) -> Option<ConfigKind>,
+) -> bool {
+    use crate::invention::development::voices::VOICE_COUNT;
+    let count = |config: &serde_json::Value| config.get(VOICE_COUNT)?.as_f64();
+    let (Some(before), Some(after)) = (count(previous), count(new)) else {
+        return false;
+    };
+    before != after
+        && configs_equal(
+            &without(previous, &[VOICE_COUNT]),
+            &without(new, &[VOICE_COUNT]),
+            kind,
+        )
 }
 
 /// The write that returns control `key` of a kept module to what a fresh

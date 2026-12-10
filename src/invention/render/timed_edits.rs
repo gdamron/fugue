@@ -81,8 +81,27 @@ impl RenderEngine {
             &self.state,
             &self.handles,
         );
+        // A module the batch writes is rebuilt fresh, built with its
+        // writes, as the daemon does: one taking over would play on without
+        // them.
+        let mut carries = self.carries(edits, &built);
+        let written = |id: &str| {
+            (candidate.as_ref())
+                .is_some_and(|c| c.control_writes.iter().any(|w| w.write.module_id == id))
+        };
+        for (carry, edit) in carries.iter_mut().zip(edits) {
+            if let StructuralEdit::SwapModule { id, .. } = edit {
+                *carry &= !written(id);
+            }
+        }
         let queued = queue_offline(graph, targets, time, ttl, &writes, |change| {
-            apply_all(change, edits, &mut built, &mut swapped, &mut failure)
+            apply_all(
+                change,
+                (edits, &carries),
+                &mut built,
+                &mut swapped,
+                &mut failure,
+            )
         });
         // A module built for an edit that never got its turn drops here,
         // after the graph's lock.

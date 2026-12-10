@@ -304,7 +304,7 @@ impl RunningInvention {
             // Built under the running graph's policy, read after `base`.
             let policy = self.live.graph_policy();
             let result = policy
-                .run(|| self.prepare_edits(base, &batch))
+                .run(|| self.prepare_edits(base, &batch, false))
                 .and_then(|prepared| self.commit_edits(prepared, &batch));
             match result {
                 Ok(report) => return Ok(report),
