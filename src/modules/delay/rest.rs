@@ -99,29 +99,6 @@ impl Ringing {
     }
 }
 
-/// What a run of frames wrote into the line, gathered frame by frame where
-/// the compiler keeps it in registers, and noted once the run ends.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Writes {
-    /// The loudest write.
-    loudest: f32,
-    /// The writes since the last that was not zero, or all of them.
-    quiet: usize,
-    /// Whether any write was not zero.
-    sounded: bool,
-}
-
-impl Writes {
-    /// It wrote `value`.
-    #[inline]
-    pub(super) fn add(&mut self, value: f32) {
-        self.loudest = self.loudest.max(value.abs());
-        let sounds = value != 0.0;
-        self.sounded |= sounds;
-        self.quiet = if sounds { 0 } else { self.quiet + 1 };
-    }
-}
-
 impl Delay {
     /// Starts a run of frames: a fresh block for what it tells its holder
     /// if the holder asked since the last, and a fresh tail if its line
@@ -138,12 +115,22 @@ impl Delay {
         }
     }
 
-    /// Notes what a run of frames wrote into the line.
-    pub(super) fn wrote(&mut self, writes: Writes) {
-        self.ringing.wrote(writes.loudest);
-        self.silent_writes = match writes.sounded {
-            true => writes.quiet,
-            false => self.silent_writes.saturating_add(writes.quiet),
+    /// Notes the `count` samples a run of frames wrote into the line, read
+    /// back from it once the run ends: a scan of the newest samples costs
+    /// less than noting each write as the frames run.
+    pub(super) fn wrote(&mut self, count: usize) {
+        let count = count.min(self.line.len());
+        let (older, newer) = self.line.newest(count);
+        let loudest = |run: &[f32]| run.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+        self.ringing.wrote(loudest(older).max(loudest(newer)));
+        let quiet = |run: &[f32]| run.iter().rev().take_while(|&&x| x == 0.0).count();
+        let trailing = match quiet(newer) {
+            all if all == newer.len() => all + quiet(older),
+            some => some,
+        };
+        self.silent_writes = match trailing == count {
+            true => self.silent_writes.saturating_add(count),
+            false => trailing,
         };
     }
 

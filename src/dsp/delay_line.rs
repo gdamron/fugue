@@ -168,6 +168,20 @@ impl DelayLine {
         ((c3 * t + c2) * t + c1) * t + near
     }
 
+    /// The `count` newest samples, oldest first, as the two runs of the
+    /// buffer they lie in (the second empty unless they wrap). `count` is
+    /// at most the line's length.
+    pub fn newest(&self, count: usize) -> (&[f32], &[f32]) {
+        let count = count.min(self.buffer.len());
+        match self.index.checked_sub(count) {
+            Some(start) => (&self.buffer[start..self.index], &[]),
+            None => {
+                let wrapped = self.buffer.len() - (count - self.index);
+                (&self.buffer[wrapped..], &self.buffer[..self.index])
+            }
+        }
+    }
+
     /// Writes a value at the current position and advances the write head.
     /// The line must be whole.
     #[inline]
@@ -314,6 +328,16 @@ mod tests {
         line.clear();
         assert!(line.is_whole());
         assert!((0..=4).all(|offset| line.read(offset) == 0.0));
+    }
+
+    #[test]
+    fn the_newest_samples_come_oldest_first_across_the_wrap() {
+        let line = line_of(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 4);
+        let joined = |(a, b): (&[f32], &[f32])| [a, b].concat();
+        assert_eq!(joined(line.newest(3)), [4.0, 5.0, 6.0]);
+        assert_eq!(joined(line.newest(2)), [5.0, 6.0]);
+        assert_eq!(joined(line.newest(4)), [3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(joined(line.newest(0)), [] as [f32; 0]);
     }
 
     #[test]

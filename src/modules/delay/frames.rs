@@ -14,7 +14,6 @@
 //! while a line emptied by a retire refills, the `EMPTIED` one (see
 //! [`crate::dsp::DelayLine`]).
 
-use super::rest::Writes;
 use super::{soft_clip, Delay};
 
 /// A frame's write to the line: the input is added to `fed` (the feedback
@@ -91,13 +90,13 @@ impl Delay {
     fn run_as<const EMPTIED: bool>(&mut self, frames: usize) {
         self.start(frames);
         let modulation = self.time_mod_depth * self.sample_rate as f32;
-        let mut writes = Writes::default();
+        let mut writes = 0;
         for i in 0..frames {
             let (live, write) = self.frame::<EMPTIED>(i, modulation, 0);
             if let Some(write) = write {
-                let value = write.of(self.inputs.audio[i]);
-                self.line.write_as::<EMPTIED>(value);
-                writes.add(value);
+                self.line
+                    .write_as::<EMPTIED>(write.of(self.inputs.audio[i]));
+                writes += 1;
             }
             self.out[i] = self.hold.next::<EMPTIED>(live, &self.line, 0);
         }
@@ -141,12 +140,12 @@ impl Delay {
 
     fn absorb_as<const EMPTIED: bool>(&mut self, frames: usize) {
         let frames = frames.min(self.emitted);
-        let mut writes = Writes::default();
+        let mut writes = 0;
         for i in 0..frames {
             if let Some(write) = self.writes[i] {
-                let value = write.of(self.inputs.audio[i]);
-                self.line.write_as::<EMPTIED>(value);
-                writes.add(value);
+                self.line
+                    .write_as::<EMPTIED>(write.of(self.inputs.audio[i]));
+                writes += 1;
             }
         }
         self.wrote(writes);
