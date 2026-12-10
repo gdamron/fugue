@@ -16,7 +16,10 @@ const LATE_RENDER_EVERY_MS: f64 = 1000.0;
 /// Control thread: a daemon feeds it at its meter cadence, the browser
 /// page from the worklet's readings. Feed it at least once a second while
 /// playing: short of time changes at most once a second of audio, so no
-/// crossing is missed. Shared by both, so both say the same.
+/// crossing is missed. Shared by both, so both say the same. It compares
+/// flags, so two crossings between two observations (more than a window
+/// of audio rendered between them, as a browser catching up can) go
+/// untold; accepted as rare.
 #[derive(Clone, Debug, Default)]
 pub struct RenderHealthWatch {
     /// Whether it last saw the render short of time.
