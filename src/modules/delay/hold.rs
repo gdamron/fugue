@@ -100,6 +100,16 @@ impl Hold {
         self.mix.set_target(1.0);
     }
 
+    /// Whether hold is off and done: no loop heard or fading, and the line
+    /// recording at its full level.
+    pub(super) fn released(&self) -> bool {
+        !self.engaged
+            && !self.holding
+            && self.recording
+            && !self.writing.is_gliding()
+            && self.writing.value() == 1.0
+    }
+
     /// Whether the line should record this sample.
     #[inline]
     pub(super) fn recording(&self) -> bool {
@@ -160,12 +170,17 @@ impl Hold {
     /// fade between them. `line` has yet to record the last `behind`
     /// samples [`Self::recorded`] counted (see `Delay::emit_frames`).
     #[inline]
-    pub(super) fn next(&mut self, live: f32, line: &DelayLine, behind: usize) -> f32 {
+    pub(super) fn next<const EMPTIED: bool>(
+        &mut self,
+        live: f32,
+        line: &DelayLine,
+        behind: usize,
+    ) -> f32 {
         if !self.engaged {
             return live;
         }
         let mix = self.mix.next_value();
-        let looped = self.looped(line, behind);
+        let looped = self.looped::<EMPTIED>(line, behind);
         self.position += 1;
         if self.position >= self.length {
             self.position = 0;
@@ -193,17 +208,17 @@ impl Hold {
     /// samples counted are not in the line yet. The loop is at least as
     /// long as the delay's shortest time, so what it reads always is.
     #[inline]
-    fn looped(&self, line: &DelayLine, behind: usize) -> f32 {
+    fn looped<const EMPTIED: bool>(&self, line: &DelayLine, behind: usize) -> f32 {
         let (length, p) = (self.length, self.position);
         let back = (length - p + self.since).saturating_sub(behind);
-        let sample = line.read(back);
+        let sample = line.read_as::<EMPTIED>(back);
         let into_seam = (p + self.seam + 1).saturating_sub(length);
         if into_seam == 0 {
             return sample;
         }
         // Across the seam, fade into the samples just before the slice:
         // the ones that led into its first sample.
-        let before = line.read(back + length);
+        let before = line.read_as::<EMPTIED>(back + length);
         let weight = into_seam as f32 / (self.seam + 1) as f32;
         sample + weight * (before - sample)
     }

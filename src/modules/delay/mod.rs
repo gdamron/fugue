@@ -24,6 +24,7 @@
 //! }
 //! ```
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::control_request::{
@@ -47,6 +48,7 @@ use self::frames::Write;
 use self::heads::{Glide, Heads};
 use self::hold::Hold;
 use self::inputs::{DelayInputs, INPUTS};
+use self::rest::Ringing;
 
 mod controls;
 mod frames;
@@ -55,6 +57,9 @@ mod hold;
 #[cfg(test)]
 mod hold_tests;
 mod inputs;
+mod rest;
+#[cfg(test)]
+mod rest_tests;
 #[cfg(test)]
 mod tests;
 
@@ -218,6 +223,16 @@ pub struct Delay {
     /// feedback (a development's starting values, a patched tempo) lands
     /// at once instead of gliding there.
     heard: bool,
+    /// The last frame of the last run, whose input and output a resting
+    /// holder keeps.
+    last_frame: usize,
+    /// Writes since the line last took anything but zero: once they reach
+    /// its length, every sample in it is zero (see [`rest`]).
+    silent_writes: usize,
+    /// How loud it has rung, for the holder that retires its tail.
+    ringing: Ringing,
+    /// Whether its holder asked for its tail since the last run began.
+    asked: Cell<bool>,
 }
 
 impl Delay {
@@ -251,6 +266,7 @@ impl Delay {
             0.0
         };
         let shortest = whole_or_up(f64::from(min_time) * rate).clamp(1.0, longest) as usize;
+        let line = DelayLine::new(longest as usize + READ_MARGIN + Hold::headroom(sample_rate));
         let mut delay = Self {
             sample_rate: rate,
             longest,
@@ -258,7 +274,8 @@ impl Delay {
             shortest_time: min_time,
             writes: [None; MAX_BLOCK],
             emitted: 0,
-            line: DelayLine::new(longest as usize + READ_MARGIN + Hold::headroom(sample_rate)),
+            silent_writes: line.len(),
+            line,
             heads: Heads::new(sample_rate, shortest as f64, Glide::Crossfade),
             hold: Hold::new(sample_rate),
             feedback: LinearRamp::new(0.0, gain_ramp_frames(sample_rate)),
@@ -270,6 +287,9 @@ impl Delay {
             inputs: DelayInputs::new(),
             out: [0.0; MAX_BLOCK],
             heard: false,
+            last_frame: 0,
+            ringing: Ringing::default(),
+            asked: Cell::new(false),
         };
         for control in [TIME, DIVISION, BPM, FEEDBACK, GLIDE, TIME_MOD_DEPTH, HOLD] {
             if let Some(value) = delay.cells.load(control) {
@@ -303,12 +323,12 @@ impl Delay {
     /// and longest times, with `behind` writes the line has yet to make
     /// (see [`frames`]).
     #[inline]
-    fn read(&self, offset: f32, modulation: f32, behind: usize) -> f32 {
+    fn read<const EMPTIED: bool>(&self, offset: f32, modulation: f32, behind: usize) -> f32 {
         let offset = (offset + modulation).clamp(self.shortest as f32, self.longest as f32);
         // Between samples a cubic can overshoot the samples either side of
         // it; whole samples are already within ±1, so they read exactly.
         self.line
-            .read_fractional_within(offset, self.shortest, behind)
+            .read_fractional_within_as::<EMPTIED>(offset, self.shortest, behind)
             .clamp(-1.0, 1.0)
     }
 }
@@ -367,6 +387,26 @@ impl Module for Delay {
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
         self.inputs.set_connected(index, connected);
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
+    }
+
+    fn rings_down(&self) -> bool {
+        true
+    }
+
+    fn tail(&self) -> Option<crate::Tail> {
+        self.rest_tail()
+    }
+
+    fn retire(&mut self) {
+        self.rest_retire();
     }
 
     fn input_rest(&self, index: usize) -> Option<f32> {
