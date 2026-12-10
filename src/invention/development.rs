@@ -22,6 +22,7 @@ mod alike;
 mod batch_check_tests;
 #[cfg(test)]
 mod build_count_tests;
+pub(crate) mod carry;
 mod compiled_graph;
 mod config;
 mod control_surface;
@@ -115,6 +116,8 @@ pub(crate) struct DevelopmentModule {
     rest: rest::Resting,
     /// Its inputs as they held while it rested, for the warm-up.
     warm_inputs: Vec<[f32; MAX_BLOCK]>,
+    /// How it plays voices and takes them over (see `carry`).
+    carry: carry::Carry,
 }
 
 impl DevelopmentModule {
@@ -298,6 +301,7 @@ impl DevelopmentModule {
                 enclosure,
                 rest: resting,
                 warm_inputs: vec![[0.0; MAX_BLOCK]; input_count],
+                carry: carry::Carry::default(),
             },
             control_surface,
         ))
@@ -330,6 +334,7 @@ impl Module for DevelopmentModule {
                 self.rest
                     .consider_tails(graph, inputs, outputs, routes, frames);
             }
+            self.owe_late_join();
             if self.rest.resting {
                 // Silent through this block: silent through every frame a
                 // longer one reads while it rests.
@@ -400,6 +405,21 @@ impl Module for DevelopmentModule {
 
     fn enclosure(&self) -> Option<&Arc<Enclosure>> {
         Some(&self.enclosure)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    /// Takes over the voices of the instance it replaces, when the change
+    /// that built it was planned as a count-only change of that very
+    /// instance (see `carry`).
+    fn take_over(&mut self, previous: &mut dyn Module) -> bool {
+        self.take_voices_from(previous)
     }
 
     fn apply_payload(

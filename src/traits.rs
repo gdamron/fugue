@@ -488,6 +488,14 @@ pub trait ControlSurface: Send + Sync {
         None
     }
 
+    /// [`ControlSurface::as_any`], mutably, for a surface no one else holds
+    /// yet (one just built, before the edit that built it publishes).
+    /// `None` by default. Control thread.
+    #[doc(hidden)]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     /// Coerces `value` to `key`'s declared [`ControlKind`] via
     /// [`ControlValue::coerced_to`]. Unknown keys pass through untouched so
     /// [`ControlSurface::set_control`] still owns the "unknown control" error.
@@ -866,6 +874,25 @@ pub trait Module: Send {
     fn inherit(&mut self, previous: &dyn Module) -> bool {
         let _ = previous;
         false
+    }
+
+    /// [`Module::as_any`], mutably, so the instance built to replace this
+    /// one can take parts of it over (see [`Module::take_over`]). The
+    /// default, `None`, hands nothing over.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
+    /// Takes over from `previous` as [`Module::inherit`] does, but may also
+    /// move parts out of it, leaving parts of its own in their place to be
+    /// freed with `previous` on a control thread: a development instance
+    /// playing voices whose count an edit changes moves the voices still
+    /// sounding into itself. The same rules as `inherit` hold: audio
+    /// thread, nothing allocated, freed, locked or blocked, and true only
+    /// when its outputs match `previous`'s port for port. The graph calls
+    /// this rather than `inherit`; the default inherits.
+    fn take_over(&mut self, previous: &mut dyn Module) -> bool {
+        self.inherit(previous)
     }
 
     /// This module's declared controls and the cells it publishes their

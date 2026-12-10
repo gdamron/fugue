@@ -63,7 +63,7 @@ fn voice_rig(name: &str, voice: serde_json::Value) -> Rig {
     Rig::new(&rig.to_string())
 }
 
-fn pad_rig() -> Rig {
+pub(super) fn pad_rig() -> Rig {
     let voice = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/voices/pad_voice.json"
     ));
@@ -419,7 +419,7 @@ fn resting(rig: &Rig) -> usize {
         .sum()
 }
 
-fn clean_block(rig: &mut Rig, step: &str) -> Result<(), String> {
+pub(super) fn clean_block(rig: &mut Rig, step: &str) -> Result<(), String> {
     match block_while_held(rig, || ()) {
         Ok((0, 0)) => Ok(()),
         Ok((allocs, frees)) => Err(format!("{step}: {allocs} allocations, {frees} frees")),

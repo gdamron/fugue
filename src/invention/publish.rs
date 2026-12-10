@@ -258,6 +258,9 @@ pub(crate) struct Committed {
     pub(crate) started: Vec<RuntimeModuleInfo>,
     /// Modules the change removed or replaced.
     pub(crate) stopped: Vec<String>,
+    /// Modules the change replaced with an instance taking over the one it
+    /// replaced (see [`GraphChange::upsert_carried`]), in build order.
+    pub(crate) carried: Vec<String>,
     /// Its caller's writes to modules it kept that a timed authored write
     /// contests, recorded as they apply (see [`Contested`]).
     pub(crate) contested: Contested,
@@ -861,6 +864,9 @@ impl LiveGraph {
         for (id, module) in published.built {
             if published.previous.modules.contains_key(&id) {
                 committed.stopped.push(id.clone());
+            }
+            if module.carried {
+                committed.carried.push(id.clone());
             }
             for (name, handle) in module.handles {
                 committed.handles.insert(format!("{id}.{name}"), handle);

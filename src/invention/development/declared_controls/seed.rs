@@ -1,0 +1,46 @@
+//! What a development instance rebuilt at another voice count takes over
+//! of the values the instance it replaces holds (see `super::super::carry`).
+
+use super::*;
+
+impl DevelopmentControls {
+    /// Copies each value `previous` holds into its own cells, and applies
+    /// it to each declared alias in a module from `first` on: the voices a
+    /// count change added, built from the config rather than played. An
+    /// event fires nothing and a payload is left as built. Audio thread:
+    /// allocation-, free- and lock-free as long as the inner modules'
+    /// `apply` are.
+    pub(in crate::invention::development) fn seed_from(
+        &self,
+        previous: &DevelopmentControls,
+        modules: &mut [GraphModule],
+        first: usize,
+    ) {
+        for index in 0..self.aliases.len().min(previous.aliases.len()) {
+            let control = ControlIndex(index as u16);
+            if self.table.decl(control).is_none_or(|(decl, _)| decl.event) {
+                continue;
+            }
+            let Some(value) = previous.cells.load(control) else {
+                continue;
+            };
+            self.cells.publish(control, value);
+            let value = match (self.ranges[index], value) {
+                (Some((min, max)), RtValue::F32(number)) => RtValue::F32(number.max(min).min(max)),
+                _ => value,
+            };
+            for alias in self.aliases[index].iter().filter(|a| a.module >= first) {
+                let Some(module) = modules.get_mut(alias.module) else {
+                    continue;
+                };
+                let kind = alias.kind;
+                let converted = kind.and_then(|kind| {
+                    convert(alias.handed(value), kind, alias.clamp, &alias.choices)
+                });
+                if let Some(value) = converted {
+                    let _ = apply_declared(module.module_mut(), alias.index, value);
+                }
+            }
+        }
+    }
+}

@@ -207,6 +207,9 @@ pub(crate) struct BuiltModule {
     /// What building it set aside without refusing it (a development's
     /// starting value its control refuses), each naming the module.
     pub(crate) warnings: Vec<String>,
+    /// It takes over the running instance it replaces, which keeps playing
+    /// in it (see [`GraphChange::upsert_carried`]).
+    pub(crate) carried: bool,
 }
 
 /// A structural change being prepared against a snapshot of the mirror.
@@ -312,6 +315,7 @@ impl GraphChange {
             handles: result.handles,
             writes: Vec::new(),
             warnings,
+            carried: false,
         })
     }
 
@@ -334,17 +338,49 @@ impl GraphChange {
         self.edits += 1;
     }
 
+    /// [`Self::upsert`] in place of running module `id`, for a change
+    /// planned as a count-only change of it (see
+    /// `crate::invention::reload::count_only`): `module` then takes over
+    /// that running instance as it installs, and its surface reads the
+    /// voices it takes over (see `crate::invention::development::carry`).
+    /// Rebuilt fresh, as by `upsert`, when it cannot.
+    pub(crate) fn upsert_carried(&mut self, id: &str, mut module: BuiltModule) {
+        let running = self
+            .surfaces
+            .get(id)
+            .filter(|_| !self.built.contains_key(id));
+        let carried = match (running, module.instance.as_mut()) {
+            (Some(running), Some(instance)) => crate::invention::development::carry::carry_over(
+                instance,
+                &mut module.surface,
+                running,
+            ),
+            _ => false,
+        };
+        module.carried = carried;
+        self.upsert(id, module);
+    }
+
     /// [`Self::upsert`] in place of an existing module, returning the
     /// connections it drops: those touching the module through a port
     /// `module` lacks (see [`kept_by_swap`]), in the order the change held
-    /// them.
-    pub(crate) fn swap(&mut self, id: &str, module: BuiltModule) -> Vec<RoutingConnection> {
+    /// them. With `carry`, `module` takes over the running instance (see
+    /// [`Self::upsert_carried`]).
+    pub(crate) fn swap(
+        &mut self,
+        id: &str,
+        module: BuiltModule,
+        carry: bool,
+    ) -> Vec<RoutingConnection> {
         let ports = &module.module.ports;
         let dropped = (self.mirror.edges.iter())
             .filter(|edge| !kept_by_swap(id, ports, edge))
             .cloned()
             .collect();
-        self.upsert(id, module);
+        match carry {
+            true => self.upsert_carried(id, module),
+            false => self.upsert(id, module),
+        }
         dropped
     }
 

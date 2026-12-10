@@ -11,6 +11,7 @@ mod asset_payloads;
 mod carry;
 mod catalog;
 mod catalog_choices;
+mod catalog_voice_count;
 mod catalog_voices;
 mod clock_steps;
 mod declared;

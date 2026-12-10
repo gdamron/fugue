@@ -1,0 +1,317 @@
+//! A development instance playing voices (`voice_count`) whose count an
+//! edit changes takes over the voices still sounding.
+//!
+//! One decision, made on a control thread as the change is planned, drives
+//! both halves: the change is to the count alone, of the instance now
+//! running (see `crate::invention::reload::count_only`). The instance built
+//! at the new count, all its voices fresh, is then pointed at the running
+//! one ([`carry_over`]): its surface reads and writes the voices it will
+//! take over through the running instance's surfaces of them, and the
+//! instance holds the running one's token. As it installs, on the audio
+//! thread, it takes over only the instance holding that token ([`Module::take_over`]);
+//! nothing else is checked there, so the surface and the sound never
+//! disagree. Any other rebuild starts fresh, as before.
+//!
+//! The take-over swaps the voices `0..min(old, new)` with the running
+//! instance's: the boxes change hands, so the voices sounding go on exactly
+//! where they were, and the fresh ones they replace leave with the old
+//! instance, to be freed on a control thread. The allocator and the summing
+//! mixers carry on from the old ones (see `divisi`'s and the mixer's
+//! `carry_voices_from`). The instance's values are copied into its cells,
+//! and the voices it adds are given them, then join as voices that have
+//! rested since the instance began: a note struck on one at once plays as
+//! on a voice that had always been there.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use super::compiled_graph::Source;
+use super::control_surface::DevelopmentControlSurface;
+use super::rest::RestingScope;
+use super::DevelopmentModule;
+use crate::factory::{GraphModule, ModuleBuildResult};
+use crate::invention::runtime::ControlSurfaceInstance;
+use crate::modules::divisi::Divisi;
+use crate::modules::mixer::Mixer;
+use crate::{Module, MAX_BLOCK};
+
+/// How an instance plays voices and takes them over.
+#[derive(Default)]
+pub(crate) struct Carry {
+    /// Set on an instance `voice_count` built (see [`mark_voiced`]).
+    voiced: Option<Voiced>,
+    /// Frames a voice added by a count change that could not join resting
+    /// owes as rested, taken as it first rests.
+    joined_late: u64,
+}
+
+/// What an instance playing voices is.
+struct Voiced {
+    /// How many voices it plays.
+    count: usize,
+    /// How many outputs each voice has, and so summing mixers it holds.
+    outputs: usize,
+    /// A fingerprint of the definition each voice plays.
+    definition: u64,
+    /// Names this instance, for the instance built to replace it.
+    token: u64,
+    /// The token of the running instance whose voices this one takes over
+    /// as it installs, set by [`carry_over`].
+    from: Option<u64>,
+}
+
+/// What the surface of an instance playing voices knows of it: its token,
+/// how many voices it plays, how many outputs each has and a fingerprint
+/// of the definition each plays.
+#[derive(Clone, Copy)]
+pub(super) struct VoicedSurface {
+    token: u64,
+    count: usize,
+    outputs: usize,
+    definition: u64,
+}
+
+/// Inner module indexes in the instance `voices::wrapper` defines: the
+/// allocator, then the voices, then a summing mixer per output.
+const DIVISI: usize = 0;
+
+fn voice(v: usize) -> usize {
+    1 + v
+}
+
+fn sum(count: usize, o: usize) -> usize {
+    1 + count + o
+}
+
+/// The id of each inner module, in order, of an instance playing `count`
+/// voices with `outputs` outputs.
+fn layout(count: usize, outputs: usize) -> impl Iterator<Item = String> {
+    let voices = (0..count).map(|v| format!("voice{v}"));
+    let sums = (0..outputs).map(|o| format!("sum{o}"));
+    std::iter::once("div".to_string()).chain(voices).chain(sums)
+}
+
+/// Marks `built`, the instance `voices::build` made playing `count`
+/// voices with `outputs` outputs, so a count change can take it over.
+/// Control thread. Leaves it unmarked, to be rebuilt fresh by every
+/// change, if its inner modules are not laid out as expected or its
+/// surface is shared.
+pub(super) fn mark_voiced(
+    built: &mut ModuleBuildResult,
+    (count, outputs): (usize, usize),
+    definition: u64,
+) {
+    static TOKENS: AtomicU64 = AtomicU64::new(1);
+    let GraphModule::Module(module) = &mut built.module else {
+        return;
+    };
+    let Some(module) = development_mut(module.as_mut()) else {
+        return;
+    };
+    let surface = (built.control_surface.as_mut())
+        .and_then(Arc::get_mut)
+        .and_then(|surface| surface.as_any_mut())
+        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
+    let Some(surface) = surface else {
+        return;
+    };
+    if !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
+        return;
+    }
+    let token = TOKENS.fetch_add(1, Ordering::Relaxed);
+    surface.voiced = Some(VoicedSurface {
+        token,
+        count,
+        outputs,
+        definition,
+    });
+    module.carry.voiced = Some(Voiced {
+        count,
+        outputs,
+        definition,
+        token,
+        from: None,
+    });
+}
+
+/// The control thread's half of the one decision (see the module docs):
+/// points `instance`, just built for a change planned as a count-only
+/// change of the instance whose surface is `running`, and its `surface`,
+/// at that instance. Returns whether it did; when it did not (either was
+/// not built playing voices, or the surface is already shared), neither
+/// is touched and the change rebuilds the instance fresh.
+pub(crate) fn carry_over(
+    instance: &mut GraphModule,
+    surface: &mut Option<ControlSurfaceInstance>,
+    running: &ControlSurfaceInstance,
+) -> bool {
+    let running = running
+        .as_any()
+        .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
+    let Some((running, voiced)) = running.and_then(|r| Some((r, r.voiced?))) else {
+        return false;
+    };
+    let Some(module) = development_mut(instance.module_mut()) else {
+        return false;
+    };
+    // Only voices playing the same definition move across, with the same
+    // outputs (the audio thread checks those again): a definition changed
+    // since the running instance was built rebuilds every voice.
+    let alike =
+        |mine: &&mut Voiced| mine.outputs == voiced.outputs && mine.definition == voiced.definition;
+    let Some(mine) = module.carry.voiced.as_mut().filter(alike) else {
+        return false;
+    };
+    let built = (surface.as_mut())
+        .and_then(Arc::get_mut)
+        .and_then(|surface| surface.as_any_mut())
+        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
+    let Some(built) = built else {
+        return false;
+    };
+    mine.from = Some(voiced.token);
+    built.follow(running, mine.count.min(voiced.count));
+    true
+}
+
+impl DevelopmentControlSurface {
+    /// Reads and writes its voices `0..kept` through `running`'s surfaces
+    /// of them: the voices it will take over publish their values to their
+    /// own cells, which those surfaces read. Control thread, before the
+    /// change publishes, on a surface no one else holds yet, so its fixed
+    /// copy of the directory is final before anyone reads it.
+    fn follow(&mut self, running: &DevelopmentControlSurface, kept: usize) {
+        let mut directory = self.directory.lock().unwrap();
+        for v in 0..kept {
+            let id = format!("voice{v}");
+            if let Some(surface) = running.surfaces.get(&id) {
+                directory.insert(id.clone(), surface.clone());
+                self.surfaces.insert(id, surface.clone());
+            }
+        }
+    }
+}
+
+/// `module` as a development instance, to take voices from or give them to.
+fn development_mut(module: &mut dyn Module) -> Option<&mut DevelopmentModule> {
+    module.as_any_mut()?.downcast_mut::<DevelopmentModule>()
+}
+
+impl DevelopmentModule {
+    /// After a block it processed: a voice added by a count change that
+    /// could not join resting has just rested, and owes what it missed.
+    pub(super) fn owe_late_join(&mut self) {
+        if self.rest.resting && self.carry.joined_late > 0 {
+            self.rest
+                .advance(std::mem::take(&mut self.carry.joined_late));
+        }
+    }
+
+    /// The audio thread's half (see the module docs): takes over the
+    /// voices of `previous` when it is the instance the change was planned
+    /// against. Allocates, frees and locks nothing.
+    pub(super) fn take_voices_from(&mut self, previous: &mut dyn Module) -> bool {
+        let Some(previous) = development_mut(previous) else {
+            return false;
+        };
+        let (Some(mine), Some(theirs)) = (&self.carry.voiced, &previous.carry.voiced) else {
+            return false;
+        };
+        if mine.from != Some(theirs.token) || mine.outputs != theirs.outputs {
+            return false;
+        }
+        let (count, outputs, old_count) = (mine.count, mine.outputs, theirs.count);
+        let kept = count.min(old_count);
+        // A resting instance's voices have not moved on through its rest:
+        // they catch up first, as for a write to it.
+        if previous.rest.resting {
+            previous.catch_up(MAX_BLOCK);
+        }
+        let (graph, old) = (&mut self.graph, &mut previous.graph);
+        for v in 0..kept {
+            let at = voice(v);
+            std::mem::swap(&mut graph.modules[at], &mut old.modules[at]);
+            std::mem::swap(&mut graph.out_bufs[at], &mut old.out_bufs[at]);
+            std::mem::swap(&mut graph.out_prev[at], &mut old.out_prev[at]);
+        }
+        let old_divisi = old.modules[DIVISI].module().as_any();
+        let new_divisi = graph.modules[DIVISI].module_mut().as_any_mut();
+        let old_divisi = old_divisi.and_then(|any| any.downcast_ref::<Divisi>());
+        if let (Some(new), Some(old)) = (
+            new_divisi.and_then(|a| a.downcast_mut::<Divisi>()),
+            old_divisi,
+        ) {
+            new.carry_voices_from(old);
+        }
+        for o in 0..outputs {
+            let at = sum(count, o);
+            let old_sum = old.modules[sum(old_count, o)].module().as_any();
+            let old_sum = old_sum.and_then(|any| any.downcast_ref::<Mixer>());
+            let new_sum = graph.modules[at].module_mut().as_any_mut();
+            if let (Some(new), Some(old)) =
+                (new_sum.and_then(|a| a.downcast_mut::<Mixer>()), old_sum)
+            {
+                new.carry_voices_from(old);
+            }
+            // The channels whose voices moved across play on rather than
+            // fade: their sources are the same voices. A channel a fresh
+            // voice now feeds keeps whatever departure it has.
+            let sum = graph.modules[at].module_mut();
+            for route in &graph.routes[at] {
+                if let Source::Module { module, .. } = route.source {
+                    if (voice(0)..voice(kept)).contains(&module) {
+                        sum.set_input_connected(route.to_port, true);
+                    }
+                }
+            }
+        }
+        let age = previous.graph.current_sample;
+        self.graph.current_sample = age;
+        self.output_buffers
+            .copy_from_slice(&previous.output_buffers);
+        // A value written to an input that stays unpatched holds across, a
+        // held gate included (the install keeps it, as for a survivor).
+        if self.input_buffers.len() == previous.input_buffers.len() {
+            self.input_buffers.copy_from_slice(&previous.input_buffers);
+        }
+        self.seed_values(previous, kept);
+        self.join_resting(kept, age);
+        true
+    }
+
+    /// Gives this instance `previous`'s values: copied into its cells, and
+    /// written to its voices from `kept` on, built from the config rather
+    /// than played. Audio thread.
+    fn seed_values(&mut self, previous: &DevelopmentModule, kept: usize) {
+        let (Some(controls), Some(theirs)) = (&self.controls, &previous.controls) else {
+            return;
+        };
+        controls.seed_from(theirs, &mut self.graph.modules, voice(kept));
+    }
+
+    /// Lets the voices from `kept` on, just added, join as voices that have
+    /// rested since the instance began `age` frames ago: each plays one
+    /// silent frame to find it can rest, then owes the rest of its age as
+    /// slept. Admitted against the callback's warm-up budget, with every
+    /// other instance the callback admits, so voices added together never
+    /// owe more than one budget; a voice the budget has no room for plays
+    /// on, and owes its age once it first rests. Audio thread.
+    fn join_resting(&mut self, kept: usize, age: u64) {
+        let count = self.carry.voiced.as_ref().map_or(0, |voiced| voiced.count);
+        let _resting = RestingScope::enter(true);
+        for v in kept..count {
+            let Some(voice) = development_mut(self.graph.modules[voice(v)].module_mut()) else {
+                continue;
+            };
+            if age == 0 {
+                continue;
+            }
+            voice.process(1);
+            let owed = age - 1;
+            match voice.rest.resting {
+                true => voice.rest.advance(owed),
+                false => voice.carry.joined_late = owed,
+            }
+        }
+    }
+}

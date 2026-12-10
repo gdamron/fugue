@@ -58,6 +58,7 @@
 //! }
 //! ```
 
+mod carry;
 mod rest;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
@@ -260,6 +261,10 @@ impl Module for Divisi {
                     // The least recently allocated voice.
                     let v = self.cursor;
                     self.cursor = (self.cursor + 1) % self.voices;
+                    // Stamped in either mode, so a carry can tell whether
+                    // the pool has gone round (see `carry`).
+                    self.strikes += 1;
+                    self.struck_at[v] = self.strikes;
                     v
                 };
                 self.active = v;
@@ -288,9 +293,12 @@ impl Module for Divisi {
             } else if gate_in <= 0.5 && last > 0.5 {
                 // Note-off: gate off the most recent note; older ringing
                 // voices keep whatever their envelopes are doing.
-                let gi = self.gate_index(self.active);
-                self.outputs[gi][i..frames].fill(0.0);
-                self.gate_state[self.active] = 0.0;
+                // None when the voice holding it went in a carry.
+                if self.active < self.voices {
+                    let gi = self.gate_index(self.active);
+                    self.outputs[gi][i..frames].fill(0.0);
+                    self.gate_state[self.active] = 0.0;
+                }
             }
             last = gate_in;
         }
@@ -301,6 +309,14 @@ impl Module for Divisi {
 
     fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
         self.rest_skip()
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn silent_while(&self, output: usize) -> Option<crate::Ports> {
