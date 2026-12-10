@@ -59,7 +59,8 @@ impl WasmFugueEngine {
 
     #[wasm_bindgen(js_name = tailsRetired)]
     /// How many times development instances, each voice counted, retired a
-    /// tail since the invention loaded.
+    /// tail since the invention loaded, those an edit or reload since
+    /// replaced or removed included: the status's `render.tails_retired`.
     pub fn tails_retired(&self) -> f64 {
         self.inner.tails_retired() as f64
     }

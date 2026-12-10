@@ -287,18 +287,46 @@ fn an_unpaced_stream_reports_no_share() {
     assert_eq!(report.voices_resting + report.voices_awake, 3);
 }
 
+/// [`ringing`] with `voices` voices of bells ringing at `frequency`.
+fn ringing_with(voices: usize, frequency: f64) -> Invention {
+    let mut document = ringing_document();
+    document["modules"][2]["config"]["voice_count"] = json!(voices);
+    document["developments"][0]["definition"]["modules"][3]["config"]["frequency"] =
+        json!(frequency);
+    serde_json::from_value(document).unwrap()
+}
+
+/// The tails retired as the status and the engine's own count tell them,
+/// after the next block (which lands a reload's install).
+fn tails_after_a_block(engine: &mut RenderEngine) -> (u64, u64) {
+    render(engine, BLOCK);
+    let status = engine.status().render.unwrap().tails_retired;
+    (status, engine.tails_retired())
+}
+
 /// A reload that removes a bank keeps the tails it retired, and counts what
-/// the bank it keeps retires before the next fold: here all of a 4 s render
-/// in one call.
+/// the bank it keeps retires before the next fold (here all of a 4 s render
+/// in one call); a count-only change that takes over the playing voices
+/// and a rebuild each keep the count as it was. The status and the
+/// engine's own count agree throughout.
 #[test]
 fn a_reload_keeps_the_tails_a_removed_module_retired() {
     let mut engine = engine(ringing_twice(), false);
-    render(&mut engine, 4 * SECOND);
-    let before = engine.status().render.unwrap().tails_retired;
-    assert_eq!(before, 4, "two banks each retire two tails");
+    render(&mut engine, 4 * SECOND - BLOCK);
+    assert_eq!(
+        tails_after_a_block(&mut engine),
+        (4, 4),
+        "two banks, two each"
+    );
     engine.reload(ringing()).unwrap();
     let mut out = vec![0.0f32; 4 * SECOND * 2];
     engine.render_interleaved(&mut out).unwrap();
-    let after = engine.status().render.unwrap().tails_retired;
-    assert_eq!(after, before + 2, "the bank kept retires two more");
+    let removed = tails_after_a_block(&mut engine);
+    assert_eq!(removed, (6, 6), "the bank kept retires two more");
+    engine.reload(ringing_with(4, 220.0)).unwrap();
+    let grown = tails_after_a_block(&mut engine);
+    assert_eq!(grown, removed, "a count-only grow takes the voices over");
+    engine.reload(ringing_with(4, 330.0)).unwrap();
+    let rebuilt = tails_after_a_block(&mut engine);
+    assert_eq!(rebuilt, removed, "a rebuild keeps what the bank retired");
 }

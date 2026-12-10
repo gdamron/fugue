@@ -4,7 +4,7 @@
 
 use super::RenderEngine;
 use crate::invention::development::rest::retire::{RetiringScope, DEFAULT_THRESHOLD_DB};
-use crate::invention::render_health::retire_fractions;
+use crate::invention::render_health::{retire_fractions, GraphCounts};
 
 /// Whether instances retire tails, and at how many decibels under a
 /// tail's own peak.
@@ -89,15 +89,14 @@ impl RenderEngine {
     }
 
     /// How many times development instances, at any depth (each voice of a
-    /// voiced instance counts), retired a tail since the invention loaded.
+    /// voiced instance counts), retired a tail since the invention loaded,
+    /// those an edit or reload since replaced or removed included: the
+    /// status's `render.tails_retired`.
     pub fn tails_retired(&self) -> u64 {
         let Some(graph) = &self.graph else {
             return 0;
         };
-        let graph = graph.lock().unwrap();
-        (graph.modules.values())
-            .map(|instance| instance.module().tails_retired())
-            .sum()
+        GraphCounts::of(&graph.lock().unwrap()).tails_retired
     }
 
     /// How many development instances, at any depth (each voice of a
