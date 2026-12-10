@@ -2,9 +2,11 @@
 //! measures and slows itself, and publishes what it finds through atomics
 //! a control thread reads. The audio thread owns the graph, so the counts
 //! of what it holds (voices resting, tails retired) are published from
-//! there too, never read by locking the graph.
+//! there too, never read by locking the graph. Each publication is one
+//! coherent snapshot: a seqlock, whose writer never waits and whose reader
+//! retries until it reads a publication whole.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::{retire_fractions, GraphCounts, Pacing, RenderReport, TailCount};
@@ -23,6 +25,8 @@ const PUBLISHED_PER_SECOND: u32 = 10;
 /// what the audio thread last published. Atomics only.
 pub(crate) struct LiveHealth {
     forced_slow: ForcedSlowCell,
+    /// Bumped to odd as a publication starts and to even as it ends.
+    generation: AtomicU64,
     short: AtomicBool,
     /// The last completed window's share, as `f64` bits.
     share: AtomicU64,
@@ -48,6 +52,7 @@ impl LiveHealth {
     pub(crate) fn new(device: Option<Arc<AudioDiagnostics>>) -> Self {
         Self {
             forced_slow: ForcedSlowCell::default(),
+            generation: AtomicU64::new(0),
             short: AtomicBool::new(false),
             share: AtomicU64::new(NO_SHARE),
             resting: AtomicU64::new(0),
@@ -65,13 +70,41 @@ impl LiveHealth {
         self.forced_slow.set(slow.bounded());
     }
 
-    /// What the audio thread last published, and the device's late renders
-    /// since the piece started. Control thread.
+    /// Makes `write`'s stores one publication: a reader sees all of them or
+    /// none. Audio thread, the only writer: three stores and a fence more,
+    /// never a wait.
+    #[inline]
+    fn publish(&self, write: impl FnOnce(&Self)) {
+        let generation = self.generation.load(Ordering::Relaxed);
+        (self.generation).store(generation.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        write(self);
+        (self.generation).store(generation.wrapping_add(2), Ordering::Release);
+    }
+
+    /// What the audio thread last published, whole, and the device's late
+    /// renders since the piece started. Control thread: retries while a
+    /// publication is being written.
     pub(crate) fn report(&self) -> RenderReport {
-        let load = |count: &AtomicU64| count.load(Ordering::Relaxed);
         let late = (self.device.as_deref()).map_or(0, |device| {
             late_renders(device).saturating_sub(self.late_before)
         });
+        loop {
+            let generation = self.generation.load(Ordering::Acquire);
+            if generation & 1 == 0 {
+                let report = self.read(late);
+                fence(Ordering::Acquire);
+                if self.generation.load(Ordering::Relaxed) == generation {
+                    return report;
+                }
+            }
+            std::hint::spin_loop();
+        }
+    }
+
+    /// The published values as they stand, whole or not.
+    fn read(&self, late_renders: u64) -> RenderReport {
+        let load = |count: &AtomicU64| count.load(Ordering::Relaxed);
         RenderReport {
             voices_resting: load(&self.resting),
             voices_awake: load(&self.awake),
@@ -82,7 +115,7 @@ impl LiveHealth {
                 NO_SHARE => None,
                 bits => Some(f64::from_bits(bits)),
             },
-            late_renders: late,
+            late_renders,
         }
     }
 }
@@ -145,8 +178,11 @@ impl LiveRender {
         }
         if self.pacing.end(started, frames, self.paced, slow) {
             let share = self.pacing.share().map_or(NO_SHARE, f64::to_bits);
-            self.health.share.store(share, Ordering::Relaxed);
-            (self.health.short).store(self.pacing.short(), Ordering::Relaxed);
+            let short = self.pacing.short();
+            self.health.publish(|health| {
+                health.share.store(share, Ordering::Relaxed);
+                health.short.store(short, Ordering::Relaxed);
+            });
         }
     }
 
@@ -156,10 +192,57 @@ impl LiveRender {
         self.unpublished = 0;
         let counts = GraphCounts::of(graph);
         self.tails.fold(counts.tails_retired, self.pacing.short());
-        let health = &self.health;
-        health.resting.store(counts.resting, Ordering::Relaxed);
-        health.awake.store(counts.awake(), Ordering::Relaxed);
-        (health.tails_retired).store(self.tails.total, Ordering::Relaxed);
-        (health.tails_retired_short).store(self.tails.short, Ordering::Relaxed);
+        let tails = self.tails;
+        self.health.publish(|health| {
+            health.resting.store(counts.resting, Ordering::Relaxed);
+            health.awake.store(counts.awake(), Ordering::Relaxed);
+            (health.tails_retired).store(tails.total, Ordering::Relaxed);
+            (health.tails_retired_short).store(tails.short, Ordering::Relaxed);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reader never takes half a publication: values the writer always
+    /// publishes together read together, while it publishes as fast as it
+    /// can.
+    #[test]
+    fn a_report_never_mixes_two_publications() {
+        let health = Arc::new(LiveHealth::new(None));
+        let writer = health.clone();
+        let writer = std::thread::spawn(move || {
+            for n in 1..=200_000u64 {
+                writer.publish(|health| {
+                    let store = |count: &AtomicU64| count.store(n, Ordering::Relaxed);
+                    store(&health.tails_retired);
+                    store(&health.resting);
+                    store(&health.awake);
+                    store(&health.tails_retired_short);
+                    health.share.store((n as f64).to_bits(), Ordering::Relaxed);
+                    health.short.store(n % 2 == 1, Ordering::Relaxed);
+                });
+            }
+        });
+        let mut mixed = 0;
+        while !writer.is_finished() {
+            let report = health.report();
+            let n = report.tails_retired;
+            let whole = [
+                report.voices_resting,
+                report.voices_awake,
+                report.tails_retired_short_of_time,
+            ]
+            .iter()
+            .all(|count| *count == n)
+                && (n == 0
+                    || (report.time_share == Some(n as f64)
+                        && report.short_of_time == (n % 2 == 1)));
+            mixed += usize::from(!whole);
+        }
+        writer.join().unwrap();
+        assert_eq!(mixed, 0, "reports that mixed two publications");
     }
 }
