@@ -1,7 +1,8 @@
 //! What a count change taking over a playing instance keeps of how it was
-//! played: a note held through the instance's own inputs sounds on, and
-//! changes made back to back, a shrink then a grow before a block plays,
-//! still take over and sound on.
+//! played: a note held through the instance's own inputs sounds on, a gate
+//! unpatched as it changes still lets its note go, and changes made back
+//! to back, a shrink then a grow before a block plays, still take over and
+//! sound on.
 
 use super::catalog_voice_count::playing;
 use super::catalog_voices::VOICED;
@@ -71,5 +72,49 @@ fn a_shrink_then_a_grow_before_a_block_take_over_and_sound_on() {
     assert!(
         step <= ungrown_step * 1.5 + 1e-3,
         "no click: largest step {step} against {ungrown_step} unchanged"
+    );
+}
+
+/// A pad at 8 voices whose gate a slow square holds high, unpatched a
+/// block before it changes to `count` voices (if any): the half second
+/// after.
+fn unpatched(count: Option<usize>) -> Vec<f32> {
+    let mut rig = playing(8);
+    rig.live.write_input("pad", "gate", 0.0).unwrap();
+    rig.render(400);
+    let square = rig.build(
+        "held",
+        "oscillator",
+        serde_json::json!({ "waveform": "square", "frequency": 0.01 }),
+    );
+    let gate = edge("held", "audio", "pad", "gate");
+    rig.live
+        .edit(|change| {
+            change.upsert("held", square);
+            change.connect(gate.clone())
+        })
+        .unwrap();
+    rig.render(20);
+    rig.live
+        .edit(|change| {
+            change.disconnect(gate);
+            Ok(())
+        })
+        .unwrap();
+    // Part of the way through the input's glide to rest.
+    rig.render(1);
+    if let Some(count) = count {
+        assert_eq!(resize(&mut rig, count), ["pad"]);
+    }
+    rig.render(AFTER)
+}
+
+#[test]
+fn a_gate_unpatched_as_the_count_changes_still_lets_its_note_go() {
+    let released = tail_level(&unpatched(None));
+    let grown = tail_level(&unpatched(Some(16)));
+    assert!(
+        (grown - released).abs() <= released.max(1e-4) * 0.1,
+        "the note lets go: {grown} grown against {released} ungrown"
     );
 }

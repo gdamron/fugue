@@ -151,7 +151,7 @@ fn a_ramp_takes_its_room_at_intake_and_ends_silently_when_its_target_goes() {
     let mut old = ramp(1, 1.0, 1.0, 2.0);
     old.target.generation = INSTALLED - 1;
     watches.insert(old, 0, &mut store.outcomes);
-    watches.remap(INSTALLED, &mut store.outcomes, |_, module_idx| {
+    watches.remap(INSTALLED, &mut store.outcomes, |_, module_idx, _| {
         Some(module_idx)
     });
     let mut host = RampHost::new(0.0);
@@ -168,7 +168,7 @@ fn a_ramp_takes_its_room_at_intake_and_ends_silently_when_its_target_goes() {
     watches.insert(request(full + 1, 1, 8.0), 0, &mut store.outcomes);
     let pending_full = Outcome::Refused(Refusal::PendingFull);
     assert_eq!(log(&outcomes), [(full, pending_full)]);
-    watches.remap(INSTALLED + 1, &mut store.outcomes, |_, _| None);
+    watches.remap(INSTALLED + 1, &mut store.outcomes, |_, _, _| None);
     assert!(watches.is_empty());
     let gone = log(&outcomes);
     assert_eq!(gone.len(), RAMP_CAPACITY, "every watch, but no ramp");

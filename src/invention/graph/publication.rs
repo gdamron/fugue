@@ -627,15 +627,23 @@ impl SignalGraph {
                 .survivors()
                 .all(|(old, new)| self.same_module(&retired.modules, old, new));
         if vouched {
-            // A share's source follows its module by id, rebuilt or not.
+            // A share's source follows its module by id, rebuilt or not. A
+            // release or onset follows its module when it survives or takes
+            // over the running instance, inputs and all.
             let (modules, retired_modules) = (&self.modules, &retired.modules);
-            self.releases.remap(
-                |old| remap.get(old),
-                |old| id_at(retired_modules, old).and_then(|id| modules.get_index_of(id)),
-            );
+            let kept = |old: usize| {
+                remap.get(old).or_else(|| {
+                    let new =
+                        id_at(retired_modules, old).and_then(|id| modules.get_index_of(id))?;
+                    (took_over(modules, retired, new) == Some(old)).then_some(new)
+                })
+            };
+            self.releases.remap(kept, |old| {
+                id_at(retired_modules, old).and_then(|id| modules.get_index_of(id))
+            });
             // Their sources stay in the retired order until every input is
             // reset, so what each lost cable was heard at is found by it.
-            self.onsets.remap_modules(|old| remap.get(old));
+            self.onsets.remap_modules(kept);
             self.settle_falling(&retired.topology.out_prev, Some(&retired.modules));
         } else {
             self.releases.clear();

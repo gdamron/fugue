@@ -232,6 +232,39 @@ impl RuntimeState {
         }
     }
 
+    /// Records module `id` rebuilt as `info` taking over its running
+    /// instance at another voice count: its stored config and document
+    /// entry stay as they are, written values included (the instance plays
+    /// on with them), but for the voice count `info` plays. The document
+    /// entry is left alone when `adopting` (the change's own document is
+    /// adopted).
+    pub(crate) fn carry_module(&mut self, id: &str, info: &RuntimeModuleInfo, adopting: bool) {
+        use crate::invention::development::voices::VOICE_COUNT;
+        let count = info.config.get(VOICE_COUNT).cloned();
+        let recount = |config: &mut serde_json::Value| {
+            if let (Some(config), Some(count)) = (config.as_object_mut(), count.clone()) {
+                config.insert(VOICE_COUNT.to_string(), count);
+            }
+        };
+        match self.modules.get_mut(id) {
+            Some(running) if running.module_type == info.module_type => {
+                recount(&mut running.config)
+            }
+            _ => {
+                self.modules.insert(id.to_string(), info.clone());
+            }
+        }
+        if adopting {
+            return;
+        }
+        let entry = (self.document.as_mut())
+            .and_then(|document| document.modules.iter_mut().find(|spec| spec.id == id));
+        match entry {
+            Some(spec) if spec.module_type == info.module_type => recount(&mut spec.config),
+            _ => self.document_upsert_module(id, &info.module_type, &info.config),
+        }
+    }
+
     /// Removes a module from the retained document.
     pub(crate) fn document_remove_module(&mut self, id: &str) {
         if let Some(document) = self.document.as_mut() {

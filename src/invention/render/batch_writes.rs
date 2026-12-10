@@ -124,7 +124,15 @@ impl RenderEngine {
                     state.write_stored_control(&write.module_id, &write.key, &write.value);
                 }
             }
-            state.document.replace(candidate.document.clone())
+            let previous = state.document.replace(candidate.document.clone());
+            // A carried module's document entry is the swap's config, which
+            // lacks the batch's earlier writes the instance plays on with.
+            let carried_writes = (candidate.control_writes.iter().map(|c| &c.write))
+                .filter(|write| carried.contains(&write.module_id));
+            for write in carried_writes {
+                state.document_write_control(&write.module_id, &write.key, &write.value);
+            }
+            previous
         };
         let snapshot = self.snapshot();
         let source_path = candidate.document.source_path.as_deref();

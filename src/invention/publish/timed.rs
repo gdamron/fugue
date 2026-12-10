@@ -363,7 +363,8 @@ pub(super) fn adopt_into(
     // recorded; those it replaced are forgotten.
     let fence = authored::Fence::open(pending, mirrors.2, (later, Some(id)));
     let committed = LiveGraph::commit_mirrors(mirrors, publisher, published, &port, retain);
-    let replaced = (&*committed.stopped, &*chained);
+    let discarded = committed.discarded();
+    let replaced = (&*discarded, &*chained);
     fence.close((pending, mirrors.2), replaced, (later, Some(id)));
     publisher.ledger().adopted(id, committed);
 }

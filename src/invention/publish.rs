@@ -268,6 +268,20 @@ pub(crate) struct Committed {
     pub(crate) contested: Contested,
 }
 
+impl Committed {
+    /// The modules whose controls went with the instance it stopped: those
+    /// removed or replaced, but not those taking over the instance they
+    /// replace, whose controls play on (and whose waiting writes apply).
+    pub(crate) fn discarded(&self) -> Vec<String> {
+        let carried = |id: &&String| self.carried.contains(id);
+        self.stopped
+            .iter()
+            .filter(|id| !carried(id))
+            .cloned()
+            .collect()
+    }
+}
+
 impl LiveGraph {
     /// Links `graph`, which is about to move to the audio thread, to a new
     /// publisher keeping the given runtime mirrors, with edits building
@@ -763,13 +777,14 @@ impl LiveGraph {
         // forgotten (see `authored::Fence`).
         let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
         let mut committed = self.commit_published(&publisher, published, &self.port(), retain);
-        since.rebase(&self.state, (&committed.stopped, &writes));
+        let discarded = committed.discarded();
+        since.rebase(&self.state, (&discarded, &writes));
         fence.close(
             (&self.pending, &self.state),
-            (&committed.stopped, &writes),
+            (&discarded, &writes),
             (&mut VecDeque::new(), None),
         );
-        committed.contested = self.contested(&committed.stopped, &writes);
+        committed.contested = self.contested(&discarded, &writes);
         drop(publisher);
         #[cfg(test)]
         tests::after_commit();
@@ -850,12 +865,14 @@ impl LiveGraph {
                 state.document_remove_module(id);
             }
             for (id, module) in &published.built {
-                state.modules.insert(id.clone(), module.info.clone());
                 // A carried instance plays on with what was written to it.
-                if !module.carried {
-                    state.written_since.forget(id);
-                    state.performed.forget(id);
+                if module.carried {
+                    state.carry_module(id, &module.info, false);
+                    continue;
                 }
+                state.modules.insert(id.clone(), module.info.clone());
+                state.written_since.forget(id);
+                state.performed.forget(id);
                 state.document_upsert_module(id, &module.info.module_type, &module.info.config);
             }
             state.connections = mirror.edges.iter().map(connection_info).collect();

@@ -699,8 +699,8 @@ impl SignalGraph {
         let outcomes = &mut drain.pending.outcomes;
         drain
             .watches
-            .remap(installed, outcomes, |generation, module_idx| {
-                map(self, generation, module_idx, true)
+            .remap(installed, outcomes, |generation, module_idx, payload| {
+                map(self, generation, module_idx, !payload)
             });
         // A condition's sources map with its target: one removed or rebuilt
         // refuses it (`Refusal::SourceGone`).

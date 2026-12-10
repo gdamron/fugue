@@ -147,9 +147,15 @@ impl RunningInvention {
             // each control ends at its last write.
             for candidate in &batch.candidate.control_writes {
                 let write = &candidate.write;
-                if !built.contains(write.module_id.as_str()) {
-                    state.write_stored_control(&write.module_id, &write.key, &write.value);
+                if built.contains(write.module_id.as_str()) {
+                    continue;
                 }
+                // A carried module's document entry is the swap's config,
+                // which lacks the batch's earlier writes it plays on with.
+                if plan.carried.contains(&write.module_id) {
+                    state.document_write_control(&write.module_id, &write.key, &write.value);
+                }
+                state.write_stored_control(&write.module_id, &write.key, &write.value);
             }
         })?;
 
