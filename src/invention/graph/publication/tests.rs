@@ -104,6 +104,7 @@ fn publication(next: Vec<(&str, Next)>, edges: Vec<RoutingConnection>) -> Box<Pu
         survivor,
         inherited,
         carried: vec![false; survivor_len],
+        keeps_notes: vec![false; survivor_len],
         sinks,
         edges,
         topology,

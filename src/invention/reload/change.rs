@@ -48,6 +48,10 @@ pub struct ReloadChange {
     /// [`count_only`](super::count_only)).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) carried: Vec<String>,
+    /// The ids in `swapped` that keep the inner modules the change leaves
+    /// as they were (see [`ReloadPlan::kept`](super::ReloadPlan)).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) kept: Vec<String>,
     pub(crate) removed: Vec<String>,
     pub(crate) connections_added: Vec<RuntimeConnectionInfo>,
     pub(crate) connections_removed: Vec<RuntimeConnectionInfo>,
@@ -88,6 +92,7 @@ impl ReloadChange {
             added: plan.added.clone(),
             swapped: plan.swapped.clone(),
             carried: plan.carried.clone(),
+            kept: plan.kept.clone(),
             removed: plan.removed.clone(),
             connections_added: plan.added_connections.clone(),
             connections_removed: plan.removed_connections.clone(),
@@ -110,6 +115,7 @@ impl ReloadChange {
             removed: std::mem::take(&mut self.removed),
             swapped: std::mem::take(&mut self.swapped),
             carried: std::mem::take(&mut self.carried),
+            kept: std::mem::take(&mut self.kept),
             control_updates: std::mem::take(&mut self.control_updates),
             refreshed_configs: std::mem::take(&mut self.refreshed),
             removed_connections: std::mem::take(&mut self.connections_removed),

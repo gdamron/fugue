@@ -3,6 +3,7 @@ use crate::control_request::{Automation, RtValue, TargetMap};
 use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
 use crate::modules::control_scheduler::SurfaceDirectory;
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::PoisonError;
 
 use super::entries::{entry_map, Entries};
@@ -90,6 +91,15 @@ pub(super) struct DevelopmentControlSurface {
     writing: Mutex<()>,
     /// Set when `voice_count` built it (see `carry`).
     pub(super) voiced: Option<super::carry::VoicedSurface>,
+    /// What an edit rebuilding the instance compares its own inner modules
+    /// with, set as the factory builds it (see `carry`).
+    pub(super) shape: Option<super::carry::Shape>,
+    /// Set on the surface of an instance built to keep another's inner
+    /// modules, while it has yet to take them over (see `carry`): until
+    /// then the modules it reads through hold the values written to them,
+    /// and its declared values are read from its own cells, the
+    /// document's.
+    pub(super) keeping: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl DevelopmentControlSurface {
@@ -175,6 +185,8 @@ impl DevelopmentControlSurface {
             payloads,
             writing: Mutex::new(()),
             voiced: None,
+            shape: None,
+            keeping: None,
         })
     }
 
@@ -262,8 +274,13 @@ impl ControlSurface for DevelopmentControlSurface {
         // its own cells; after, its first alias holds what was applied.
         // A payload key is read back from what it was last written as.
         // A mapped key reads its own value, which no alias holds.
+        let keeping = (self.keeping.as_ref()).is_some_and(|k| k.load(Ordering::Acquire));
         if let Some(declared) = self.declared(key) {
-            if declared.is_building() || declared.is_payload(key) || self.mapped(key).is_some() {
+            if declared.is_building()
+                || keeping
+                || declared.is_payload(key)
+                || self.mapped(key).is_some()
+            {
                 return declared.get_control(key);
             }
         }

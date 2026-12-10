@@ -433,9 +433,10 @@ impl Module for DevelopmentModule {
 
     /// Takes over the voices of the instance it replaces, when the change
     /// that built it was planned as a count-only change of that very
-    /// instance (see `carry`).
+    /// instance, or the inner modules the change left as they were, when
+    /// it was planned to keep them (see `carry`).
     fn take_over(&mut self, previous: &mut dyn Module) -> bool {
-        self.take_voices_from(previous)
+        self.take_voices_from(previous) || self.keep_inner_from(previous)
     }
 
     fn apply_payload(

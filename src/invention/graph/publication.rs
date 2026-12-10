@@ -69,6 +69,13 @@ pub(crate) struct Publication {
     /// `GraphChange::upsert_carried`): once it has (`inherited`), what was
     /// waiting for that instance goes on to it.
     pub(crate) carried: Vec<bool>,
+    /// Whether each entry of `modules` (by index) was built to take over
+    /// the inner modules of the running instance it replaces that its
+    /// change left as they were (see `GraphChange::upsert_kept`): once it
+    /// has (`inherited`), it keeps that instance's inputs, releases and
+    /// onsets as a carried one does, so the notes it plays hold, but what
+    /// was waiting for that instance is refused, as for any rebuild.
+    pub(crate) keeps_notes: Vec<bool>,
     /// Sink module ids, in module order.
     pub(crate) sinks: Vec<String>,
     /// The string-keyed edge list the topology was compiled from.
@@ -755,14 +762,15 @@ mod tests;
 
 /// The index in `retired`'s map of the running instance that the module at
 /// `new` in `modules` took over as it installed, carrying on with its
-/// controls and inputs (see `GraphChange::upsert_carried`): none for any
-/// other module.
+/// inputs (see `GraphChange::upsert_carried` and
+/// `GraphChange::upsert_kept`): none for any other module.
 fn took_over(
     modules: &IndexMap<String, ModuleInstance>,
     retired: &Publication,
     new: usize,
 ) -> Option<usize> {
-    let carried = retired.carried.get(new) == Some(&true);
+    let carried =
+        retired.carried.get(new) == Some(&true) || retired.keeps_notes.get(new) == Some(&true);
     let inherited = retired.inherited.get(new) == Some(&true);
     let old = || id_at(modules, new).and_then(|id| retired.modules.get_index_of(id));
     (carried && inherited).then(old).flatten()

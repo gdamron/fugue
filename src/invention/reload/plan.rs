@@ -25,6 +25,12 @@ pub(crate) struct ReloadPlan {
     /// running instance's voices and values, when that instance is still
     /// the one planned from.
     pub(crate) carried: Vec<String>,
+    /// The ids in `swapped` rebuilt in place, of the same type, by a change
+    /// to their definition or to a config key no control takes, other than
+    /// those `carried`: each keeps the inner modules the change leaves as
+    /// they were, when the running instance is still the one planned from
+    /// (see `crate::invention::development::carry::keep_over`).
+    pub(crate) kept: Vec<String>,
     pub(crate) control_updates: Vec<(String, String, ControlValue)>,
     /// New configs for modules whose delta lands as control updates, so the
     /// runtime's stored config tracks the document and the next reload does
@@ -107,10 +113,11 @@ pub(crate) fn plan_reload(
         };
         match current_modules.get(&spec.id) {
             None => plan.added.push(spec.clone()),
-            Some(info)
-                if info.module_type != spec.module_type
-                    || changed_types.contains(&spec.module_type) =>
-            {
+            Some(info) if info.module_type != spec.module_type => {
+                plan.swapped.push(spec.clone());
+            }
+            Some(_) if changed_types.contains(&spec.module_type) => {
+                plan.kept.push(spec.id.clone());
                 plan.swapped.push(spec.clone());
             }
             // Keys the running module holds no state for (those only a
@@ -139,8 +146,9 @@ pub(crate) fn plan_reload(
                         &restore,
                     );
                     if planned.is_none() {
-                        if count_only(&previous, &config, &kind) {
-                            plan.carried.push(spec.id.clone());
+                        match count_only(&previous, &config, &kind) {
+                            true => plan.carried.push(spec.id.clone()),
+                            false => plan.kept.push(spec.id.clone()),
                         }
                         plan.swapped.push(spec.clone());
                         continue;
@@ -171,6 +179,7 @@ pub(crate) fn plan_reload(
                 // replaces, changed or not (see `ConfigKey::replacing`).
                 if let Some(updates) = &mut updates {
                     if !replay_replaced(keys, &config, updates, |key| has_control(&spec.id, key)) {
+                        plan.kept.push(spec.id.clone());
                         plan.swapped.push(spec.clone());
                         continue;
                     }

@@ -1,0 +1,128 @@
+//! A reload that rebuilds a playing development instance keeps the inner
+//! modules it leaves as they were: a held note plays on, the instance's
+//! values return to the document's, and it is not reported carried.
+
+use super::*;
+use crate::invention::manual_backend::start_manual;
+
+/// The pad voice as `pad`, into the dac.
+fn piece(definition: &serde_json::Value) -> Invention {
+    let piece = serde_json::json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "pad_voice", "definition": definition }],
+        "modules": [
+            { "id": "pad", "type": "pad_voice" },
+            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+        ],
+        "connections": [
+            { "from": "pad", "from_port": "audio", "to": "dac", "to_port": "audio" }
+        ]
+    });
+    serde_json::from_value(piece).unwrap()
+}
+
+fn pad() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/voices/pad_voice.json"
+    ))
+    .unwrap()
+}
+
+/// The pad voice with one more inner module, an lfo wired to nothing.
+fn spare() -> serde_json::Value {
+    let mut spare = pad();
+    spare["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "spare", "type": "lfo", "config": { "rate": 2.0 }
+        }));
+    spare
+}
+
+fn peak(block: &[f32]) -> f32 {
+    block.iter().fold(0.0, |peak, x| peak.max(x.abs()))
+}
+
+#[test]
+fn a_definition_edit_keeps_the_held_note_and_the_documents_values() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    pump.render(2);
+    running.set_module_input("pad", "frequency", 220.0).unwrap();
+    running.set_module_input("pad", "gate", 1.0).unwrap();
+    running
+        .set_control("pad", "release", ControlValue::Number(1.0))
+        .unwrap();
+    // Ten blocks: more than a cycle of the note.
+    let before = peak(&pump.render(400)[390 * 64..]);
+    assert_eq!(
+        running.get_control("pad", "release").unwrap(),
+        ControlValue::Number(1.0)
+    );
+
+    let report = running.reload(piece(&spare())).expect("reloads");
+    assert_eq!(report.swapped, ["pad"]);
+    assert!(report.carried.is_empty(), "{:?}", report.carried);
+    // The document's value reads back at once, before the audio thread
+    // has taken the kept modules over, and after.
+    assert_eq!(
+        running.get_control("pad", "release").unwrap(),
+        ControlValue::Number(8.0)
+    );
+    let after = peak(&pump.render(10));
+    assert!(
+        after > 0.9 * before,
+        "the note plays on: {before} -> {after}"
+    );
+    assert_eq!(
+        running.get_control("pad", "release").unwrap(),
+        ControlValue::Number(8.0)
+    );
+    // A write after the edit reaches the kept envelope, and reads back.
+    running
+        .set_control("pad", "release", ControlValue::Number(2.0))
+        .unwrap();
+    pump.render(1);
+    assert_eq!(
+        running.get_control("pad", "release").unwrap(),
+        ControlValue::Number(2.0)
+    );
+}
+
+#[test]
+fn a_definition_edit_that_changes_every_inner_module_starts_fresh() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    pump.render(2);
+    running.set_module_input("pad", "frequency", 220.0).unwrap();
+    running.set_module_input("pad", "gate", 1.0).unwrap();
+    pump.render(400);
+    // Every inner module renamed: none is kept.
+    let mut renamed = pad();
+    let renaming = |value: &mut serde_json::Value, key: &str| {
+        let id = value[key].as_str().unwrap().to_string();
+        value[key] = format!("{id}2").into();
+    };
+    for module in renamed["modules"].as_array_mut().unwrap() {
+        renaming(module, "id");
+    }
+    for connection in renamed["connections"].as_array_mut().unwrap() {
+        renaming(connection, "from");
+        renaming(connection, "to");
+    }
+    for input in renamed["inputs"].as_array_mut().unwrap() {
+        renaming(input, "to");
+    }
+    for output in renamed["outputs"].as_array_mut().unwrap() {
+        renaming(output, "from");
+    }
+    for control in renamed["controls"].as_array_mut().unwrap() {
+        renaming(control, "module");
+    }
+    let report = running.reload(piece(&renamed)).expect("reloads");
+    assert_eq!(report.swapped, ["pad"]);
+    assert_eq!(peak(&pump.render(1)), 0.0, "a fresh pad starts silent");
+}

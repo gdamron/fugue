@@ -81,12 +81,14 @@ pub(super) fn rebuild_under_another_policy(
     plan.unchanged.retain(|id| !is_rebuilt(id));
     plan.control_updates.retain(|(id, ..)| !is_rebuilt(id));
     plan.refreshed_configs.retain(|(id, _)| !is_rebuilt(id));
-    // A count change of an instance holding packages takes nothing over:
-    // its running voices hold what the previous policy loaded.
+    // A count change or a rebuild of an instance holding packages takes
+    // nothing over: its running modules hold what the previous policy
+    // loaded.
     let holding_ids: Vec<String> = (validated.resolved.modules.iter())
         .filter(|spec| holds_packages(spec))
         .map(|spec| spec.id.clone())
         .collect();
     plan.carried.retain(|id| !holding_ids.contains(id));
+    plan.kept.retain(|id| !holding_ids.contains(id));
     plan.swapped.extend(rebuilt);
 }

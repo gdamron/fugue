@@ -110,6 +110,20 @@ running; if that instance is no longer the one playing when the change
 lands, the module is rebuilt fresh. The change is still a rebuild in every
 other respect, so it can be timed.
 
+Any other reload that rebuilds a development instance in place, of the
+same type (a change to its definition, or to a config key no control
+takes), keeps the inner modules the change leaves as they were, as a
+reload keeps the top-level modules it leaves alone: an inner module whose
+type, config in the definition and inner wiring are unchanged plays on,
+so a held note goes on sounding, while one the change touched starts
+fresh. The instance's values follow the document: a value written to it
+before the change returns to the new config's, its holds are cleared and
+the requests waiting for it are refused, as for any rebuild, so the reply
+lists it in `swapped` but not in `carried`. The same one decision, against
+the same running instance, makes it. A `swap_module`, a type change, and
+an instance holding a module that writes controls, a sink or a beat table
+still rebuild fresh, and so, for now, does an instance playing voices.
+
 An edit may be applied at once, or timed like a control request on a
 sample, a beat or a condition (`swap_module_at`, `apply_edits_at`,
 `reload_at`; the wire's `EditWhen`). A timed edit's document change is
