@@ -11,7 +11,7 @@ fn piece(definition: &serde_json::Value) -> Invention {
 }
 
 /// The pad voice as `pad` built from `config`, into the dac.
-fn voiced(definition: &serde_json::Value, config: serde_json::Value) -> Invention {
+pub(super) fn voiced(definition: &serde_json::Value, config: serde_json::Value) -> Invention {
     let piece = serde_json::json!({
         "version": "1.0.0",
         "developments": [{ "name": "pad_voice", "definition": definition }],
@@ -26,7 +26,7 @@ fn voiced(definition: &serde_json::Value, config: serde_json::Value) -> Inventio
     serde_json::from_value(piece).unwrap()
 }
 
-fn pad() -> serde_json::Value {
+pub(super) fn pad() -> serde_json::Value {
     serde_json::from_str(include_str!(
         "../../../../tests/fixtures/voices/pad_voice.json"
     ))
@@ -34,7 +34,7 @@ fn pad() -> serde_json::Value {
 }
 
 /// The pad voice with one more inner module, an lfo wired to nothing.
-fn spare() -> serde_json::Value {
+pub(super) fn spare() -> serde_json::Value {
     let mut spare = pad();
     spare["modules"]
         .as_array_mut()
@@ -45,7 +45,7 @@ fn spare() -> serde_json::Value {
     spare
 }
 
-fn peak(block: &[f32]) -> f32 {
+pub(super) fn peak(block: &[f32]) -> f32 {
     block.iter().fold(0.0, |peak, x| peak.max(x.abs()))
 }
 
@@ -236,5 +236,61 @@ fn an_instance_playing_voices_keeps_its_notes_through_an_edit() {
     assert_eq!(
         running.get_control("pad", "release").unwrap(),
         ControlValue::Number(8.0)
+    );
+}
+
+/// The largest sample-to-sample step of `heard` over `span`.
+pub(super) fn largest_step(heard: &[f32], span: std::ops::Range<usize>) -> f32 {
+    span.map(|at| (heard[at] - heard[at - 1]).abs())
+        .fold(0.0, f32::max)
+}
+
+/// Four notes on the pad at four voices, each released into its long
+/// release; then a shrink to two voices, and `then` (each a definition and
+/// the instance's config, reloaded in turn) landing in the same block. Ten
+/// blocks before the shrink, and twenty from it on.
+pub(super) fn shrunk_then(then: &[(serde_json::Value, serde_json::Value)]) -> Vec<f32> {
+    let four = serde_json::json!({ "voice_count": 4 });
+    let two = serde_json::json!({ "voice_count": 2 });
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(voiced(&pad(), four))
+        .unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    pump.render(2);
+    for frequency in [220.0, 277.0, 330.0, 440.0] {
+        running
+            .set_module_input("pad", "frequency", frequency)
+            .unwrap();
+        running.set_module_input("pad", "gate", 1.0).unwrap();
+        pump.render(50);
+        running.set_module_input("pad", "gate", 0.0).unwrap();
+        pump.render(10);
+    }
+    let mut heard = pump.render(10);
+    running.reload(voiced(&pad(), two)).expect("shrinks");
+    for (definition, config) in then {
+        running
+            .reload(voiced(definition, config.clone()))
+            .expect("edits");
+    }
+    heard.extend(pump.render(20));
+    heard
+}
+
+#[test]
+fn voices_ringing_out_fade_at_an_edit_landing_with_the_shrink() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let two = serde_json::json!({ "voice_count": 2 });
+    let ringing = shrunk_then(&[]);
+    let edited = shrunk_then(&[(spare(), two)]);
+    let edit = 10 * 64;
+    assert_eq!(ringing[..edit], edited[..edit]);
+    // They fade from where they were heard: no step at the edit larger
+    // than the music's own.
+    let theirs = largest_step(&ringing, edit - 64..edit + 64);
+    let step = largest_step(&edited, edit..edit + 64);
+    assert!(
+        step <= 1.5 * theirs + 1.0e-4,
+        "a step of {step} at the edit, against {theirs}"
     );
 }
