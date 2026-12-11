@@ -62,7 +62,7 @@ fn unity_ratios_reconstruct_the_source() {
     // to its natural continuation, so unity playback matches the source.
     let mut max_err = 0.0f32;
     for (i, (l, _)) in out.iter().enumerate() {
-        max_err = max_err.max((l - sample.left[i]).abs());
+        max_err = max_err.max((l - sample.frame_at(i).0).abs());
     }
     assert!(max_err < 1e-3, "unity reconstruction error {}", max_err);
 }
@@ -103,7 +103,8 @@ fn pitch_ratio_shifts_pitch_without_changing_duration() {
             .count() as f32
     };
     let out_left: Vec<f32> = out[256..4096].iter().map(|frame| frame.0).collect();
-    let source_crossings = count_crossings(&sample.left[256..4096]);
+    let source_left: Vec<f32> = (256..4096).map(|i| sample.frame_at(i).0).collect();
+    let source_crossings = count_crossings(&source_left);
     let out_crossings = count_crossings(&out_left);
     let ratio = out_crossings / source_crossings;
     assert!(
