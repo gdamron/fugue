@@ -307,7 +307,7 @@ impl DevelopmentModule {
                 }
             }
         }
-        self.take_leaving(previous, count, old_count, false);
+        self.take_leaving(previous, count, old_count);
         let age = previous.graph.current_sample;
         self.graph.current_sample = age;
         self.output_buffers

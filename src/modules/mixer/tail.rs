@@ -203,6 +203,16 @@ impl Tails {
         }
     }
 
+    /// Channel `ch`'s covered tail is dropped: what it would have played
+    /// out leaves another way.
+    pub(super) fn forget(&mut self, ch: usize) {
+        if let Some(departure) = self.departures.get_mut(ch) {
+            if departure.waiting == Waiting::Covered {
+                departure.waiting = Waiting::None;
+            }
+        }
+    }
+
     /// Channel `ch`'s input loses its connection: a tail its connection
     /// covered waits to play out again. Returns whether there was one.
     pub(super) fn uncover(&mut self, ch: usize) -> bool {

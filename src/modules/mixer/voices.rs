@@ -50,6 +50,13 @@ impl Mixer {
         self.tails.cover(ch);
     }
 
+    /// The voice whose departure waits on channel `ch`, kept heard (see
+    /// [`keep_heard`](Self::keep_heard)), leaves another way: the departure
+    /// is dropped, so no mixer carrying this one on plays it. Audio thread.
+    pub(crate) fn forget_heard(&mut self, ch: usize) {
+        self.tails.forget(ch);
+    }
+
     /// What this mixer last heard of channel `ch`'s input. Audio thread.
     pub(crate) fn channel_heard(&self, ch: usize) -> Heard {
         self.tails.heard(ch)

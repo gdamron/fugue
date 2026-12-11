@@ -162,6 +162,13 @@ impl Leaving {
         (self.awake, self.held)
     }
 
+    /// Each voice it holds leaving, ringing or rested.
+    pub(super) fn held_voices(&mut self) -> impl Iterator<Item = &mut GraphModule> {
+        self.slots[..self.held]
+            .iter_mut()
+            .map(|slot| &mut slot.voice)
+    }
+
     /// Whether a leaving voice still rings.
     pub(in crate::invention::development) fn rings(&self) -> bool {
         self.awake > 0
@@ -172,16 +179,14 @@ impl DevelopmentModule {
     /// Takes the voices leaving `previous` that may still sound, as this
     /// instance takes it over at `count` voices from `old_count`: those
     /// it had leaving still ringing, oldest first, then its voices
-    /// `count..old_count`. Past the budget the oldest fade out, and so do
-    /// all it had leaving when they are `faded` (built from a definition the
-    /// change touched). Audio thread, after the summing mixers took over:
-    /// allocates, frees and locks nothing.
+    /// `count..old_count`. Past the budget the oldest fade out. Audio
+    /// thread, after the summing mixers took over: allocates, frees and
+    /// locks nothing.
     pub(super) fn take_leaving(
         &mut self,
         previous: &mut DevelopmentModule,
         count: usize,
         old_count: usize,
-        faded: bool,
     ) {
         let Some(mine) = self.carry.leaving.as_mut() else {
             return;
@@ -209,10 +214,7 @@ impl DevelopmentModule {
         let dropping = dropped.iter().filter(|&&rings| rings).count();
         let theirs = previous.carry.leaving.as_mut();
         let ringing = theirs.as_ref().map_or(0, |theirs| theirs.awake);
-        let mut over = match faded {
-            true => ringing,
-            false => (ringing + dropping).saturating_sub(BUDGET),
-        };
+        let mut over = (ringing + dropping).saturating_sub(BUDGET);
         if let Some(theirs) = theirs {
             for slot in &mut theirs.slots[..theirs.awake] {
                 // Heard on a channel whose departure still waits: the
@@ -263,6 +265,38 @@ impl DevelopmentModule {
             mine.held += 1;
         }
         mine.awake = mine.held;
+    }
+
+    /// Fades every voice `previous` had leaving, built from a definition the
+    /// change touched, through the summing mixers this instance at `count`
+    /// voices kept from it, as a voice past the budget fades: once. A voice
+    /// heard on a channel whose departure the shrink dropped for it, and
+    /// which no block has played since, takes that departure's place, so a
+    /// later change carrying the mixers on cannot play it as well. Its own
+    /// slots, when it has any, hold none, and know which of its voices
+    /// have played, as [`take_leaving`](Self::take_leaving)'s do. Audio
+    /// thread: allocates, frees and locks nothing.
+    pub(super) fn fade_leaving(&mut self, previous: &mut DevelopmentModule, count: usize) {
+        let played = previous.carry.played;
+        let theirs = previous.carry.leaving.as_ref();
+        if let Some(mine) = self.carry.leaving.as_mut() {
+            let heard = match played {
+                true => count,
+                false => theirs.map_or(0, |theirs| theirs.heard.min(count)),
+            };
+            (mine.held, mine.awake, mine.heard) = (0, 0, heard);
+        }
+        let Some(theirs) = theirs else {
+            return;
+        };
+        for slot in &theirs.slots[..theirs.awake] {
+            if let Some(ch) = slot.channel.filter(|_| !played) {
+                for (_, mixer) in sums(&mut self.graph, count) {
+                    mixer.forget_heard(ch);
+                }
+            }
+            fade(&mut self.graph, count, slot);
+        }
     }
 
     /// Plays the voices still ringing out over `frames` frames, after the
