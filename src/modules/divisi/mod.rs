@@ -12,8 +12,10 @@
 //! `frequency` and `velocity` are **latched** onto that voice's outputs for
 //! the life of the note, so a ringing tail keeps its pitch and level while
 //! later notes play. The falling edge gates off the most recently allocated
-//! voice. Stealing a voice whose gate is still high forces its gate low for
-//! one sample so the downstream envelope retriggers.
+//! voice. A finite mono gate falls before it rises again, so the voice a note
+//! claims, stolen or not, has already been gated off: a re-struck voice's
+//! envelope retriggers on that fall, the one low sample of the gate itself (as
+//! short as one sample when the input gate is). Nothing is dipped on top of it.
 //!
 //! With `reuse_pitch` on, a note goes instead to the voice last given its
 //! pitch (within one cent), so a key struck twice hits the same voice again,
@@ -289,8 +291,11 @@ impl Module for Divisi {
 
                 let gi = self.gate_index(v);
                 if self.gate_state[v] > 0.5 {
-                    // Stealing a still-gated voice: a one-sample dip so its
-                    // envelope sees a fresh rising edge.
+                    // A finite mono gate has always fallen, gating its voice
+                    // off, before it rises again, so no such stream reaches
+                    // this branch. A NaN gate fires neither edge and can
+                    // strand a gated voice: the one-sample dip then gives its
+                    // envelope a fresh rising edge.
                     self.outputs[gi][i] = 0.0;
                     if i + 1 < frames {
                         self.outputs[gi][i + 1..frames].fill(1.0);

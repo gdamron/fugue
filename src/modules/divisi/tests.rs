@@ -47,57 +47,58 @@ fn gate_routes_to_current_voice() {
 }
 
 #[test]
-fn steal_oldest_wraps_and_dips_still_gated_voice() {
+fn steal_oldest_wraps_round_the_pool() {
     let mut divisi = Divisi::new(2);
-    // Two held notes exhaust the pool (release each so the line is mono,
-    // but keep voice 1's gate high by re-striking without a gate-off:
-    // instead, exhaust with gate-offs, then verify wrap order).
+    // Three notes through a pool of two: the third wraps onto voice 0.
     strike(&mut divisi, 100.0, 1.0, 2, 1);
     strike(&mut divisi, 200.0, 1.0, 2, 1);
     strike(&mut divisi, 300.0, 1.0, 2, 1);
-    // Third note wrapped onto voice 1.
+    // The third note wrapped onto the first voice.
     assert_eq!(divisi.get_output("frequency.0").unwrap(), 300.0);
     assert_eq!(divisi.get_output("frequency.1").unwrap(), 200.0);
 
-    // Steal a voice whose gate is still high: voice 2 is next; hold a
-    // note (no gate-off), then strike again twice to wrap onto it.
+    // Voice 1 is next. Each strike below ends in its own gate-off, so the
+    // voice a later strike claims has always been gated off already.
     divisi.set_input("frequency", 400.0).unwrap();
     divisi.set_input("gate", 1.0).unwrap();
-    divisi.process(1); // voice 2, gate high
+    divisi.process(1); // voice 1, gate high
     assert_eq!(divisi.get_output("gate.1").unwrap(), 1.0);
     divisi.set_input("gate", 0.0).unwrap();
     divisi.process(1);
     divisi.set_input("frequency", 500.0).unwrap();
     divisi.set_input("gate", 1.0).unwrap();
-    divisi.process(1); // voice 1 again
-                       // Voice 1's gate is still high; the next strike steals it mid-gate.
+    divisi.process(1); // voice 0 again
     divisi.set_input("gate", 0.0).unwrap();
     divisi.process(1);
     divisi.set_input("gate", 1.0).unwrap();
-    divisi.process(1); // voice 2
+    divisi.process(1); // voice 1
     divisi.set_input("gate", 0.0).unwrap();
     divisi.process(1);
     divisi.set_input("gate", 1.0).unwrap();
-    // This strike lands on voice 1 — currently un-gated, plain rise.
+    // This strike lands on voice 0, gated off already: a plain rise.
     divisi.process(1);
     assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
 }
 
 #[test]
-fn stealing_gated_voice_emits_one_sample_dip() {
+fn restriking_a_voice_retriggers_through_the_gates_own_fall() {
     let mut divisi = Divisi::new(1);
     divisi.set_input("frequency", 220.0).unwrap();
     divisi.set_input("gate", 1.0).unwrap();
     divisi.process(1);
     assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
 
-    // Re-strike the single voice while its gate is still high: the pool
-    // wraps onto it and must dip for exactly one sample.
+    // Re-strike the single voice: the pool wraps onto it, but its gate was
+    // already gated off at the note-off, so nothing is stolen mid-gate and
+    // the only low sample is the input gate's own.
     divisi.set_input("gate", 0.0).unwrap();
     divisi.process(1);
+    assert_eq!(divisi.get_output("gate.0").unwrap(), 0.0, "the fall");
+    assert_eq!(divisi.gate_state[0], 0.0, "nothing is still gated");
     divisi.set_input("gate", 1.0).unwrap();
     divisi.process(1);
-    assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0);
+    assert_eq!(divisi.get_output("gate.0").unwrap(), 1.0, "the rise");
+    assert_eq!(divisi.get_output("frequency.0").unwrap(), 220.0);
 }
 
 #[test]
