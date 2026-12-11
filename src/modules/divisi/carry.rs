@@ -1,7 +1,8 @@
 //! What a `divisi` rebuilt at another voice count takes over from the one
 //! it replaces, for a development instance whose voice count changes while
-//! it plays (see `crate::invention::development::carry`). Only that change
-//! calls it: a `divisi` swapped on its own starts fresh.
+//! it plays (see `crate::invention::development::carry`), or whose
+//! `reuse_pitch` changes (at the same count). Only those changes call it:
+//! a `divisi` swapped on its own starts fresh.
 //!
 //! Voices `0..min(old, new)` keep their latched pitch, level and gate and
 //! the strike that last claimed them. The next note goes where it would

@@ -36,10 +36,12 @@ use std::sync::Arc;
 
 use super::super::control_surface::DevelopmentControlSurface;
 use super::super::{DevelopmentFactory, DevelopmentModule};
-use super::{development_mut, next_token};
+use super::leaving::Leaving;
+use super::{development_mut, next_token, voice, DIVISI};
 use crate::control_request::{apply_declared, holds_state, ControlIndex};
 use crate::factory::{GraphModule, ModuleBuildResult};
 use crate::invention::runtime::ControlSurfaceInstance;
+use crate::modules::divisi::Divisi;
 use crate::{Invention, Module, MAX_BLOCK};
 
 /// What the surface of an instance knows of how it was built: its token,
@@ -61,6 +63,9 @@ pub(super) struct Keep {
     from: u64,
     moves: Box<[(usize, usize)]>,
     takes: Box<[(usize, usize)]>,
+    /// Whether the voices ringing out fade, built from a definition the
+    /// change touched, rather than ring on in this instance.
+    fades: bool,
     /// Shared with its surface, cleared once it has taken them over.
     waiting: Arc<AtomicBool>,
 }
@@ -149,11 +154,9 @@ fn hash(value: &impl Hash) -> u64 {
 /// The control thread's half of the one decision (see the module docs):
 /// points `instance`, just built for a change planned to keep what it
 /// leaves of the instance whose surface is `running`, and its `surface`,
-/// at that instance. Returns whether it did; when it did not (either is
-/// not a development instance marked by its factory, either plays voices,
-/// their ports differ, the instance holds a module reaching outside its
-/// own, or no inner module is kept), neither is touched and the change
-/// rebuilds the instance fresh.
+/// at that instance. Returns whether it did; when it did not (see
+/// [`keep_in`]), neither is touched and the change rebuilds the instance
+/// fresh.
 pub(crate) fn keep_over(
     instance: &mut GraphModule,
     surface: &mut Option<ControlSurfaceInstance>,
@@ -162,35 +165,51 @@ pub(crate) fn keep_over(
     let running = running
         .as_any()
         .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
-    let Some((running, theirs)) = running.and_then(|r| Some((r, r.shape.as_ref()?))) else {
-        return false;
-    };
-    let Some(module) = development_mut(instance.module_mut()) else {
-        return false;
-    };
+    let built = (surface.as_mut())
+        .and_then(Arc::get_mut)
+        .and_then(|surface| surface.as_any_mut())
+        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
+    match (development_mut(instance.module_mut()), built, running) {
+        (Some(module), Some(built), Some(running)) => keep_in(module, built, running),
+        _ => false,
+    }
+}
+
+/// Points `module`, built with surface `built`, at the instance whose
+/// surface is `running`: it keeps each inner module the change left as it
+/// was, and a nested development the change touched keeps what it can of
+/// the one it replaces, in turn. Refuses, touching nothing, when either is
+/// unmarked, their ports differ, it holds a module reaching outside its
+/// own, only one plays voices or they play a different number, or nothing
+/// inside it is kept.
+fn keep_in(
+    module: &mut DevelopmentModule,
+    built: &mut DevelopmentControlSurface,
+    running: &DevelopmentControlSurface,
+) -> bool {
     let reaches_out = |m: &GraphModule| {
         matches!(m, GraphModule::Sink(_))
             || !m.module().control_targets().is_empty()
             || m.module().beat_table().is_some()
     };
-    let voiced = module.carry.voiced.is_some() || running.voiced.is_some();
-    if voiced || module.graph.modules.iter().any(reaches_out) {
+    if module.graph.modules.iter().any(reaches_out) {
         return false;
     }
-    let built = (surface.as_mut())
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    let Some(built) = built else {
+    let voiced = match (&module.carry.voiced, &running.voiced) {
+        (None, None) => None,
+        (Some(mine), Some(theirs))
+            if mine.count == theirs.count && mine.outputs == theirs.outputs =>
+        {
+            Some((mine.count, mine.outputs))
+        }
+        _ => return false,
+    };
+    let (Some(mine), Some(theirs)) = (&built.shape, &running.shape) else {
         return false;
     };
-    let Some(mine) = built
-        .shape
-        .as_ref()
-        .filter(|mine| mine.ports == theirs.ports)
-    else {
+    if mine.ports != theirs.ports {
         return false;
-    };
+    }
     let ids = &running.order.ids;
     let pairs: Vec<(usize, usize)> = (built.order.ids.iter().enumerate())
         .filter_map(|(at, id)| Some((at, ids.iter().position(|theirs| theirs == id)?)))
@@ -198,8 +217,16 @@ pub(crate) fn keep_over(
         .collect();
     let same = |&(at, from): &(usize, usize)| mine.prints.get(at) == theirs.prints.get(from);
     let moves: Box<[(usize, usize)]> = pairs.iter().copied().filter(same).collect();
-    let takes = pairs.iter().copied().filter(|pair| !same(pair)).collect();
-    if moves.is_empty() {
+    let takes: Box<[(usize, usize)]> = pairs.iter().copied().filter(|pair| !same(pair)).collect();
+    let from = theirs.token;
+    // The voices a definition edit touched keep what they can, each of
+    // the voice it replaces; the voices ringing out, built from the old
+    // definition, fade.
+    let mut nested = false;
+    for &(at, from) in takes.iter() {
+        nested |= keep_nested(module, built, running, at, from);
+    }
+    if moves.is_empty() && !nested {
         return false;
     }
     let kept: Vec<String> = (moves.iter())
@@ -208,13 +235,61 @@ pub(crate) fn keep_over(
     built.follow(running, kept.into_iter());
     let waiting = Arc::new(AtomicBool::new(true));
     built.keeping = Some(waiting.clone());
+    let fades = voiced.is_some() && !moves.iter().any(|&(at, _)| at == voice(0));
+    if let Some((count, outputs)) = voiced {
+        module.carry.leaving = Leaving::new(&module.graph, count, outputs);
+    }
     module.carry.keep = Some(Keep {
-        from: theirs.token,
+        from,
         moves,
         takes,
+        fades,
         waiting,
     });
     true
+}
+
+/// Points the nested development at `at` in `module`, which the change
+/// touched, at the one at `from` in the running instance: see [`keep_in`].
+/// Its surface is shared with `built`'s directory, which lends it for the
+/// call.
+fn keep_nested(
+    module: &mut DevelopmentModule,
+    built: &mut DevelopmentControlSurface,
+    running: &DevelopmentControlSurface,
+    at: usize,
+    from: usize,
+) -> bool {
+    let (Some(id), Some(theirs)) = (
+        built.order.ids.get(at).cloned(),
+        running.order.ids.get(from),
+    ) else {
+        return false;
+    };
+    let theirs = (running.surfaces.get(theirs))
+        .and_then(|surface| surface.as_any())
+        .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
+    let (Some(theirs), Some(nested)) = (
+        theirs,
+        development_mut(module.graph.modules[at].module_mut()),
+    ) else {
+        return false;
+    };
+    let directory = built.directory.clone();
+    let mut directory = directory.lock().unwrap();
+    let Some((index, key, lent)) = directory.shift_remove_full(&id) else {
+        return false;
+    };
+    drop(lent);
+    let mine = (built.surfaces.get_mut(&id))
+        .and_then(Arc::get_mut)
+        .and_then(|surface| surface.as_any_mut())
+        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
+    let kept = mine.is_some_and(|mine| keep_in(nested, mine, theirs));
+    if let Some(surface) = built.surfaces.get(&id) {
+        directory.shift_insert(index, key, surface.clone());
+    }
+    kept
 }
 
 impl DevelopmentModule {
@@ -267,13 +342,32 @@ impl DevelopmentModule {
                 module.set_input_connected(route.to_port, true);
             }
         }
+        // A `divisi` the change touched (its `reuse_pitch`) gives the next
+        // notes out as the one it replaces would have, and ends the notes
+        // that one gave.
+        if keep.takes.iter().any(|&(at, _)| at == DIVISI) {
+            let old_divisi = old.modules[DIVISI].module().as_any();
+            let new_divisi = graph.modules[DIVISI].module_mut().as_any_mut();
+            if let (Some(new), Some(old)) = (
+                new_divisi.and_then(|a| a.downcast_mut::<Divisi>()),
+                old_divisi.and_then(|a| a.downcast_ref::<Divisi>()),
+            ) {
+                new.carry_voices_from(old);
+            }
+        }
+        let fades = keep.fades;
+        if let Some(count) = self.carry.voiced.as_ref().map(|voiced| voiced.count) {
+            self.take_leaving(previous, count, count, fades);
+        }
         self.graph.current_sample = previous.graph.current_sample;
         self.output_buffers
             .copy_from_slice(&previous.output_buffers);
         // A value written to an input that stays unpatched holds across, a
         // held gate included (the install keeps it, as for a survivor).
         self.input_buffers.copy_from_slice(&previous.input_buffers);
-        keep.waiting.store(false, Ordering::Release);
+        if let Some(keep) = &self.carry.keep {
+            keep.waiting.store(false, Ordering::Release);
+        }
         true
     }
 }

@@ -112,19 +112,27 @@ other respect, so it can be timed.
 
 Any other reload that rebuilds a development instance in place, of the
 same type (a change to its definition, or to a config key no control
-takes), keeps the inner modules the change leaves as they were, as a
-reload keeps the top-level modules it leaves alone: an inner module whose
-type, config in the definition and inner wiring are unchanged plays on,
-so a held note goes on sounding, while one the change touched is rebuilt
-as a top-level module would be: a mixer glides from the levels it was
-heard at to its new ones, sounding no channel twice, and any other starts
-fresh. The instance's values follow the document: a value written to it
-before the change returns to the new config's, its holds are cleared and
-the requests waiting for it are refused, as for any rebuild, so the reply
-lists it in `swapped` but not in `carried`. The same one decision, against
-the same running instance, makes it. A `swap_module`, a type change, and
-an instance holding a module that writes controls, a sink or a beat table
-still rebuild fresh, and so, for now, does an instance playing voices.
+takes, such as `reuse_pitch`), keeps the inner modules the change leaves
+as they were, as a reload keeps the top-level modules it leaves alone: an
+inner module whose type, config in the definition and inner wiring are
+unchanged plays on, so a held note goes on sounding, while one the change
+touched is rebuilt as a top-level module would be: a mixer glides from
+the levels it was heard at to its new ones, sounding no channel twice,
+and any other starts fresh. The instance's values follow the document: a
+value written to it before the change returns to the new config's, its
+holds are cleared and the requests waiting for it are refused, as for any
+rebuild, so the reply lists it in `swapped` but not in `carried`. The same
+one decision, against the same running instance, makes it. A
+`swap_module`, a type change, and an instance holding a module that
+writes controls, a sink or a beat table still rebuild fresh.
+
+An instance playing voices keeps them the same way, at the same count:
+a `reuse_pitch` change keeps every voice playing, and the voices still
+ringing out after a shrink ring on; a definition edit rebuilds each voice
+keeping what the edit left of it, and the voices ringing out, built from
+the old definition, fade as a removed mixer channel does. Changing the
+count together with any other key, or adding or removing `voice_count`,
+rebuilds the instance fresh.
 
 An edit may be applied at once, or timed like a control request on a
 sample, a beat or a condition (`swap_module_at`, `apply_edits_at`,

@@ -172,14 +172,16 @@ impl DevelopmentModule {
     /// Takes the voices leaving `previous` that may still sound, as this
     /// instance takes it over at `count` voices from `old_count`: those
     /// it had leaving still ringing, oldest first, then its voices
-    /// `count..old_count`. Past the budget the oldest fade out. Audio
-    /// thread, after the summing mixers took over: allocates, frees and
-    /// locks nothing.
+    /// `count..old_count`. Past the budget the oldest fade out, and so do
+    /// all it had leaving when they are `faded` (built from a definition the
+    /// change touched). Audio thread, after the summing mixers took over:
+    /// allocates, frees and locks nothing.
     pub(super) fn take_leaving(
         &mut self,
         previous: &mut DevelopmentModule,
         count: usize,
         old_count: usize,
+        faded: bool,
     ) {
         let Some(mine) = self.carry.leaving.as_mut() else {
             return;
@@ -207,7 +209,10 @@ impl DevelopmentModule {
         let dropping = dropped.iter().filter(|&&rings| rings).count();
         let theirs = previous.carry.leaving.as_mut();
         let ringing = theirs.as_ref().map_or(0, |theirs| theirs.awake);
-        let mut over = (ringing + dropping).saturating_sub(BUDGET);
+        let mut over = match faded {
+            true => ringing,
+            false => (ringing + dropping).saturating_sub(BUDGET),
+        };
         if let Some(theirs) = theirs {
             for slot in &mut theirs.slots[..theirs.awake] {
                 // Heard on a channel whose departure still waits: the

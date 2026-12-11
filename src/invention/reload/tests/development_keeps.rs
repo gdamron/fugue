@@ -7,11 +7,16 @@ use crate::invention::manual_backend::start_manual;
 
 /// The pad voice as `pad`, into the dac.
 fn piece(definition: &serde_json::Value) -> Invention {
+    voiced(definition, serde_json::json!({}))
+}
+
+/// The pad voice as `pad` built from `config`, into the dac.
+fn voiced(definition: &serde_json::Value, config: serde_json::Value) -> Invention {
     let piece = serde_json::json!({
         "version": "1.0.0",
         "developments": [{ "name": "pad_voice", "definition": definition }],
         "modules": [
-            { "id": "pad", "type": "pad_voice" },
+            { "id": "pad", "type": "pad_voice", "config": config },
             { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
         ],
         "connections": [
@@ -193,4 +198,43 @@ fn a_changed_inner_mixer_glides_to_its_new_level_without_sounding_twice() {
     for at in edit + 960..edit + 20 * 64 {
         assert!((edited[at] - 0.5 * alone[at]).abs() < 1.0e-6, "sample {at}");
     }
+}
+
+#[test]
+fn an_instance_playing_voices_keeps_its_notes_through_an_edit() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let eight = |reuse: bool| serde_json::json!({ "voice_count": 8, "reuse_pitch": reuse });
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(voiced(&pad(), eight(false)))
+        .unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    pump.render(2);
+    // Two notes, the first released into its long release, the second
+    // held.
+    for (frequency, gate) in [(220.0, 1.0), (220.0, 0.0), (330.0, 1.0)] {
+        running
+            .set_module_input("pad", "frequency", frequency)
+            .unwrap();
+        running.set_module_input("pad", "gate", gate).unwrap();
+        pump.render(100);
+    }
+    let before = peak(&pump.render(10));
+    for (edited, config) in [(spare(), eight(false)), (spare(), eight(true))] {
+        let report = running.reload(voiced(&edited, config)).expect("reloads");
+        assert_eq!(report.swapped, ["pad"]);
+        assert!(report.carried.is_empty(), "{:?}", report.carried);
+        let after = peak(&pump.render(10));
+        assert!(
+            after > 0.9 * before,
+            "the notes play on: {before} -> {after}"
+        );
+    }
+    // A note off after the edits ends the held note, on the voice that
+    // holds it.
+    running.set_module_input("pad", "gate", 0.0).unwrap();
+    pump.render(1);
+    assert_eq!(
+        running.get_control("pad", "release").unwrap(),
+        ControlValue::Number(8.0)
+    );
 }
