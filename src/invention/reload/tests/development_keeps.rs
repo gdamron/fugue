@@ -126,3 +126,71 @@ fn a_definition_edit_that_changes_every_inner_module_starts_fresh() {
     assert_eq!(report.swapped, ["pad"]);
     assert_eq!(peak(&pump.render(1)), 0.0, "a fresh pad starts silent");
 }
+
+/// The pad voice with an inner mixer between its vca and its output, at
+/// `master`.
+fn mixed(master: f64) -> serde_json::Value {
+    let mut mixed = pad();
+    mixed["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "out", "type": "mixer",
+            "config": { "channel_count": 1, "levels": [1.0], "master": master }
+        }));
+    mixed["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "from": "vca", "from_port": "audio", "to": "out", "to_port": "audio.0"
+        }));
+    mixed["outputs"] = serde_json::json!([
+        { "name": "audio", "from": "out", "from_port": "audio_left" }
+    ]);
+    mixed
+}
+
+/// A note held on the pad as `definition`, reloaded as `edited` after 400
+/// blocks when given: the 420 blocks heard.
+fn held(definition: &serde_json::Value, edited: Option<serde_json::Value>) -> Vec<f32> {
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(piece(definition))
+        .unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    running.set_module_input("pad", "frequency", 220.0).unwrap();
+    running.set_module_input("pad", "gate", 1.0).unwrap();
+    let mut heard = pump.render(400);
+    if let Some(edited) = edited {
+        running.reload(piece(&edited)).expect("reloads");
+    }
+    heard.extend(pump.render(20));
+    heard
+}
+
+#[test]
+fn a_changed_inner_mixer_glides_to_its_new_level_without_sounding_twice() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let alone = held(&mixed(1.0), None);
+    let edited = held(&mixed(1.0), Some(mixed(0.5)));
+    let edit = 400 * 64;
+    assert_eq!(alone[..edit], edited[..edit]);
+    // Never above what it was, sample by sample: the channel it kept is
+    // not heard twice, as a departing tail and as its source again.
+    for at in edit..edit + 960 {
+        assert!(
+            edited[at].abs() <= alone[at].abs() + 1.0e-6,
+            "sample {at}: {} against {}",
+            edited[at],
+            alone[at]
+        );
+    }
+    // It glides from where it was heard: a fresh mixer would halve it at
+    // once.
+    let sum = |heard: &[f32]| heard.iter().map(|x| x.abs()).sum::<f32>();
+    let first = edit..edit + 32;
+    assert!(sum(&edited[first.clone()]) > 0.9 * sum(&alone[first]));
+    // And settles at its new level.
+    for at in edit + 960..edit + 20 * 64 {
+        assert!((edited[at] - 0.5 * alone[at]).abs() < 1.0e-6, "sample {at}");
+    }
+}
