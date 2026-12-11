@@ -145,7 +145,7 @@ pub struct MutationTicket {
 }
 
 /// What a client may resend automatically when a request's outcome is
-/// unknown. See the [module docs](self).
+/// unknown. See the module docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayPolicy {
     /// No lasting effect, or an effect that repeating reproduces exactly.
@@ -413,7 +413,7 @@ impl MutationLedger {
     /// Advance the revision before recording for any command that may have
     /// changed state, including one that failed part-way. A command whose
     /// `after` equals the revision it ran at is taken to have changed nothing
-    /// (see the [module docs](self)).
+    /// (see the module docs).
     pub fn record(
         &mut self,
         pending: PendingMutation,

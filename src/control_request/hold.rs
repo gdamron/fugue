@@ -57,7 +57,7 @@
 //! # State
 //!
 //! One word per declared control, in its module's
-//! [`ControlCells`](super::ControlCells), allocated as the module is built:
+//! [`ControlCells`], allocated as the module is built:
 //! so the state is fixed-size, capped at the table's length, and a write to
 //! an index past it is refused before it gets here. It belongs to the
 //! instance: a module that survives an edit or a reload keeps its holds,

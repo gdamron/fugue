@@ -74,7 +74,7 @@ impl OutputBins {
 impl OutputTap {
     /// Reads every bin the audio thread summarised since the last read,
     /// merged into bins `samples_per_bin` wide (rounded up to a multiple of
-    /// [`TAP_BIN`]), at most [`MAX_TAP_BINS`] of them, the newest. A
+    /// `TAP_BIN`), at most [`MAX_TAP_BINS`] of them, the newest. A
     /// remainder too short for a whole bin waits for the next read.
     /// Control thread; never blocks the audio thread.
     pub fn read(&mut self, samples_per_bin: u32) -> OutputBins {

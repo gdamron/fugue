@@ -103,7 +103,7 @@ impl ModuleFactory for ChanceFactory {
 /// - `value_1..3`: each channel's value, 0 to 1, for modulation
 ///
 /// # Controls
-/// See [`controls`]: `mode`, `bias`, `spread`, `value_bias`, `steps`, `key`,
+/// See `controls`: `mode`, `bias`, `spread`, `value_bias`, `steps`, `key`,
 /// `scale`, `low_note`, `range`, `repetition`, `loop_length`, `seed`,
 /// `rate`, `jitter`.
 pub struct Chance {

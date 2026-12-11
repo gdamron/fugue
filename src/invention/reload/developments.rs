@@ -13,7 +13,7 @@ use crate::Invention;
 use crate::invention::builder::load_development_definition;
 
 /// Development definitions as loaded for a document, by declaration scope
-/// (see [`LoadedDevelopments`]). Path-based definitions are captured at load
+/// (see `LoadedDevelopments`). Path-based definitions are captured at load
 /// time so a later reload can detect that a file changed on disk, nested ones
 /// included.
 #[derive(Debug, Clone, Default)]
@@ -90,7 +90,7 @@ impl DevelopmentDefinitions {
     }
 
     /// How the development `path` names is declared, and its definition as
-    /// loaded (see [`LoadedDevelopments::find`]).
+    /// loaded (see `LoadedDevelopments::find`).
     pub fn development(
         &self,
         path: &[String],

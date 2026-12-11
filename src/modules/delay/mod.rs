@@ -7,8 +7,8 @@
 //! loop keeps them within ±1 even past unity feedback. The tempo arrives as
 //! a control or a patched `bpm` input (a clock's `bpm` output), never from
 //! the invention, so a delay set to a dotted eighth follows whatever clock
-//! it is patched to. Time changes never click (see [`heads`]), and `hold`
-//! freezes the last division into a loop (see [`hold`]).
+//! it is patched to. Time changes never click (see `heads`), and `hold`
+//! freezes the last division into a loop (see `hold`).
 //!
 //! # Example Invention
 //!
@@ -180,8 +180,8 @@ impl ModuleFactory for DelayFactory {
 /// - `bpm`: the tempo for `division` (default 120)
 /// - `feedback`: 0 to 1.1; past 1 the repeats self-oscillate, held within
 ///   ±1 by the soft clip. It glides, so it never clicks.
-/// - `glide`: `crossfade` (default) or `slew` (see [`heads`])
-/// - `hold`: stop recording and loop the last division (see [`hold`])
+/// - `glide`: `crossfade` (default) or `slew` (see `heads`)
+/// - `hold`: stop recording and loop the last division (see `hold`)
 /// - `time_mod_depth`: seconds of delay per unit of `time_mod`
 ///
 /// # Config

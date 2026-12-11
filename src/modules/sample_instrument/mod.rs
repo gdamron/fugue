@@ -78,11 +78,11 @@
 //!
 //! # Controls
 //!
-//! All declared (see [`controls`]): `release`, the `note_on` / `note_off`
+//! All declared (see `controls`): `release`, the `note_on` / `note_off`
 //! events, and per zone `root_note.N` (fixed), `asset.N` and `level.N`. A
 //! note written by a control thread is a request, applied at a block
 //! boundary in the order sent; a scheduler's notes are queued, every one
-//! kept, so a chord at one step plays whole (see [`controls`]).
+//! kept, so a chord at one step plays whole (see `controls`).
 //!
 //! # Inputs
 //! - `frequency`: Note pitch in Hz, latched at note-on

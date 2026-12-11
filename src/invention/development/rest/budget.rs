@@ -167,6 +167,7 @@ pub(crate) fn scopes_entered() -> u64 {
 
 #[cfg(test)]
 thread_local! {
+    /// Budget scopes this thread has entered, read by `scopes_entered`.
     static ENTERED: Cell<u64> = const { Cell::new(0) };
 }
 

@@ -3,7 +3,7 @@
 //! [`resolve_agent`] takes an agent reference (`id@requirement`) and a
 //! packages directory; [`resolve_agent_package`] takes an agent package on
 //! disk instead. Either reads only installed packages (see
-//! [`InstalledPackages`]), under the lockfile governing the calling thread
+//! `InstalledPackages`), under the lockfile governing the calling thread
 //! when a frozen session has one, and never the network. It runs on a
 //! control thread: on the audio thread it refuses (and panics in debug
 //! builds), and it shares no lock with audio code. It holds the packages

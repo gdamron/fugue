@@ -1,7 +1,7 @@
 //! Phaser: chains of first-order allpass stages whose corners sweep,
 //! mixed with the dry signal so the stages' phase cuts moving notches.
 //!
-//! Each side runs up to 12 stages (see [`chain`]) swept by one sine LFO,
+//! Each side runs up to 12 stages (see `chain`) swept by one sine LFO,
 //! the right side `stereo_phase` cycles ahead of the left, with feedback
 //! around the chain solved within the sample. The sweep runs at `rate`, or
 //! in time with a tempo (the `bpm` control or a patched `bpm` input) as a

@@ -48,7 +48,7 @@ impl Voices {
     pub(in crate::modules::resonator) fn clearable(&self, internal: bool) -> bool {
         self.wake
             .iter()
-            .all(|w| !w[STRING].awake && !(internal && w[SYMPATHETIC].awake))
+            .all(|w| !(w[STRING].awake || (internal && w[SYMPATHETIC].awake)))
     }
 
     /// Puts every voice to sleep as it falls asleep by itself, and empties

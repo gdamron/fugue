@@ -11,8 +11,8 @@
 //! On a control thread, from what the audio thread already reports: every
 //! request a front door submits is remembered (module, control and value)
 //! until its outcome arrives through the outcome channel, and an
-//! [`Applied`](crate::control_request::Outcome::Applied) or
-//! [`AppliedLate`](crate::control_request::Outcome::AppliedLate) outcome
+//! `Applied` or
+//! `AppliedLate` outcome
 //! carries the sample it applied at. Outcomes arrive in the order the audio
 //! thread applied them, so the log is in apply order too. The audio side
 //! does no extra work: it allocates, frees and locks nothing for the log.
@@ -216,7 +216,7 @@ pub struct RequestLog {
     /// Commits attempted on the graph at once during the session
     /// (structural edits, reloads and edit batches), whether or not they
     /// landed, and timed ones the log could not record (see
-    /// [`LoggedEdit::queued`]). A log from before timed edits were recorded
+    /// `LoggedEdit::queued`). A log from before timed edits were recorded
     /// counts those here too, so it still replays as inexact.
     #[serde(default)]
     pub edits: u64,

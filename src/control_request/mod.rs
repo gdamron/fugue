@@ -13,7 +13,7 @@
 //! timed on the engine's sample transport ([`Transport`]): now, at a
 //! sample, or some samples from submission, with an optional ttl.
 //!
-//! Every ordering argument lives in [`queue`](self::queue) and [`EventCounter`],
+//! Every ordering argument lives in [`queue`] and [`EventCounter`],
 //! and the `loom_tests` models check the shipped source files against loom's
 //! atomics and cells (the `sync` shim below), so modules never need one.
 //!

@@ -317,7 +317,7 @@ pub struct RunningInvention {
 
 impl RunningInvention {
     /// Returns whether a one-shot playthrough has ended (see
-    /// [`end_reached_in`]): observed via module controls, so it is safe to
+    /// `end_reached_in`): observed via module controls, so it is safe to
     /// poll from a control thread while audio runs.
     pub fn end_reached(&self, source: Option<&str>) -> Result<bool, String> {
         let surfaces = self.control_surfaces.lock().unwrap();

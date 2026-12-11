@@ -263,7 +263,7 @@ impl RunningInvention {
     ///
     /// A batch of `move_modules` and `name_modules` edits alone changes the
     /// retained document's layout and names and nothing else (see
-    /// [`Self::present_modules`]).
+    /// `Self::present_modules`).
     ///
     /// Refusals change nothing (no module, connection, control, document or
     /// event):

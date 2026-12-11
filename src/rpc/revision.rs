@@ -237,7 +237,7 @@ impl RpcCommand {
     /// revision when it runs. Whether a refused one still advances is
     /// [`advances_revision_after`](Self::advances_revision_after)'s to say.
     ///
-    /// The single definition of the rule described in the [module docs](self):
+    /// The single definition of the rule described in the module docs:
     /// structural commands always author; a control write authors only when
     /// its intent says so, which is what keeps a continuously running scheduler
     /// from invalidating every peer's structural edit. Read-only and
