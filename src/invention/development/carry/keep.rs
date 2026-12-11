@@ -10,7 +10,10 @@
 //! by id, and keeps each whose fingerprint is the same: its type, its
 //! config in the definition, what feeds it inside the instance and, for a
 //! development, every definition it plays, down through those inside it
-//! however declared (see [`Shape`]). The instance just built holds the running one's token and the pairs; as it installs, on
+//! however declared (see [`Shape`]), and that holds the payload (a sample)
+//! the document gives it, which a value following the document cannot
+//! replace on the audio thread. The instance just
+//! built holds the running one's token and the pairs; as it installs, on
 //! the audio thread, it takes over only the instance holding that token
 //! (`Module::take_over`), swapping each kept module, its buffers and its
 //! feedback carry in for the one it built. An inner module the change did
@@ -41,13 +44,14 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use super::super::control_surface::DevelopmentControlSurface;
+use super::super::control_surface::{AliasedControl, DevelopmentControlSurface};
 use super::super::{DevelopmentFactory, DevelopmentModule};
 use super::leaving::Leaving;
 use super::{development, development_mut, next_token, voice};
+use crate::control_request::{ControlIndex, DeclKind};
 use crate::factory::{GraphModule, ModuleBuildResult};
 use crate::invention::runtime::ControlSurfaceInstance;
-use crate::Invention;
+use crate::{ControlSurface, Invention, Module};
 
 mod install;
 
@@ -251,7 +255,14 @@ fn keep_in(
         .filter_map(|(at, id)| Some((at, ids.iter().position(|theirs| theirs == id)?)))
         .filter(|&(at, from)| mine.types.get(at) == theirs.types.get(from))
         .collect();
-    let same = |&(at, from): &(usize, usize)| mine.prints.get(at) == theirs.prints.get(from);
+    // Kept as it is, a module plays on with the payloads it holds (a
+    // sample written to it), which a value following the document cannot
+    // replace on the audio thread: one holding another than the
+    // document's is rebuilt.
+    let same = |&(at, from): &(usize, usize)| {
+        mine.prints.get(at) == theirs.prints.get(from)
+            && !payload_differs(module, built, running, (at, from))
+    };
     let moves: Box<[(usize, usize)]> = pairs.iter().copied().filter(same).collect();
     let takes: Box<[(usize, usize)]> = pairs.iter().copied().filter(|pair| !same(pair)).collect();
     let from = theirs.token;
@@ -265,13 +276,16 @@ fn keep_in(
         return false;
     }
     // The voices ringing out were built from the definition the running
-    // voices play: they fade only when the change touched it (read before
-    // the surface follows the voices it keeps).
+    // voices play: they fade when the change touched it, or when they may
+    // hold a sample the document no longer gives them (read before the
+    // surface follows the voices it keeps).
     let plays = |surface: &DevelopmentControlSurface| {
         let id = surface.order.ids.get(voice(0))?;
         shape_of(surface.surfaces.get(id)).map(|nested| nested.plays)
     };
-    let fades = voiced.is_some() && plays(built) != plays(running);
+    let fades = voiced.is_some()
+        && (plays(built) != plays(running)
+            || payload_differs(module, built, running, (voice(0), voice(0))));
     let kept: Vec<String> = (moves.iter())
         .map(|&(at, _)| built.order.ids[at].clone())
         .collect();
@@ -290,6 +304,97 @@ fn keep_in(
         waiting,
     });
     true
+}
+
+/// Whether the inner module at `at` in `module`, built with surface
+/// `built`, holds a payload (a sample) other than the one the module at
+/// `from` in the running instance, whose surface is `running`, plays: as
+/// its own surface says, or a name of the instance reaching it, through
+/// which a write records it. One a name shares with other payloads, at
+/// this level or in a development nested in it, counts as differing.
+/// Read as the change is planned: a sample written in the moment between
+/// the plan and the install is kept with the module, as the reply and the
+/// surface then report it, until the next edit (accepted: rare, and heard
+/// as written).
+fn payload_differs(
+    module: &DevelopmentModule,
+    built: &DevelopmentControlSurface,
+    running: &DevelopmentControlSurface,
+    (at, from): (usize, usize),
+) -> bool {
+    let (Some(id), Some(theirs)) = (built.order.ids.get(at), running.order.ids.get(from)) else {
+        return false;
+    };
+    let declared = module
+        .graph
+        .modules
+        .get(at)
+        .and_then(|m| m.module().declared());
+    let Some((table, _)) = declared else {
+        return false;
+    };
+    let payload = |key: &str| {
+        let decl = table.resolve(key).and_then(|index| table.decl(index));
+        decl.is_some_and(|(decl, _)| matches!(decl.kind, DeclKind::Payload))
+    };
+    let differs = |mine: &dyn ControlSurface, theirs: &dyn ControlSurface, key: &str| {
+        mine.get_control(key).ok() != theirs.get_control(key).ok()
+    };
+    // A name reaching several payloads records one value for all: what
+    // each holds cannot be told from it, so such a module is rebuilt.
+    let shared = |name: &str| reaches_several(&running.controls, name);
+    let named = (running.controls.iter())
+        .filter(|alias| alias.module_id == *theirs && payload(&alias.key))
+        .any(|alias| shared(&alias.meta.key) || differs(built, running, &alias.meta.key));
+    let inner =
+        (built.surfaces.get(id).zip(running.surfaces.get(theirs))).is_some_and(|(mine, theirs)| {
+            (0..table.len()).any(|index| {
+                let Some((decl, n)) = table.decl(ControlIndex(index as u16)) else {
+                    return false;
+                };
+                let key = match decl.indexed {
+                    true => format!("{}.{n}", decl.key),
+                    false => decl.key.to_string(),
+                };
+                matches!(decl.kind, DeclKind::Payload) && differs(&**mine, &**theirs, &key)
+            })
+        });
+    let nested = (module.graph.modules.get(at))
+        .is_some_and(|m| fans_out(m.module(), built.surfaces.get(id)));
+    named || inner || nested
+}
+
+/// Whether a name of the development `module`, whose surface is `surface`,
+/// or of one nested in it, reaches several payloads: one value is recorded
+/// for all, so what each holds cannot be told from it.
+fn fans_out(module: &dyn Module, surface: Option<&ControlSurfaceInstance>) -> bool {
+    let surface = surface
+        .and_then(|surface| surface.as_any())
+        .and_then(|surface| surface.downcast_ref::<DevelopmentControlSurface>());
+    let (Some(inner), Some(surface), Some((table, _))) =
+        (development(module), surface, module.declared())
+    else {
+        return false;
+    };
+    let shared = (0..table.len()).any(|index| {
+        table
+            .decl(ControlIndex(index as u16))
+            .filter(|(decl, _)| matches!(decl.kind, DeclKind::Payload))
+            .is_some_and(|(decl, _)| reaches_several(&surface.controls, &decl.key))
+    });
+    shared
+        || (surface.order.ids.iter().zip(&inner.graph.modules))
+            .any(|(id, nested)| fans_out(nested.module(), surface.surfaces.get(id)))
+}
+
+/// Whether the entries of the name `name` among `aliases` reach more than
+/// one control: several entries for one control record its value alike.
+fn reaches_several(aliases: &[AliasedControl], name: &str) -> bool {
+    let mut targets = (aliases.iter())
+        .filter(|alias| alias.meta.key == name)
+        .map(|alias| (&alias.module_id, &alias.key));
+    let first = targets.next();
+    targets.any(|target| Some(target) != first)
 }
 
 /// Points the nested development at `at` in `module`, which the change
