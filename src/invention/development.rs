@@ -436,7 +436,9 @@ impl Module for DevelopmentModule {
     /// instance, or the inner modules the change left as they were, when
     /// it was planned to keep them (see `carry`).
     fn take_over(&mut self, previous: &mut dyn Module) -> bool {
-        self.take_voices_from(previous) || self.keep_inner_from(previous)
+        let took = self.take_voices_from(previous) || self.keep_inner_from(previous);
+        self.installed();
+        took
     }
 
     fn apply_payload(

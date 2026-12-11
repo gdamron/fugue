@@ -43,11 +43,13 @@ impl DevelopmentModule {
             let built = old.modules[from].module();
             follow_document(graph.modules[at].module_mut(), built);
         }
+        let mut took = false;
         for &(at, from) in keep.takes.iter() {
             let previous = old.modules[from].module_mut();
             if !graph.modules[at].module_mut().take_over(previous) {
                 continue;
             }
+            took = true;
             if graph.out_prev[at].len() == old.out_prev[from].len() {
                 graph.out_prev[at].copy_from_slice(&old.out_prev[from]);
             }
@@ -58,6 +60,11 @@ impl DevelopmentModule {
             for route in &graph.routes[at] {
                 module.set_input_connected(route.to_port, true);
             }
+        }
+        // Nothing carried on: the instance starts fresh, its inputs too, as
+        // any rebuild does.
+        if keep.moves.is_empty() && !took {
+            return false;
         }
         // A `divisi` the change touched (its `reuse_pitch`) gives the next
         // notes out as the one it replaces would have, and ends the notes
@@ -97,10 +104,15 @@ impl DevelopmentModule {
         // A value written to an input that stays unpatched holds across, a
         // held gate included (the install keeps it, as for a survivor).
         self.input_buffers.copy_from_slice(&previous.input_buffers);
+        true
+    }
+
+    /// The instance is installed, whether it kept anything or not: its
+    /// surface reads the values its modules hold from now on. Audio thread.
+    pub(in crate::invention::development) fn installed(&self) {
         if let Some(keep) = &self.carry.keep {
             keep.waiting.store(false, Ordering::Release);
         }
-        true
     }
 }
 
@@ -108,7 +120,7 @@ impl DevelopmentModule {
 /// of the same type and config built in its place, holds: those of the
 /// document. A value written to it since is replaced, gliding as any write
 /// to it does, and its holds are cleared. An event fires nothing, and a
-/// payload is left as it plays. A development
+/// payload is left as it plays (see `payload_differs`). A development
 /// built alike follows leaf by leaf, so a name of it reaching several
 /// controls leaves each at its own value in the document; it wakes first
 /// if it rests and a value differs, as for a write. Audio thread:
