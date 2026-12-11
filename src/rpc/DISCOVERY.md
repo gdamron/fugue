@@ -39,7 +39,8 @@ previous unversioned full catalog shape; update discovery consumers together.
 The terse payload is `{schema_version, registry_scope, types}`. Full catalogs also
 include `metadata_source: "type_defaults"`, `sample_rate`, and `details`. Each
 detail has `status: "available"` with `type_name`, ports, controls and `is_sink`, or
-`status: "unavailable"` with a type name and explicit error. An unavailable entry
+`status: "unavailable"` with a type name and explicit error; either may carry
+`about` (below). An unavailable entry
 has no fabricated empty ports or controls. A type requiring config may appear in
 the index even though its defaults cannot be inspected.
 
@@ -64,6 +65,15 @@ the budget still add up past the response limit, the largest are left out too,
 without `cell_lengths`. `values_omitted` is absent when nothing is left out,
 so a description with no large value is unchanged. A control listing applies
 the same rule.
+
+An entry for a builtin type carries `about`: one plain sentence, at most 160
+characters, on what the type does to the sound, in the words of someone
+hearing it ("Makes a sound darker or brighter, muffled or thin, by taking away
+some of its highs or lows."). It is there to choose a type by, so a full
+catalog lists it for every builtin type, an unavailable entry included, and so
+does `describe_module` for a `type`; the description of a running `module_id`
+leaves it out, and so does a development. The sentences are one table,
+`src/modules/about.rs`, and a test fails when a builtin type has none.
 
 Labels are presentation, listed only where they say more than the id tidied
 into words (`root_note` is "Root note", `bpm` "BPM"), so a surface tidies any id

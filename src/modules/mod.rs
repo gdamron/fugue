@@ -25,6 +25,7 @@
 //! Each module also provides a factory for self-contained construction:
 //! - [`ClockFactory`], [`OscillatorFactory`], [`LfoFactory`], [`FilterFactory`], [`MixerFactory`], [`AdsrFactory`], [`VcaFactory`], [`MelodyFactory`], [`StepSequencerFactory`], [`DacFactory`]
 
+pub mod about;
 pub mod adsr;
 pub mod agent;
 pub mod audio_file_sink;

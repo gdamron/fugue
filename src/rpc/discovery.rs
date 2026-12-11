@@ -207,6 +207,11 @@ pub struct ModuleTypeInfo {
     pub controls: Vec<ControlMeta>,
     /// Whether the registered factory produces a sink.
     pub is_sink: bool,
+    /// One plain sentence on what the type does to the sound, for choosing
+    /// what to build from: a builtin type's, in a description of the type.
+    /// A running instance's description leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// What the type is called, when it declares a label that says more
     /// than [`tidy_key`](crate::tidy_key) of its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,7 +257,13 @@ pub enum ModuleTypeDetail {
         info: ModuleTypeInfo,
     },
     /// Default config could not be inspected; try a supplied config or running instance.
-    Unavailable { type_name: String, error: RpcError },
+    Unavailable {
+        type_name: String,
+        error: RpcError,
+        /// The type's sentence, as an available entry carries it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
+    },
 }
 
 /// Bounded type catalog, with optional explicit full detail.
@@ -314,6 +325,7 @@ impl ModuleTypeList {
                         info: description.info,
                     },
                     Err(error) => ModuleTypeDetail::Unavailable {
+                        about: registry.about(&name).map(str::to_string),
                         type_name: name,
                         error,
                     },
@@ -445,6 +457,7 @@ impl ModuleDescription {
                 outputs: module.outputs().iter().map(|p| p.to_string()).collect(),
                 controls,
                 is_sink: registry.is_sink(name),
+                about: registry.about(name).map(str::to_string),
                 label: None,
                 input_labels: BTreeMap::new(),
                 output_labels: BTreeMap::new(),
@@ -488,6 +501,7 @@ impl ModuleDescription {
                 outputs: snapshot.ports.outputs,
                 controls,
                 is_sink,
+                about: None,
                 label: None,
                 input_labels: BTreeMap::new(),
                 output_labels: BTreeMap::new(),
