@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{synonyms, Entry};
+use super::{everyday, synonyms, Entry, FindKind};
 
 /// How much a word counts by where an entry holds it: its name most, then
 /// what it is, its key words, and the prose of when to use it.
@@ -16,6 +16,11 @@ const WHEN_WEIGHT: f64 = 1.0;
 const EXACT: f64 = 1.0;
 const SYNONYM: f64 = 0.7;
 const PREFIX: f64 = 0.5;
+
+/// What an everyday word counts for in a tool or a view that holds it,
+/// less than what its row leads to: "help me focus while I work" asks for a
+/// pad to work to, ahead of the tools that read what the person pointed at.
+const EVERYDAY_IN_HOST: f64 = 0.5;
 
 /// What each further word a query word reaches in an entry adds, beyond the
 /// best one: a control that holds both "echo" (its module) and "feedback"
@@ -30,14 +35,15 @@ const NAME_MATCH_BONUS: f64 = 2.5;
 const MIN_PREFIX: usize = 3;
 
 /// Words that carry no meaning for a search: "make it brighter" searches
-/// for "brighter".
+/// for "brighter", and "help me make some calm music" for "calm".
+#[rustfmt::skip]
 const STOP_WORDS: &[&str] = &[
     "a", "about", "add", "all", "an", "and", "any", "are", "at", "be", "bit", "by", "can", "could",
-    "do", "does", "for", "from", "give", "how", "i", "in", "into", "is", "it", "its", "let",
-    "little", "make", "me", "more", "much", "my", "need", "of", "on", "or", "our", "please",
-    "should", "so", "some", "that", "the", "their", "them", "there", "these", "this", "those",
-    "to", "up", "us", "use", "want", "way", "we", "what", "when", "where", "which", "with",
-    "would", "you", "your",
+    "do", "does", "for", "from", "give", "help", "how", "i", "in", "into", "is", "it", "its", "let",
+    "little", "make", "me", "more", "much", "music", "my", "need", "of", "on", "or", "our",
+    "please", "should", "so", "some", "something", "that", "the", "their", "them", "there",
+    "these", "this", "those", "to", "up", "us", "use", "want", "way", "we", "what", "when",
+    "where", "which", "while", "with", "would", "you", "your",
 ];
 
 #[cfg(test)]
@@ -72,14 +78,19 @@ pub(super) fn rank(entries: &[Entry], words: &str) -> Vec<Hit> {
     }
     let count = entries.len() as f64;
     let rarity = |word: &str| (1.0 + count / frequency.get(word).copied().unwrap_or(1) as f64).ln();
-    let expansions: Vec<Vec<(String, f64)>> = query.iter().map(|word| expand(word)).collect();
+    let expansions: Vec<Reach> = query.iter().map(|word| expand(word)).collect();
     let named = all_words(words).join(" ");
 
     let mut hits: Vec<Hit> = Vec::new();
     for (at, words) in indexed.iter().enumerate() {
+        let host = matches!(entries[at].card.kind, FindKind::Tool | FindKind::View);
         let mut total = 0.0;
         let mut matched = 0;
-        for candidates in &expansions {
+        for reach in &expansions {
+            let candidates = match &reach.in_host {
+                Some(own) if host => own,
+                _ => &reach.candidates,
+            };
             let best = best_match(words, candidates, &rarity);
             if best > 0.0 {
                 total += best;
@@ -137,15 +148,38 @@ fn best_match(
     best + FURTHER_MATCH * (held - best).max(0.0)
 }
 
-/// A query word and the words the synonym table widens it to.
-fn expand(word: &str) -> Vec<(String, f64)> {
+/// What one query word searches for.
+struct Reach {
+    /// The word, and the words the synonym tables widen it to.
+    candidates: Vec<(String, f64)>,
+    /// For an everyday word, what it searches a host's tools and views
+    /// for: itself alone, and for less. A mood or an activity names
+    /// something to build from, never a tool to call.
+    in_host: Option<Vec<(String, f64)>>,
+}
+
+/// A query word and the words the synonym tables widen it to. A form of an
+/// everyday word ("rainy", "calmer") searches as that word does too.
+fn expand(word: &str) -> Reach {
     let mut candidates = vec![(word.to_string(), EXACT)];
-    for synonym in synonyms::of(word) {
+    let base = everyday::base_of(word);
+    if let Some(base) = base {
+        candidates.push((base.to_string(), EXACT));
+    }
+    let in_host = everyday::holds(word).then(|| {
+        (candidates.iter())
+            .map(|(own, _)| (own.clone(), EVERYDAY_IN_HOST))
+            .collect()
+    });
+    for synonym in synonyms::of(base.unwrap_or(word)) {
         if !candidates.iter().any(|(known, _)| known == synonym) {
             candidates.push((synonym.to_string(), SYNONYM));
         }
     }
-    candidates
+    Reach {
+        candidates,
+        in_host,
+    }
 }
 
 /// Each word an entry holds, with the weight of the most telling field
@@ -248,14 +282,12 @@ pub(super) fn singular(word: &str) -> String {
     word.to_string()
 }
 
-/// How many words a query that is spelled like nothing still gets.
-const FALLBACK_TERMS: usize = 3;
 /// The longest word offered as a nearest term.
 const MAX_TERM_CHARS: usize = 32;
 
 /// The words the index holds that are spelled closest to the query's,
-/// for a query that matched nothing: at most five, nearest first, or the
-/// closest three when none is spelled close.
+/// for a query that matched nothing: at most five, nearest first, and none
+/// when nothing is spelled close.
 pub(super) fn nearest_terms(entries: &[Entry], words: &str) -> Vec<String> {
     let query = query_words(words);
     let mut frequency: BTreeMap<String, usize> = BTreeMap::new();
@@ -282,7 +314,6 @@ pub(super) fn nearest_terms(entries: &[Entry], words: &str) -> Vec<String> {
         long
     };
     let mut near: Vec<(usize, std::cmp::Reverse<usize>, String)> = Vec::new();
-    let mut all_near = Vec::new();
     for (word, count) in frequency {
         let length = word.chars().count();
         if length > MAX_TERM_CHARS {
@@ -291,21 +322,11 @@ pub(super) fn nearest_terms(entries: &[Entry], words: &str) -> Vec<String> {
         let Some(closest) = asked.iter().map(|asked| distance(asked, &word)).min() else {
             continue;
         };
-        let entry = (closest, std::cmp::Reverse(count), word);
         if closest <= (length / 3).max(1) {
-            near.push(entry.clone());
+            near.push((closest, std::cmp::Reverse(count), word));
         }
-        all_near.push(entry);
     }
     near.sort();
-    if near.is_empty() {
-        // Nothing is spelled close: the closest few still say where to look.
-        let mut closest = all_near;
-        closest.sort();
-        return (closest.into_iter().take(FALLBACK_TERMS))
-            .map(|(_, _, word)| word)
-            .collect();
-    }
     near.into_iter().take(5).map(|(_, _, word)| word).collect()
 }
 

@@ -1,4 +1,4 @@
-//! The one table of musical synonyms a search widens a query with.
+//! The table of musical synonyms a search widens a query with.
 //!
 //! Each row pairs the words a musician might use with the words Fugue uses
 //! for the same thing: module types, control keys, views and tools. A query
@@ -43,6 +43,7 @@ pub const SYNONYMS: &[(&[&str], &[&str])] = &[
     (&["hiss", "static", "wind"], &["noise"]),
     (&["sustain", "hold", "pedal"], &["sustain"]),
     (&["piece", "song", "composition", "track", "patch"], &["invention"]),
+    (&["sheet", "notation"], &["score"]),
     (&["favorite", "bookmark", "keep", "pin", "pinned"], &["pin", "pinned"]),
     (&["knob", "slider", "fader", "parameter", "param", "setting"], &["control"]),
     (&["wire", "patch", "route", "routing", "cable"], &["connect", "connection"]),
@@ -57,12 +58,13 @@ pub const SYNONYMS: &[(&[&str], &[&str])] = &[
     (&["install", "download"], &["install", "package"]),
 ];
 
-/// The Fugue words `word` (normalized) also searches for.
+/// The Fugue words `word` (normalized) also searches for, by this table and
+/// the everyday one ([`EVERYDAY`](super::everyday::EVERYDAY)).
 pub(super) fn of(word: &str) -> &'static [String] {
     static TABLE: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let mut table: HashMap<String, Vec<String>> = HashMap::new();
-        for (heard, meant) in SYNONYMS {
+        for (heard, meant) in SYNONYMS.iter().chain(super::everyday::EVERYDAY) {
             for heard in *heard {
                 let widened = table.entry(singular(heard)).or_default();
                 for meant in *meant {

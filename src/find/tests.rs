@@ -91,7 +91,7 @@ fn stop_words_are_sorted_for_lookup() {
 
 #[test]
 fn every_synonym_names_words_a_search_can_reach() {
-    for (heard, meant) in synonyms::SYNONYMS {
+    for (heard, meant) in synonyms::SYNONYMS.iter().chain(everyday::EVERYDAY) {
         assert!(!heard.is_empty() && !meant.is_empty());
         for word in heard.iter().chain(meant.iter()) {
             assert!(!all_words(word).is_empty(), "{word} has no words");
@@ -175,8 +175,10 @@ fn nothing_matched_is_an_answer_with_where_to_look() {
         kind: Some(FindKind::Example),
         ..FindQuery::words("reverb")
     };
-    let nearest = index().find(&query).unwrap().nearest.unwrap();
-    assert_eq!(nearest.kinds, [FindKind::ModuleType]);
+    let answer = index().find(&query).unwrap();
+    assert_eq!(answer.nearest.unwrap().kinds, [FindKind::ModuleType]);
+    // The kinds it matched are where to look, not a place to start over.
+    assert_eq!(answer.notes.last().unwrap(), "Nothing matched.");
 }
 
 #[test]
@@ -298,10 +300,14 @@ fn a_card_matching_every_word_ranks_ahead_of_one_matching_some() {
 }
 
 #[test]
-fn a_query_spelled_like_nothing_still_gets_words_to_try() {
+fn a_query_spelled_like_nothing_is_told_where_to_start() {
     let answer = index().find(&FindQuery::words("qzxqzxqzx")).unwrap();
-    let nearest = answer.nearest.unwrap();
-    assert!(!nearest.terms.is_empty() && nearest.terms.len() <= 3);
+    assert!(answer.nearest.unwrap().terms.is_empty());
+    let start = answer.notes.last().unwrap();
+    assert!(start.contains("list_examples") && start.contains("list_developments"));
+    // A slip of the fingers still gets the word it meant.
+    let answer = index().find(&FindQuery::words("revreb")).unwrap();
+    assert_eq!(answer.nearest.unwrap().terms, ["reverb"]);
 }
 
 #[test]
