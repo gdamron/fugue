@@ -1,4 +1,4 @@
-//! Native adapter between [`RtmpSink`](super::RtmpSink) and the shared ffmpeg backend.
+//! Native adapter between [`RtmpSink`] and the shared ffmpeg backend.
 
 use std::path::PathBuf;
 use std::sync::Arc;

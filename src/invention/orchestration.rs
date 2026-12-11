@@ -133,7 +133,7 @@ pub struct RuntimeSnapshot {
 /// Cloneable mutation handle used by orchestration hosts and external APIs.
 ///
 /// Live runtimes publish structural changes through the runtime's single
-/// publisher (see [`crate::invention::publish`]), while render runtimes apply
+/// publisher (see `crate::invention::publish`), while render runtimes apply
 /// the same edits directly to the in-memory graph.
 #[derive(Clone)]
 pub struct RuntimeController {

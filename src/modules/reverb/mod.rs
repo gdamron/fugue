@@ -2,7 +2,7 @@
 //!
 //! The input is spread over eight channels and diffused into a dense cloud
 //! of early reflections, which also feeds an eight-line feedback delay
-//! network for the tail (see [`network`] for the design and its sources).
+//! network for the tail (see `network` for the design and its sources).
 //!
 //! # Features
 //!

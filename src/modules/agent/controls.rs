@@ -134,7 +134,7 @@ impl Edges {
 ///
 /// The type is cloneable so the audio graph, runtime APIs, and background
 /// worker can all hold handles to the same state. It is the agent's control
-/// surface: declared controls go through [`DeclaredSurface`], the strings
+/// surface: declared controls go through `DeclaredSurface`, the strings
 /// through a lock only control threads take.
 #[derive(Clone)]
 pub struct AgentControls {

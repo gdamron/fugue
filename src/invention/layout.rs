@@ -39,7 +39,7 @@ pub struct Layout {
     /// Where the piece moved modules inside developments it borrows (from
     /// an installed package), layered on the author's arrangement, by the
     /// path into the development and the module id: `"voice/filter"`. Only
-    /// the piece's own layout holds them (see [`super::layout_overrides`]).
+    /// the piece's own layout holds them (see `super::layout_overrides`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<String, Position>,
 }

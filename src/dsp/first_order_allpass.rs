@@ -18,7 +18,7 @@
 /// States smaller than this are flushed to zero.
 const SUBNORMAL_FLUSH: f32 = 1e-20;
 
-/// One first-order allpass stage. See the [module docs](self).
+/// One first-order allpass stage. See the module docs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FirstOrderAllpass {
     state: f32,

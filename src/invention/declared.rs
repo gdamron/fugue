@@ -3,7 +3,7 @@
 //!
 //! A control thread never touches a declared module's state. It resolves
 //! the key and coerces the value against the module's
-//! [`ControlTable`](crate::control_request::ControlTable), then hands the
+//! [`ControlTable`], then hands the
 //! value over by the surface's [`Route`]:
 //!
 //! - **Building**: the module is not running yet, so the value lands in its
