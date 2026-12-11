@@ -131,11 +131,13 @@ impl ModuleFactory for DevelopmentFactory {
             );
         }
 
-        Ok(ModuleBuildResult {
+        let mut built = ModuleBuildResult {
             module: GraphModule::Module(Box::new(module)),
             handles: Vec::<(String, Arc<dyn Any + Send + Sync>)>::new(),
             control_surface: Some(control_surface),
             sink: None,
-        })
+        };
+        super::carry::mark_inner(&mut built, self);
+        Ok(built)
     }
 }

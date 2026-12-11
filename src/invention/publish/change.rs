@@ -210,6 +210,10 @@ pub(crate) struct BuiltModule {
     /// It takes over the running instance it replaces, which keeps playing
     /// in it (see [`GraphChange::upsert_carried`]).
     pub(crate) carried: bool,
+    /// It takes over the inner modules of the running instance it replaces
+    /// that its change left as they were, playing on with that instance's
+    /// notes but not its values (see [`GraphChange::upsert_kept`]).
+    pub(crate) kept: bool,
 }
 
 impl BuiltModule {
@@ -330,6 +334,7 @@ impl GraphChange {
             writes: Vec::new(),
             warnings,
             carried: false,
+            kept: false,
         })
     }
 
@@ -379,6 +384,28 @@ impl GraphChange {
             _ => false,
         };
         module.carried = carried;
+        self.upsert(id, module);
+    }
+
+    /// [`Self::upsert`] in place of running module `id`, for a change
+    /// planned to keep the inner modules it leaves of it (see
+    /// `crate::invention::reload::ReloadPlan::kept`): `module` then takes
+    /// them over as it installs (see
+    /// `crate::invention::development::carry::keep_over`). Rebuilt fresh,
+    /// as by `upsert`, when it cannot.
+    pub(crate) fn upsert_kept(&mut self, id: &str, mut module: BuiltModule) {
+        let running = self
+            .surfaces
+            .get(id)
+            .filter(|_| !self.built.contains_key(id));
+        module.kept = match (running, module.instance.as_mut()) {
+            (Some(running), Some(instance)) => crate::invention::development::carry::keep_over(
+                instance,
+                &mut module.surface,
+                running,
+            ),
+            _ => false,
+        };
         self.upsert(id, module);
     }
 
@@ -568,6 +595,8 @@ impl GraphChange {
         publication.ramp_room = ramp_room;
         let carried = |id: &String| self.built.get(id).is_some_and(|module| module.carried);
         publication.carried = publication.modules.keys().map(carried).collect();
+        let kept = |id: &String| self.built.get(id).is_some_and(|module| module.kept);
+        publication.keeps_notes = publication.modules.keys().map(kept).collect();
         PreparedChange {
             base_generation: self.base_generation,
             mirror: self.mirror,
@@ -719,11 +748,13 @@ fn build_publication(
     );
     let inherited = vec![false; survivor.len()];
     let carried = vec![false; survivor.len()];
+    let keeps_notes = vec![false; survivor.len()];
     Box::new(Publication {
         modules,
         survivor,
         inherited,
         carried,
+        keeps_notes,
         sinks,
         edges: mirror.edges.clone(),
         topology,

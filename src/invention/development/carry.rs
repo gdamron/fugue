@@ -22,6 +22,11 @@
 //! rested since the instance began: a note struck on one at once plays as
 //! on a voice that had always been there. The voices a shrink drops ring
 //! out in the instance that took over (see [`leaving`]).
+//!
+//! Any other edit that rebuilds an instance of the same type in place (a
+//! definition edit, a config key no control takes) keeps the inner modules
+//! it leaves as they were, by the same token and the same hook (see
+//! [`keep`]).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,11 +41,21 @@ use crate::modules::divisi::Divisi;
 use crate::modules::mixer::Mixer;
 use crate::{Module, MAX_BLOCK};
 
+mod keep;
 mod leaving;
+
+pub(crate) use keep::keep_over;
+pub(super) use keep::{mark_inner, Shape};
 
 /// How an instance plays voices and takes them over.
 #[derive(Default)]
 pub(crate) struct Carry {
+    /// Names this instance, for the instance built to replace it (see
+    /// [`mark_inner`]): zero until marked, and then never zero.
+    token: u64,
+    /// The inner modules it takes over as it installs, set on an instance
+    /// built to keep another's (see [`keep`]).
+    keep: Option<keep::Keep>,
     /// Set on an instance `voice_count` built (see [`mark_voiced`]).
     voiced: Option<Voiced>,
     /// Frames a voice added by a count change that could not join resting
@@ -68,19 +83,16 @@ struct Voiced {
     outputs: usize,
     /// A fingerprint of the definition each voice plays.
     definition: u64,
-    /// Names this instance, for the instance built to replace it.
-    token: u64,
     /// The token of the running instance whose voices this one takes over
     /// as it installs, set by [`carry_over`].
     from: Option<u64>,
 }
 
-/// What the surface of an instance playing voices knows of it: its token,
-/// how many voices it plays, how many outputs each has and a fingerprint
-/// of the definition each plays.
+/// What the surface of an instance playing voices knows of it: how many
+/// voices it plays, how many outputs each has and a fingerprint of the
+/// definition each plays.
 #[derive(Clone, Copy)]
 pub(super) struct VoicedSurface {
-    token: u64,
     count: usize,
     outputs: usize,
     definition: u64,
@@ -106,17 +118,22 @@ fn layout(count: usize, outputs: usize) -> impl Iterator<Item = String> {
     std::iter::once("div".to_string()).chain(voices).chain(sums)
 }
 
+/// The next token (see [`Carry`]).
+fn next_token() -> u64 {
+    static TOKENS: AtomicU64 = AtomicU64::new(1);
+    TOKENS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Marks `built`, the instance `voices::build` made playing `count`
 /// voices with `outputs` outputs, so a count change can take it over.
 /// Control thread. Leaves it unmarked, to be rebuilt fresh by every
-/// change, if its inner modules are not laid out as expected or its
-/// surface is shared.
+/// change, if its inner modules are not laid out as expected, its surface
+/// is shared or it holds no token.
 pub(super) fn mark_voiced(
     built: &mut ModuleBuildResult,
     (count, outputs): (usize, usize),
     definition: u64,
 ) {
-    static TOKENS: AtomicU64 = AtomicU64::new(1);
     let GraphModule::Module(module) = &mut built.module else {
         return;
     };
@@ -130,12 +147,10 @@ pub(super) fn mark_voiced(
     let Some(surface) = surface else {
         return;
     };
-    if !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
+    if module.carry.token == 0 || !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
         return;
     }
-    let token = TOKENS.fetch_add(1, Ordering::Relaxed);
     surface.voiced = Some(VoicedSurface {
-        token,
         count,
         outputs,
         definition,
@@ -144,7 +159,6 @@ pub(super) fn mark_voiced(
         count,
         outputs,
         definition,
-        token,
         from: None,
     });
 }
@@ -163,7 +177,9 @@ pub(crate) fn carry_over(
     let running = running
         .as_any()
         .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
-    let Some((running, voiced)) = running.and_then(|r| Some((r, r.voiced?))) else {
+    let Some((running, voiced, token)) =
+        running.and_then(|r| Some((r, r.voiced?, r.shape.as_ref()?.token)))
+    else {
         return false;
     };
     let Some(module) = development_mut(instance.module_mut()) else {
@@ -184,9 +200,10 @@ pub(crate) fn carry_over(
     let Some(built) = built else {
         return false;
     };
-    mine.from = Some(voiced.token);
+    mine.from = Some(token);
     let (count, outputs) = (mine.count, mine.outputs);
-    built.follow(running, count.min(voiced.count));
+    let kept = (0..count.min(voiced.count)).map(|v| format!("voice{v}"));
+    built.follow(running, kept);
     module.carry.leaving = leaving::Leaving::new(&module.graph, count, outputs);
     if let (Some(built), Some(running)) = (&built.declared, &running.declared) {
         built.take_states_from(running);
@@ -195,15 +212,15 @@ pub(crate) fn carry_over(
 }
 
 impl DevelopmentControlSurface {
-    /// Reads and writes its voices `0..kept` through `running`'s surfaces
-    /// of them: the voices it will take over publish their values to their
-    /// own cells, which those surfaces read. Control thread, before the
-    /// change publishes, on a surface no one else holds yet, so its fixed
-    /// copy of the directory is final before anyone reads it.
-    fn follow(&mut self, running: &DevelopmentControlSurface, kept: usize) {
+    /// Reads and writes its inner modules `kept` (by id) through
+    /// `running`'s surfaces of them: the modules it will take over publish
+    /// their values to their own cells, which those surfaces read. Control
+    /// thread, before the change publishes, on a surface no one else holds
+    /// yet, so its fixed copy of the directory is final before anyone
+    /// reads it.
+    fn follow(&mut self, running: &DevelopmentControlSurface, kept: impl Iterator<Item = String>) {
         let mut directory = self.directory.lock().unwrap();
-        for v in 0..kept {
-            let id = format!("voice{v}");
+        for id in kept {
             if let Some(surface) = running.surfaces.get(&id) {
                 directory.insert(id.clone(), surface.clone());
                 self.surfaces.insert(id, surface.clone());
@@ -242,7 +259,7 @@ impl DevelopmentModule {
         let (Some(mine), Some(theirs)) = (&self.carry.voiced, &previous.carry.voiced) else {
             return false;
         };
-        if mine.from != Some(theirs.token) || mine.outputs != theirs.outputs {
+        if mine.from != Some(previous.carry.token) || mine.outputs != theirs.outputs {
             return false;
         }
         let (count, outputs, old_count) = (mine.count, mine.outputs, theirs.count);

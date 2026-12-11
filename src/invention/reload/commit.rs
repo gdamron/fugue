@@ -295,9 +295,12 @@ pub(crate) fn stage<'a>(
     }
     // A swap keeps the module's connections whose ports it still has.
     for (spec, module) in plan.swapped.iter().zip(swapped) {
-        match plan.carried.contains(&spec.id) {
-            true => change.upsert_carried(&spec.id, module),
-            false => change.upsert(&spec.id, module),
+        if plan.carried.contains(&spec.id) {
+            change.upsert_carried(&spec.id, module);
+        } else if plan.kept.contains(&spec.id) {
+            change.upsert_kept(&spec.id, module);
+        } else {
+            change.upsert(&spec.id, module);
         }
     }
     for module_id in &plan.removed {

@@ -12,6 +12,7 @@ mod carry;
 mod carry_cost;
 mod catalog;
 mod catalog_choices;
+mod catalog_inner_keep;
 mod catalog_voice_count;
 mod catalog_voice_shrink;
 mod catalog_voices;
