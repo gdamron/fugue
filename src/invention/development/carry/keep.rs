@@ -278,7 +278,10 @@ fn keep_in(
     // The voices ringing out were built from the definition the running
     // voices play: they fade when the change touched it, or when they may
     // hold a sample the document no longer gives them (read before the
-    // surface follows the voices it keeps).
+    // surface follows the voices it keeps). Voice 0's sample stands in for
+    // theirs, which no surface reports: they differ only when a sample
+    // write reached the voices but not those ringing out (accepted: rare,
+    // and such a voice rings on with the sample it was given).
     let plays = |surface: &DevelopmentControlSurface| {
         let id = surface.order.ids.get(voice(0))?;
         shape_of(surface.surfaces.get(id)).map(|nested| nested.plays)
