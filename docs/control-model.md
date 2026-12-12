@@ -89,10 +89,12 @@ reserved for edits, so control traffic cannot starve one.
 One rebuild keeps what the instance holds: a change to a development
 instance's `voice_count` alone (a `swap_module` to the same type, or a
 reload whose config differs from the running one only in that key). In an
-edit batch, only a module whose one edit that builds or removes it is a
-single count-only `swap_module` carries; removing and adding it again, or
-swapping it twice, starts it fresh whatever the net change. The instance built at the new count takes over the running one as it
-installs: the voices it keeps go on sounding, and it keeps the instance's
+edit batch, a module may carry only when its one edit that builds or
+removes it is a single count-only `swap_module`; removing and adding it
+again, or swapping it twice, starts it fresh whatever the net change, and
+so does a `set_control` to it after the swap, which makes the change more
+than the count. The instance built at the new count takes over the running
+one as it installs: the voices it keeps go on sounding, and it keeps the instance's
 control values, its written and performed record, its holds and the
 requests waiting for it, which apply to it as to a survivor. On a shrink,
 the voices it drops ring out as they would have: each keeps its note, a

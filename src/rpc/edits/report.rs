@@ -43,8 +43,8 @@ pub struct ApplyEditsReport {
     /// The ids of the modules the batch rebuilt that kept their notes and
     /// values (see [`ReloadReport::carried`](crate::ReloadReport::carried)):
     /// only a module whose one edit that builds or removes it is a single
-    /// `swap_module` changing its voice count alone. Each is listed in
-    /// `rebuilt` too. Omitted when empty.
+    /// `swap_module` changing its voice count alone, with no later write to
+    /// it in the batch. Each is listed in `rebuilt` too. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<String>,
     pub connections_added: usize,

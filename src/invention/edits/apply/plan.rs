@@ -27,8 +27,9 @@ use crate::ModuleRegistry;
 /// not name.
 ///
 /// Every module in `candidate.replaced` is planned as rebuilt, even when it
-/// came back identical, and starts fresh unless it is in
-/// `candidate.carries`; a batch keeps no inner modules. The plan carries no control updates: the batch's
+/// came back identical, and starts fresh unless the diff finds a count
+/// change alone and it is in `candidate.carries`; a batch keeps no inner
+/// modules. The plan carries no control updates: the batch's
 /// own writes ([`EditedCandidate::final_writes`]) are the only ones a commit
 /// makes, so a value is never written twice.
 pub(crate) fn plan_edits(

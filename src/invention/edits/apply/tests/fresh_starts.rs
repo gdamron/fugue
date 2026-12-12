@@ -1,7 +1,7 @@
 //! What an edit batch does to a playing development instance it rebuilds:
 //! a single `swap_module` changing only `voice_count` carries the voices
 //! ringing, and every other rebuild starts it fresh, whatever the net
-//! change. A reload to the same document keeps or carries it instead.
+//! change (`reload/tests/development_keeps.rs` holds what a reload keeps).
 
 use super::*;
 
@@ -92,6 +92,11 @@ fn a_second_swap_or_a_swap_after_a_re_add_starts_fresh() {
         )
     };
     assert_cut(&format!("[{}, {}]", swap(12), swap(16)));
+    // Away to another type and back, at a new count.
+    assert_cut(&format!(
+        r#"[{{"op":"swap_module","id":"pad","module_type":"oscillator"}}, {}]"#,
+        swap(12)
+    ));
     assert_cut(&format!(
         r#"[{{"op":"remove_module","id":"pad"}},
             {{"op":"add_module","id":"pad","module_type":"pad_voice","config":{{"voice_count":8}}}},

@@ -229,12 +229,12 @@ pub(crate) struct EditedCandidate {
     /// Ids that existed before the batch, were removed by it and added
     /// again, or swapped. Each is rebuilt, reported as rebuilt, even when
     /// its type and config came back identical, which a diff of the
-    /// documents cannot see. It gets a fresh instance unless it is in
-    /// `carries`.
+    /// documents cannot see. It gets a fresh instance unless the commit
+    /// carries it, which only one in `carries` may.
     pub(crate) replaced: BTreeSet<String>,
     /// The ids in `replaced` whose only edit that builds or removes them is
     /// one `swap_module` changing their voice count alone: the only ones a
-    /// commit may carry, taking over the running instance's voices. A
+    /// commit may carry, when the batch changes nothing else of theirs, taking over the running instance's voices. A
     /// remove and add, a second swap, or a swap that changes anything else
     /// starts the module fresh, whatever the net change.
     pub(crate) carries: BTreeSet<String>,
