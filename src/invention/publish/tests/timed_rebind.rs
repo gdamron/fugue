@@ -58,6 +58,13 @@ fn swap_dial(
 /// dac, crossfading from the old instance's.
 const RAMP: usize = 480;
 
+/// Whether a swap landed on sample `lands` of `out`: `old` up to it, and
+/// from it the first step of the crossfade to `new`.
+fn lands_at(out: &[f32], lands: usize, old: f32, new: f32) -> bool {
+    let gain = 1.0 / RAMP as f32;
+    out[lands - 1] == old && (out[lands] - (old * (1.0 - gain) + new * gain)).abs() < 1e-6
+}
+
 /// Whether `out` holds each step's level through its beat, from `from`
 /// to step 6, but for the ramp from `lands`, where a swap lands (`None`
 /// where none does).
@@ -93,6 +100,7 @@ fn a_timed_swap_at_a_beat_plays_the_schedule_on_to_the_new_instance() {
     };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
     assert!(out[..beats[1]].iter().all(|&level| level == 0.25));
+    assert!(lands_at(&out, beats[3], value(2), value(3)));
     assert!(
         plays_steps(&out, &beats, 1, Some(beats[3])),
         "the schedule plays on"
@@ -116,6 +124,7 @@ fn a_timed_swap_on_a_step_plays_its_entry_on_the_new_instance() {
         at: beats[3] as u64,
     };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
+    assert!(lands_at(&out, beats[3], value(2), value(3)));
     assert!(plays_steps(&out, &beats, 1, Some(beats[3])));
 }
 
@@ -140,6 +149,7 @@ fn an_immediate_swap_on_a_step_plays_its_entry_on_the_new_instance() {
         })
         .unwrap();
     out.extend(render_counted(&mut rig, blocks(BPM, 7.0) - out.len() / 64));
+    assert!(lands_at(&out, lands, value(2), value(3)));
     assert!(plays_steps(&out, &beats, 1, Some(lands)));
 }
 
@@ -155,6 +165,7 @@ fn a_timed_swap_mid_step_plays_the_next_step_on_the_new_instance() {
     let landed = Outcome::Applied { at: lands as u64 };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
     assert!(out[beats[2]..lands].iter().all(|&level| level == value(2)));
+    assert!(lands_at(&out, lands, value(2), 0.25));
     // The new instance's own level, once it has come in.
     assert!(out[lands + RAMP..beats[3]]
         .iter()
