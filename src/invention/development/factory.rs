@@ -61,7 +61,8 @@ impl ModuleFactory for DevelopmentFactory {
     }
 
     fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        *(self.config_keys).get_or_init(|| replacing::config_keys(&self.definition, &self.registry))
+        self.config_keys
+            .get_or_init(|| replacing::config_keys(&self.definition, &self.registry))
     }
 
     #[allow(private_interfaces)]
