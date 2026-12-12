@@ -123,6 +123,45 @@ impl Invention {
         Ok(invention)
     }
 
+    /// The document's own fields (its assets, layout, development ports and
+    /// controls, and source path among them) without its modules,
+    /// connections and developments, which are not copied.
+    pub(crate) fn without_modules(&self) -> Invention {
+        // Field by field, so a field added to the document is a choice here.
+        let Invention {
+            version,
+            minimum_core_version,
+            title,
+            description,
+            developments: _,
+            assets,
+            modules: _,
+            connections: _,
+            inputs,
+            outputs,
+            controls,
+            layout,
+            main_clock,
+            source_path,
+        } = self;
+        Invention {
+            version: version.clone(),
+            minimum_core_version: minimum_core_version.clone(),
+            title: title.clone(),
+            description: description.clone(),
+            developments: Vec::new(),
+            assets: assets.clone(),
+            modules: Vec::new(),
+            connections: Vec::new(),
+            inputs: inputs.clone(),
+            outputs: outputs.clone(),
+            controls: controls.clone(),
+            layout: layout.clone(),
+            main_clock: main_clock.clone(),
+            source_path: source_path.clone(),
+        }
+    }
+
     /// Serializes the invention to a JSON string.
     pub fn to_json(&self) -> Result<String, Box<dyn std::error::Error>> {
         Ok(serde_json::to_string_pretty(self)?)
