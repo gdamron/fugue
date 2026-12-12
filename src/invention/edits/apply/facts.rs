@@ -21,8 +21,8 @@ use crate::traits::{ControlSurface, ControlSurfaceMap};
 use crate::{ControlKind, ControlValue, GraphModule, ModuleRegistry};
 
 /// The running invention's facts, read once when the batch starts, so every
-/// edit is checked against the same view of the graph, and the document the
-/// batch starts from, `'d`, read where it is rather than copied.
+/// edit is checked against the same view of the graph, borrowing the
+/// document the batch starts from (`'d`) rather than copying it.
 pub(super) struct LiveFacts<'d> {
     registry: Arc<ModuleRegistry>,
     /// Which controls load the audio they name, as `registry` declares them.

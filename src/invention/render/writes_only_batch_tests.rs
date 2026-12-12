@@ -124,3 +124,35 @@ fn a_write_that_fails_when_made_keeps_what_the_document_held() {
     assert_eq!(config("m")["samples"][0]["asset"], json!(sample));
     assert_eq!(config("mix")["master"], json!(0.4));
 }
+
+#[test]
+fn only_an_unplanned_batch_of_writes_alone_is_checked_on_a_view() {
+    let engine = loaded(DOCUMENT);
+    let writes = edits(r#"[{"op":"set_control","module_id":"mix","key":"master","value":0.5}]"#);
+    let checked = engine.checked_batch(&writes, false).unwrap().unwrap();
+    let view = checked.writes_view.expect("checked on a view");
+    let configs: Vec<_> = (view.modules.iter())
+        .map(|spec| (spec.id.as_str(), spec.config.is_null()))
+        .collect();
+    let unwritten = [
+        ("clock", true),
+        ("osc", true),
+        ("mix", false),
+        ("dac", true),
+    ];
+    assert_eq!(configs, unwritten);
+    assert!(view.connections.is_empty());
+    // Planned, or mixed with an edit that changes the graph: the whole document.
+    let planned = engine.checked_batch(&writes, true).unwrap().unwrap();
+    assert!(planned.writes_view.is_none());
+    let mixed = edits(
+        r#"[{"op":"set_control","module_id":"mix","key":"master","value":0.5},
+            {"op":"disconnect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#,
+    );
+    let mixed = engine.checked_batch(&mixed, false).unwrap().unwrap();
+    assert!(mixed.writes_view.is_none());
+    assert_eq!(
+        mixed.candidate.document.modules[1].config["frequency"],
+        220.0
+    );
+}

@@ -99,7 +99,7 @@ impl RenderEngine {
         let checked = self.checked_batch(edits, planned)?;
         // Planned against the graph as it is, before the change.
         let structure = match (&checked, planned) {
-            (Some(checked), true) => Some(self.plan(&checked.candidate, edits.len())?),
+            (Some(checked), true) => Some(self.plan(checked.whole(), edits.len())?),
             _ => None,
         };
         let candidate = checked.as_ref().map(|checked| &checked.candidate);
@@ -132,7 +132,7 @@ impl RenderEngine {
                         self.commit_writes(edits, (checked, &carried), &contested)
                     }
                     Some(checked) => {
-                        self.retain(checked.candidate.document);
+                        self.retain(checked.into_whole().document);
                         RenderEditsReport::default()
                     }
                     None => RenderEditsReport::default(),

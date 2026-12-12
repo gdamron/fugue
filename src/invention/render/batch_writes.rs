@@ -66,6 +66,22 @@ pub(super) struct CheckedBatch {
     pub(super) writes_view: Option<Invention>,
 }
 
+impl CheckedBatch {
+    /// The candidate, holding the whole edited document: never one checked
+    /// on a view, which only a batch of `set_control` edits alone, unplanned,
+    /// is, and which is neither planned nor retained.
+    pub(super) fn whole(&self) -> &EditedCandidate {
+        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
+        &self.candidate
+    }
+
+    /// [`Self::whole`], taken.
+    pub(super) fn into_whole(self) -> EditedCandidate {
+        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
+        self.candidate
+    }
+}
+
 impl RenderEngine {
     /// The batch checked as the daemon checks it, with its control writes,
     /// when it has a `set_control` or `always`; `None`, checking nothing
@@ -248,9 +264,7 @@ impl RenderEngine {
         }
         report
     }
-}
 
-impl RenderEngine {
     /// Makes `candidate`'s writes in `document`, the retained document it
     /// was checked against a view of, as the candidate made them in that
     /// view: each write that is not an event, in batch order, with the
