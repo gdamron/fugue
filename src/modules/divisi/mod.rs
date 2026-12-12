@@ -149,6 +149,12 @@ pub struct Divisi {
     /// The frame of this block's gate-off for the voice that left, if any.
     away_off: Option<usize>,
     last_gate_in: f32,
+    /// Whether every voice's gate ended the last block at the level it
+    /// holds, so the next block plays on from it unless the gate moves. A
+    /// strike stealing a gated voice on a block's last frame ends it on its
+    /// one-sample dip, and the voice's gate rises at the next block's
+    /// start.
+    gates_settled: bool,
     /// Whether a note goes to the voice last given its pitch (`reuse_pitch`).
     reuse_pitch: bool,
     /// Strikes so far, counting reuses; stamps `struck_at`.
@@ -180,6 +186,7 @@ impl Divisi {
             away: false,
             away_off: None,
             last_gate_in: 0.0,
+            gates_settled: true,
             reuse_pitch: false,
             strikes: 0,
             struck_at: [0; MAX_VOICES],
@@ -321,6 +328,10 @@ impl Module for Divisi {
             last = gate_in;
         }
         self.last_gate_in = last;
+        if frames > 0 {
+            self.gates_settled = (0..self.voices)
+                .all(|v| self.outputs[self.gate_index(v)][frames - 1] == self.gate_state[v]);
+        }
 
         true
     }

@@ -74,6 +74,8 @@ pub(crate) mod rest;
 #[cfg(test)]
 mod rest_edge_tests;
 #[cfg(test)]
+mod rest_nan_gate_tests;
+#[cfg(test)]
 mod rest_tests;
 mod retarget;
 #[cfg(test)]
