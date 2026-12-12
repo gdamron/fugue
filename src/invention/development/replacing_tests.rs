@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::*;
+use crate::module_config::ConfigKind;
 
 /// A document playing `voices` voices of a development exposing `width`
 /// names, every one reaching one oscillator's frequency.
@@ -51,20 +52,23 @@ fn a_wide_development_behind_voices_builds_in_well_under_its_old_time() {
 
 /// The keys as they were found before names were grouped: each control
 /// scanning every other, and every other's entries again.
-fn scanned(definition: &Invention, registry: &ModuleRegistry) -> Vec<(String, Vec<String>)> {
+fn scanned(
+    definition: &Invention,
+    registry: &ModuleRegistry,
+) -> Vec<(String, ConfigKind, Vec<String>)> {
     use crate::module_config::{names, replaced_by};
     let type_of = |module: &str| {
         let spec = definition.modules.iter().find(|spec| spec.id == module);
         spec.map(|spec| spec.module_type.as_str())
     };
-    let mut derived: Vec<(String, Vec<String>)> = Vec::new();
+    let mut derived: Vec<(String, ConfigKind, Vec<String>)> = Vec::new();
     for control in &definition.controls {
         let Some(inner) = type_of(&control.module).map(|t| registry.config_keys(t)) else {
             continue;
         };
-        if !inner.iter().any(|key| key.key == control.control) {
+        let Some(declared) = inner.iter().find(|key| key.key == control.control) else {
             continue;
-        }
+        };
         let replaces = replaced_by(inner, &control.control);
         let within = |name: &str| {
             let mut targets = (definition.controls.iter()).filter(|other| other.name == name);
@@ -77,20 +81,20 @@ fn scanned(definition: &Invention, registry: &ModuleRegistry) -> Vec<(String, Ve
             .filter(|other| other.name != control.name && within(&other.name))
             .map(|other| other.name.clone())
             .collect();
-        let at = match derived.iter().position(|(name, _)| *name == control.name) {
+        let at = match derived.iter().position(|(name, ..)| *name == control.name) {
             Some(at) => at,
             None => {
-                derived.push((control.name.clone(), Vec::new()));
+                derived.push((control.name.clone(), declared.kind, Vec::new()));
                 derived.len() - 1
             }
         };
         for name in reached {
-            if !derived[at].1.contains(&name) {
-                derived[at].1.push(name);
+            if !derived[at].2.contains(&name) {
+                derived[at].2.push(name);
             }
         }
     }
-    derived.retain(|(_, replaces)| !replaces.is_empty());
+    derived.retain(|(_, _, replaces)| !replaces.is_empty());
     derived
 }
 
@@ -139,12 +143,12 @@ fn grouping_the_names_finds_the_keys_scanning_found() {
             .map(|d| *d)
             .unwrap(),
     ] {
-        let found: Vec<(String, Vec<String>)> =
+        let found: Vec<(String, ConfigKind, Vec<String>)> =
             super::replacing::config_keys(&definition, &registry)
                 .iter()
                 .map(|key| {
                     let replaces = key.replaces.iter().map(|name| name.to_string());
-                    (key.key.to_string(), replaces.collect())
+                    (key.key.to_string(), key.kind, replaces.collect())
                 })
                 .collect();
         assert_eq!(found, scanned(&definition, &registry));

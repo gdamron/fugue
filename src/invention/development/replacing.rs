@@ -30,9 +30,11 @@ pub(super) fn config_keys(
     definition: &Invention,
     registry: &ModuleRegistry,
 ) -> &'static [ConfigKey] {
-    let types: HashMap<&str, &str> = (definition.modules.iter())
-        .map(|spec| (spec.id.as_str(), spec.module_type.as_str()))
-        .collect();
+    // The first module of each id, as the scan by id found it.
+    let mut types: HashMap<&str, &str> = HashMap::new();
+    for spec in &definition.modules {
+        (types.entry(spec.id.as_str())).or_insert(spec.module_type.as_str());
+    }
     // Each exposed name's entries, in the order the names first appear.
     let mut by_name: IndexMap<&str, Vec<&DevelopmentControl>> = IndexMap::new();
     for control in &definition.controls {
