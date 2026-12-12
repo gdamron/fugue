@@ -209,8 +209,8 @@ The instance at the new count takes over the playing one, its voices ringing
 on, and the report lists it in `carried`. Removing and adding the module
 again, swapping it twice, or a `set_control` to it after the swap starts it
 fresh, whatever the net change, and in a timed batch (`when`) so does any
-write to it, before or after the swap; a reload to the same document is what keeps
-it.
+write to it, before or after the swap; a reload to the same document is what
+keeps it.
 
 The swapped module is the new one for the edits after it: a `connect` can use
 a port only the new type has, one naming a port the new type lacks is

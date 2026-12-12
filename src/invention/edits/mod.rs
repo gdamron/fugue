@@ -232,13 +232,12 @@ pub(crate) struct EditedCandidate {
     /// documents cannot see. It gets a fresh instance unless the commit
     /// carries it, which only one in `carries` may.
     pub(crate) replaced: BTreeSet<String>,
-    /// The ids in `replaced` whose only edit that builds or removes them is
-    /// one `swap_module` changing their voice count alone: the only ones a
-    /// commit may carry, taking over the running instance's voices, when no
-    /// later write to it, or in a timed batch no write at all, changes its
-    /// config. A remove and add, a second
-    /// swap, or a swap that changes anything else starts the module fresh,
-    /// whatever the net change.
+    /// The ids in `replaced` whose only edit that builds or removes them is one
+    /// `swap_module` changing their voice count alone: the only ones a commit
+    /// may carry, taking over the running instance's voices, when no later
+    /// write to it, or in a timed batch no write at all, changes its config. A
+    /// remove and add, a second swap, or a swap that changes anything else
+    /// starts the module fresh, whatever the net change.
     pub(crate) carries: BTreeSet<String>,
     /// The presentation changes the batch made, in order: its moves and
     /// names, and each removed module unplaced and unnamed. Made again on
