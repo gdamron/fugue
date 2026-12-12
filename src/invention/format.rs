@@ -146,7 +146,7 @@ impl Invention {
         } = self;
         Invention {
             version: version.clone(),
-            minimum_core_version: minimum_core_version.clone(),
+            minimum_core_version: *minimum_core_version,
             title: title.clone(),
             description: description.clone(),
             developments: Vec::new(),
