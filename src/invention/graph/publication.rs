@@ -31,7 +31,7 @@ use std::sync::Arc;
 use super::compile::CompiledTopology;
 use super::notes::NoteTaps;
 use super::onsets::moved_to;
-use super::releases::{id_at, Previous};
+use super::releases::{id_at, Fresh, Previous};
 use super::{RoutingConnection, SignalGraph};
 use crate::control_request::RampRoom;
 use crate::invention::development::rest::budget::WarmBudgetScope;
@@ -688,6 +688,7 @@ impl SignalGraph {
                     everyone: &topology.compiled_routes,
                     index: old,
                     modules: Some(&retired.modules),
+                    fresh: Fresh::of(&retired.survivor, &retired.inherited),
                 })
             };
             for (old, new) in remap.survivors() {

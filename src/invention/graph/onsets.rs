@@ -147,6 +147,11 @@ impl Onsets {
         })
     }
 
+    /// Whether another onset would find a slot.
+    fn has_room(&self) -> bool {
+        self.len < MAX_ONSETS
+    }
+
     fn push(&mut self, onset: Onset) -> bool {
         if self.len == MAX_ONSETS {
             return false;
@@ -166,9 +171,36 @@ impl Onsets {
         source: (usize, usize),
         now: u64,
     ) -> f32 {
+        self.take_if(module, port, source, now, |_| true)
+    }
+
+    /// [`Self::take`], of a cable that ramped in before the install now
+    /// running, whose source still indexes the retired order.
+    fn take_retired(
+        &mut self,
+        module: usize,
+        port: usize,
+        source: (usize, usize),
+        now: u64,
+    ) -> f32 {
+        self.take_if(module, port, source, now, |onset| !onset.current)
+    }
+
+    fn take_if(
+        &mut self,
+        module: usize,
+        port: usize,
+        source: (usize, usize),
+        now: u64,
+        also: impl Fn(&Onset) -> bool,
+    ) -> f32 {
         let found = (0..self.len).find(|&i| {
             let onset = self.slots[i];
-            !onset.falling && onset.module == module && onset.port == port && onset.source == source
+            !onset.falling
+                && onset.module == module
+                && onset.port == port
+                && onset.source == source
+                && also(&onset)
         });
         match found {
             Some(i) => {
@@ -363,6 +395,15 @@ impl SignalGraph {
             .is_some_and(|(_, inst)| inst.module().input_fades_in(port))
     }
 
+    /// Whether a cable patched into input `port` of module `mi` now ramps
+    /// in: the port fades in, something has been heard to step from, and
+    /// its module is not still to play a departure from it, which carries
+    /// on instead.
+    fn ramps_in_now(&self, mi: usize, port: usize) -> bool {
+        let now = self.current_sample;
+        self.fades_in(mi, port) && now > 0 && !self.onsets.departed(mi, port, now)
+    }
+
     /// Ramps in each cable into input `port` of module `mi` that
     /// `previous`, its connections before the edit, lacks, when the port
     /// fades in. A cable is its source module (by id, or by index when
@@ -370,12 +411,8 @@ impl SignalGraph {
     /// counts twice. Returns whether any new cable steps in instead: the
     /// port does not fade in, there is no room, or it is a back edge.
     pub(super) fn ramp_in(&mut self, mi: usize, port: usize, previous: Option<Previous>) -> bool {
-        // Before the first sample nothing has been heard to step from, and
-        // a port its module is still to play a departure from carries on.
         let now_sample = self.current_sample;
-        let fades = self.fades_in(mi, port)
-            && now_sample > 0
-            && !self.onsets.departed(mi, port, now_sample);
+        let fades = self.ramps_in_now(mi, port);
         let now: &[CompiledRoute] = self.compiled_routes.get(mi).map_or(&[], Vec::as_slice);
         let into = |route: &&CompiledRoute| route.to_port == port;
         let before = previous.map_or(&[][..], |previous| previous.routes);
@@ -481,6 +518,7 @@ pub(super) fn moved_to(
 }
 
 mod order;
+mod renew;
 
 use order::{reads_alongside, runs_ahead};
 

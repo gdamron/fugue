@@ -9,7 +9,7 @@
 use indexmap::IndexMap;
 
 use super::chunks::{plan_groups, Edge};
-use super::releases::Previous;
+use super::releases::{Fresh, Previous};
 use super::scc::{is_back_edge, positions, process_groups, topological_order};
 use super::{CompiledRoute, ProcessGroup, RoutingConnection, SignalGraph};
 use crate::invention::runtime::ModuleInstance;
@@ -353,6 +353,7 @@ impl SignalGraph {
                 everyone: &topology.compiled_routes,
                 index: mi,
                 modules: None,
+                fresh: Fresh::default(),
             });
             self.reset_module_inputs(mi, was);
         }
@@ -426,6 +427,7 @@ impl SignalGraph {
             match was {
                 Some(was) if connected && was_connected => {
                     self.release_routes(mi, p, was);
+                    self.renew_routes(mi, p, was);
                     self.ramp_in(mi, p, Some(was));
                 }
                 _ => {

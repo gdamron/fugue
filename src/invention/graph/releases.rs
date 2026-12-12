@@ -103,6 +103,11 @@ impl Releases {
         self.len == 0
     }
 
+    /// Whether another release would find a slot.
+    pub(super) fn has_room(&self) -> bool {
+        self.len < MAX_RELEASES
+    }
+
     /// Starts `release`, or reports there is no room.
     fn begin(&mut self, release: Release) -> bool {
         if self.len == MAX_RELEASES || !release.from.is_finite() || !release.to.is_finite() {
@@ -192,7 +197,8 @@ impl Releases {
 /// routes into them, every module's last outputs as of then (indexed as
 /// those routes are), every module's routes as of then with the module's
 /// index among them, and, when those routes index another module order
-/// than the graph's now, that order's module map, to match sources by id.
+/// than the graph's now, that order's module map, to match sources by id,
+/// and which modules the edit rebuilt fresh.
 #[derive(Clone, Copy)]
 pub(crate) struct Previous<'a> {
     pub(super) ports: &'a [usize],
@@ -201,6 +207,32 @@ pub(crate) struct Previous<'a> {
     pub(super) everyone: &'a [Vec<CompiledRoute>],
     pub(super) index: usize,
     pub(super) modules: Option<&'a IndexMap<String, ModuleInstance>>,
+    pub(super) fresh: Fresh<'a>,
+}
+
+/// Which modules of an installed map, by index, an install built afresh:
+/// neither moved in from the running map nor taking over the instance
+/// they replace (see [`crate::Module::take_over`]). A cable out of one
+/// keeps its source's id but not what it plays. Outside an install, none.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Fresh<'a> {
+    survivor: &'a [bool],
+    inherited: &'a [bool],
+}
+
+impl<'a> Fresh<'a> {
+    /// The modules neither `survivor` nor `inherited` marks.
+    pub(super) fn of(survivor: &'a [bool], inherited: &'a [bool]) -> Self {
+        Self {
+            survivor,
+            inherited,
+        }
+    }
+
+    /// Whether the module at `index` was built afresh.
+    pub(super) fn is(&self, index: usize) -> bool {
+        self.survivor.get(index) == Some(&false) && self.inherited.get(index) == Some(&false)
+    }
 }
 
 impl Previous<'_> {
@@ -215,7 +247,7 @@ impl Previous<'_> {
     }
 
     /// What the cable `route` last carried, if known.
-    fn carried(&self, route: &CompiledRoute) -> Option<f32> {
+    pub(super) fn carried(&self, route: &CompiledRoute) -> Option<f32> {
         self.carry
             .get(route.from_module)?
             .get(route.from_port)
@@ -363,8 +395,10 @@ impl SignalGraph {
             // A cable still ramping in was heard only in part.
             let source = (old.from_module, old.from_port);
             let heard = self.onsets.take(mi, port, source, self.current_sample);
-            // On a port that fades in, it falls with its source playing.
-            let still = source_now(old).filter(|_| fades && !old.delayed);
+            // On a port that fades in, it falls with its source playing,
+            // unless its source was rebuilt: what plays there is new.
+            let still =
+                source_now(old).filter(|&from| fades && !old.delayed && !previous.fresh.is(from));
             let now = self.current_sample;
             let falls = still.is_some_and(|from| {
                 let source = (from, old.from_port);

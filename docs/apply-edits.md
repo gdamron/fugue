@@ -203,6 +203,16 @@ for one out of it); the others are removed, and the report lists them under
 the swap's edit index. Swapping to the same type and config still builds a
 fresh instance, so its internal state restarts.
 
+A rebuilt module's audio comes in over 10 ms. Where a cable out of it
+reaches an audio input (one that fades in, as a `connect` into it does),
+the new instance ramps in from silence while the value the old one last
+played glides out beneath it, as a `disconnect` and a `connect` to a new
+module would: a retuned curve or a restarted sample player comes in
+without a click, and moving audio dips for those 10 ms. A cable into a
+pitch, gate, clock or level input takes the new instance at once, and a
+module that carries (below) or a mixer, which glides its own levels,
+plays on.
+
 One swap carries instead: a swap to the same type whose config changes only
 `voice_count`, the module's one edit in the batch that builds or removes it.
 The instance at the new count takes over the playing one, its voices ringing
