@@ -37,7 +37,9 @@ pub(super) struct Candidate<'f, F> {
     named_modules: BTreeSet<String>,
     /// Ids in the document the batch started from.
     original: BTreeSet<String>,
-    /// Each of their configs as the batch found it.
+    /// The configs, as the batch found them, of those a `swap_module` in
+    /// the batch names: only a swap reads them (see `keeps_writes`), so a
+    /// batch without one copies none.
     original_configs: HashMap<String, serde_json::Value>,
     /// Ids from `original` that an edit removed or swapped.
     removed_originals: BTreeSet<String>,
@@ -49,13 +51,20 @@ pub(super) struct Candidate<'f, F> {
 }
 
 impl<'f, F: EditFacts> Candidate<'f, F> {
-    pub(super) fn new(document: Invention, facts: &'f mut F) -> Self {
+    /// The candidate for `edits` on `document`, before any is applied.
+    pub(super) fn new(document: Invention, edits: &[StructuralEdit], facts: &'f mut F) -> Self {
         let original = document
             .modules
             .iter()
             .map(|spec| spec.id.clone())
             .collect();
+        let swapped = |id: &str| {
+            (edits.iter()).any(
+                |edit| matches!(edit, StructuralEdit::SwapModule { id: swap, .. } if swap == id),
+            )
+        };
         let original_configs = (document.modules.iter())
+            .filter(|spec| swapped(&spec.id))
             .map(|spec| (spec.id.clone(), spec.config.clone()))
             .collect();
         Self {

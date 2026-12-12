@@ -302,7 +302,7 @@ pub(crate) fn apply_to_candidate(
     edits: &[StructuralEdit],
     facts: &mut impl EditFacts,
 ) -> Result<EditedCandidate, EditFailure> {
-    let mut candidate = candidate::Candidate::new(document.clone(), facts);
+    let mut candidate = candidate::Candidate::new(document.clone(), edits, facts);
     for (index, edit) in edits.iter().enumerate() {
         edit.check_names(index)?;
         candidate

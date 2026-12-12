@@ -21,8 +21,9 @@ use crate::traits::{ControlSurface, ControlSurfaceMap};
 use crate::{ControlKind, ControlValue, GraphModule, ModuleRegistry};
 
 /// The running invention's facts, read once when the batch starts, so every
-/// edit is checked against the same view of the graph.
-pub(super) struct LiveFacts {
+/// edit is checked against the same view of the graph, borrowing the
+/// document the batch starts from (`'d`) rather than copying it.
+pub(super) struct LiveFacts<'d> {
     registry: Arc<ModuleRegistry>,
     /// Which controls load the audio they name, as `registry` declares them.
     audio: AudioControls,
@@ -41,7 +42,7 @@ pub(super) struct LiveFacts {
     described: HashMap<String, Option<ControlSurfaceInstance>>,
     /// Each running module's type and config as authored, for building the
     /// throwaway copy a batch writes to.
-    authored: HashMap<String, (String, serde_json::Value)>,
+    authored: HashMap<&'d str, (&'d str, &'d serde_json::Value)>,
     /// Each running module's authored writes still waiting to apply, as
     /// key and value, oldest first: the document records them only once
     /// they apply, and the batch's writes follow them.
@@ -72,10 +73,10 @@ pub(crate) struct GraphFacts {
     pub(crate) developments: Arc<LoadedDevelopments>,
 }
 
-impl LiveFacts {
+impl<'d> LiveFacts<'d> {
     pub(super) fn new(
         running: &RunningInvention,
-        document: &Invention,
+        document: &'d Invention,
         pending: Vec<PendingWrite>,
     ) -> Self {
         let graph = GraphFacts {
@@ -91,20 +92,14 @@ impl LiveFacts {
     /// The facts of `graph`, a running invention's or an offline render's,
     /// whose retained document is `document`, with `pending`, its authored
     /// writes still waiting to apply.
-    pub(super) fn of(graph: GraphFacts, document: &Invention, pending: Vec<PendingWrite>) -> Self {
-        let assets = Invention {
-            modules: Vec::new(),
-            connections: Vec::new(),
-            developments: Vec::new(),
-            ..document.clone()
-        };
-        let authored = document
-            .modules
-            .iter()
-            .map(|spec| {
-                let typed = (spec.module_type.clone(), spec.config.clone());
-                (spec.id.clone(), typed)
-            })
+    pub(super) fn of(
+        graph: GraphFacts,
+        document: &'d Invention,
+        pending: Vec<PendingWrite>,
+    ) -> Self {
+        let assets = document.without_modules();
+        let authored = (document.modules.iter())
+            .map(|spec| (spec.id.as_str(), (spec.module_type.as_str(), &spec.config)))
             .collect();
         let mut waiting: HashMap<String, Vec<(String, ControlValue)>> = HashMap::new();
         for write in pending {
@@ -192,18 +187,17 @@ impl LiveFacts {
         if let Some(surface) = self.provisional.get(id) {
             return Ok(surface.clone());
         }
-        let (module_type, config) = self
+        let (module_type, config) = *self
             .authored
             .get(id)
-            .cloned()
             .ok_or_else(|| "the module is not in the authored document".to_string())?;
         if self.unbuildable.contains(id) {
             return Err("the module's authored config does not build".to_string());
         }
-        let built = self.resolve(id, &module_type, &config).and_then(|config| {
+        let built = self.resolve(id, module_type, config).and_then(|config| {
             self.registry
                 .for_validation()
-                .build(&module_type, self.sample_rate, &config)
+                .build(module_type, self.sample_rate, &config)
                 .map_err(|error| error.to_string())
         });
         let built = match built {
@@ -219,7 +213,7 @@ impl LiveFacts {
         let surface = built
             .control_surface
             .ok_or_else(|| "the module has no controls".to_string())?;
-        restore_authored(surface.as_ref(), &config);
+        restore_authored(surface.as_ref(), config);
         self.keep_copy(id, &surface, built.module);
         // Then the authored writes made and not yet applied (a count that
         // sizes other controls, say), which the document does not hold yet;
@@ -304,7 +298,7 @@ impl LiveFacts {
     }
 }
 
-impl EditFacts for LiveFacts {
+impl EditFacts for LiveFacts<'_> {
     fn config_keys(&self, module_type: &str) -> &'static [ConfigKey] {
         self.registry.config_keys(module_type)
     }

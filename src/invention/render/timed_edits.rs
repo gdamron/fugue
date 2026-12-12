@@ -69,7 +69,7 @@ impl RenderEngine {
         self.settle_timed_writes();
         check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
-        let candidate = self.checked_batch(edits, false)?;
+        let candidate = (self.checked_batch(edits, false)?).map(|checked| checked.candidate);
         let mut built = self.build_added(edits, candidate.as_ref())?;
         let writes = (candidate.as_ref()).map_or_else(Vec::new, |c| kept_writes(edits, c));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);

@@ -14,11 +14,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::RenderEngine;
-use crate::invention::audio_assets;
 use crate::invention::edits::{check_offline, EditedCandidate, GraphFacts};
+use crate::invention::format::{Invention, ModuleSpec};
 use crate::invention::publish::Contested;
 use crate::invention::reload::LoadedDevelopments;
 use crate::invention::runtime::GraphCommandError;
+use crate::invention::{audio_assets, authored_document};
 use crate::rpc::{
     truncate_on_char_boundary, ApplyEditsReport, ControlWriteFailure, RpcError, RpcErrorCode,
     StructuralEdit, WrittenControl, MODULE_ERROR_BYTES,
@@ -53,23 +54,63 @@ pub struct AuthoredConfig {
     pub config: serde_json::Value,
 }
 
+/// A batch checked as the daemon checks it, with its control writes.
+pub(super) struct CheckedBatch {
+    pub(super) candidate: EditedCandidate,
+    /// For a batch of `set_control` edits alone, unplanned: the view of the
+    /// retained document its check read (see [`writes_view`]), as it was
+    /// before the batch. The candidate is that view edited, not the whole
+    /// document, so the commit makes the writes in the retained document
+    /// itself, and a write that fails as it is made takes back what this
+    /// view held for its control.
+    pub(super) writes_view: Option<Invention>,
+}
+
+impl CheckedBatch {
+    /// The candidate, holding the whole edited document: never one checked
+    /// on a view, which only a batch of `set_control` edits alone, unplanned,
+    /// is, and which is neither planned nor retained.
+    pub(super) fn whole(&self) -> &EditedCandidate {
+        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
+        &self.candidate
+    }
+
+    /// [`Self::whole`], taken.
+    pub(super) fn into_whole(self) -> EditedCandidate {
+        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
+        self.candidate
+    }
+}
+
 impl RenderEngine {
     /// The batch checked as the daemon checks it, with its control writes,
     /// when it has a `set_control` or `always`; `None`, checking nothing
     /// more, otherwise. Changes nothing.
+    ///
+    /// A batch of `set_control` edits alone, unless `always`, is checked on
+    /// a view of the retained document holding what its writes read (see
+    /// [`writes_view`]) rather than on a copy of all of it: a long inlined
+    /// score is neither copied nor freed, and every check and refusal is
+    /// the same, made by the same code on the same facts.
     pub(super) fn checked_batch(
         &self,
         edits: &[StructuralEdit],
         always: bool,
-    ) -> Result<Option<EditedCandidate>, RpcError> {
+    ) -> Result<Option<CheckedBatch>, RpcError> {
         if !always && !(edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }))
         {
             return Ok(None);
         }
+        let writes_only =
+            !always && (edits.iter()).all(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
         // The document and the developments read together, under one lock.
         let (document, developments) = {
             let state = self.state.lock().unwrap();
-            (state.document(), state.developments.loaded().clone())
+            let document = match writes_only {
+                true => (state.document.as_ref()).map(|document| writes_view(document, edits)),
+                false => state.document(),
+            };
+            (document, state.developments.loaded().clone())
         };
         let document = document.ok_or_else(|| {
             RpcError::new(
@@ -77,7 +118,11 @@ impl RenderEngine {
                 "the render keeps no authored document to edit; nothing was applied",
             )
         })?;
-        check_offline(&document, edits, self.facts_with(developments)).map(Some)
+        let candidate = check_offline(&document, edits, self.facts_with(developments))?;
+        Ok(Some(CheckedBatch {
+            candidate,
+            writes_view: writes_only.then_some(document),
+        }))
     }
 
     /// What a batch is checked against: the render's registry, modules,
@@ -107,12 +152,22 @@ impl RenderEngine {
     /// running instance and are written as survivors are. A write that
     /// fails as it is made is reported, and the document takes back what it
     /// held for the control.
+    ///
+    /// A batch checked on a view of the document (see
+    /// [`CheckedBatch::writes_view`]) is recorded in the retained document
+    /// itself, under the same lock, as the candidate recorded it: each
+    /// write that is not an event, in batch order. Reading under that lock
+    /// sees the document before the batch or after it, never part way.
     pub(super) fn commit_writes(
         &self,
         edits: &[StructuralEdit],
-        (candidate, carried): (EditedCandidate, &[String]),
+        (checked, carried): (CheckedBatch, &[String]),
         contested: &Contested,
     ) -> RenderEditsReport {
+        let CheckedBatch {
+            candidate,
+            writes_view,
+        } = checked;
         let built: HashSet<&str> = (edits.iter())
             .filter_map(|edit| super::batch::builds_module(edit).map(|(id, ..)| id))
             .filter(|id| !carried.iter().any(|carried| carried == id))
@@ -124,7 +179,15 @@ impl RenderEngine {
                     state.write_stored_control(&write.module_id, &write.key, &write.value);
                 }
             }
-            let previous = state.document.replace(candidate.document.clone());
+            let previous = match writes_view {
+                Some(view) => {
+                    if let Some(document) = state.document.as_mut() {
+                        self.record_writes(document, &candidate);
+                    }
+                    Some(view)
+                }
+                None => state.document.replace(candidate.document.clone()),
+            };
             // A swapped module's document entry is the swap's config, which
             // lacks the batch's writes kept across the swap.
             let kept_across = (candidate.control_writes.iter())
@@ -200,5 +263,50 @@ impl RenderEngine {
             }
         }
         report
+    }
+
+    /// Makes `candidate`'s writes in `document`, the retained document it
+    /// was checked against a view of, as the candidate made them in that
+    /// view: each write that is not an event, in batch order, with the
+    /// same rule for the config keys a write replaces.
+    fn record_writes(&self, document: &mut Invention, candidate: &EditedCandidate) {
+        let stateful = (candidate.control_writes.iter()).filter(|written| !written.event);
+        for write in stateful.map(|written| &written.write) {
+            let keys = |module_type: &str| self.registry.config_keys(module_type);
+            let (id, key) = (write.module_id.as_str(), write.key.as_str());
+            authored_document::write_control(document, id, key, &write.value, keys);
+        }
+    }
+}
+
+/// The view of `document` a batch of `set_control` edits alone, `edits`,
+/// is checked on: every module's id, type and name, in order, so the batch
+/// finds the modules that exist; the config of each module an edit writes,
+/// which its write is checked against and recorded in; and the document's
+/// own fields, its assets and source path among them, which a written
+/// value is resolved against. No other module's config, no connection and
+/// no development is copied: nothing a write is checked or recorded with
+/// reads them.
+fn writes_view(document: &Invention, edits: &[StructuralEdit]) -> Invention {
+    let written: HashSet<&str> = (edits.iter())
+        .filter_map(|edit| match edit {
+            StructuralEdit::SetControl { module_id, .. } => Some(module_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let modules = (document.modules.iter())
+        .map(|spec| ModuleSpec {
+            id: spec.id.clone(),
+            module_type: spec.module_type.clone(),
+            name: spec.name.clone(),
+            config: match written.contains(spec.id.as_str()) {
+                true => spec.config.clone(),
+                false => serde_json::Value::Null,
+            },
+        })
+        .collect();
+    Invention {
+        modules,
+        ..document.without_modules()
     }
 }

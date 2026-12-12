@@ -593,3 +593,5 @@ mod timed_edit_tests;
 mod timed_write_tests;
 #[cfg(test)]
 mod view_reading_tests;
+#[cfg(test)]
+mod writes_only_batch_tests;

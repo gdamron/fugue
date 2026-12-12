@@ -96,13 +96,14 @@ impl RenderEngine {
         check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
         let writes = (edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
-        let candidate = self.checked_batch(edits, planned)?;
+        let checked = self.checked_batch(edits, planned)?;
         // Planned against the graph as it is, before the change.
-        let structure = match (&candidate, planned) {
-            (Some(candidate), true) => Some(self.plan(candidate, edits.len())?),
+        let structure = match (&checked, planned) {
+            (Some(checked), true) => Some(self.plan(checked.whole(), edits.len())?),
             _ => None,
         };
-        let mut built = self.build_added(edits, candidate.as_ref().filter(|_| writes))?;
+        let candidate = checked.as_ref().map(|checked| &checked.candidate);
+        let mut built = self.build_added(edits, candidate.filter(|_| writes))?;
         let mut failure = None;
         let mut swapped = Vec::new();
         let carries = self.carries(edits, &built);
@@ -126,12 +127,12 @@ impl RenderEngine {
                 let contested = std::mem::take(&mut committed.contested);
                 let carried = std::mem::take(&mut committed.carried);
                 self.follow_up(committed);
-                let mut report = match candidate {
-                    Some(candidate) if writes => {
-                        self.commit_writes(edits, (candidate, &carried), &contested)
+                let mut report = match checked {
+                    Some(checked) if writes => {
+                        self.commit_writes(edits, (checked, &carried), &contested)
                     }
-                    Some(candidate) => {
-                        self.retain(candidate.document);
+                    Some(checked) => {
+                        self.retain(checked.into_whole().document);
                         RenderEditsReport::default()
                     }
                     None => RenderEditsReport::default(),
