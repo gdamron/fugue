@@ -70,6 +70,8 @@ mod ranges;
 #[cfg(test)]
 mod ranges_tests;
 mod replacing;
+#[cfg(test)]
+mod replacing_tests;
 pub(crate) mod rest;
 #[cfg(test)]
 mod rest_edge_tests;

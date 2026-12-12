@@ -29,6 +29,10 @@ pub(crate) struct DevelopmentFactory {
     /// definition, and shared by the factories rebuilt from this one (see
     /// `probe`).
     pub(crate) probed: Arc<OnceLock<probe::Probed>>,
+    /// Its config keys (see `replacing`): found once, on first asking, and
+    /// shared by the factories rebuilt from this one, whose registries hold
+    /// the same types.
+    pub(crate) config_keys: Arc<OnceLock<&'static [crate::module_config::ConfigKey]>>,
 }
 
 impl DevelopmentFactory {
@@ -46,6 +50,7 @@ impl DevelopmentFactory {
             loaded: self.loaded.clone(),
             held_starts: self.held_starts.clone(),
             probed: self.probed.clone(),
+            config_keys: self.config_keys.clone(),
         }
     }
 }
@@ -56,7 +61,8 @@ impl ModuleFactory for DevelopmentFactory {
     }
 
     fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        replacing::config_keys(&self.definition, &self.registry)
+        self.config_keys
+            .get_or_init(|| replacing::config_keys(&self.definition, &self.registry))
     }
 
     #[allow(private_interfaces)]

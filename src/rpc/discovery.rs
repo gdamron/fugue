@@ -603,6 +603,7 @@ mod tests {
             loaded: Default::default(),
             held_starts: Default::default(),
             probed: Default::default(),
+            config_keys: Default::default(),
         };
         registry.register_boxed("recorder_development", Arc::new(factory));
         let result = registry

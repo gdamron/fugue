@@ -28,6 +28,7 @@ pub(super) fn factory(name: &str, definition: serde_json::Value) -> DevelopmentF
         loaded: Arc::new(LoadedDevelopments::default()),
         held_starts: Default::default(),
         probed: Default::default(),
+        config_keys: Default::default(),
     }
 }
 
