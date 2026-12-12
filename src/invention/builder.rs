@@ -476,6 +476,7 @@ impl InventionBuilder {
                 loaded: scope,
                 held_starts: Default::default(),
                 probed: Default::default(),
+                config_keys: Default::default(),
             };
             self.registry.register_boxed(
                 development.name.clone(),

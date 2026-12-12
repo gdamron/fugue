@@ -4,12 +4,16 @@
 //! module, so a development exposing a melody's scale and its count records
 //! and reloads them as the melody itself does.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+
+use indexmap::{IndexMap, IndexSet};
 
 #[cfg(debug_assertions)]
 use super::declared_controls::DevelopmentControls;
 #[cfg(debug_assertions)]
 use crate::control_request::{ControlCells, ControlIndex};
+use crate::invention::DevelopmentControl;
 use crate::module_config::{names, replaced_by, ConfigKey, ConfigKind};
 use crate::{Invention, ModuleRegistry};
 
@@ -18,51 +22,64 @@ use crate::{Invention, ModuleRegistry};
 type Derived = (String, ConfigKind, Vec<String>);
 
 /// The config keys of a development defined by `definition`, its inner
-/// module types read from `registry`: only those replacing others.
+/// module types read from `registry`: only those replacing others. Its
+/// factory finds them once (see `DevelopmentFactory::config_keys`): the
+/// names are grouped once here, so a development exposing many names costs
+/// one pass over the names for each exposed control that replaces anything.
 pub(super) fn config_keys(
     definition: &Invention,
     registry: &ModuleRegistry,
 ) -> &'static [ConfigKey] {
-    let type_of = |module: &str| {
-        let spec = definition.modules.iter().find(|spec| spec.id == module);
-        spec.map(|spec| spec.module_type.as_str())
-    };
-    let mut derived: Vec<Derived> = Vec::new();
+    let types: HashMap<&str, &str> = (definition.modules.iter())
+        .map(|spec| (spec.id.as_str(), spec.module_type.as_str()))
+        .collect();
+    // Each exposed name's entries, in the order the names first appear.
+    let mut by_name: IndexMap<&str, Vec<&DevelopmentControl>> = IndexMap::new();
     for control in &definition.controls {
-        let Some(inner) = type_of(&control.module).map(|t| registry.config_keys(t)) else {
+        by_name
+            .entry(control.name.as_str())
+            .or_default()
+            .push(control);
+    }
+    let mut derived: IndexMap<&str, (ConfigKind, IndexSet<&str>)> = IndexMap::new();
+    for control in &definition.controls {
+        let Some(inner) = types
+            .get(control.module.as_str())
+            .map(|t| registry.config_keys(t))
+        else {
             continue;
         };
         let Some(declared) = inner.iter().find(|key| key.key == control.control) else {
             continue;
         };
+        let (_, reached) = derived
+            .entry(control.name.as_str())
+            .or_insert_with(|| (declared.kind, IndexSet::new()));
         let replaces = replaced_by(inner, &control.control);
+        if replaces.is_empty() {
+            continue;
+        }
         // A key fanning out to anything the value does not replace (in
         // another module, say) is only partly replaced: its config holds
         // one value, so it keeps it.
-        let within = |name: &str| {
-            let mut targets = (definition.controls.iter()).filter(|other| other.name == name);
-            targets.all(|other| {
+        let within = |entries: &[&DevelopmentControl]| {
+            entries.iter().all(|other| {
                 other.module == control.module
                     && replaces.iter().any(|key| names(key, &other.control))
             })
         };
-        let reached = (definition.controls.iter())
-            .filter(|other| other.name != control.name && within(&other.name))
-            .map(|other| other.name.clone());
-        let at = match derived.iter().position(|(name, ..)| *name == control.name) {
-            Some(at) => at,
-            None => {
-                derived.push((control.name.clone(), declared.kind, Vec::new()));
-                derived.len() - 1
-            }
-        };
-        for name in reached {
-            if !derived[at].2.contains(&name) {
-                derived[at].2.push(name);
-            }
-        }
+        let reaching = (by_name.iter())
+            .filter(|(name, entries)| **name != control.name && within(entries))
+            .map(|(name, _)| *name);
+        reached.extend(reaching);
     }
-    derived.retain(|(_, _, replaces)| !replaces.is_empty());
+    let derived = (derived.into_iter())
+        .filter(|(_, (_, replaces))| !replaces.is_empty())
+        .map(|(name, (kind, replaces))| {
+            let replaces = replaces.into_iter().map(str::to_string).collect();
+            (name.to_string(), kind, replaces)
+        })
+        .collect();
     intern(derived)
 }
 

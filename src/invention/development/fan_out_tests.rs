@@ -41,6 +41,7 @@ fn factory(a: &str, controls: serde_json::Value) -> DevelopmentFactory {
         loaded: Arc::new(LoadedDevelopments::default()),
         held_starts: Default::default(),
         probed: Default::default(),
+        config_keys: Default::default(),
     }
 }
 

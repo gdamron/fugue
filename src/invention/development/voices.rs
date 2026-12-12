@@ -145,6 +145,7 @@ pub(super) fn build(
         loaded: Arc::new(LoadedDevelopments::default()),
         held_starts: Default::default(),
         probed: Default::default(),
+        config_keys: Default::default(),
     };
     let (built, warnings) = load_warnings::collected(|| wrapper.build(sample_rate, &Value::Null));
     let mut said: Vec<Warning> = Vec::new();

@@ -34,6 +34,7 @@ fn factory(controls: serde_json::Value) -> DevelopmentFactory {
         loaded: Arc::new(LoadedDevelopments::default()),
         held_starts: Default::default(),
         probed: Default::default(),
+        config_keys: Default::default(),
     }
 }
 
@@ -158,6 +159,7 @@ fn a_development_has_an_asset_built_by_its_aliass_own_surface() {
         loaded: Arc::new(LoadedDevelopments::default()),
         held_starts: Default::default(),
         probed: Default::default(),
+        config_keys: Default::default(),
     };
     // Written from its config while building, then live offline: each time
     // loaded with the sampler's own rate, which the development lacks.
