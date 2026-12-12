@@ -16,6 +16,7 @@ mod after_timed_edit;
 mod authored_races;
 mod commit;
 mod config_refusals;
+mod fresh_starts;
 mod layout;
 mod melody;
 mod names;
