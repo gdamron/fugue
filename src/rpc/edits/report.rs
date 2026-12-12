@@ -21,8 +21,9 @@ pub struct ApplyEditsReport {
     /// Module ids removed from the running graph.
     pub removed: Vec<String>,
     /// Module ids that existed before the batch and were removed and added
-    /// again in it. Each gets a fresh instance, even when its type and config
-    /// are identical, so its state restarts.
+    /// again in it, or swapped. Each gets a fresh instance, even when its
+    /// type and config are identical, so its state restarts, unless it is
+    /// `carried`.
     pub rebuilt: Vec<String>,
     /// Each distinct control the batch's `set_control` edits wrote, once, in
     /// first-written order. Only controls of modules that exist after the
@@ -41,7 +42,9 @@ pub struct ApplyEditsReport {
     pub swapped: Vec<SwappedModule>,
     /// The ids of the modules the batch rebuilt that kept their notes and
     /// values (see [`ReloadReport::carried`](crate::ReloadReport::carried)):
-    /// each is listed in `rebuilt` too. Omitted when empty.
+    /// only a module whose one edit that builds or removes it is a single
+    /// `swap_module` changing its voice count alone, with no later write to
+    /// it in the batch. Each is listed in `rebuilt` too. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<String>,
     pub connections_added: usize,

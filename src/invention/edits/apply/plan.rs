@@ -27,7 +27,9 @@ use crate::ModuleRegistry;
 /// not name.
 ///
 /// Every module in `candidate.replaced` is planned as rebuilt, even when it
-/// came back identical. The plan carries no control updates: the batch's
+/// came back identical, and starts fresh unless the diff finds a count
+/// change alone and it is in `candidate.carries`; a batch keeps no inner
+/// modules. The plan carries no control updates: the batch's
 /// own writes ([`EditedCandidate::final_writes`]) are the only ones a commit
 /// makes, so a value is never written twice.
 pub(crate) fn plan_edits(
@@ -120,6 +122,11 @@ pub(crate) fn plan_edits(
             plan.swapped.push(spec.clone());
         }
     }
+    // The diff would carry or keep a module by its net change, as a reload
+    // does. A batch rebuilds every module it replaced fresh, except one
+    // whose only edit is a count-only swap, which carries.
+    plan.carried.retain(|id| candidate.carries.contains(id));
+    plan.kept.clear();
     plan.control_updates.clear();
     plan.refreshed_configs.clear();
     Ok(plan)

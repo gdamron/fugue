@@ -203,6 +203,15 @@ for one out of it); the others are removed, and the report lists them under
 the swap's edit index. Swapping to the same type and config still builds a
 fresh instance, so its internal state restarts.
 
+One swap carries instead: a swap to the same type whose config changes only
+`voice_count`, the module's one edit in the batch that builds or removes it.
+The instance at the new count takes over the playing one, its voices ringing
+on, and the report lists it in `carried`. Removing and adding the module
+again, swapping it twice, or a `set_control` to it after the swap starts it
+fresh, whatever the net change, and in a timed batch (`when`) so does any
+write to it, before or after the swap; a reload to the same document is what
+keeps it.
+
 The swapped module is the new one for the edits after it: a `connect` can use
 a port only the new type has, one naming a port the new type lacks is
 refused as `unknown_port`, and a `set_control` reaches the new module. A
@@ -276,7 +285,8 @@ A committed batch answers with `kind: "edits_applied"`:
 | --- | --- |
 | `edit_count` | Edits in the batch; all were applied. |
 | `added`, `removed` | Module ids added to or removed from the running graph. A module added and removed again in the same batch appears in neither. |
-| `rebuilt` | Module ids that existed before the batch and were swapped, or removed and added again, in it. Each gets a fresh instance, even with an identical type and config, so its internal state restarts. |
+| `rebuilt` | Module ids that existed before the batch and were swapped, or removed and added again, in it. Each gets a fresh instance, even with an identical type and config, so its internal state restarts, unless it is `carried`. |
+| `carried` | Present only when a count-only swap carried a module (see "Swapping a module"): its voices and values went on playing. Each is listed in `rebuilt` too. |
 | `controls_written` | `{ module_id, key }` for each distinct control the `set_control` edits wrote, once, in first-written order. Only modules that exist after the commit are listed (survivors, added and rebuilt modules): a write to a module that a later edit removed or replaced goes with that module. |
 | `controls_failed` | Present only when a write failed at commit; see below. |
 | `swapped` | Present only when the batch swapped a module: `{ edit_index, module_id, connections_removed }` for each `swap_module` edit, in batch order, with `{ from, from_port, to, to_port }` for each connection that swap removed. |

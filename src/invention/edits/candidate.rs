@@ -10,8 +10,6 @@ use super::{CandidateWrite, EditFacts, EditedCandidate, ModuleFacts};
 use crate::invention::format::{Connection, Invention};
 use crate::invention::layout::Position;
 use crate::invention::names::PresentationChanges;
-use crate::invention::orchestration::ModulePorts;
-use crate::invention::publish::{edge, kept_by_swap};
 use crate::invention::write_rule::{
     as_offered, fits_kind, hold, setter_refused, unknown_control, wrong_kind,
 };
@@ -20,9 +18,10 @@ use crate::rpc::{
     non_finite_refusal, ControlWrite, EditFailureReason, StructuralEdit, SwappedModule,
 };
 use crate::traits::exact_number;
-use crate::{ControlKind, ControlValue, RuntimeConnectionInfo};
+use crate::{ControlKind, ControlValue};
 
 mod keeps;
+mod swap;
 
 type Applied = Result<(), Refusal>;
 
@@ -42,6 +41,9 @@ pub(super) struct Candidate<'f, F> {
     original_configs: HashMap<String, serde_json::Value>,
     /// Ids from `original` that an edit removed or swapped.
     removed_originals: BTreeSet<String>,
+    /// Ids from `original` whose only edit so far that builds or removes
+    /// them is one `swap_module` changing their voice count alone.
+    carries: BTreeSet<String>,
     presentation: PresentationChanges,
     swaps: Vec<SwappedModule>,
 }
@@ -66,6 +68,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             named_modules: BTreeSet::new(),
             original,
             removed_originals: BTreeSet::new(),
+            carries: BTreeSet::new(),
             presentation: PresentationChanges::default(),
             swaps: Vec::new(),
         }
@@ -82,6 +85,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             control_writes: self.control_writes,
             named_modules: self.named_modules,
             replaced,
+            carries: self.carries,
             presentation: self.presentation,
             swaps: self.swaps,
         }
@@ -188,6 +192,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         if self.original.contains(id) {
             self.removed_originals.insert(id.to_string());
         }
+        self.carries.remove(id);
         // As the runtime does, a removed module takes its connections with it.
         self.document
             .connections
@@ -199,74 +204,6 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         // A write aimed at the instance being removed goes with it.
         self.control_writes
             .retain(|candidate| candidate.write.module_id != id);
-        Ok(())
-    }
-
-    /// Replaces module `id` with a fresh one of `module_type`, keeping its
-    /// id, name and position, and each connection the new type has the
-    /// port for (see [`kept_by_swap`]). The writes made to the instance it
-    /// replaces go with that instance, as for `remove_module`, unless the
-    /// swap changes only its voice count (see [`Self::keeps_writes`]).
-    fn swap_module(
-        &mut self,
-        index: usize,
-        id: &str,
-        module_type: &str,
-        config: &serde_json::Value,
-    ) -> Applied {
-        self.named_modules.insert(id.to_string());
-        if !self.exists(id) {
-            return Err(unknown_module(id));
-        }
-        if !self.facts.has_type(module_type) {
-            return Err(unknown_module_type(module_type));
-        }
-        let keeps_writes = self.keeps_writes(id, module_type, config);
-        // Nothing kept for the instance replaced is checked against again.
-        self.facts.forget(id);
-        let facts = self
-            .facts
-            .describe(id, module_type, config)
-            .map_err(|error| refused_config(id, module_type, &error))?;
-        let ports = ModulePorts {
-            inputs: facts.inputs.clone(),
-            outputs: facts.outputs.clone(),
-        };
-        let mut removed = Vec::new();
-        self.document.connections.retain(|conn| {
-            let port = |port: &Option<String>| port.clone().unwrap_or_default();
-            let (from_port, to_port) = (port(&conn.from_port), port(&conn.to_port));
-            let wire = edge(&conn.from, &from_port, &conn.to, &to_port);
-            let kept = kept_by_swap(id, &ports, &wire);
-            if !kept {
-                removed.push(RuntimeConnectionInfo {
-                    from: conn.from.clone(),
-                    from_port,
-                    to: conn.to.clone(),
-                    to_port,
-                });
-            }
-            kept
-        });
-        // The other end of each connection removed is changed too.
-        for conn in &removed {
-            self.name_endpoints(&conn.from, &conn.to);
-        }
-        authored_document::upsert_module(&mut self.document, id, module_type, config);
-        if self.original.contains(id) {
-            self.removed_originals.insert(id.to_string());
-        }
-        self.controls_now.remove(id);
-        self.added.insert(id.to_string(), facts);
-        if !keeps_writes {
-            self.control_writes
-                .retain(|candidate| candidate.write.module_id != id);
-        }
-        self.swaps.push(SwappedModule {
-            edit_index: index,
-            module_id: id.to_string(),
-            connections_removed: removed,
-        });
         Ok(())
     }
 

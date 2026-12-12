@@ -87,28 +87,34 @@ requests are mapped onto the new graph as it installs, and refused
 reserved for edits, so control traffic cannot starve one.
 
 One rebuild keeps what the instance holds: a change to a development
-instance's `voice_count` alone (a `swap_module` to the same type, a reload
-or an edit batch whose config differs from the running one only in that
-key). The instance built at the new count takes over the running one as it
-installs: the voices it keeps go on sounding, and it keeps the instance's
-control values, its written and performed record, its holds and the
-requests waiting for it, which apply to it as to a survivor. On a shrink,
-the voices it drops ring out as they would have: each keeps its note, a
-held one ends at its own note-off, none gets a new note, and a write to a
-setting of the whole instrument reaches them too (an event, a sample
-swapped in, and automation a module writes do not); once one rests it
-costs one check a block, and it is freed with the instance on a control
-thread. No more than 16 voices leave at once: past that the oldest fades
-out, as does a voice that never rests (one with no outputs or more than 64
-inputs, or holding a sink, a module that writes controls, a beat table or
-a feedback loop, at any depth), as a removed mixer channel fades. A change
-rebuilt fresh rings nothing out. Earlier writes in the same batch are
-kept, and an authored write made while such a timed change waits does not
-cancel it. The reply lists it in `carried` as well as in `swapped`. The
-decision is made once, as the change is planned, against the instance then
-running; if that instance is no longer the one playing when the change
-lands, the module is rebuilt fresh. The change is still a rebuild in every
-other respect, so it can be timed.
+instance's `voice_count` alone (a `swap_module` to the same type, or a
+reload whose config differs from the running one only in that key). In an
+edit batch, a module may carry only when its one edit that builds or
+removes it is a single count-only `swap_module`; removing and adding it
+again, or swapping it twice, starts it fresh whatever the net change, and
+so does a `set_control` to it after the swap, which makes the change more
+than the count; in a timed batch (`when`), any write to it in the batch,
+before or after the swap, starts it fresh. The instance built at the new
+count takes over the running one as it installs: the voices it keeps go on
+sounding, and it keeps the instance's control values, its written and
+performed record, its holds and the requests waiting for it, which apply
+to it as to a survivor. On a shrink, the voices it drops ring out as they
+would have: each keeps its note, a held one ends at its own note-off, none
+gets a new note, and a write to a setting of the whole instrument reaches
+them too (an event, a sample swapped in, and automation a module writes do
+not); once one rests it costs one check a block, and it is freed with the
+instance on a control thread. No more than 16 voices leave at once: past
+that the oldest fades out, as does a voice that never rests (one with no
+outputs or more than 64 inputs, or holding a sink, a module that writes
+controls, a beat table or a feedback loop, at any depth), as a removed
+mixer channel fades. A change rebuilt fresh rings nothing out. Earlier
+writes in the same untimed batch are kept, and an authored write made
+while such a timed change waits does not cancel it. The reply lists it in
+`carried` as well as in `swapped`. The decision is made once, as the
+change is planned, against the instance then running; if that instance is
+no longer the one playing when the change lands, the module is rebuilt
+fresh. The change is still a rebuild in every other respect, so it can be
+timed.
 
 Any other reload that rebuilds a development instance in place, of the
 same type (a change to its definition, or to a config key no control
@@ -123,8 +129,9 @@ value written to it before the change returns to the new config's, its
 holds are cleared and the requests waiting for it are refused, as for any
 rebuild, so the reply lists it in `swapped` but not in `carried`. The same
 one decision, against the same running instance, makes it. A
-`swap_module`, a type change, and an instance holding a module that
-writes controls, a sink or a beat table still rebuild fresh.
+`swap_module`, any edit batch (which keeps no inner modules), a type
+change, and an instance holding a module that writes controls, a sink or a
+beat table still rebuild fresh.
 
 An instance playing voices keeps them the same way, at the same count:
 a `reuse_pitch` change keeps every voice playing, and the voices still
