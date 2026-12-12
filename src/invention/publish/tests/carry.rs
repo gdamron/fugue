@@ -133,6 +133,10 @@ fn a_rebuilt_feedback_loop_starts_from_zero() {
     edited.graph.ensure_process_order();
     assert!(carry(&edited, "osc1").iter().all(|v| *v == 0.0));
     assert!(carry(&edited, "osc2").iter().all(|v| *v == 0.0));
+    // Heard at the dac once the old loop has glided out over its ramp.
+    let ramp = crate::invention::manual_backend::COME_IN;
+    edited.render(ramp);
+    fresh.render(ramp);
     assert_identical(&edited.render(10), &fresh.render(10), "after rebuilding");
 }
 

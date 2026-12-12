@@ -185,6 +185,8 @@ fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
     running
         .reload(voiced(&sampler(&down, 0), json!({})))
         .expect("reloads");
+    // Once the old instance has glided out.
+    pump.render(crate::invention::manual_backend::COME_IN);
     assert_eq!(peak(&pump.render(20)), 0.0, "nothing plays until `play`");
     for path in [up, down] {
         let _ = std::fs::remove_file(path);

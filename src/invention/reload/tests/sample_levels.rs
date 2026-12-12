@@ -65,6 +65,8 @@ pub(super) fn peak(running: &RunningInvention, pump: &Pump, sound: (&str, f32)) 
             .set_control("m", key, ControlValue::Number(sound.1))
             .unwrap()
     };
+    // Past the ramp a module just rebuilt comes in over.
+    pump.render(crate::invention::manual_backend::COME_IN);
     play(sound.0);
     if sound.0 == "play" {
         // A kit play cuts off the slot's last one, which fades over the

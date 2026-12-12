@@ -38,6 +38,8 @@ fn a_write_while_building_is_adopted_when_the_module_runs() {
     built.set_control("pulse", true.into()).unwrap();
 
     upsert(&rig, dial);
+    // Once the rebuilt dial has come in over its ramp.
+    rig.render(crate::invention::manual_backend::COME_IN);
     assert!(rig.render(1).iter().all(|v| *v == 1.5));
     assert!(rig.render(1).iter().all(|v| *v == 1.5));
 }

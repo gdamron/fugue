@@ -23,6 +23,8 @@ fn peak(running: &RunningInvention, pump: &Pump, sound: (&str, f32)) -> f32 {
             .set_control_with_intent("m", key, value, ControlWriteIntent::Perform)
             .unwrap()
     };
+    // Past the ramp a module just rebuilt comes in over.
+    pump.render(crate::invention::manual_backend::COME_IN);
     play(sound.0);
     if sound.0 == "play" {
         // Past the fade of the play it cut off, as there.

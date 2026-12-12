@@ -44,6 +44,9 @@ fn edited(batch: &str) -> (Vec<String>, f32) {
     let before = rms(&pump.render(400)[(400 - WINDOW) * 64..]);
     let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
     let report = running.apply_edits(&edits).expect("the batch commits");
+    // Past the 10 ms in which a rebuilt instance's audio comes in, the old
+    // one's gliding out.
+    pump.render(crate::invention::manual_backend::COME_IN);
     let after = rms(&pump.render(WINDOW));
     assert!(before > 1e-3, "the note sounds before the batch: {before}");
     (report.carried, 20.0 * (after.max(1e-9) / before).log10())
