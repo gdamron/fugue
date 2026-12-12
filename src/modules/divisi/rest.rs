@@ -10,9 +10,16 @@ use crate::traits::rest::{Ports, Skip};
 const GATE: Ports = 0b010;
 
 impl Divisi {
-    /// Still while its gate holds: no edge, no change.
+    /// Still while its gate holds: no edge, no change. Never while a
+    /// voice's gate ended the last block short of the level it holds (a
+    /// stolen voice's dip on the block's last frame): the next block
+    /// raises it with the gate held.
     pub(super) fn rest_skip(&self) -> Skip {
-        Skip::Still(GATE)
+        if self.gates_settled {
+            Skip::Still(GATE)
+        } else {
+            Skip::Never
+        }
     }
 
     /// A voice's `gate` output is silent while it holds no note and the
@@ -48,5 +55,30 @@ mod tests {
         divisi.process(4);
         assert_eq!(divisi.silent_while(2), Some(GATE));
         assert_eq!(divisi.silent_while(3), Some(GATE));
+    }
+
+    /// A block whose gate ends NaN, 0, 1 strands the held voice (NaN fires
+    /// no note-off) and steals it back on the last frame: its gate dips
+    /// there and rises at the next block's start, the gate held. Still
+    /// would say the next block plays what this one ended on.
+    #[test]
+    fn a_strike_stealing_a_voice_on_the_last_frame_is_not_still() {
+        let mut divisi = Divisi::new(1);
+        divisi.set_input("gate", 1.0).unwrap();
+        divisi.process(4);
+        assert_eq!(divisi.skip(&Unbounded), Skip::Still(GATE));
+
+        let block = [1.0, f32::NAN, 0.0, 1.0];
+        divisi.input_block_mut(1)[..4].copy_from_slice(&block);
+        divisi.process(4);
+        assert_eq!(divisi.output_block(1)[..4], [1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(divisi.skip(&Unbounded), Skip::Never);
+        assert_eq!(divisi.silent_while(1), None, "the voice holds a note");
+
+        // The gate held, the voice's gate rises: then it is still again.
+        divisi.input_block_mut(1)[..4].fill(1.0);
+        divisi.process(4);
+        assert_eq!(divisi.output_block(1)[..4], [1.0; 4]);
+        assert_eq!(divisi.skip(&Unbounded), Skip::Still(GATE));
     }
 }

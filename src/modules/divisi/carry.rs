@@ -27,6 +27,7 @@ impl Divisi {
         self.struck_at[..kept].copy_from_slice(&previous.struck_at[..kept]);
         self.strikes = previous.strikes;
         self.last_gate_in = previous.last_gate_in;
+        self.gates_settled = previous.gates_settled;
         let gone_round = previous.struck_at[..previous.voices]
             .iter()
             .all(|&stamp| stamp != 0);
