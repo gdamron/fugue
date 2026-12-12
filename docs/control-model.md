@@ -93,10 +93,12 @@ edit batch, a module may carry only when its one edit that builds or
 removes it is a single count-only `swap_module`; removing and adding it
 again, or swapping it twice, starts it fresh whatever the net change, and
 so does a `set_control` to it after the swap, which makes the change more
-than the count. The instance built at the new count takes over the running
-one as it installs: the voices it keeps go on sounding, and it keeps the instance's
-control values, its written and performed record, its holds and the
-requests waiting for it, which apply to it as to a survivor. On a shrink,
+than the count; in a timed batch (`when`), any write to it in the batch,
+before or after the swap, starts it fresh. The instance built at the new
+count takes over the running one as it installs: the voices it keeps go on
+sounding, and it keeps the instance's control values, its written and
+performed record, its holds and the requests waiting for it, which apply
+to it as to a survivor. On a shrink,
 the voices it drops ring out as they would have: each keeps its note, a
 held one ends at its own note-off, none gets a new note, and a write to a
 setting of the whole instrument reaches them too (an event, a sample
@@ -106,8 +108,8 @@ thread. No more than 16 voices leave at once: past that the oldest fades
 out, as does a voice that never rests (one with no outputs or more than 64
 inputs, or holding a sink, a module that writes controls, a beat table or
 a feedback loop, at any depth), as a removed mixer channel fades. A change
-rebuilt fresh rings nothing out. Earlier writes in the same batch are
-kept, and an authored write made while such a timed change waits does not
+rebuilt fresh rings nothing out. Earlier writes in the same untimed batch
+are kept, and an authored write made while such a timed change waits does not
 cancel it. The reply lists it in `carried` as well as in `swapped`. The
 decision is made once, as the change is planned, against the instance then
 running; if that instance is no longer the one playing when the change
