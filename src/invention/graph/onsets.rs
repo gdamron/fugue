@@ -317,10 +317,10 @@ fn carried(carry: &[Vec<f32>], (source, port): (usize, usize)) -> f32 {
 
 impl SignalGraph {
     /// Hands each falling cable whose source is gone, rebuilt afresh by
-    /// `fresh`, or no longer runs ahead of its input's module, to a glide out from what it last
-    /// carried by `carry`, and ends the ramp of each rising one whose route
-    /// now reads another frame than its ramp would (a back edge), so it is
-    /// heard whole. The onsets' sources are in the order of `retired`, the
+    /// `fresh`, or no longer runs ahead of its input's module, to a glide
+    /// out from what it last carried by `carry`, and ends the ramp of each
+    /// rising one whose route now reads another frame than its ramp would
+    /// (a back edge), so it is heard whole. The onsets' sources are in the order of `retired`, the
     /// modules an install replaced, or the graph's own order without one.
     /// Before an install resets any input.
     pub(super) fn settle_falling(
