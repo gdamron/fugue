@@ -147,11 +147,6 @@ impl Onsets {
         })
     }
 
-    /// Whether another onset would find a slot.
-    fn has_room(&self) -> bool {
-        self.len < MAX_ONSETS
-    }
-
     fn push(&mut self, onset: Onset) -> bool {
         if self.len == MAX_ONSETS {
             return false;
@@ -172,18 +167,6 @@ impl Onsets {
         now: u64,
     ) -> f32 {
         self.take_if(module, port, source, now, |_| true)
-    }
-
-    /// [`Self::take`], of a cable that ramped in before the install now
-    /// running, whose source still indexes the retired order.
-    fn take_retired(
-        &mut self,
-        module: usize,
-        port: usize,
-        source: (usize, usize),
-        now: u64,
-    ) -> f32 {
-        self.take_if(module, port, source, now, |onset| !onset.current)
     }
 
     fn take_if(
@@ -333,8 +316,8 @@ fn carried(carry: &[Vec<f32>], (source, port): (usize, usize)) -> f32 {
 }
 
 impl SignalGraph {
-    /// Hands each falling cable whose source is gone, or no longer runs
-    /// ahead of its input's module, to a glide out from what it last
+    /// Hands each falling cable whose source is gone, rebuilt afresh by
+    /// `fresh`, or no longer runs ahead of its input's module, to a glide out from what it last
     /// carried by `carry`, and ends the ramp of each rising one whose route
     /// now reads another frame than its ramp would (a back edge), so it is
     /// heard whole. The onsets' sources are in the order of `retired`, the
@@ -344,6 +327,7 @@ impl SignalGraph {
         &mut self,
         carry: &[Vec<f32>],
         retired: Option<&IndexMap<String, ModuleInstance>>,
+        fresh: Fresh,
     ) {
         let now = self.current_sample;
         let mut i = 0;
@@ -355,7 +339,11 @@ impl SignalGraph {
             };
             let (groups, group_of) = (&self.process_groups, &self.group_of);
             let kept = match (onset.falling, source) {
-                (true, Some(source)) => runs_ahead(groups, group_of, source, onset.module),
+                // A rebuilt source plays something new: what the cable
+                // last carried glides out instead.
+                (true, Some(source)) => {
+                    !fresh.is(source) && runs_ahead(groups, group_of, source, onset.module)
+                }
                 (true, None) => false,
                 // A rising cable unpatched, or whose source is gone, is
                 // lost with its route (see `take`).
@@ -393,15 +381,6 @@ impl SignalGraph {
         self.modules
             .get_index(mi)
             .is_some_and(|(_, inst)| inst.module().input_fades_in(port))
-    }
-
-    /// Whether a cable patched into input `port` of module `mi` now ramps
-    /// in: the port fades in, something has been heard to step from, and
-    /// its module is not still to play a departure from it, which carries
-    /// on instead.
-    fn ramps_in_now(&self, mi: usize, port: usize) -> bool {
-        let now = self.current_sample;
-        self.fades_in(mi, port) && now > 0 && !self.onsets.departed(mi, port, now)
     }
 
     /// Ramps in each cable into input `port` of module `mi` that
@@ -519,6 +498,8 @@ pub(super) fn moved_to(
 
 mod order;
 mod renew;
+
+pub(super) use renew::Fresh;
 
 use order::{reads_alongside, runs_ahead};
 

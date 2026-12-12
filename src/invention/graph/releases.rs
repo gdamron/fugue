@@ -21,6 +21,7 @@
 
 use indexmap::IndexMap;
 
+use super::onsets::Fresh;
 use super::{CompiledRoute, SignalGraph};
 use crate::invention::runtime::ModuleInstance;
 
@@ -208,31 +209,6 @@ pub(crate) struct Previous<'a> {
     pub(super) index: usize,
     pub(super) modules: Option<&'a IndexMap<String, ModuleInstance>>,
     pub(super) fresh: Fresh<'a>,
-}
-
-/// Which modules of an installed map, by index, an install built afresh:
-/// neither moved in from the running map nor taking over the instance
-/// they replace (see [`crate::Module::take_over`]). A cable out of one
-/// keeps its source's id but not what it plays. Outside an install, none.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Fresh<'a> {
-    survivor: &'a [bool],
-    inherited: &'a [bool],
-}
-
-impl<'a> Fresh<'a> {
-    /// The modules neither `survivor` nor `inherited` marks.
-    pub(super) fn of(survivor: &'a [bool], inherited: &'a [bool]) -> Self {
-        Self {
-            survivor,
-            inherited,
-        }
-    }
-
-    /// Whether the module at `index` was built afresh.
-    pub(super) fn is(&self, index: usize) -> bool {
-        self.survivor.get(index) == Some(&false) && self.inherited.get(index) == Some(&false)
-    }
 }
 
 impl Previous<'_> {

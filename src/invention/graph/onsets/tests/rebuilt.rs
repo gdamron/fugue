@@ -89,28 +89,59 @@ fn a_rebuilt_source_into_an_input_that_does_not_fade_steps() {
     assert!(out.iter().all(|&x| near(x, 0.5)), "{:?}", &out[..4]);
 }
 
-#[test]
-fn a_cable_unpatched_from_a_rebuilt_source_glides_out_from_its_old_value() {
-    // `quiet` plays 0.25 beside `shape` at 0.5 into the dac: 0.75 in all.
+/// `shape` at 0.5 beside `quiet`, `b` at 0.25, into the dac: 0.75 in
+/// all. `shape` also feeds `mute`, a vca at 0, into the dac, so it plays
+/// on, ahead of the dac, once unpatched from it.
+fn beside_quiet() -> RenderEngine {
     let mut engine = shaped(
         0.5,
-        json!([still("b"), { "id": "quiet", "type": "vca", "config": { "level": 0.25 } }]),
+        json!([still("b"),
+               { "id": "quiet", "type": "vca", "config": { "level": 0.25 } },
+               { "id": "mute", "type": "vca", "config": { "level": 0.0 } }]),
         json!([
             { "from": "b", "from_port": "audio", "to": "quiet", "to_port": "audio" },
             { "from": "shape", "from_port": "value", "to": "dac", "to_port": "audio" },
-            { "from": "quiet", "from_port": "audio", "to": "dac", "to_port": "audio" }
+            { "from": "quiet", "from_port": "audio", "to": "dac", "to_port": "audio" },
+            { "from": "shape", "from_port": "value", "to": "mute", "to_port": "audio" },
+            { "from": "mute", "from_port": "audio", "to": "dac", "to_port": "audio" }
         ]),
     );
     assert!(render(&mut engine, 1_024).iter().all(|&x| near(x, 0.75)));
-    edit(
-        &engine,
-        json!([
-            swap(0.25),
-            { "op": "disconnect", "from": "shape", "from_port": "value", "to": "dac", "to_port": "audio" }
-        ]),
-    );
+    engine
+}
+
+fn unpatch_shape() -> Value {
+    json!({ "op": "disconnect", "from": "shape", "from_port": "value", "to": "dac", "to_port": "audio" })
+}
+
+#[test]
+fn a_cable_unpatched_from_a_rebuilt_source_glides_out_from_its_old_value() {
+    let mut engine = beside_quiet();
+    edit(&engine, json!([swap(0.25), unpatch_shape()]));
     // Falling with the new instance playing would step to 0.5 at once.
     assert_ramps(0.75, 0.25, &render(&mut engine, 2_048));
+}
+
+#[test]
+fn a_falling_cable_whose_source_is_then_rebuilt_glides_out_from_its_old_value() {
+    // Rebuilt before a block plays, and as the cable falls.
+    for played in [0, 128] {
+        let mut engine = beside_quiet();
+        edit(&engine, json!([unpatch_shape()]));
+        let mut out = if played > 0 {
+            render(&mut engine, played)
+        } else {
+            Vec::new()
+        };
+        rebuild(&engine, 0.25);
+        out.extend(render(&mut engine, 2_048));
+        let largest = largest_step(0.75, &out);
+        assert!(largest <= 0.5 / RAMP as f32 * 1.01, "{played}: {largest}");
+        assert!(
+            out[played + RAMP..].iter().all(|&x| near(x, 0.25)),
+            "{played}"
+        );
+    }
 }
 
 #[test]

@@ -13,10 +13,19 @@
 
 use super::super::releases::Previous;
 use super::super::{CompiledRoute, SignalGraph};
-use super::moved_to;
 use super::order::reads_alongside;
+use super::{moved_to, Onsets, MAX_ONSETS};
 
 impl SignalGraph {
+    /// Whether a cable patched into input `port` of module `mi` now ramps
+    /// in: the port fades in, something has been heard to step from, and
+    /// its module is not still to play a departure from it, which carries
+    /// on instead.
+    pub(super) fn ramps_in_now(&self, mi: usize, port: usize) -> bool {
+        let now = self.current_sample;
+        self.fades_in(mi, port) && now > 0 && !self.onsets.departed(mi, port, now)
+    }
+
     /// Crossfades each cable into input `port` of module `mi` that it had
     /// in `previous`, its connections before an install, and whose source
     /// the install rebuilt afresh: the cable falls from what it last
@@ -70,5 +79,49 @@ impl SignalGraph {
             self.onsets
                 .begin(mi, port, (new.from_module, new.from_port), now);
         }
+    }
+}
+
+impl Onsets {
+    /// Whether another onset would find a slot.
+    fn has_room(&self) -> bool {
+        self.len < MAX_ONSETS
+    }
+
+    /// [`Self::take`], of a cable that ramped in before the install now
+    /// running, whose source still indexes the retired order.
+    fn take_retired(
+        &mut self,
+        module: usize,
+        port: usize,
+        source: (usize, usize),
+        now: u64,
+    ) -> f32 {
+        self.take_if(module, port, source, now, |onset| !onset.current)
+    }
+}
+
+/// Which modules of an installed map, by index, an install built afresh:
+/// neither moved in from the running map nor taking over the instance
+/// they replace (see [`crate::Module::take_over`]). A cable out of one
+/// keeps its source's id but not what it plays. Outside an install, none.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Fresh<'a> {
+    survivor: &'a [bool],
+    inherited: &'a [bool],
+}
+
+impl<'a> Fresh<'a> {
+    /// The modules neither `survivor` nor `inherited` marks.
+    pub(in super::super) fn of(survivor: &'a [bool], inherited: &'a [bool]) -> Self {
+        Self {
+            survivor,
+            inherited,
+        }
+    }
+
+    /// Whether the module at `index` was built afresh.
+    pub(in super::super) fn is(&self, index: usize) -> bool {
+        self.survivor.get(index) == Some(&false) && self.inherited.get(index) == Some(&false)
     }
 }
