@@ -9,16 +9,17 @@
 //!
 //! The tables are built once, the first time a macro oscillator is built
 //! ([`force`]), on the control thread, by inverse FFT of each wave's
-//! spectrum. The audio thread only reads them. Nothing is stored in the
-//! repository: the generator is the source. They take about 4 MB, shared
-//! by every macro oscillator in the process.
+//! spectrum, or handed over ready, computed a wave at a time (see
+//! [`crate::lookup_tables`]). The audio thread only reads them. Nothing is
+//! stored in the repository: the generator is the source. They take about
+//! 4 MB, shared by every macro oscillator in the process.
 
 use std::f64::consts::TAU;
-use std::sync::LazyLock;
 
 use crate::dsp::BlockRamp;
+use crate::lookup_tables::{Lookup, Table};
 
-use super::wave_shapes::{spectrum, Spectrum, BANKS, PARTIALS, SIDE, WAVES};
+use super::wave_shapes::{spectrum, Spectrum, PARTIALS, SIDE, WAVES};
 
 /// Mip levels, half an octave apart.
 pub(super) const LEVELS: usize = 15;
@@ -32,7 +33,7 @@ const RMS: f64 = 0.35;
 const PEAK: f64 = 0.95;
 
 /// Every wave at every mip level.
-pub(super) struct Wavetables {
+pub(crate) struct Wavetables {
     /// Wave-major: wave `w`'s level `l` starts at `w * stride + offsets[l]`
     /// and holds `sizes[l] + 1` samples (the first repeats at the end).
     samples: Box<[f32]>,
@@ -51,16 +52,16 @@ pub(super) struct MipRead {
     mix: f32,
 }
 
-static TABLES: LazyLock<Wavetables> = LazyLock::new(build);
+pub(crate) static TABLES: Table<Wavetables> = Table::new();
 
 /// The tables, built on first use.
 pub(super) fn wavetables() -> &'static Wavetables {
-    &TABLES
+    TABLES.get()
 }
 
 /// Builds the tables now, so the audio thread never does.
 pub(super) fn force() {
-    LazyLock::force(&TABLES);
+    TABLES.get();
 }
 
 /// How many harmonics level `level` keeps.
@@ -100,7 +101,7 @@ pub(super) fn follow_pitch(level: &mut BlockRamp, from: f32, to: f32) -> f32 {
 impl Wavetables {
     /// Where `phase` (0 to 1) falls in the levels around `position`.
     #[inline]
-    pub fn locate(&self, phase: f32, position: f32) -> MipRead {
+    pub(super) fn locate(&self, phase: f32, position: f32) -> MipRead {
         let position = position.clamp(0.0, (LEVELS - 1) as f32);
         let level = (position as usize).min(LEVELS - 2);
         let place = |level: usize| {
@@ -118,7 +119,7 @@ impl Wavetables {
 
     /// Wave `wave` at the place `read` names.
     #[inline]
-    pub fn read(&self, wave: usize, read: &MipRead) -> f32 {
+    pub(super) fn read(&self, wave: usize, read: &MipRead) -> f32 {
         let base = wave * self.stride;
         let lerp = |(index, fraction): (usize, f32)| {
             let a = self.samples[base + index];
@@ -134,13 +135,21 @@ impl Wavetables {
 
     /// Level `level` of wave `wave`, without its repeated sample.
     #[cfg(test)]
-    pub fn table(&self, wave: usize, level: usize) -> &[f32] {
+    pub(super) fn table(&self, wave: usize, level: usize) -> &[f32] {
         let start = wave * self.stride + self.offsets[level];
         &self.samples[start..start + self.sizes[level]]
     }
 }
 
-fn build() -> Wavetables {
+/// Where each level sits in a wave's stretch of samples.
+#[derive(Clone, Copy)]
+struct Layout {
+    sizes: [usize; LEVELS],
+    offsets: [usize; LEVELS],
+    stride: usize,
+}
+
+fn layout() -> Layout {
     let mut sizes = [0; LEVELS];
     let mut offsets = [0; LEVELS];
     let mut stride = 0;
@@ -151,31 +160,66 @@ fn build() -> Wavetables {
         offsets[level] = stride;
         stride += sizes[level] + 1;
     }
-    let mut samples = vec![0.0f32; WAVES * stride];
-    let mut fft = InverseFft::new(sizes[0]);
-    for bank in 0..BANKS {
-        for row in 0..SIDE {
-            for column in 0..SIDE {
-                let wave = super::wave_shapes::wave_index(bank, row, column);
-                let spectrum = spectrum(bank, row, column);
-                let base = wave * stride;
-                let gain = normalising_gain(&mut fft, &spectrum, &sizes);
-                for level in 0..LEVELS {
-                    let table = fft.render(&spectrum, harmonics(level), sizes[level]);
-                    let out = &mut samples[base + offsets[level]..][..=sizes[level]];
-                    for (o, v) in out.iter_mut().zip(table.iter()) {
-                        *o = (v * gain) as f32;
-                    }
-                    out[sizes[level]] = out[0];
-                }
-            }
-        }
-    }
-    Wavetables {
-        samples: samples.into_boxed_slice(),
+    Layout {
         sizes,
         offsets,
         stride,
+    }
+}
+
+/// One part a wave: the waves in the order [`wave_index`] numbers them.
+///
+/// [`wave_index`]: super::wave_shapes::wave_index
+impl Lookup for Wavetables {
+    fn parts() -> usize {
+        WAVES
+    }
+
+    fn len() -> usize {
+        WAVES * layout().stride
+    }
+
+    /// Wave `wave`'s samples at every level, `stride` of them.
+    fn write_part(wave: usize, out: &mut Vec<f32>) {
+        let Layout {
+            sizes,
+            offsets,
+            stride,
+        } = layout();
+        let (bank, row, column) = (wave / (SIDE * SIDE), wave / SIDE % SIDE, wave % SIDE);
+        debug_assert_eq!(super::wave_shapes::wave_index(bank, row, column), wave);
+        let mut fft = InverseFft::new(sizes[0]);
+        let spectrum = spectrum(bank, row, column);
+        let base = out.len();
+        out.resize(base + stride, 0.0);
+        let gain = normalising_gain(&mut fft, &spectrum, &sizes);
+        for level in 0..LEVELS {
+            let table = fft.render(&spectrum, harmonics(level), sizes[level]);
+            let level_out = &mut out[base + offsets[level]..][..=sizes[level]];
+            for (o, v) in level_out.iter_mut().zip(table.iter()) {
+                *o = (v * gain) as f32;
+            }
+            level_out[sizes[level]] = level_out[0];
+        }
+    }
+
+    fn from_values(values: Vec<f32>) -> Self {
+        let Layout {
+            sizes,
+            offsets,
+            stride,
+        } = layout();
+        Wavetables {
+            samples: values.into_boxed_slice(),
+            sizes,
+            offsets,
+            stride,
+        }
+    }
+
+    #[cfg(test)]
+    fn to_values(&self) -> Vec<f32> {
+        self.samples.to_vec()
     }
 }
 

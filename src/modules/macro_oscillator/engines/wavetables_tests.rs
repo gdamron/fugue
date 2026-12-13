@@ -1,6 +1,6 @@
 use super::*;
 use crate::dsp::BlockRamp;
-use crate::modules::macro_oscillator::engines::wave_shapes::wave_index;
+use crate::modules::macro_oscillator::engines::wave_shapes::{wave_index, BANKS};
 
 /// The power of harmonic `n` of one cycle of `table`.
 fn harmonic_power(table: &[f32], n: usize) -> f64 {

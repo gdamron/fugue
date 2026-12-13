@@ -11,6 +11,7 @@ use crate::dsp::{Curve, Tilt, Waveshaper};
 use crate::MAX_BLOCK;
 
 use self::calibration::Calibration;
+pub(crate) use self::calibration::CALIBRATION;
 pub use self::calibration::REFERENCE_PEAK;
 
 mod calibration;

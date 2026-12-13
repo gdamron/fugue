@@ -22,6 +22,9 @@ mod waveshaping;
 mod wavetable;
 mod wavetables;
 
+pub(crate) use self::tables::TABLES as SHAPER_TABLES;
+pub(crate) use self::wavetables::TABLES as WAVETABLES;
+
 use self::additive::AdditiveEngine;
 use self::chords::ChordsEngine;
 use self::drums::{BassDrumEngine, HiHatEngine, SnareDrumEngine};

@@ -35,6 +35,7 @@ mod ramp;
 mod ratios;
 mod shaper;
 mod tables;
+pub(crate) use self::tables::TABLES as CURVE_TABLES;
 #[cfg(test)]
 mod tests;
 mod voice;
