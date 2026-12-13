@@ -127,10 +127,11 @@ impl Lookup for Calibration {
 
     fn from_values(values: Vec<f32>) -> Self {
         let mut points = [[Point::default(); SEGMENTS + 1]; DriveShape::COUNT];
-        for (point, pair) in points.iter_mut().flatten().zip(values.chunks_exact(2)) {
+        let (pairs, _) = values.as_chunks::<2>();
+        for (point, &[amount, compensation]) in points.iter_mut().flatten().zip(pairs) {
             *point = Point {
-                amount: pair[0],
-                compensation: pair[1],
+                amount,
+                compensation,
             };
         }
         Calibration { points }
