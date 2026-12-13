@@ -136,10 +136,11 @@ fn a_module_added_to_the_loop_does_not_click_or_change_the_output() {
 
 /// Changing `max_time` rebuilds the delay (its line starts empty, as any
 /// rebuilt module does). That must apply at the very next block and the loop
-/// must then run exactly as a fresh one: the first 48 frames of the next block
-/// are silent, after which the sine returns through the exact loop. Bounds:
-/// the only step is the vanished wet signal (never more than its own peak),
-/// and the oscillator, which is not rebuilt, keeps its phase.
+/// must then run exactly as a fresh one: the old wet signal glides out over
+/// 10 ms beneath the new line coming in, which is silent for its first 48
+/// frames, after which the sine returns through the exact loop. Bounds: no
+/// step is more than the wet signal's own peak, and the oscillator, which is
+/// not rebuilt, keeps its phase.
 ///
 /// Assumption: an implementation that changed `max_time` in place (keeping
 /// the line) is also acceptable: then the output must continue unchanged,
@@ -168,14 +169,22 @@ fn changing_max_time_applies_in_the_next_block_and_the_loop_resumes_exactly() {
     );
 
     // A rebuilt delay: empty line, then the exact loop over the dry sine.
+    // Its output comes in over the ramp at each input it reaches, the dac's
+    // and the loop vca's, while the old line's last value glides out there,
+    // as a cable patched out and in again does: what is heard is the same
+    // at both.
+    let held = left[start - 1];
+    let mut line = vec![0.0f32; left.len()];
     let mut rebuilt = left.clone();
     for n in start..left.len() {
         let echo = n - 48;
-        rebuilt[n] = if echo < start {
+        line[n] = if echo < start {
             0.0
         } else {
             dry[echo] + rebuilt[echo] * 0.5
         };
+        let gain = (n - start + 1).min(RAMP) as f32 / RAMP as f32;
+        rebuilt[n] = line[n] * gain + held * (1.0 - gain);
     }
     let in_place = left[start..] == steady_left[start..];
     if !in_place {
