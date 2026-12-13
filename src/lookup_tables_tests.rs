@@ -13,6 +13,11 @@ pub(super) fn count_build() {
     BUILDS.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Tables built (not provided) in this process so far.
+pub(super) fn builds() -> usize {
+    BUILDS.load(Ordering::SeqCst)
+}
+
 #[test]
 fn every_table_given_its_parts_holds_exactly_what_it_builds() {
     for (index, table) in ALL.iter().enumerate() {
@@ -27,7 +32,7 @@ fn the_parts_end_to_end_are_the_values_provide_takes() {
     let values = parts.concat();
     assert_eq!(values.len(), value_count());
     // Built tables keep what they hold, which is what these values are.
-    provide(&values).unwrap();
+    provide(values).unwrap();
     // A wave of the wavetables is its own part, as the drive's shapes are:
     // no part is a large piece of work.
     assert!(part_count() > 256, "{}", part_count());
@@ -35,7 +40,7 @@ fn the_parts_end_to_end_are_the_values_provide_takes() {
 
 #[test]
 fn provide_refuses_values_that_are_not_every_tables() {
-    let error = provide(&[0.0; 3]).unwrap_err();
+    let error = provide(vec![0.0; 3]).unwrap_err();
     assert_eq!(
         error,
         ProvideError {
@@ -44,6 +49,15 @@ fn provide_refuses_values_that_are_not_every_tables() {
         }
     );
     assert!(error.to_string().contains("not 3"), "{error}");
+}
+
+/// `provide` hands the first table the values it was given: the largest,
+/// so what is copied is small.
+#[test]
+fn the_first_table_is_the_largest_by_far() {
+    let first = ALL[0].len();
+    let rest: usize = ALL[1..].iter().map(|table| table.len()).sum();
+    assert!(first > 50 * rest, "{first} against {rest}");
 }
 
 /// A host readies the tables so no module built later builds one: a table
@@ -142,6 +156,11 @@ impl<'ast> Visit<'ast> for Statics {
             return;
         }
         let name = item.ident.to_string();
+        if matches!(item.mutability, syn::StaticMutability::Mut(_)) {
+            // Filled in place by whoever writes it first.
+            self.others.push(format!("static mut {name}"));
+            return;
+        }
         let syn::Type::Path(ty) = &*item.ty else {
             return;
         };
@@ -151,7 +170,7 @@ impl<'ast> Visit<'ast> for Statics {
         let outer = outer.ident.to_string();
         if outer == "Table" {
             self.tables.push(name);
-        } else if ["LazyLock", "OnceLock", "OnceCell", "Lazy"].contains(&outer.as_str()) {
+        } else if ["LazyLock", "OnceLock", "OnceCell", "Lazy", "Once"].contains(&outer.as_str()) {
             self.others.push(name);
         }
     }
@@ -182,7 +201,14 @@ fn every_lazily_built_static_modules_read_is_a_listed_table() {
         let parsed = syn::parse_file(&text).unwrap();
         let mut statics = Statics::default();
         statics.visit_file(&parsed);
-        let at = file.strip_prefix(&root).unwrap().display().to_string();
+        // Joined with '/', whatever the platform's separator.
+        let at = file
+            .strip_prefix(&root)
+            .unwrap()
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         tables.extend(statics.tables.into_iter().map(|t| format!("{at}: {t}")));
         others.extend(
             statics

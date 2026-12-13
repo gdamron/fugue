@@ -1,8 +1,9 @@
 //! The lookup tables modules read, each built once per process.
 //!
 //! A module that reads a table builds it as the module is built, on the
-//! control thread that builds the module, the first time any module does;
-//! the audio thread only reads it. A host that builds modules on its audio
+//! thread that builds the module, the first time any module does, so its
+//! `process()` never builds one. A native host builds modules on a control
+//! thread, away from its audio thread. A host that builds modules on its audio
 //! thread (a browser's AudioWorklet builds an edit between two renders)
 //! would hear that first build, so it readies the tables before it plays:
 //! [`ready`] builds every table where it is called, and [`part`] with
@@ -12,8 +13,10 @@
 //! values one built here would.
 //!
 //! Every table is a [`Table`] listed in [`ALL`]. The tests hold that no
-//! module built after [`ready`] builds a table, and that the modules' code
-//! keeps no other lazily built static.
+//! module built after [`ready`] builds a table, that no module's
+//! `process()` builds or first reads one even where nothing readied them
+//! (checked in a process of its own), and that the modules' code keeps no
+//! other lazily built static.
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -45,18 +48,26 @@ pub(crate) trait Lookup: Sized + Send + Sync + 'static {
 /// them by [`provide`].
 pub(crate) struct Table<T> {
     cell: OnceLock<T>,
+    /// Times it was read, in this process (see the process tests).
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
 }
 
 impl<T: Lookup> Table<T> {
     pub(crate) const fn new() -> Self {
         Self {
             cell: OnceLock::new(),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
     /// The table, built here unless it was built or provided already.
     #[inline]
     pub(crate) fn get(&self) -> &T {
+        #[cfg(test)]
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.cell.get_or_init(|| {
             #[cfg(test)]
             tests::count_build();
@@ -74,10 +85,12 @@ trait Entry: Sync {
     fn parts(&self) -> usize;
     fn len(&self) -> usize;
     fn write_part(&self, index: usize, out: &mut Vec<f32>);
-    fn provide(&self, values: &[f32]);
+    fn provide(&self, values: Vec<f32>);
     fn ready(&self);
     #[cfg(test)]
     fn is_built(&self) -> bool;
+    #[cfg(test)]
+    fn reads(&self) -> usize;
     #[cfg(test)]
     fn provided_matches_built(&self) -> bool;
 }
@@ -95,9 +108,9 @@ impl<T: Lookup> Entry for Table<T> {
         T::write_part(index, out);
     }
 
-    fn provide(&self, values: &[f32]) {
+    fn provide(&self, values: Vec<f32>) {
         if self.cell.get().is_none() {
-            let _ = self.cell.set(T::from_values(values.to_vec()));
+            let _ = self.cell.set(T::from_values(values));
         }
     }
 
@@ -110,6 +123,11 @@ impl<T: Lookup> Entry for Table<T> {
         self.cell.get().is_some()
     }
 
+    #[cfg(test)]
+    fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether a table given this one's parts' values holds exactly what
     /// this one, built here, holds.
     #[cfg(test)]
@@ -119,16 +137,18 @@ impl<T: Lookup> Entry for Table<T> {
             T::write_part(index, &mut values);
         }
         let provided = Table::<T>::new();
-        provided.provide(&values);
+        provided.provide(values.clone());
         let bits = |values: Vec<f32>| values.into_iter().map(f32::to_bits).collect::<Vec<_>>();
         values.len() == T::len() && bits(provided.get().to_values()) == bits(self.get().to_values())
     }
 }
 
 /// Every lookup table, in the order [`part`] and [`provide`] take them.
+/// The largest comes first: [`provide`] hands it the values it was given,
+/// not a copy.
 static ALL: [&dyn Entry; 5] = [
-    &crate::modules::macro_oscillator::SHAPER_TABLES,
     &crate::modules::macro_oscillator::WAVETABLES,
+    &crate::modules::macro_oscillator::SHAPER_TABLES,
     &crate::modules::contour::CURVE_TABLES,
     &crate::dsp::drive::CALIBRATION,
     &crate::music::MIDI_FREQUENCIES,
@@ -191,7 +211,11 @@ impl std::error::Error for ProvideError {}
 /// instance of this same engine build computed: every [`part`]'s, in
 /// order, end to end. A table built already keeps what it holds, which is
 /// the same. Values from another build of the engine must not be given.
-pub fn provide(values: &[f32]) -> Result<(), ProvideError> {
+///
+/// The first table, the largest (about 98% of the values), keeps `values`
+/// themselves; the others take copies of their ranges, so the tables hold
+/// one copy of the values at most, never two.
+pub fn provide(mut values: Vec<f32>) -> Result<(), ProvideError> {
     let expected = value_count();
     if values.len() != expected {
         return Err(ProvideError {
@@ -199,15 +223,22 @@ pub fn provide(values: &[f32]) -> Result<(), ProvideError> {
             expected,
         });
     }
-    let mut at = 0;
-    for table in ALL {
+    let (first, rest) = ALL.split_first().expect("there are tables");
+    let mut at = first.len();
+    for table in rest {
         let len = table.len();
-        table.provide(&values[at..at + len]);
+        table.provide(values[at..at + len].to_vec());
         at += len;
     }
+    values.truncate(first.len());
+    first.provide(values);
     Ok(())
 }
 
 #[cfg(test)]
 #[path = "lookup_tables_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "lookup_tables_process_tests.rs"]
+mod process_tests;

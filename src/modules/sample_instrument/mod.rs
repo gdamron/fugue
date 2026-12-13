@@ -363,6 +363,8 @@ impl SampleInstrument {
         voices: usize,
         sample_rate: u32,
     ) -> Self {
+        // A note_on request, applied on the audio thread, reads a frequency.
+        crate::music::force_frequencies();
         let zone_count = audio.len();
         let zones = (audio.into_iter().zip(specs))
             .map(|(audio, spec)| ZoneRuntime {

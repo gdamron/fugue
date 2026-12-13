@@ -7,7 +7,7 @@
 //! - [`Rat`]/[`note_value_name`] - exact rational time and note-value naming
 
 pub use self::key::{key_signature_name, KeyMode};
-pub(crate) use self::note::MIDI_FREQUENCIES;
+pub(crate) use self::note::{force_frequencies, MIDI_FREQUENCIES};
 pub use self::note::{step_semitone, Note};
 pub use self::rhythm::{note_value_from_name, note_value_name, Rat};
 

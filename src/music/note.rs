@@ -6,6 +6,12 @@ use crate::lookup_tables::{Lookup, Table};
 /// thread; the table replaces a `powf` per call with a single array load.
 pub(crate) static MIDI_FREQUENCIES: Table<MidiFrequencies> = Table::new();
 
+/// Builds the table now, where a module that reads it is made, so its
+/// `process()` never builds it on the audio thread.
+pub(crate) fn force_frequencies() {
+    MIDI_FREQUENCIES.get();
+}
+
 /// Hz for every MIDI note 0..=127.
 pub(crate) struct MidiFrequencies([f32; 128]);
 

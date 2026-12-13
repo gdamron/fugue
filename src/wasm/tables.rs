@@ -38,8 +38,9 @@ impl WasmFugueEngine {
     /// on another instance of this same engine build: every part's, in
     /// order, end to end. A table already built keeps what it holds, which
     /// is the same. Throws, leaving every table as it was, when the values
-    /// are not as many as the tables take.
-    pub fn provide_tables(values: &[f32]) -> Result<(), JsValue> {
+    /// are not as many as the tables take. The values are copied into this
+    /// instance's memory once, and the largest table keeps that copy.
+    pub fn provide_tables(values: Vec<f32>) -> Result<(), JsValue> {
         lookup_tables::provide(values).map_err(|err| JsValue::from_str(&err.to_string()))
     }
 

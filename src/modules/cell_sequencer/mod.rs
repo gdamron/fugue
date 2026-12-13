@@ -226,6 +226,8 @@ impl CellSequencer {
         bank: Shared<Bank>,
         start_cell: usize,
     ) -> Self {
+        // Its cells' frequencies are read in `process()`.
+        crate::music::force_frequencies();
         let current_sequence = normalize_sequence_index(start_cell, bank.len());
         let mut seq = Self {
             sample_rate,
