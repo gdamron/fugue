@@ -166,9 +166,24 @@ impl Onsets {
         source: (usize, usize),
         now: u64,
     ) -> f32 {
+        self.take_if(module, port, source, now, |_| true)
+    }
+
+    fn take_if(
+        &mut self,
+        module: usize,
+        port: usize,
+        source: (usize, usize),
+        now: u64,
+        also: impl Fn(&Onset) -> bool,
+    ) -> f32 {
         let found = (0..self.len).find(|&i| {
             let onset = self.slots[i];
-            !onset.falling && onset.module == module && onset.port == port && onset.source == source
+            !onset.falling
+                && onset.module == module
+                && onset.port == port
+                && onset.source == source
+                && also(&onset)
         });
         match found {
             Some(i) => {
@@ -301,17 +316,18 @@ fn carried(carry: &[Vec<f32>], (source, port): (usize, usize)) -> f32 {
 }
 
 impl SignalGraph {
-    /// Hands each falling cable whose source is gone, or no longer runs
-    /// ahead of its input's module, to a glide out from what it last
-    /// carried by `carry`, and ends the ramp of each rising one whose route
-    /// now reads another frame than its ramp would (a back edge), so it is
-    /// heard whole. The onsets' sources are in the order of `retired`, the
+    /// Hands each falling cable whose source is gone, rebuilt afresh by
+    /// `fresh`, or no longer runs ahead of its input's module, to a glide
+    /// out from what it last carried by `carry`, and ends the ramp of each
+    /// rising one whose route now reads another frame than its ramp would
+    /// (a back edge), so it is heard whole. The onsets' sources are in the order of `retired`, the
     /// modules an install replaced, or the graph's own order without one.
     /// Before an install resets any input.
     pub(super) fn settle_falling(
         &mut self,
         carry: &[Vec<f32>],
         retired: Option<&IndexMap<String, ModuleInstance>>,
+        fresh: Fresh,
     ) {
         let now = self.current_sample;
         let mut i = 0;
@@ -323,7 +339,11 @@ impl SignalGraph {
             };
             let (groups, group_of) = (&self.process_groups, &self.group_of);
             let kept = match (onset.falling, source) {
-                (true, Some(source)) => runs_ahead(groups, group_of, source, onset.module),
+                // A rebuilt source plays something new: what the cable
+                // last carried glides out instead.
+                (true, Some(source)) => {
+                    !fresh.is(source) && runs_ahead(groups, group_of, source, onset.module)
+                }
                 (true, None) => false,
                 // A rising cable unpatched, or whose source is gone, is
                 // lost with its route (see `take`).
@@ -370,12 +390,8 @@ impl SignalGraph {
     /// counts twice. Returns whether any new cable steps in instead: the
     /// port does not fade in, there is no room, or it is a back edge.
     pub(super) fn ramp_in(&mut self, mi: usize, port: usize, previous: Option<Previous>) -> bool {
-        // Before the first sample nothing has been heard to step from, and
-        // a port its module is still to play a departure from carries on.
         let now_sample = self.current_sample;
-        let fades = self.fades_in(mi, port)
-            && now_sample > 0
-            && !self.onsets.departed(mi, port, now_sample);
+        let fades = self.ramps_in_now(mi, port);
         let now: &[CompiledRoute] = self.compiled_routes.get(mi).map_or(&[], Vec::as_slice);
         let into = |route: &&CompiledRoute| route.to_port == port;
         let before = previous.map_or(&[][..], |previous| previous.routes);
@@ -481,6 +497,9 @@ pub(super) fn moved_to(
 }
 
 mod order;
+mod renew;
+
+pub(super) use renew::Fresh;
 
 use order::{reads_alongside, runs_ahead};
 

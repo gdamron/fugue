@@ -129,6 +129,8 @@ fn a_definition_edit_that_changes_every_inner_module_starts_fresh() {
     }
     let report = running.reload(piece(&renamed)).expect("reloads");
     assert_eq!(report.swapped, ["pad"]);
+    // Once the old instance has glided out.
+    pump.render(crate::invention::manual_backend::COME_IN);
     assert_eq!(peak(&pump.render(1)), 0.0, "a fresh pad starts silent");
 }
 

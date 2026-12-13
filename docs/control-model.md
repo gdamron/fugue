@@ -86,6 +86,19 @@ requests are mapped onto the new graph as it installs, and refused
 `TargetGone` when their module was removed or rebuilt. Part of the queue is
 reserved for edits, so control traffic cannot starve one.
 
+A module an edit rebuilds fresh keeps its id but not what it plays, so its
+audio comes in over 10 ms: where a cable out of it reaches an input that
+fades in (an audio input, see `Module::input_fades_in`), the new instance
+ramps in from silence while the value the old one last played glides out
+beneath it, as disconnecting the old module and connecting a new one
+would. A curve retuned by a reload, or a sample player restarted, comes
+in without a click; on moving audio the crossfade dips for those 10 ms. A
+cable into a pitch, gate, clock or level input takes the new instance at
+once. A module that takes over the running instance plays on instead (a
+mixer, which glides its own levels, and the carrying rebuilds below), and
+a module rebuilt inside a development instance that keeps its other
+inner modules still starts at once.
+
 One rebuild keeps what the instance holds: a change to a development
 instance's `voice_count` alone (a `swap_module` to the same type, or a
 reload whose config differs from the running one only in that key). In an

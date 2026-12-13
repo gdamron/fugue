@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
 const FRAMES: usize = 4800;
+/// The frames a rebuilt module's audio takes to come in: 10 ms.
+const RAMP: usize = 480;
 
 fn describe(config: Option<Value>) -> Result<Value, String> {
     let query = DescribeModuleQuery {
@@ -128,11 +130,13 @@ fn a_reload_changes_the_points_and_the_tone_goes_on() {
     let after = render(&mut engine);
 
     // A render that never inverted, a block further on: the reload changed
-    // only the points, so the tone kept its phase.
+    // only the points, so the tone kept its phase. The rebuilt curve comes
+    // in over its first 10 ms (480 frames), crossfading from the inverted
+    // tone, and is the upright one's from there.
     let mut upright = engine_playing(piece(half()));
     render(&mut upright);
     let expected = render(&mut upright);
-    for (a, b) in after.iter().zip(&expected) {
+    for (a, b) in after.iter().zip(&expected).skip(2 * RAMP) {
         assert!((a - b).abs() < 1e-5, "{a} and {b}");
     }
     assert!(before.iter().zip(&after).any(|(a, b)| a * b < -0.1));

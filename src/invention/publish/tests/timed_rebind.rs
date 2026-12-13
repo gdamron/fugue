@@ -54,13 +54,26 @@ fn swap_dial(
     rig.live.commit_when(prepared, time, ttl, |_| {})
 }
 
+/// The 10 ms, at 48 kHz, in which a rebuilt dial's output comes in at the
+/// dac, crossfading from the old instance's.
+const RAMP: usize = 480;
+
+/// Whether a swap landed on sample `lands` of `out`: `old` up to it, and
+/// from it the first step of the crossfade to `new`.
+fn lands_at(out: &[f32], lands: usize, old: f32, new: f32) -> bool {
+    let gain = 1.0 / RAMP as f32;
+    out[lands - 1] == old && (out[lands] - (old * (1.0 - gain) + new * gain)).abs() < 1e-6
+}
+
 /// Whether `out` holds each step's level through its beat, from `from`
-/// to step 6.
-fn plays_steps(out: &[f32], beats: &[usize], from: usize) -> bool {
+/// to step 6, but for the ramp from `lands`, where a swap lands (`None`
+/// where none does).
+fn plays_steps(out: &[f32], beats: &[usize], from: usize, lands: Option<usize>) -> bool {
+    let ramp = lands.map_or(0..0, |lands| lands..lands + RAMP);
     (from..=6).all(|step| {
-        out[beats[step]..beats[step + 1]]
-            .iter()
-            .all(|&level| level == value(step))
+        (beats[step]..beats[step + 1])
+            .filter(|n| !ramp.contains(n))
+            .all(|n| out[n] == value(step))
     })
 }
 
@@ -87,7 +100,11 @@ fn a_timed_swap_at_a_beat_plays_the_schedule_on_to_the_new_instance() {
     };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
     assert!(out[..beats[1]].iter().all(|&level| level == 0.25));
-    assert!(plays_steps(&out, &beats, 1), "the schedule plays on");
+    assert!(lands_at(&out, beats[3], value(2), value(3)));
+    assert!(
+        plays_steps(&out, &beats, 1, Some(beats[3])),
+        "the schedule plays on"
+    );
     // Adopted: the handover is recorded as the schedule the scheduler
     // adopted.
     rig.live.adopt_landed();
@@ -107,7 +124,8 @@ fn a_timed_swap_on_a_step_plays_its_entry_on_the_new_instance() {
         at: beats[3] as u64,
     };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
-    assert!(plays_steps(&out, &beats, 1));
+    assert!(lands_at(&out, beats[3], value(2), value(3)));
+    assert!(plays_steps(&out, &beats, 1, Some(beats[3])));
 }
 
 /// An immediate swap installing on a step's sample (a block start) plays
@@ -131,7 +149,8 @@ fn an_immediate_swap_on_a_step_plays_its_entry_on_the_new_instance() {
         })
         .unwrap();
     out.extend(render_counted(&mut rig, blocks(BPM, 7.0) - out.len() / 64));
-    assert!(plays_steps(&out, &beats, 1));
+    assert!(lands_at(&out, lands, value(2), value(3)));
+    assert!(plays_steps(&out, &beats, 1, Some(lands)));
 }
 
 /// Landing mid-step, the new instance holds its own level until the next
@@ -146,8 +165,12 @@ fn a_timed_swap_mid_step_plays_the_next_step_on_the_new_instance() {
     let landed = Outcome::Applied { at: lands as u64 };
     assert_eq!(outcomes_of(&mut rig, id), [(id, landed)]);
     assert!(out[beats[2]..lands].iter().all(|&level| level == value(2)));
-    assert!(out[lands..beats[3]].iter().all(|&level| level == 0.25));
-    assert!(plays_steps(&out, &beats, 3));
+    assert!(lands_at(&out, lands, value(2), 0.25));
+    // The new instance's own level, once it has come in.
+    assert!(out[lands + RAMP..beats[3]]
+        .iter()
+        .all(|&level| level == 0.25));
+    assert!(plays_steps(&out, &beats, 3, None));
 }
 
 /// Expired before it is due, the edit is refused: nothing recorded, and
@@ -164,7 +187,7 @@ fn an_expired_timed_swap_records_and_rebinds_nothing() {
     assert_eq!(outcomes_of(&mut rig, id), [(id, refused)]);
     assert_eq!(rig.live.generation(), generation, "nothing adopted");
     assert_eq!(controls.recorded(), recorded);
-    assert!(plays_steps(&out, &beats, 1));
+    assert!(plays_steps(&out, &beats, 1, None));
 }
 
 /// A stale edit is refused with nothing queued; one cancelled by a change
@@ -203,7 +226,7 @@ fn a_stale_or_cancelled_timed_swap_records_and_rebinds_nothing() {
     let refused = Outcome::Refused(Refusal::TargetGone);
     assert_eq!(outcomes_of(&mut rig, id), [(id, refused)]);
     assert_eq!(controls.recorded(), recorded);
-    assert!(plays_steps(&out, &beats, 1));
+    assert!(plays_steps(&out, &beats, 1, None));
 }
 
 /// A schedule written to the scheduler while the edit waits replaces the
@@ -384,7 +407,7 @@ fn a_swap_on_a_ramp_s_arrival_lands_its_end_on_the_new_instance() {
             out
         };
         out.extend(render_counted(&mut rig, blocks(BPM, 5.0) - out.len() / 64));
-        let held = &out[lands..beats[5]];
+        let held = &out[lands + RAMP..beats[5]];
         assert!(held.iter().all(|&level| level == 1.0), "timed: {timed}");
     }
 }

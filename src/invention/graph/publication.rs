@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use super::compile::CompiledTopology;
 use super::notes::NoteTaps;
-use super::onsets::moved_to;
+use super::onsets::{moved_to, Fresh};
 use super::releases::{id_at, Previous};
 use super::{RoutingConnection, SignalGraph};
 use crate::control_request::RampRoom;
@@ -666,7 +666,8 @@ impl SignalGraph {
             // Their sources stay in the retired order until every input is
             // reset, so what each lost cable was heard at is found by it.
             self.onsets.remap_modules(kept);
-            self.settle_falling(&retired.topology.out_prev, Some(&retired.modules));
+            let fresh = Fresh::of(&retired.survivor, &retired.inherited);
+            self.settle_falling(&retired.topology.out_prev, Some(&retired.modules), fresh);
         } else {
             self.releases.clear();
             self.onsets.clear();
@@ -688,6 +689,7 @@ impl SignalGraph {
                     everyone: &topology.compiled_routes,
                     index: old,
                     modules: Some(&retired.modules),
+                    fresh: Fresh::of(&retired.survivor, &retired.inherited),
                 })
             };
             for (old, new) in remap.survivors() {

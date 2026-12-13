@@ -11,6 +11,10 @@ use crate::modules::AudioBackend;
 /// The sample rate the manual backend reports.
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
 
+/// The blocks a rebuilt module's audio takes to come in at an input that
+/// fades in: its 10 ms ramp, in blocks of 64 frames at [`SAMPLE_RATE`].
+pub(crate) const COME_IN: usize = 8;
+
 /// The test's end of a [`ManualBackend`]: renders the running invention's
 /// blocks on the calling thread.
 #[derive(Clone, Default)]

@@ -12,6 +12,7 @@ use crate::rpc::StructuralEdit;
 use crate::RenderEngine;
 
 mod catalog;
+mod rebuilt;
 
 /// Ten milliseconds at the tests' 48 kHz.
 const RAMP: usize = 480;

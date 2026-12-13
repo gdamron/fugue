@@ -9,6 +9,7 @@
 use indexmap::IndexMap;
 
 use super::chunks::{plan_groups, Edge};
+use super::onsets::Fresh;
 use super::releases::Previous;
 use super::scc::{is_back_edge, positions, process_groups, topological_order};
 use super::{CompiledRoute, ProcessGroup, RoutingConnection, SignalGraph};
@@ -339,7 +340,7 @@ impl SignalGraph {
         // `topology` now holds the previous derived state.
         let same_order = topology.connected_in_ports.len() == self.modules.len();
         if same_order {
-            self.settle_falling(&topology.out_prev, None);
+            self.settle_falling(&topology.out_prev, None, Fresh::default());
         } else {
             self.releases.clear();
             self.onsets.clear();
@@ -353,6 +354,7 @@ impl SignalGraph {
                 everyone: &topology.compiled_routes,
                 index: mi,
                 modules: None,
+                fresh: Fresh::default(),
             });
             self.reset_module_inputs(mi, was);
         }
@@ -426,6 +428,7 @@ impl SignalGraph {
             match was {
                 Some(was) if connected && was_connected => {
                     self.release_routes(mi, p, was);
+                    self.renew_routes(mi, p, was);
                     self.ramp_in(mi, p, Some(was));
                 }
                 _ => {
