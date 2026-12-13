@@ -1,18 +1,38 @@
-use std::sync::LazyLock;
+use crate::lookup_tables::{Lookup, Table};
 
 /// Precomputed Hz for every MIDI note 0..=127.
 ///
 /// `Note::frequency` does ~600k calls/sec across a 13-voice piece on the audio
 /// thread; the table replaces a `powf` per call with a single array load.
-static MIDI_FREQUENCIES: LazyLock<[f32; 128]> = LazyLock::new(|| {
-    let mut table = [0.0f32; 128];
-    let mut i = 0;
-    while i < 128 {
-        table[i] = 440.0 * 2.0_f32.powf((i as f32 - 69.0) / 12.0);
-        i += 1;
+pub(crate) static MIDI_FREQUENCIES: Table<MidiFrequencies> = Table::new();
+
+/// Builds the table now, where a module that reads it is made, so its
+/// `process()` never builds it on the audio thread.
+pub(crate) fn force_frequencies() {
+    MIDI_FREQUENCIES.get();
+}
+
+/// Hz for every MIDI note 0..=127.
+pub(crate) struct MidiFrequencies([f32; 128]);
+
+impl Lookup for MidiFrequencies {
+    fn len() -> usize {
+        128
     }
-    table
-});
+
+    fn write_part(_index: usize, out: &mut Vec<f32>) {
+        out.extend((0..128).map(|i| 440.0 * 2.0_f32.powf((i as f32 - 69.0) / 12.0)));
+    }
+
+    fn from_values(values: Vec<f32>) -> Self {
+        Self(values.try_into().unwrap())
+    }
+
+    #[cfg(test)]
+    fn to_values(&self) -> Vec<f32> {
+        self.0.to_vec()
+    }
+}
 
 /// A musical note represented as a MIDI note number.
 ///
@@ -35,7 +55,7 @@ impl Note {
     /// Uses A4 (note 69) = 440 Hz as the reference. Backed by a precomputed
     /// 128-entry table so the audio thread does not pay a `powf` per sample.
     pub fn frequency(&self) -> f32 {
-        MIDI_FREQUENCIES[self.midi_note.min(127) as usize]
+        MIDI_FREQUENCIES.get().0[self.midi_note.min(127) as usize]
     }
 
     /// Creates a note from a frequency in Hz.

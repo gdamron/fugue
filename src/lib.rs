@@ -20,6 +20,7 @@ mod http;
 )]
 pub(crate) mod interface_naming;
 pub mod invention;
+pub mod lookup_tables;
 pub mod module_config;
 pub mod modules;
 pub mod music;

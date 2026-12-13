@@ -261,6 +261,8 @@ impl StepSequencer {
     /// A step sequencer holding what `cells` hold, applied (so clamped),
     /// playing `pattern`.
     fn with_parts(sample_rate: u32, cells: Arc<ControlCells>, pattern: Shared<Vec<Step>>) -> Self {
+        // Its steps' frequencies are read in `process()`.
+        crate::music::force_frequencies();
         let mut seq = Self {
             sample_rate,
             root_note: DEFAULT_ROOT_NOTE,

@@ -6,11 +6,12 @@
 //! THIRD_PARTY_NOTICES.md.
 //!
 //! They are built once, in `f64`, the first time a macro oscillator is
-//! built on the control thread ([`force`]); the audio thread only reads
-//! them.
+//! built on the control thread ([`force`]), or handed over ready (see
+//! [`crate::lookup_tables`]); the audio thread only reads them.
 
 use std::f64::consts::PI;
-use std::sync::LazyLock;
+
+use crate::lookup_tables::{Lookup, Table};
 
 /// Half a waveshaper curve's steps: a curve spans -1..1 in twice this.
 const SHAPER_HALF: usize = 128;
@@ -24,7 +25,7 @@ const FOLD_SIZE: usize = FOLD_STEPS + 4;
 /// Steps across the FM ratio table (one per 1/128 of `harmonics`).
 pub(super) const RATIO_STEPS: usize = 128;
 
-pub(super) struct Tables {
+pub(crate) struct Tables {
     /// The waveshaper curves `harmonics` morphs between, each odd about the
     /// middle: inverse tangent, inverse sine, linear, bump, double bump.
     pub shapers: [[f32; SHAPER_SIZE]; 5],
@@ -37,16 +38,56 @@ pub(super) struct Tables {
     pub fm_ratios: [f32; RATIO_STEPS + 2],
 }
 
-static TABLES: LazyLock<Tables> = LazyLock::new(build);
+pub(crate) static TABLES: Table<Tables> = Table::new();
 
 /// The tables, built on first use.
 pub(super) fn tables() -> &'static Tables {
-    &TABLES
+    TABLES.get()
 }
 
 /// Builds the tables now, so the audio thread never does.
 pub(super) fn force() {
-    LazyLock::force(&TABLES);
+    TABLES.get();
+}
+
+impl Lookup for Tables {
+    fn len() -> usize {
+        5 * SHAPER_SIZE + 2 * FOLD_SIZE + RATIO_STEPS + 2
+    }
+
+    fn write_part(_index: usize, out: &mut Vec<f32>) {
+        let tables = build();
+        for shaper in &tables.shapers {
+            out.extend_from_slice(shaper);
+        }
+        out.extend_from_slice(&tables.fold);
+        out.extend_from_slice(&tables.fold_2);
+        out.extend_from_slice(&tables.fm_ratios);
+    }
+
+    fn from_values(values: Vec<f32>) -> Self {
+        let mut rest = values.as_slice();
+        let mut take = |len: usize| {
+            let (head, tail) = rest.split_at(len);
+            rest = tail;
+            head
+        };
+        Tables {
+            shapers: std::array::from_fn(|_| take(SHAPER_SIZE).try_into().unwrap()),
+            fold: take(FOLD_SIZE).try_into().unwrap(),
+            fold_2: take(FOLD_SIZE).try_into().unwrap(),
+            fm_ratios: take(RATIO_STEPS + 2).try_into().unwrap(),
+        }
+    }
+
+    #[cfg(test)]
+    fn to_values(&self) -> Vec<f32> {
+        let mut values = self.shapers.concat();
+        values.extend_from_slice(&self.fold);
+        values.extend_from_slice(&self.fold_2);
+        values.extend_from_slice(&self.fm_ratios);
+        values
+    }
 }
 
 fn build() -> Tables {

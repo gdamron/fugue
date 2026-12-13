@@ -134,6 +134,8 @@ impl Chance {
     /// A chance module seeded with `seed` (from entropy without one),
     /// holding its controls in `cells` and starting from what they hold.
     fn with_cells(seed: Option<u64>, cells: Arc<ControlCells>) -> Self {
+        // A quantized melody's frequencies are read in `process()`.
+        crate::music::force_frequencies();
         // Entropy, or the invention seed's stream for this module.
         let mut entropy = StdRng::seed_from_u64(crate::invention::seeding::entropy());
         let mut rng = match seed {

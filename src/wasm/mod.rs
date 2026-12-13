@@ -14,6 +14,7 @@ mod preview;
 mod reload;
 mod resting;
 mod revision;
+mod tables;
 mod timed;
 mod timed_edits;
 mod views;

@@ -39,7 +39,7 @@ mod dc_blocker;
 mod decibels;
 mod declick;
 mod delay_line;
-mod drive;
+pub(crate) mod drive;
 #[cfg(feature = "spectrogram")]
 mod fft;
 mod first_order_allpass;

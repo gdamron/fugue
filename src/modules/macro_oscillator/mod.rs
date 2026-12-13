@@ -34,6 +34,7 @@ mod block_edge_tests;
 mod controls;
 mod engine;
 mod engines;
+pub(crate) use self::engines::{SHAPER_TABLES, WAVETABLES};
 #[cfg(test)]
 mod exact_time;
 mod frequency_ramp;

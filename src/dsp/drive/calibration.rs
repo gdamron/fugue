@@ -2,10 +2,10 @@
 //! to the level it was fed.
 
 use std::f32::consts::TAU;
-use std::sync::OnceLock;
 
 use super::DriveShape;
 use crate::dsp::{bit_step, quantize, Curve};
+use crate::lookup_tables::{Lookup, Table};
 
 /// The level the automatic level is set for: a signal peaking at −12 dBFS
 /// comes out about as loud as it went in, at any drive.
@@ -84,35 +84,74 @@ struct Point {
 
 /// What drive sets for every shape, on a grid across its range: computed
 /// once per process, then read without locking.
-pub(super) struct Calibration {
+pub(crate) struct Calibration {
     points: [[Point; SEGMENTS + 1]; DriveShape::COUNT],
+}
+
+/// The table, built on first use (on a control thread, as a processor is
+/// made), or handed over ready (see [`crate::lookup_tables`]).
+pub(crate) static CALIBRATION: Table<Calibration> = Table::new();
+
+/// One part a shape, in the order of [`DriveShape::ALL`]: each point's
+/// amount, then its compensation.
+impl Lookup for Calibration {
+    fn parts() -> usize {
+        DriveShape::COUNT
+    }
+
+    fn len() -> usize {
+        DriveShape::COUNT * (SEGMENTS + 1) * 2
+    }
+
+    fn write_part(index: usize, out: &mut Vec<f32>) {
+        let shape = DriveShape::ALL[index];
+        let mut row = [Point::default(); SEGMENTS + 1];
+        for (k, point) in row.iter_mut().enumerate() {
+            let amount = shape.amount(k as f32 / SEGMENTS as f32);
+            let compensation = shape.compensation(amount);
+            *point = Point {
+                amount,
+                compensation,
+            };
+        }
+        // Drive 0 is exactly unity, so a processor at rest in a
+        // feedback loop adds no gain of its own.
+        let rest = row[0].compensation;
+        for point in row.iter_mut() {
+            point.compensation /= rest;
+        }
+        for point in row {
+            out.extend([point.amount, point.compensation]);
+        }
+    }
+
+    fn from_values(values: Vec<f32>) -> Self {
+        let mut points = [[Point::default(); SEGMENTS + 1]; DriveShape::COUNT];
+        let (pairs, _) = values.as_chunks::<2>();
+        for (point, &[amount, compensation]) in points.iter_mut().flatten().zip(pairs) {
+            *point = Point {
+                amount,
+                compensation,
+            };
+        }
+        Calibration { points }
+    }
+
+    #[cfg(test)]
+    fn to_values(&self) -> Vec<f32> {
+        self.points
+            .iter()
+            .flatten()
+            .flat_map(|point| [point.amount, point.compensation])
+            .collect()
+    }
 }
 
 impl Calibration {
     /// The table, built on first use (on a control thread, as a processor
     /// is made).
     pub(super) fn get() -> &'static Self {
-        static TABLE: OnceLock<Calibration> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let mut points = [[Point::default(); SEGMENTS + 1]; DriveShape::COUNT];
-            for (shape, row) in DriveShape::ALL.iter().zip(&mut points) {
-                for (k, point) in row.iter_mut().enumerate() {
-                    let amount = shape.amount(k as f32 / SEGMENTS as f32);
-                    let compensation = shape.compensation(amount);
-                    *point = Point {
-                        amount,
-                        compensation,
-                    };
-                }
-                // Drive 0 is exactly unity, so a processor at rest in a
-                // feedback loop adds no gain of its own.
-                let rest = row[0].compensation;
-                for point in row.iter_mut() {
-                    point.compensation /= rest;
-                }
-            }
-            Calibration { points }
-        })
+        CALIBRATION.get()
     }
 
     /// The amount and level compensation for `shape` at `drive` (0 to 1),

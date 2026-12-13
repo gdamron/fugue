@@ -4,10 +4,12 @@
 //! Gillet). See THIRD_PARTY_NOTICES.md.
 //!
 //! They are built once, in `f64`, the first time a contour is built on the
-//! control thread ([`force`]); the audio thread only reads them.
+//! control thread ([`force`]), or handed over ready (see
+//! [`crate::lookup_tables`]); the audio thread only reads them.
 
 use std::f64::consts::PI;
-use std::sync::LazyLock;
+
+use crate::lookup_tables::{Lookup, Table};
 
 /// Steps across one shaping curve's input, 0 to 1.
 pub(super) const CURVE_STEPS: usize = 1024;
@@ -26,7 +28,7 @@ const CURVES: usize = AUDIO_CURVES + CONTROL_CURVES;
 /// interpolation can read one past the end.
 const FOLD_SIZE: usize = CURVE_STEPS + 4;
 
-pub(super) struct Tables {
+pub(crate) struct Tables {
     /// Every curve, end to end: the audio curves, then the control curves.
     /// Neighbouring curves are crossfaded, so their order is the order
     /// `shape` sweeps through.
@@ -38,16 +40,44 @@ pub(super) struct Tables {
     unipolar_fold: [f32; FOLD_SIZE],
 }
 
-static TABLES: LazyLock<Tables> = LazyLock::new(build);
+pub(crate) static TABLES: Table<Tables> = Table::new();
 
 /// The tables, built on first use.
 pub(super) fn tables() -> &'static Tables {
-    &TABLES
+    TABLES.get()
 }
 
 /// Builds the tables now, so the audio thread never does.
 pub(super) fn force() {
-    LazyLock::force(&TABLES);
+    TABLES.get();
+}
+
+impl Lookup for Tables {
+    fn len() -> usize {
+        CURVES * CURVE_SIZE + 2 * FOLD_SIZE
+    }
+
+    fn write_part(_index: usize, out: &mut Vec<f32>) {
+        let tables = build();
+        out.extend_from_slice(&tables.curves);
+        out.extend_from_slice(&tables.bipolar_fold);
+        out.extend_from_slice(&tables.unipolar_fold);
+    }
+
+    fn from_values(values: Vec<f32>) -> Self {
+        let (curves, folds) = values.split_at(CURVES * CURVE_SIZE);
+        let (bipolar, unipolar) = folds.split_at(FOLD_SIZE);
+        Tables {
+            curves: curves.try_into().unwrap(),
+            bipolar_fold: bipolar.try_into().unwrap(),
+            unipolar_fold: unipolar.try_into().unwrap(),
+        }
+    }
+
+    #[cfg(test)]
+    fn to_values(&self) -> Vec<f32> {
+        [&self.curves[..], &self.bipolar_fold, &self.unipolar_fold].concat()
+    }
 }
 
 impl Tables {
