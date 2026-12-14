@@ -1,7 +1,55 @@
-//! Control reads and writes on a running invention.
+//! Control reads and writes on a running invention, and the listing of a
+//! built one's controls before it starts.
 
-use super::{GraphCommandError, RunningInvention};
+use std::sync::Mutex;
+
+use indexmap::IndexMap;
+
+use super::{ControlSurfaceInstance, GraphCommandError, InventionRuntime, RunningInvention};
+use crate::invention::state::RuntimeState;
 use crate::{ControlMeta, ControlValue};
+
+/// Every module's controls by its surface in `surfaces`, or `module_id`'s
+/// alone, each control the piece (in `state`) lists to show by the label
+/// it gives. Takes the state lock with the surfaces' lock released, so it
+/// is never called while the state lock is held.
+pub(crate) fn listed_controls(
+    surfaces: &Mutex<IndexMap<String, ControlSurfaceInstance>>,
+    state: &Mutex<RuntimeState>,
+    module_id: Option<&str>,
+) -> Result<Vec<(String, Vec<ControlMeta>)>, GraphCommandError> {
+    let mut listed = {
+        let controls = surfaces.lock().unwrap();
+        if let Some(module_id) = module_id {
+            let surface = controls
+                .get(module_id)
+                .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?;
+            vec![(module_id.to_string(), surface.controls())]
+        } else {
+            (controls.iter())
+                .map(|(id, surface)| (id.clone(), surface.controls()))
+                .filter(|(_, metadata)| !metadata.is_empty())
+                .collect()
+        }
+    };
+    let state = state.lock().unwrap();
+    if let Some(document) = state.document.as_ref() {
+        for (id, metadata) in &mut listed {
+            document.label_controls(id, metadata);
+        }
+    }
+    Ok(listed)
+}
+
+impl InventionRuntime {
+    /// Lists the controls of every module with any, labeled as
+    /// [`RunningInvention::list_all_controls`] labels them, before the
+    /// piece starts: what a host reads to decide whether to play it in
+    /// place of the piece playing, which it then leaves as it was.
+    pub fn list_all_controls(&self) -> Vec<(String, Vec<ControlMeta>)> {
+        listed_controls(&self.control_surfaces, &self.state, None).unwrap_or_default()
+    }
+}
 
 impl RunningInvention {
     /// Lists the controls available on a specific module, each control

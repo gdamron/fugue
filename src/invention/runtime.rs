@@ -21,7 +21,7 @@ pub type ControlSurfaceInstance = Arc<dyn ControlSurface + Send + Sync>;
 pub(crate) mod acks;
 mod clock;
 pub(crate) mod control_timing;
-mod controls;
+pub(crate) mod controls;
 mod describe;
 mod editing;
 mod error;

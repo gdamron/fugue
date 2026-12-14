@@ -47,3 +47,14 @@ fn ordinary_errors_carry_no_conflict_body() {
     let json = serde_json::to_value(RpcError::unsupported("nope")).unwrap();
     assert!(json.get("conflict").is_none());
 }
+
+#[test]
+fn a_host_refusal_carries_its_details_and_one_without_serializes_as_before() {
+    let plain = RpcError::new(RpcErrorCode::InvalidRequest, "refused");
+    assert!(!serde_json::to_string(&plain).unwrap().contains("details"));
+    let fields = serde_json::json!({ "refused": [{ "code": "too_many", "limit": 16 }] });
+    let detailed = plain.with_details(fields.clone());
+    let json = serde_json::to_value(&detailed).unwrap();
+    assert_eq!(json["details"], fields);
+    assert_eq!(serde_json::from_value::<RpcError>(json).unwrap(), detailed);
+}
