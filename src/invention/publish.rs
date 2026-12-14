@@ -873,7 +873,7 @@ impl LiveGraph {
                 state.modules.insert(id.clone(), module.info.clone());
                 state.written_since.forget(id);
                 state.performed.forget(id);
-                state.document_upsert_module(id, &module.info.module_type, &module.info.config);
+                state.document_upsert_module(id, &module.info, module.surface.as_ref());
             }
             state.connections = mirror.edges.iter().map(connection_info).collect();
             retain(&mut state);

@@ -222,10 +222,103 @@ fn retyping_a_module_forgets_its_entries() {
     use crate::invention::authored_document::{remove_module, upsert_module};
     let config = json!({});
     let mut document = invention(&piece(listed()));
-    upsert_module(&mut document, "osc", "oscillator", &config);
+    upsert_module(&mut document, "osc", "oscillator", &config, |_| true);
     assert_eq!(document.shown_controls.len(), 2, "still an oscillator");
-    upsert_module(&mut document, "osc", "lfo", &config);
+    upsert_module(&mut document, "osc", "lfo", &config, |_| true);
     assert_eq!(document.shown_controls.len(), 1);
     remove_module(&mut document, "mix");
     assert!(document.shown_controls.is_empty());
+}
+
+/// A piece whose two-channel mixer lists its second level, labelled, and
+/// its master.
+fn two_channels() -> Value {
+    json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "osc", "type": "oscillator" },
+            { "id": "mix", "type": "mixer", "config": { "channel_count": 2 } },
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": [
+            { "from": "osc", "from_port": "audio", "to": "mix", "to_port": "audio.0" },
+            { "from": "mix", "from_port": "audio_left", "to": "dac", "to_port": "audio_left" }
+        ],
+        "shown_controls": [
+            { "module": "mix", "control": "level.1", "label": "Second" },
+            { "module": "mix", "control": "master" }
+        ]
+    })
+}
+
+/// Checks that `saved`, after a swap to one channel, lists only the master
+/// and rebuilds.
+fn lists_only_the_master(saved: Invention) {
+    let master = vec![ShownControl {
+        module: "mix".into(),
+        control: "master".into(),
+        label: None,
+    }];
+    assert_eq!(saved.shown_controls, master);
+    let rebuilt = InventionBuilder::new(48_000).build(saved);
+    assert!(rebuilt.is_ok(), "{:?}", rebuilt.err());
+}
+
+fn one_channel() -> Value {
+    json!({ "channel_count": 1 })
+}
+
+#[test]
+fn a_swap_to_the_same_type_forgets_the_controls_it_no_longer_has_in_an_edit_batch() {
+    let edits: Vec<StructuralEdit> = serde_json::from_value(json!([
+        { "op": "swap_module", "id": "mix", "module_type": "mixer", "config": one_channel() }
+    ]))
+    .unwrap();
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(invention(&two_channels()))
+        .unwrap();
+    let mut running = runtime
+        .start_with_backend(NullBackend::new(48_000))
+        .unwrap();
+    running.apply_edits(&edits).unwrap();
+    lists_only_the_master(running.document().unwrap());
+
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&two_channels().to_string()).unwrap();
+    engine.apply_edits(&edits).unwrap();
+    lists_only_the_master(engine.document().unwrap());
+}
+
+#[test]
+fn a_live_swap_to_the_same_type_forgets_the_controls_it_no_longer_has() {
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(invention(&two_channels()))
+        .unwrap();
+    let running = runtime
+        .start_with_backend(NullBackend::new(48_000))
+        .unwrap();
+    running
+        .swap_module("mix", "mixer", &one_channel(), true)
+        .unwrap();
+    lists_only_the_master(running.document().unwrap());
+}
+
+#[test]
+fn a_render_replacing_a_module_with_the_same_type_forgets_the_controls_it_no_longer_has() {
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&two_channels().to_string()).unwrap();
+    engine.add_module("mix", "mixer", &one_channel()).unwrap();
+    lists_only_the_master(engine.document().unwrap());
+}
+
+#[test]
+fn a_control_listed_past_its_count_still_loads_as_a_write_lowering_the_count_saves_it() {
+    let document = json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "tune", "type": "melody", "config": { "degree_count": 3 } }],
+        "connections": [],
+        "shown_controls": [{ "module": "tune", "control": "degree.5", "label": "Sixth" }]
+    });
+    let built = InventionBuilder::new(48_000).build(invention(&document));
+    assert!(built.is_ok(), "{:?}", built.err());
 }

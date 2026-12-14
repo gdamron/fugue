@@ -61,7 +61,8 @@ impl<F: EditFacts> Candidate<'_, F> {
         for conn in &removed {
             self.name_endpoints(&conn.from, &conn.to);
         }
-        authored_document::upsert_module(&mut self.document, id, module_type, config);
+        let has = |key: &str| facts.controls.contains_key(key);
+        authored_document::upsert_module(&mut self.document, id, module_type, config, has);
         if self.original.contains(id) {
             self.removed_originals.insert(id.to_string());
         }

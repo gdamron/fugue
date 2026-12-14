@@ -16,7 +16,9 @@
 //! line-break character, an entry naming a module the piece lacks or a
 //! control its module does not have, and a control listed twice each refuse
 //! the document, naming the module and the control. Removing a module drops
-//! its entries, and so does replacing it with a module of another type.
+//! its entries, replacing it with a module of another type drops them too,
+//! and replacing it with one of its type drops each naming a control the
+//! new module lacks, so an edit never leaves a list the piece refuses.
 
 use std::collections::HashSet;
 
@@ -94,7 +96,7 @@ impl Invention {
                 return refusal(format!("the piece has no module '{}'", entry.module));
             }
             let has = (surfaces.get(&entry.module))
-                .is_some_and(|surface| surface.controls().iter().any(|m| m.key == entry.control));
+                .is_some_and(|surface| surface_has(surface, &entry.control));
             if !has {
                 return refusal(format!(
                     "module '{}' has no control '{}'",
@@ -115,6 +117,15 @@ impl Invention {
     pub(crate) fn forget_shown(&mut self, id: &str) {
         self.shown_controls.retain(|entry| entry.module != id);
     }
+}
+
+/// Whether a module whose built surface is `surface` has control `key`:
+/// one it lists, or one it declares but lists only while a count reaches
+/// it (a melody's `degree.5` while its `degree_count` is 3). A write that
+/// lowers the count then leaves a list naming that control readable, and
+/// the control is listed again once the count rises.
+pub(crate) fn surface_has(surface: &ControlSurfaceInstance, key: &str) -> bool {
+    surface.controls().iter().any(|meta| meta.key == key) || surface.declaration(key).is_some()
 }
 
 /// Gives each of `controls`, module `id`'s as listed, the label `shown`

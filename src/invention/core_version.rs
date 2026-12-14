@@ -185,8 +185,8 @@ impl Invention {
     }
 
     /// A copy with no declared minimum, no layout, no main clock, no shown
-    /// controls and no module names, here or in any inline definition: what the document
-    /// builds, for comparing two versions of it.
+    /// controls and no module names, here or in any inline definition: what
+    /// the document builds, for comparing two versions of it.
     pub(crate) fn as_built(&self) -> Invention {
         let mut document = self.clone();
         document.clear_unbuilt();
