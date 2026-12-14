@@ -88,6 +88,19 @@ fn a_listed_control_reads_by_its_label_and_the_others_as_before() {
     );
     assert_eq!(label(&all, "mix", "master"), None, "listed with no label");
     assert_eq!(label(&all, "mix", "level.0"), None, "not listed");
+    // A daemon's snapshot, which its list_controls reads, labels them too.
+    let snapshot = running.full_snapshot();
+    let osc = snapshot
+        .modules
+        .iter()
+        .find(|m| m.info.id == "osc")
+        .unwrap();
+    let frequency = osc
+        .controls
+        .iter()
+        .find(|c| c.meta.key == "frequency")
+        .unwrap();
+    assert_eq!(frequency.meta.label.as_deref(), Some("Brightness"));
     let one = running.list_controls("osc").unwrap();
     let frequency = one.iter().find(|meta| meta.key == "frequency").unwrap();
     assert_eq!(frequency.label.as_deref(), Some("Brightness"));

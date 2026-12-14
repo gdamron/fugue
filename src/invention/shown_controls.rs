@@ -108,19 +108,23 @@ impl Invention {
     /// Gives each of `controls`, module `id`'s as listed, the label the
     /// piece declares for it.
     pub(crate) fn label_controls(&self, id: &str, controls: &mut [ControlMeta]) {
-        if self.shown_controls.is_empty() {
-            return;
-        }
-        for meta in controls {
-            if let Some(label) = self.shown_label(id, &meta.key) {
-                meta.label = Some(label.to_string());
-            }
-        }
+        label(&self.shown_controls, id, controls);
     }
 
     /// Drops the entries listing a control of module `id`.
     pub(crate) fn forget_shown(&mut self, id: &str) {
         self.shown_controls.retain(|entry| entry.module != id);
+    }
+}
+
+/// Gives each of `controls`, module `id`'s as listed, the label `shown`
+/// declares for it.
+pub(crate) fn label(shown: &[ShownControl], id: &str, controls: &mut [ControlMeta]) {
+    for meta in controls {
+        let entry = (shown.iter()).find(|entry| entry.module == id && entry.control == meta.key);
+        if let Some(label) = entry.and_then(|entry| entry.label.as_deref()) {
+            meta.label = Some(label.to_string());
+        }
     }
 }
 
