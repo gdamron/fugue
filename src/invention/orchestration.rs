@@ -2,6 +2,7 @@ use crate::control_request::{RequestId, Source};
 use crate::invention::declared::{Queued, WriteOptions};
 use crate::invention::graph::SignalGraph;
 use crate::invention::publish::{edge, edit_offline, Authoring, Committed, GraphChange, LiveGraph};
+use crate::invention::runtime::controls::listed_controls;
 use crate::invention::runtime::{control_timing, ControlSurfaceInstance, GraphCommandError};
 use crate::registry::ModuleRegistry;
 use crate::rpc::non_finite_refusal;
@@ -176,35 +177,15 @@ impl RuntimeSnapshot {
         self.state.lock().unwrap().connections.clone()
     }
 
-    /// Lists controls for a single module or all modules with control surfaces.
+    /// Lists controls for a single module or all modules with control
+    /// surfaces, each control the piece lists to show by the label it gives.
+    /// This takes the state lock, so it is never called while that lock is
+    /// held.
     pub fn list_controls(
         &self,
         module_id: Option<&str>,
     ) -> Result<Vec<(String, Vec<ControlMeta>)>, GraphCommandError> {
-        let mut listed = {
-            let controls = self.control_surfaces.lock().unwrap();
-            if let Some(module_id) = module_id {
-                let surface = controls
-                    .get(module_id)
-                    .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?;
-                vec![(module_id.to_string(), surface.controls())]
-            } else {
-                (controls.iter())
-                    .map(|(id, surface)| (id.clone(), surface.controls()))
-                    .filter(|(_, metadata)| !metadata.is_empty())
-                    .collect()
-            }
-        };
-        // Each control the piece lists to show reads by the label it gives,
-        // taken with the surfaces' lock released. This takes the state lock,
-        // so it is never called while that lock is held.
-        let state = self.state.lock().unwrap();
-        if let Some(document) = state.document.as_ref() {
-            for (id, metadata) in &mut listed {
-                document.label_controls(id, metadata);
-            }
-        }
-        Ok(listed)
+        listed_controls(&self.control_surfaces, &self.state, module_id)
     }
 
     /// Reads the current value of a module control.

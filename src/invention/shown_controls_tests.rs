@@ -322,3 +322,19 @@ fn a_control_listed_past_its_count_still_loads_as_a_write_lowering_the_count_sav
     let built = InventionBuilder::new(48_000).build(invention(&document));
     assert!(built.is_ok(), "{:?}", built.err());
 }
+
+#[test]
+fn a_built_piece_lists_its_controls_labeled_before_it_starts() {
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(invention(&piece(listed())))
+        .unwrap();
+    let before = runtime.list_all_controls();
+    assert_eq!(
+        label(&before, "osc", "frequency").as_deref(),
+        Some("Brightness")
+    );
+    let running = runtime
+        .start_with_backend(NullBackend::new(48_000))
+        .unwrap();
+    assert_eq!(before, running.list_all_controls());
+}

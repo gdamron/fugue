@@ -10,9 +10,10 @@ pub struct RpcError {
     pub code: RpcErrorCode,
     pub message: String,
     /// Present only on [`RpcErrorCode::RevisionConflict`]: the compact
-    /// structured body a client needs to re-read and rebase.
+    /// structured body a client needs to re-read and rebase. Boxed as
+    /// `edit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<RevisionConflict>,
+    pub conflict: Option<Box<RevisionConflict>>,
     /// Present only on [`RpcErrorCode::InvalidEdit`]: which edit of an
     /// `ApplyEdits` batch was refused, and why. Boxed to keep `RpcError`
     /// small on the `Ok` path of every fallible RPC call.
@@ -22,6 +23,11 @@ pub struct RpcError {
     /// of a control batch was refused, and why. Boxed as `edit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<Box<ControlWriteRefusal>>,
+    /// Fields a host gives with a refusal of its own, beyond the message,
+    /// for its client to pass on as they are (what it refused, each with a
+    /// code, say). Core sets none. Boxed as `edit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<serde_json::Value>>,
 }
 
 impl RpcError {
@@ -32,11 +38,18 @@ impl RpcError {
             conflict: None,
             edit: None,
             write: None,
+            details: None,
         }
     }
 
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(RpcErrorCode::Unsupported, message)
+    }
+
+    /// This refusal with `details`, the fields its host gives with it.
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(Box::new(details));
+        self
     }
 
     /// Builds the refusal for an unmet revision precondition. The caller must
@@ -45,9 +58,10 @@ impl RpcError {
         Self {
             code: RpcErrorCode::RevisionConflict,
             message: conflict.describe(),
-            conflict: Some(conflict),
+            conflict: Some(Box::new(conflict)),
             edit: None,
             write: None,
+            details: None,
         }
     }
 
@@ -63,6 +77,7 @@ impl RpcError {
             conflict: None,
             edit: Some(Box::new(failure)),
             write: None,
+            details: None,
         }
     }
 
@@ -78,6 +93,7 @@ impl RpcError {
             conflict: None,
             edit: None,
             write: Some(Box::new(refusal)),
+            details: None,
         }
     }
 }
