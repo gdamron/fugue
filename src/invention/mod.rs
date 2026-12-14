@@ -27,6 +27,7 @@ pub mod file;
 pub mod format;
 pub mod graph;
 pub mod handles;
+pub mod keywords;
 pub mod layout;
 pub(crate) mod layout_overrides;
 pub(crate) mod load_warnings;
@@ -62,6 +63,7 @@ pub use format::{
 };
 pub use graph::{feedback_chunks, set_feedback_chunks, MasterLevels, FEEDBACK_CHUNKS_ENV};
 pub use handles::InventionHandles;
+pub use keywords::{MAX_KEYWORDS, MAX_KEYWORD_CHARS};
 pub use layout::{Layout, Position};
 pub use names::MAX_MODULE_NAME_BYTES;
 pub use notes::{

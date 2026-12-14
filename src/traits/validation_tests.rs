@@ -127,6 +127,7 @@ fn development_with_inner_scheduler() -> crate::Invention {
         layout: Default::default(),
         main_clock: None,
         shown_controls: Vec::new(),
+        keywords: Vec::new(),
         title: None,
         description: None,
         developments: vec![],

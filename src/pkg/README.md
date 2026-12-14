@@ -23,6 +23,7 @@ content, see [Musical content identity and resolution](CONTENT_IDENTITY.md).
 | `attribution` | string                    | no       | The credit the license asks to be shown with the content, one line. Listings show it beside the license. |
 | `authors`     | array of `{name, url?}`   | yes      | At least one entry; `name` must be non-empty.                                 |
 | `description` | string                    | no       | One-line summary.                                                             |
+| `keywords`    | array of strings          | no       | At most 12 everyday words the package is found by, each at most 32 characters. A `development` or `invention` declares its keywords in its entry document instead, and its package listing carries that list. |
 | `homepage`    | string                    | no       | Project / docs URL.                                                           |
 | `targets`     | array of string enum      | yes      | At least one of `external-agent`, `in-graph-agent`.                           |
 | `requires`    | object                    | no       | Declared runtime requirements (see below).                                    |

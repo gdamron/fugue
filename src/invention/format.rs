@@ -42,6 +42,17 @@ pub struct Invention {
     #[serde(default)]
     pub description: Option<String>,
 
+    /// Everyday words the invention, or the development it defines, is
+    /// found by, at most [`super::keywords::MAX_KEYWORDS`] (see
+    /// [`super::keywords`]). Omitted when empty, so a document without
+    /// them saves as it always has.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::keywords::deserialize"
+    )]
+    pub keywords: Vec<String>,
+
     /// Development definitions available to modules in this document.
     #[serde(default)]
     pub developments: Vec<DevelopmentSpec>,
@@ -140,6 +151,7 @@ impl Invention {
             minimum_core_version,
             title,
             description,
+            keywords,
             developments: _,
             assets,
             modules: _,
@@ -157,6 +169,7 @@ impl Invention {
             minimum_core_version: *minimum_core_version,
             title: title.clone(),
             description: description.clone(),
+            keywords: keywords.clone(),
             developments: Vec::new(),
             assets: assets.clone(),
             modules: Vec::new(),

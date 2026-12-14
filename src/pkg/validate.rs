@@ -95,6 +95,13 @@ pub enum ValidationError {
     SkillsNotAllowed {
         kind: &'static str,
     },
+    /// `keywords` that cannot be read (see [`crate::invention::keywords`]).
+    InvalidKeywords(String),
+    /// `keywords` declared on a development or invention package, which
+    /// declares them in its entry document.
+    KeywordsInDocument {
+        kind: &'static str,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -147,6 +154,12 @@ impl fmt::Display for ValidationError {
             ValidationError::SkillsNotAllowed { kind } => write!(
                 f,
                 "`skills` is allowed only on agent packages, not on a `{kind}`"
+            ),
+            ValidationError::InvalidKeywords(why) => write!(f, "{why}"),
+            ValidationError::KeywordsInDocument { kind } => write!(
+                f,
+                "a `{kind}` package declares its `keywords` in its entry document, not in \
+                 its manifest"
             ),
         }
     }
@@ -203,8 +216,30 @@ pub fn validate(manifest: &PackageManifest) -> Result<(), ValidationError> {
             kind: manifest.kind.as_str(),
         });
     }
+    validate_keywords(manifest)?;
     validate_skill_fields(manifest)?;
     validate_policy_fields(manifest)
+}
+
+/// The `keywords` field: readable, and declared here only by a package
+/// whose entry is not an invention document. A development or an invention
+/// declares its own in its document, so a thing has one list.
+fn validate_keywords(manifest: &PackageManifest) -> Result<(), ValidationError> {
+    if manifest.keywords.is_empty() {
+        return Ok(());
+    }
+    if matches!(
+        manifest.kind,
+        PackageKind::Development | PackageKind::Invention
+    ) {
+        return Err(ValidationError::KeywordsInDocument {
+            kind: manifest.kind.as_str(),
+        });
+    }
+    match crate::invention::keywords::refusal(&manifest.keywords) {
+        Some(why) => Err(ValidationError::InvalidKeywords(why)),
+        None => Ok(()),
+    }
 }
 
 /// The `skills` field: only agents declare it, and each entry is
