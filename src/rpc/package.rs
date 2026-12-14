@@ -114,9 +114,10 @@ pub struct PackageInfo {
     /// Manifest description, truncated to [`MAX_PACKAGE_SUMMARY_BYTES`].
     #[serde(default)]
     pub summary: String,
-    /// The manifest's keywords; absent when it declares none. A
-    /// development or invention package declares its keywords in its entry
-    /// document, so they are on its content entry instead.
+    /// The keywords the package declares; absent when it declares none. A
+    /// development or invention package declares them in its entry
+    /// document, and this carries that list, the same as its content entry;
+    /// any other package declares them in its manifest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
     /// The manifest's SPDX license. Absent for the built-in module types.

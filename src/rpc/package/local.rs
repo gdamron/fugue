@@ -175,27 +175,54 @@ fn installed_entry(
             ),
         ));
     }
-    let content_ref = matches!(
+    let content = matches!(
         manifest.kind,
         PackageKind::Development | PackageKind::Invention
-    )
-    .then(|| ContentRef::Package {
+    );
+    let content_ref = content.then(|| ContentRef::Package {
         package: id.to_string(),
         version: version.to_string(),
     });
+    // One list per thing: a development or an invention declares its
+    // keywords in its entry document (its manifest may not), so its package
+    // entry carries the same list as its content entry.
+    let keywords = if content {
+        document_keywords(id, version, dir, manifest.entry.path())?
+    } else {
+        manifest.keywords
+    };
     Ok(PackageInfo {
         id: manifest.id,
         version: manifest.version,
         kind: manifest.kind,
         source: provenance(packages_dir, id, version),
         summary: truncate(manifest.description.as_deref().unwrap_or_default()),
-        keywords: manifest.keywords,
+        keywords,
         license: Some(truncate(&manifest.license)),
         attribution: manifest.attribution.as_deref().map(truncate),
         content_ref,
         dependencies: manifest.deps,
         module_types: Vec::new(),
     })
+}
+
+/// The keywords the entry document at `entry` declares, read from inside the
+/// package directory alone. A document whose keywords cannot be read makes
+/// the version a diagnostic, as it is in the content catalog.
+fn document_keywords(id: &str, version: &str, dir: &Path, entry: &str) -> Result<Vec<String>> {
+    let invalid = |why: String| error("invalid_content", format!("{id}@{version}: {why}"));
+    let root = dir.canonicalize().map_err(|e| unavailable(dir, e))?;
+    let path = root
+        .join(entry)
+        .canonicalize()
+        .map_err(|e| invalid(format!("entry {entry} cannot be read: {e}")))?;
+    if !path.starts_with(&root) {
+        return Err(invalid(format!(
+            "entry {entry} resolves outside the package"
+        )));
+    }
+    crate::invention::keywords::declared_in(&path)
+        .map_err(|e| invalid(format!("entry {entry}: {e}")))
 }
 
 /// `bundled` when the install receipt says so; any other or missing receipt

@@ -31,6 +31,15 @@ fn install(dir: &Path, id: &str, version: &str, kind: &str, description: &str) {
         ),
     )
     .unwrap();
+    // An install checks the entry is there, and a development's package
+    // entry reads its keywords from it.
+    if kind == "development" {
+        std::fs::write(
+            root.join("voice.json"),
+            r#"{"modules":[],"connections":[]}"#,
+        )
+        .unwrap();
+    }
 }
 
 fn list(dir: &Path, query: &PackageListQuery) -> PackageList {

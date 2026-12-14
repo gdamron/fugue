@@ -219,3 +219,77 @@ fn a_manifest_declares_readable_keywords_and_only_where_no_document_does() {
         .to_string();
     assert!(error.contains("entry document"), "{error}");
 }
+
+/// Installs a development package `id` whose document declares `extra`.
+fn development_package(packages: &Path, id: &str, extra: Value) {
+    let root = packages.join(id).join("1.0.0");
+    let entry = json!({"development": "voice.json"});
+    write(
+        &root.join("fugue.pkg.json"),
+        &manifest(id, "development", entry, json!({})),
+    );
+    write(&root.join("voice.json"), &voice(extra));
+}
+
+#[test]
+fn a_development_packages_entry_carries_its_documents_keywords() {
+    let temp = tempfile::tempdir().unwrap();
+    let packages = temp.path().join("packs");
+    let lighthouse = json!({"keywords": ["lighthouse", "fog"]});
+    development_package(&packages, "fugue.test.lighthouse", lighthouse);
+    development_package(&packages, "fugue.test.plain", json!({}));
+    let roots = ContentRoots {
+        packages: packages.clone(),
+        workspace: temp.path().join("inventions"),
+    };
+    let content = ContentCatalog::new(roots, "session")
+        .list(&ContentListQuery::default())
+        .unwrap();
+    for detail in [false, true] {
+        let query = PackageListQuery {
+            detail,
+            ..PackageListQuery::default()
+        };
+        let list = PackageList::local(&ModuleRegistry::default(), &packages, &query).unwrap();
+        assert!(list.diagnostics.is_empty(), "{:?}", list.diagnostics);
+        let listed = serde_json::to_value(&list).unwrap();
+        let package = |id: &str| {
+            (listed["packages"].as_array().unwrap().iter())
+                .find(|package| package["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let entry = content
+            .items
+            .iter()
+            .find(|item| item.id == "fugue.test.lighthouse");
+        assert_eq!(
+            package("fugue.test.lighthouse")["keywords"],
+            json!(entry.unwrap().keywords),
+        );
+        let plain = package("fugue.test.plain");
+        assert!(plain.get("keywords").is_none(), "{plain}");
+    }
+    let one = crate::rpc::PackageInfo::installed(&packages, "fugue.test.lighthouse", "1.0.0");
+    assert_eq!(one.unwrap().keywords, ["lighthouse", "fog"]);
+}
+
+#[test]
+fn a_development_package_whose_keywords_cannot_be_read_is_a_diagnostic() {
+    let temp = tempfile::tempdir().unwrap();
+    let packages = temp.path();
+    let too_many = json!({"keywords": words(MAX_KEYWORDS + 1)});
+    development_package(packages, "fugue.test.wordy", too_many);
+    let query = PackageListQuery::default();
+    let list = PackageList::local(&ModuleRegistry::default(), packages, &query).unwrap();
+    assert!(list.packages.iter().all(|p| p.id != "fugue.test.wordy"));
+    let [diagnostic] = list.diagnostics.as_slice() else {
+        panic!("{:?}", list.diagnostics)
+    };
+    assert!(
+        diagnostic.message.contains("fugue.test.wordy@1.0.0")
+            && diagnostic.message.contains("more than the 12"),
+        "{}",
+        diagnostic.message
+    );
+}

@@ -4,9 +4,10 @@
 //! `keywords`, and a package in its manifest's: everyday words a person
 //! might use for it ("rain", "sleepy", "lighthouse"), at most
 //! [`MAX_KEYWORDS`] of them. The engine holds no words of its own. It reads,
-//! checks and keeps what a thing declares, and the discovery reads that list
-//! a thing (a content entry, a package entry) carry its keywords, so a host
-//! can search them.
+//! checks and keeps what a thing declares, and every listing of a thing
+//! carries that one list, so a host can search them: a development's or an
+//! invention's content entry and its package entry both carry its
+//! document's keywords, and another package's entry its manifest's.
 //!
 //! The list is description, like the title: it builds nothing, and a
 //! document without one saves without the key. A list that cannot be read
@@ -44,6 +45,22 @@ pub fn refusal(keywords: &[String]) -> Option<String> {
         };
         Some(format!("keywords: {word:?} {why}"))
     })
+}
+
+/// The keywords the document file at `path` declares, read as a listing
+/// needs them: the file plain or compressed (see [`super::file`]), and only
+/// its top-level `keywords` parsed, refused as a load refuses them. Nothing
+/// else in the document is checked or built.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn declared_in(path: &std::path::Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct Declared {
+        #[serde(default, deserialize_with = "deserialize")]
+        keywords: Vec<String>,
+    }
+    let file = super::file::read(path)?;
+    let declared: Declared = serde_json::from_str(&file.text)?;
+    Ok(declared.keywords)
 }
 
 /// Reads a document's `keywords`, refusing a list [`refusal`] refuses.

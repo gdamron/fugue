@@ -248,8 +248,10 @@ words it is found by, each at most 32 characters:
 ```
 
 The engine holds no words of its own: it keeps the list with the document,
-and the content listings carry it as the entry's `keywords`, so a host can
-search it. A package other than a development or an invention lists its
+and every listing of the thing carries it as `keywords`, so a host can
+search it: a development's or an invention's content entry and its package
+entry carry the same list, read from its document (its manifest may not
+declare one). A package other than a development or an invention lists its
 keywords in its manifest, and its package listing carries them. Like the
 title, the list builds nothing, a document without one saves without the
 key, and an older core ignores the list and drops it when it saves. A list
