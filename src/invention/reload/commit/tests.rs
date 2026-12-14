@@ -131,12 +131,13 @@ fn a_failed_preparation_leaves_the_running_invention_unchanged() {
     assert_eq!(pump.render(3), twin_pump.render(3));
 
     let observe = |running: &RunningInvention| {
-        let state = running.state.lock().unwrap();
+        // Listed first: a listing takes the state lock to label controls.
         let surfaces: Vec<(String, Vec<String>)> = running
             .list_all_controls()
             .into_iter()
             .map(|(id, controls)| (id, controls.into_iter().map(|meta| meta.key).collect()))
             .collect();
+        let state = running.state.lock().unwrap();
         (
             state.modules.clone(),
             state.connections.clone(),

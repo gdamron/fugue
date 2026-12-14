@@ -196,7 +196,8 @@ impl RuntimeSnapshot {
             }
         };
         // Each control the piece lists to show reads by the label it gives,
-        // taken with the surfaces' lock released.
+        // taken with the surfaces' lock released. This takes the state lock,
+        // so it is never called while that lock is held.
         let state = self.state.lock().unwrap();
         if let Some(document) = state.document.as_ref() {
             for (id, metadata) in &mut listed {
