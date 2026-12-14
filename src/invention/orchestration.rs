@@ -181,22 +181,29 @@ impl RuntimeSnapshot {
         &self,
         module_id: Option<&str>,
     ) -> Result<Vec<(String, Vec<ControlMeta>)>, GraphCommandError> {
-        let controls = self.control_surfaces.lock().unwrap();
-        if let Some(module_id) = module_id {
-            let surface = controls
-                .get(module_id)
-                .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?;
-            return Ok(vec![(module_id.to_string(), surface.controls())]);
-        }
-
-        let mut result = Vec::new();
-        for (id, surface) in controls.iter() {
-            let metadata = surface.controls();
-            if !metadata.is_empty() {
-                result.push((id.clone(), metadata));
+        let mut listed = {
+            let controls = self.control_surfaces.lock().unwrap();
+            if let Some(module_id) = module_id {
+                let surface = controls
+                    .get(module_id)
+                    .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?;
+                vec![(module_id.to_string(), surface.controls())]
+            } else {
+                (controls.iter())
+                    .map(|(id, surface)| (id.clone(), surface.controls()))
+                    .filter(|(_, metadata)| !metadata.is_empty())
+                    .collect()
+            }
+        };
+        // Each control the piece lists to show reads by the label it gives,
+        // taken with the surfaces' lock released.
+        let state = self.state.lock().unwrap();
+        if let Some(document) = state.document.as_ref() {
+            for (id, metadata) in &mut listed {
+                document.label_controls(id, metadata);
             }
         }
-        Ok(result)
+        Ok(listed)
     }
 
     /// Reads the current value of a module control.

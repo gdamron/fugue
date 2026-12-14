@@ -195,6 +195,9 @@ impl InventionBuilder {
         // Build all module instances (including sinks)
         let (modules, sinks, control_surfaces, handles, mut warnings) =
             self.build_modules(&invention)?;
+        // The controls the piece asks to show are read against what was
+        // built, so a development's exposed controls count as its own.
+        invention.refuse_unreadable_shown(&control_surfaces)?;
         warnings.extend(
             unplaced
                 .into_iter()

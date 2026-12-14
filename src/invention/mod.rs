@@ -48,6 +48,7 @@ pub mod runtime;
 pub mod save;
 pub mod score;
 pub(crate) mod seeding;
+pub mod shown_controls;
 pub mod state;
 pub mod taps;
 pub(crate) mod timelines;
@@ -83,5 +84,6 @@ pub use request_log::{
 pub use rpc_snapshot::ControlOverride;
 pub use runtime::{ControlAcks, GraphCommandError, InventionRuntime, RunningInvention};
 pub use score::{validate_score, Score, SCORE_SCHEMA_V1};
+pub use shown_controls::{ShownControl, MAX_LABEL_CHARS};
 pub use state::{RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeState, RuntimeStatus};
 pub use taps::{ChannelBins, OutputBins, OutputTap, MAX_OUTPUT_TAPS, MAX_TAP_BINS};

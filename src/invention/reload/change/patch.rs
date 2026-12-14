@@ -189,6 +189,7 @@ impl DocumentPatch {
         for id in &removed {
             document.layout.modules.remove(id);
             document.main_clock.take_if(|clock| clock == id);
+            document.forget_shown(id);
         }
         let mut new = HashMap::new();
         for spec in modules {
@@ -263,6 +264,7 @@ fn fields_of(document: &Invention) -> Invention {
         controls: document.controls.clone(),
         layout: document.layout.clone(),
         main_clock: document.main_clock.clone(),
+        shown_controls: document.shown_controls.clone(),
         source_path: None,
     }
 }

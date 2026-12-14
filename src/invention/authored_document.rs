@@ -15,7 +15,8 @@ use crate::ControlValue;
 
 /// Records a module added, replaced, or swapped: updates the spec with the
 /// same id in place, or appends a new one. A main clock swapped for a module
-/// of another type is a main clock no more.
+/// of another type is a main clock no more, and the piece's shown controls
+/// forget the module's controls.
 pub(crate) fn upsert_module(
     document: &mut Invention,
     id: &str,
@@ -26,6 +27,7 @@ pub(crate) fn upsert_module(
         Some(spec) => {
             if spec.module_type != module_type {
                 forget_main_clock(&mut document.main_clock, id);
+                (document.shown_controls).retain(|entry| entry.module != id);
             }
             spec.module_type = module_type.to_string();
             spec.config = config.clone();
@@ -39,12 +41,14 @@ pub(crate) fn upsert_module(
     }
 }
 
-/// Removes a module's spec, its place in the layout and its naming as the
-/// main clock. Connections are left to the caller.
+/// Removes a module's spec, its place in the layout, its naming as the
+/// main clock and its controls from the shown controls. Connections are
+/// left to the caller.
 pub(crate) fn remove_module(document: &mut Invention, id: &str) {
     document.modules.retain(|spec| spec.id != id);
     document.layout.modules.remove(id);
     forget_main_clock(&mut document.main_clock, id);
+    document.forget_shown(id);
 }
 
 /// Clears `main_clock` when it names module `id`.

@@ -49,7 +49,7 @@ pub(crate) fn name_refusal(name: &str) -> Option<String> {
 /// Whether `c` would break or disguise the one-line text a name is read in:
 /// a control character, a line or paragraph separator, or a bidirectional
 /// or zero-width format character.
-fn breaks_the_line(c: char) -> bool {
+pub(crate) fn breaks_the_line(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
