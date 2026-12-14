@@ -15,7 +15,7 @@ impl RunningInvention {
             .unwrap_or_default())
     }
 
-    /// Lists controls for all modules in the graph, labelled as
+    /// Lists controls for all modules in the graph, labeled as
     /// [`Self::list_controls`] labels them.
     ///
     /// Returns a vec of `(module_id, controls)` pairs, skipping modules with no controls.

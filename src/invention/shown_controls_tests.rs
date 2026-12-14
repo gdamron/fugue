@@ -4,8 +4,8 @@ use super::*;
 use crate::rpc::StructuralEdit;
 use crate::{InventionBuilder, NullBackend, RenderEngine};
 
-/// A piece listing the oscillator's frequency, labelled, and the mixer's
-/// master, unlabelled.
+/// A piece listing the oscillator's frequency, labeled, and the mixer's
+/// master, unlabeled.
 fn piece(shown: Value) -> Value {
     json!({
         "version": "1.0.0",
@@ -179,8 +179,8 @@ fn a_label_of_32_characters_is_taken_whatever_their_bytes() {
 fn a_reload_changes_the_labels_and_refuses_a_list_that_cannot_be_read() {
     let mut engine = RenderEngine::new(48_000);
     engine.load_json(&piece(listed()).to_string()).unwrap();
-    let relabelled = piece(json!([{ "module": "osc", "control": "frequency", "label": "Pitch" }]));
-    engine.reload(invention(&relabelled)).unwrap();
+    let relabeled = piece(json!([{ "module": "osc", "control": "frequency", "label": "Pitch" }]));
+    engine.reload(invention(&relabeled)).unwrap();
     let all = engine.list_controls(None).unwrap();
     assert_eq!(label(&all, "osc", "frequency").as_deref(), Some("Pitch"));
     assert_eq!(engine.document().unwrap().shown_controls.len(), 1);
@@ -230,7 +230,7 @@ fn retyping_a_module_forgets_its_entries() {
     assert!(document.shown_controls.is_empty());
 }
 
-/// A piece whose two-channel mixer lists its second level, labelled, and
+/// A piece whose two-channel mixer lists its second level, labeled, and
 /// its master.
 fn two_channels() -> Value {
     json!({
