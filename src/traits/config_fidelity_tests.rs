@@ -3,9 +3,11 @@
 //!
 //! An authored control write records the value into the module's config
 //! under the control's key (`authored_document::write_control`), so a saved
-//! document must rebuild to the sound that was written.
+//! document must rebuild to the sound that was written, with every control
+//! it had.
 
 use super::*;
+use crate::invention::shown_controls::surface_has;
 use crate::ModuleRegistry;
 
 /// Live telemetry the runtime writes through the setter, never authored
@@ -106,6 +108,7 @@ fn every_control_rebuilds_from_the_value_recorded_in_its_config() {
         let Some(surface) = built.control_surface else {
             continue;
         };
+        let keys: Vec<String> = surface.controls().into_iter().map(|m| m.key).collect();
         for meta in surface.controls() {
             let name = format!("{type_id}.{}", meta.key);
             if TELEMETRY.contains(&name.as_str()) || ELSEWHERE.contains(&name.as_str()) {
@@ -154,14 +157,17 @@ fn every_control_rebuilds_from_the_value_recorded_in_its_config() {
                 |_| registry.config_keys(type_id),
             );
             let config = &document.modules[0].config;
+            // It keeps every control it had too, so a piece listing one
+            // in `shown_controls` still loads after the write.
             let rebuilt = registry
                 .build(type_id, 48_000, config)
                 .map_err(|error| error.to_string())
                 .and_then(|built| {
-                    built
-                        .control_surface
-                        .ok_or_else(|| "no controls".to_string())?
-                        .get_control(key)
+                    let surface = built.control_surface.ok_or("no controls")?;
+                    match keys.iter().find(|key| !surface_has(&surface, key)) {
+                        Some(lost) => Err(format!("lost control {lost}")),
+                        None => surface.get_control(key),
+                    }
                 });
             match rebuilt {
                 Ok(value) if value == applied => checked += 1,

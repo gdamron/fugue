@@ -262,7 +262,7 @@ pub(in crate::invention::publish) fn commit_mirrors(
             state.written_since.forget(id);
             state.performed.forget(id);
             if !adopting {
-                state.document_upsert_module(id, &module.info.module_type, &module.info.config);
+                state.document_upsert_module(id, &module.info, module.surface.as_ref());
             }
         }
         state.connections = mirror.edges.iter().map(connection_info).collect();

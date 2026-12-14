@@ -218,6 +218,28 @@ without touching the audio, a name that is blank or holds a control character
 is dropped with a load warning, and an older core plays the piece and drops
 the names when it saves. Commands always address a module by its id.
 
+A piece may list the controls it asks a surface to show, in order, each by
+module id and control key, with an optional `label` of at most 32
+characters:
+
+```json
+"shown_controls": [
+  { "module": "osc", "control": "frequency", "label": "Brightness" },
+  { "module": "mix", "control": "master" }
+]
+```
+
+Which of them a surface can show, and how many, is the surface's choice. A
+listed control's label is what the piece's running controls list for it, in
+place of its type's label. The list is presentation too: a reload that
+changes only the list rebuilds nothing, removing a module (or replacing it
+with one of another type) drops its entries, an older core drops the list
+when it saves, and a document without one saves without the key. Unlike a
+name, a list that cannot be read refuses the document, naming the module
+and the control: a label that is blank, longer than 32 characters or holds
+a control or line-break character, a module the piece doesn't have, a
+control its module doesn't have, or a control listed twice.
+
 #### Compressed documents
 
 A compressed document is an invention document compressed with gzip (RFC

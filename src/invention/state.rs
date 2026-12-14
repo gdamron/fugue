@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::invention::format::{Connection, Invention};
 use crate::invention::reload::scalar_control_value;
+use crate::invention::runtime::ControlSurfaceInstance;
+use crate::invention::shown_controls::surface_has;
 use crate::invention::{audio_assets, authored_document};
 use crate::module_config::{names, replaced_by};
 use std::collections::HashMap;
@@ -227,16 +229,17 @@ impl RuntimeState {
         }
     }
 
-    /// Records a module added, replaced, or swapped at runtime in the
-    /// retained document.
+    /// Records a module added, replaced, or swapped at runtime as `info`,
+    /// with the controls of its built `surface`, in the retained document.
     pub(crate) fn document_upsert_module(
         &mut self,
         id: &str,
-        module_type: &str,
-        config: &serde_json::Value,
+        info: &RuntimeModuleInfo,
+        surface: Option<&ControlSurfaceInstance>,
     ) {
         if let Some(document) = self.document.as_mut() {
-            authored_document::upsert_module(document, id, module_type, config);
+            let has = |key: &str| surface.is_some_and(|surface| surface_has(surface, key));
+            authored_document::upsert_module(document, id, &info.module_type, &info.config, has);
         }
     }
 
@@ -268,8 +271,11 @@ impl RuntimeState {
         let entry = (self.document.as_mut())
             .and_then(|document| document.modules.iter_mut().find(|spec| spec.id == id));
         match entry {
+            // Only the voice count changed, which changes no control.
             Some(spec) if spec.module_type == info.module_type => recount(&mut spec.config),
-            _ => self.document_upsert_module(id, &info.module_type, &info.config),
+            // Of another type, it keeps none of the shown entries, so its
+            // controls are not asked.
+            _ => self.document_upsert_module(id, info, None),
         }
     }
 

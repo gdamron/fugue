@@ -51,6 +51,7 @@ impl RuntimeFullSnapshot {
             minimum_core_version: None,
             layout: Default::default(),
             main_clock: None,
+            shown_controls: Vec::new(),
             title: None,
             description: None,
             developments: Vec::new(),
@@ -152,6 +153,11 @@ impl RuntimeSnapshot {
         let state = self.state.lock().unwrap();
         let status = state.status();
         let mut module_infos: Vec<_> = state.modules.values().cloned().collect();
+        // What the piece lists to show, so each listed control reads by its
+        // label (see `Invention::label_controls`).
+        let shown = (state.document.as_ref())
+            .map(|document| document.shown_controls.clone())
+            .unwrap_or_default();
         // Names live in the retained document, which a name-only edit changes
         // without touching `modules`, so a read fills them in from there.
         if let Some(document) = &state.document {
@@ -169,10 +175,14 @@ impl RuntimeSnapshot {
         let modules = module_infos
             .into_iter()
             .map(|info| {
-                let control_snapshots = controls
+                let mut control_snapshots = controls
                     .get(&info.id)
                     .map(|surface| snapshot_controls(surface.as_ref()))
                     .unwrap_or_default();
+                for control in &mut control_snapshots {
+                    let meta = std::slice::from_mut(&mut control.meta);
+                    super::shown_controls::label(&shown, &info.id, meta);
+                }
 
                 RuntimeModuleSnapshot {
                     ports: module_ports

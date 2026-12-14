@@ -81,6 +81,13 @@ pub struct Invention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_clock: Option<String>,
 
+    /// The controls the piece asks a surface to show, in order, each with
+    /// an optional label; presentation only (see
+    /// [`super::shown_controls`]). Omitted when empty, so a document
+    /// without one saves as it always has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_controls: Vec<super::shown_controls::ShownControl>,
+
     /// Source file path used for resolving relative development imports.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
@@ -142,6 +149,7 @@ impl Invention {
             controls,
             layout,
             main_clock,
+            shown_controls,
             source_path,
         } = self;
         Invention {
@@ -158,6 +166,7 @@ impl Invention {
             controls: controls.clone(),
             layout: layout.clone(),
             main_clock: main_clock.clone(),
+            shown_controls: shown_controls.clone(),
             source_path: source_path.clone(),
         }
     }

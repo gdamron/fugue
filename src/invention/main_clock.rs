@@ -89,9 +89,9 @@ mod tests {
         use crate::invention::authored_document::{remove_module, upsert_module};
         let config = serde_json::json!({});
         let mut retyped = piece(Some("b"));
-        upsert_module(&mut retyped, "b", "clock", &config);
+        upsert_module(&mut retyped, "b", "clock", &config, |_| true);
         assert_eq!(retyped.main_clock.as_deref(), Some("b"), "still a clock");
-        upsert_module(&mut retyped, "b", "oscillator", &config);
+        upsert_module(&mut retyped, "b", "oscillator", &config, |_| true);
         assert_eq!(retyped.main_clock, None);
 
         let mut removed = piece(Some("b"));

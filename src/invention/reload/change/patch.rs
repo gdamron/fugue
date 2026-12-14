@@ -186,6 +186,10 @@ impl DocumentPatch {
         };
         document.modules.retain(|spec| !gone(&spec.id));
         // What only this document placed of a module removed goes with it.
+        // Its shown controls need no forgetting: the list is one of the
+        // fields, so a list that differs is replaced by the new document's,
+        // which its build checked names no module it lacks, and one that
+        // does not already names none (no edit adds an entry).
         for id in &removed {
             document.layout.modules.remove(id);
             document.main_clock.take_if(|clock| clock == id);
@@ -263,6 +267,7 @@ fn fields_of(document: &Invention) -> Invention {
         controls: document.controls.clone(),
         layout: document.layout.clone(),
         main_clock: document.main_clock.clone(),
+        shown_controls: document.shown_controls.clone(),
         source_path: None,
     }
 }

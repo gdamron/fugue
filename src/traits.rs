@@ -223,8 +223,9 @@ pub struct ControlMeta {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub event: bool,
     /// What a person reads for it ("Pulse width"), when its type declares
-    /// a label that says more than [`tidy_key`] of its key; absent
-    /// otherwise.
+    /// a label that says more than [`tidy_key`] of its key, or the piece
+    /// lists it to show with a label of its own (see
+    /// [`crate::invention::shown_controls`]), which wins; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// For a choice, labels of its options by option ("lowpass": "Low-pass"),

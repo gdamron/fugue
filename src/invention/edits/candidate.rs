@@ -182,7 +182,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             .facts
             .describe(id, module_type, config)
             .map_err(|error| refused_config(id, module_type, &error))?;
-        authored_document::upsert_module(&mut self.document, id, module_type, config);
+        let has = |key: &str| facts.controls.contains_key(key);
+        authored_document::upsert_module(&mut self.document, id, module_type, config, has);
         let name = name.map(str::to_string);
         authored_document::name_module(&mut self.document, id, name.clone());
         self.presentation.names.push((id.to_string(), name));

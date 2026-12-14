@@ -4,28 +4,23 @@ use super::{GraphCommandError, RunningInvention};
 use crate::{ControlMeta, ControlValue};
 
 impl RunningInvention {
-    /// Lists the controls available on a specific module.
+    /// Lists the controls available on a specific module, each control
+    /// the piece lists to show by the label it gives (see
+    /// [`RuntimeSnapshot::list_controls`](crate::RuntimeSnapshot::list_controls)).
     pub fn list_controls(&self, module_id: &str) -> Result<Vec<ControlMeta>, GraphCommandError> {
-        let controls = self.control_surfaces.lock().unwrap();
-        let control_surface = controls
-            .get(module_id)
-            .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?;
-        Ok(control_surface.controls())
+        let mut listed = self.snapshot().list_controls(Some(module_id))?;
+        Ok(listed
+            .pop()
+            .map(|(_, controls)| controls)
+            .unwrap_or_default())
     }
 
-    /// Lists controls for all modules in the graph.
+    /// Lists controls for all modules in the graph, labeled as
+    /// [`Self::list_controls`] labels them.
     ///
     /// Returns a vec of `(module_id, controls)` pairs, skipping modules with no controls.
     pub fn list_all_controls(&self) -> Vec<(String, Vec<ControlMeta>)> {
-        let controls = self.control_surfaces.lock().unwrap();
-        let mut result = Vec::new();
-        for (id, control_surface) in controls.iter() {
-            let metadata = control_surface.controls();
-            if !metadata.is_empty() {
-                result.push((id.clone(), metadata));
-            }
-        }
-        result
+        self.snapshot().list_controls(None).unwrap_or_default()
     }
 
     /// Gets the current value of a module control.

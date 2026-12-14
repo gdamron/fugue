@@ -15,20 +15,26 @@ use crate::ControlValue;
 
 /// Records a module added, replaced, or swapped: updates the spec with the
 /// same id in place, or appends a new one. A main clock swapped for a module
-/// of another type is a main clock no more.
+/// of another type is a main clock no more. The piece's shown controls
+/// forget each control of the module that the new one lacks (`has_control`
+/// says which it has, as built), and all of them when it is of another
+/// type, so the document never lists a control its module does not have.
 pub(crate) fn upsert_module(
     document: &mut Invention,
     id: &str,
     module_type: &str,
     config: &serde_json::Value,
+    has_control: impl Fn(&str) -> bool,
 ) {
     match document.modules.iter_mut().find(|spec| spec.id == id) {
         Some(spec) => {
-            if spec.module_type != module_type {
-                forget_main_clock(&mut document.main_clock, id);
-            }
+            let retyped = spec.module_type != module_type;
             spec.module_type = module_type.to_string();
             spec.config = config.clone();
+            if retyped {
+                forget_main_clock(&mut document.main_clock, id);
+            }
+            keep_shown(document, id, |key| !retyped && has_control(key));
         }
         None => document.modules.push(ModuleSpec {
             id: id.to_string(),
@@ -39,12 +45,20 @@ pub(crate) fn upsert_module(
     }
 }
 
-/// Removes a module's spec, its place in the layout and its naming as the
-/// main clock. Connections are left to the caller.
+/// Removes a module's spec, its place in the layout, its naming as the
+/// main clock and its controls from the shown controls. Connections are
+/// left to the caller.
 pub(crate) fn remove_module(document: &mut Invention, id: &str) {
     document.modules.retain(|spec| spec.id != id);
     document.layout.modules.remove(id);
     forget_main_clock(&mut document.main_clock, id);
+    document.forget_shown(id);
+}
+
+/// Drops the shown controls' entries for module `id` whose control
+/// `has_control` says it lacks.
+pub(crate) fn keep_shown(document: &mut Invention, id: &str, has_control: impl Fn(&str) -> bool) {
+    (document.shown_controls).retain(|entry| entry.module != id || has_control(&entry.control));
 }
 
 /// Clears `main_clock` when it names module `id`.
