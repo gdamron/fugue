@@ -37,6 +37,13 @@ pub struct PackageManifest {
     #[serde(default)]
     pub description: Option<String>,
 
+    /// Everyday words the package is found by, at most
+    /// [`crate::invention::keywords::MAX_KEYWORDS`]. A development or
+    /// invention package declares its keywords in its entry document
+    /// instead. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+
     /// Project / docs URL.
     #[serde(default)]
     pub homepage: Option<String>,

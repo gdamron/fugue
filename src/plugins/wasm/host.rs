@@ -158,6 +158,7 @@ mod tests {
                 url: None,
             }],
             description: None,
+            keywords: Vec::new(),
             homepage: None,
             targets: vec![Target::InGraphAgent],
             requires: Requires {

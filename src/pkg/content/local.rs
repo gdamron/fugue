@@ -270,6 +270,7 @@ impl ContentRoots {
             kind,
             source,
             summary: truncate(&summary, 512),
+            keywords: document.keywords.clone(),
             reference,
         };
         Ok(Resolved {

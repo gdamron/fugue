@@ -52,6 +52,7 @@ impl RuntimeFullSnapshot {
             layout: Default::default(),
             main_clock: None,
             shown_controls: Vec::new(),
+            keywords: Vec::new(),
             title: None,
             description: None,
             developments: Vec::new(),

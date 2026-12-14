@@ -189,6 +189,7 @@ fn installed_entry(
         kind: manifest.kind,
         source: provenance(packages_dir, id, version),
         summary: truncate(manifest.description.as_deref().unwrap_or_default()),
+        keywords: manifest.keywords,
         license: Some(truncate(&manifest.license)),
         attribution: manifest.attribution.as_deref().map(truncate),
         content_ref,

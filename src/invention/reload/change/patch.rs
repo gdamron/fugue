@@ -258,6 +258,7 @@ fn fields_of(document: &Invention) -> Invention {
         minimum_core_version: document.minimum_core_version,
         title: document.title.clone(),
         description: document.description.clone(),
+        keywords: document.keywords.clone(),
         developments: document.developments.clone(),
         assets: document.assets.clone(),
         modules: Vec::new(),

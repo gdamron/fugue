@@ -44,6 +44,10 @@ pub struct ContentEntry {
     pub kind: ContentKind,
     pub name: String,
     pub summary: String,
+    /// The keywords the entry document declares; absent when it declares
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
     pub source: ContentSource,
     #[serde(rename = "ref")]
     pub reference: ContentRef,

@@ -240,6 +240,23 @@ and the control: a label that is blank, longer than 32 characters or holds
 a control or line-break character, a module the piece doesn't have, a
 control its module doesn't have, or a control listed twice.
 
+A piece, or the development a document defines, may list up to 12 everyday
+words it is found by, each at most 32 characters:
+
+```json
+"keywords": ["lighthouse", "sea fog", "night"]
+```
+
+The engine holds no words of its own: it keeps the list with the document,
+and the content listings carry it as the entry's `keywords`, so a host can
+search it. A package other than a development or an invention lists its
+keywords in its manifest, and its package listing carries them. Like the
+title, the list builds nothing, a document without one saves without the
+key, and an older core ignores the list and drops it when it saves. A list
+that cannot be read refuses the document, naming the limit: more than 12
+words, or a word that is blank, longer than 32 characters or holds a control
+or line-break character.
+
 #### Compressed documents
 
 A compressed document is an invention document compressed with gzip (RFC

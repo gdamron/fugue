@@ -114,6 +114,11 @@ pub struct PackageInfo {
     /// Manifest description, truncated to [`MAX_PACKAGE_SUMMARY_BYTES`].
     #[serde(default)]
     pub summary: String,
+    /// The manifest's keywords; absent when it declares none. A
+    /// development or invention package declares its keywords in its entry
+    /// document, so they are on its content entry instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
     /// The manifest's SPDX license. Absent for the built-in module types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
@@ -144,6 +149,7 @@ impl PackageInfo {
             kind: PackageKind::Module,
             source: PackageSource::BuiltIn,
             summary: "Module types compiled into this Fugue build.".to_string(),
+            keywords: Vec::new(),
             license: None,
             attribution: None,
             content_ref: None,
