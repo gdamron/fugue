@@ -1,9 +1,11 @@
 //! Physical models of ringing bodies: a plucked string and a bank of modes,
-//! shared by the resonator and the macro oscillator.
+//! shared by the resonator and the macro oscillator, and the stiff strings
+//! of a note with the felt hammer that strikes them.
 
 use crate::dsp::exp2;
 
-// Used by the struck string module that follows.
+// What the struck string's bridge and rest use comes into use as they
+// follow.
 #[allow(dead_code)]
 mod felt_hammer;
 mod modal;
@@ -13,9 +15,10 @@ mod string;
 #[allow(dead_code)]
 mod unison;
 
+pub(crate) use felt_hammer::Felt;
 pub(crate) use modal::{ModalSettings, ModalVoice, MAX_MODES};
 pub(crate) use string::{KarplusString, StringSettings};
-pub(crate) use unison::MAX_STRINGS;
+pub(crate) use unison::{Losses, Strike, Stringing, Unison, MAX_STRINGS};
 
 /// The time the fundamental takes to fall 60 dB at `damping` 0, and how
 /// many octaves of time the damping curve spans.

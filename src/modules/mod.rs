@@ -14,6 +14,7 @@
 //! - [`Vca`] - Voltage controlled amplifier
 //! - [`MacroOscillator`] - One voice with a choice of synthesis models
 //! - [`Resonator`] - Tuned bodies and strings that ring when struck
+//! - [`StruckString`] - A felt hammer and the strings of one note it strikes
 //! - [`Noise`] - White and pink noise source
 //! - [`Drive`] - Saturation, distortion and bit/rate reduction
 //! - [`DacModule`] - Audio output sink module
@@ -123,6 +124,7 @@ pub use sample_kit::SampleKit;
 pub use sample_player::SamplePlayer;
 pub use sample_slicer::SampleSlicer;
 pub use step_sequencer::{GraceChain, Step, StepSequencer, MAX_GRACE_NOTES, STEP_KEYS};
+pub use struck_string::{StruckString, StruckStringFactory};
 pub use sustain::{Sustain, SustainFactory};
 pub use vca::Vca;
 #[cfg(not(target_arch = "wasm32"))]
