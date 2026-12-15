@@ -18,19 +18,23 @@ use crate::control_request::{
     Refusal, RtValue,
 };
 use crate::dsp::physical::{Losses, Stringing, Unison, MAX_STRINGS};
-use crate::dsp::LinearRamp;
+use crate::dsp::{DcBlocker, LinearRamp};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
 use crate::modules::mixer::gain_ramp_frames;
 use crate::traits::ControlMeta;
-use crate::{Module, MAX_BLOCK};
+use crate::{FeedbackCut, Module, MAX_BLOCK};
 
 use self::controls::{HIGHEST_HZ, LOWEST_HZ, TABLE};
+use self::quiet::MOST_BACK;
 
 mod controls;
+#[cfg(test)]
+mod edge_tests;
 mod live;
 mod play;
+mod quiet;
 mod strike;
 #[cfg(test)]
 mod tests;
@@ -71,6 +75,9 @@ const IMPACT: f32 = 0.005;
 /// The fewest frames anything moving the bridge takes to reach the
 /// hammer, as a share of the shortest period: the strings' loop cut.
 const BACK_SHARE: f32 = 0.3;
+
+/// Where `audio` is cut below: low enough to leave the lowest note whole.
+const OUT_CUTOFF_HZ: f32 = 5.0;
 
 /// Factory for constructing struck strings from configuration.
 pub struct StruckStringFactory;
@@ -159,10 +166,20 @@ pub struct StruckString {
     gate_high: bool,
     /// Frames into the current live-settings tick.
     tick: usize,
+    /// What the strings played before they were taken over, fading out.
+    takeover: f32,
+    takeover_left: f32,
+    /// The last frame's sound, before the level.
+    last_sound: f32,
     /// One over the number of strings.
     share: f32,
+    bridge_blocker: DcBlocker,
+    /// Keeps what holds the strings off centre out of `audio`.
+    out_blocker: DcBlocker,
     /// The fewest frames anything at `bridge` takes to reach an output.
     back: usize,
+    /// When the strings fall silent.
+    quiet: quiet::Quiet,
 
     inputs: [[f32; MAX_BLOCK]; INPUTS.len()],
     connected: [bool; INPUTS.len()],
@@ -175,7 +192,7 @@ impl StruckString {
     fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
         let rate = sample_rate.max(1) as f32;
         let longest = (rate / LOWEST_HZ).ceil() as usize + 8;
-        let back = ((BACK_SHARE * rate / HIGHEST_HZ).floor() as usize).max(1);
+        let back = ((BACK_SHARE * rate / HIGHEST_HZ).floor() as usize).clamp(1, MOST_BACK);
         let glide = live::glide_ticks(rate);
         let mut module = Self {
             sample_rate: rate,
@@ -215,8 +232,14 @@ impl StruckString {
             damped: 1.0,
             gate_high: false,
             tick: 0,
+            takeover: 0.0,
+            takeover_left: 0.0,
+            last_sound: 0.0,
             share: 1.0,
+            bridge_blocker: DcBlocker::new(sample_rate),
+            out_blocker: DcBlocker::with_cutoff(sample_rate, OUT_CUTOFF_HZ),
             back,
+            quiet: quiet::Quiet::default(),
             inputs: [[0.0; MAX_BLOCK]; INPUTS.len()],
             connected: [false; INPUTS.len()],
             audio: [0.0; MAX_BLOCK],
@@ -243,6 +266,21 @@ impl Module for StruckString {
     fn process(&mut self, frames: usize) -> bool {
         self.run(frames.min(MAX_BLOCK));
         true
+    }
+
+    fn feedback_cut(&self) -> Option<FeedbackCut> {
+        Some(FeedbackCut {
+            frames: self.back,
+            absorbed: &[BRIDGE_IN],
+        })
+    }
+
+    fn emit(&mut self, frames: usize) {
+        self.emit_frames(0, frames.min(self.back).min(MAX_BLOCK));
+    }
+
+    fn absorb(&mut self, frames: usize) {
+        self.absorb_frames(0, frames.min(self.back).min(MAX_BLOCK));
     }
 
     fn inputs(&self) -> &[&str] {

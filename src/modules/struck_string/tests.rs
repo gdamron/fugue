@@ -1,13 +1,14 @@
-//! The struck string's interface, its strike and its settings.
+//! The struck string's interface, its strike and its settings, and its
+//! loop cut.
 
 use super::*;
 use crate::traits::ControlKind;
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
+pub(super) const RATE: u32 = 48_000;
+pub(super) const BLOCK: usize = 128;
 
 /// A struck string built from `config`.
-fn strings(config: serde_json::Value) -> Box<dyn Module> {
+pub(super) fn strings(config: serde_json::Value) -> Box<dyn Module> {
     let built = StruckStringFactory.build(RATE, &config).unwrap();
     match built.module {
         GraphModule::Module(module) => module,
@@ -17,7 +18,7 @@ fn strings(config: serde_json::Value) -> Box<dyn Module> {
 
 /// `frames` of `audio` and `impact` from `module`, in blocks of `block`;
 /// `feed` fills the inputs of the block starting at frame `n`.
-fn play(
+pub(super) fn play(
     module: &mut dyn Module,
     frames: usize,
     block: usize,
@@ -37,14 +38,14 @@ fn play(
 }
 
 /// Holds input `port` at `value`, patched.
-fn hold(module: &mut dyn Module, port: usize, value: f32) {
+pub(super) fn hold(module: &mut dyn Module, port: usize, value: f32) {
     module.input_block_mut(port).fill(value);
     module.set_input_connected(port, true);
 }
 
 /// A gate high over frames `[on, off)` and every `strikes` frame after,
 /// low for one frame at each.
-fn gate(module: &mut dyn Module, n: usize, len: usize, on: usize, off: usize) {
+pub(super) fn gate(module: &mut dyn Module, n: usize, len: usize, on: usize, off: usize) {
     module.set_input_connected(GATE_IN, true);
     let block = module.input_block_mut(GATE_IN);
     for (i, x) in block[..len].iter_mut().enumerate() {
@@ -208,5 +209,87 @@ fn mute_at_zero_changes_nothing() {
     assert_eq!(
         held(serde_json::json!({ "mute": 0.0 }), 9_600),
         held(serde_json::json!({}), 9_600)
+    );
+}
+
+#[test]
+fn nothing_sends_it_out_of_bounds() {
+    let wild = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        1.0e30,
+        -1.0e30,
+        0.0,
+    ];
+    let mut module = strings(serde_json::json!({ "string_count": 3 }));
+    let mut seed = 1u32;
+    let (audio, impact) = play(&mut *module, 48_000, 64, |m, n, len| {
+        for port in 0..INPUTS.len() {
+            if port == BRIDGE_IN {
+                continue;
+            }
+            hold(m, port, wild[(n / 64 + port) % wild.len()]);
+        }
+        gate(m, n, len, n - n % 960, n - n % 960 + 480);
+        let bridge = m.input_block_mut(BRIDGE_IN);
+        for x in &mut bridge[..len] {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *x = (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0;
+        }
+        m.set_input_connected(BRIDGE_IN, true);
+    });
+    assert!(audio.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+    assert!(impact.iter().all(|x| x.is_finite() && *x >= 0.0));
+}
+
+/// A C4 struck at frame 0, released at 0.3 s, with its own `audio` fed
+/// back to its `bridge` at 0.05, run in pieces of `piece` frames as the
+/// graph runs a loop through it: each piece played, then taken in.
+fn looped(piece: usize) -> Vec<f32> {
+    let mut module = strings(serde_json::json!({}));
+    let cut = module.feedback_cut().unwrap().frames;
+    assert!(piece <= cut);
+    module.set_input_connected(BRIDGE_IN, true);
+    let mut audio = Vec::new();
+    let mut n = 0;
+    while n < 38_400 {
+        gate(&mut *module, n, piece, 0, 14_400);
+        module.emit(piece);
+        let out = module.output_block(0)[..piece].to_vec();
+        for (i, x) in out.iter().enumerate() {
+            module.input_block_mut(BRIDGE_IN)[i] = 0.05 * x;
+        }
+        module.absorb(piece);
+        audio.extend_from_slice(&out);
+        n += piece;
+    }
+    audio
+}
+
+#[test]
+fn a_loop_through_the_bridge_plays_the_same_in_any_pieces() {
+    let module = strings(serde_json::json!({}));
+    let cut = module.feedback_cut().unwrap();
+    assert_eq!(cut.absorbed, [BRIDGE_IN]);
+    // The shortest way back from the bridge, at the top pitch.
+    assert_eq!(cut.frames, 3);
+    let whole = looped(cut.frames);
+    assert_eq!(looped(1), whole);
+    assert_eq!(looped(2), whole);
+}
+
+#[test]
+fn a_damped_note_falls_to_exact_silence() {
+    let mut module = strings(serde_json::json!({}));
+    // Struck, released at 0.2 s.
+    let (audio, _) = play(&mut *module, 96_000, BLOCK, |m, n, len| {
+        gate(m, n, len, 0, 9_600)
+    });
+    let last = audio.iter().rposition(|x| *x != 0.0).unwrap();
+    assert!(
+        last < 48_000,
+        "silent {} s after the strike",
+        last as f32 / 48_000.0
     );
 }

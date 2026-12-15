@@ -2,7 +2,8 @@
 //! inputs (or, unpatched, the controls) at the frame the gate rises, and a
 //! ringing note keeps what it was struck with. Strings laid out alike are
 //! struck as they are, still moving; strings laid out anew (another pitch
-//! or stringing) start from rest.
+//! or stringing) are taken over: silenced, with what they were playing
+//! faded out over a few milliseconds.
 
 use std::f32::consts::TAU;
 
@@ -18,7 +19,7 @@ use super::{
 };
 use crate::control_request::{ControlIndex, Refusal, RtValue};
 use crate::dsp::physical::{Felt, Strike, Stringing, MAX_STRINGS};
-use crate::dsp::LinearRamp;
+use crate::dsp::{declick_step, LinearRamp};
 
 impl StruckString {
     /// What input `port` holds at frame `i` when it is patched and finite,
@@ -52,8 +53,15 @@ impl StruckString {
         }
     }
 
-    /// Lays the strings out for `stringing` from frame `i`.
+    /// Lays the strings out for `stringing` from frame `i`, taking over
+    /// whatever they were playing.
     fn lay_out(&mut self, stringing: Stringing, i: usize) {
+        if self.last_sound != 0.0 || self.takeover_left > 0.0 {
+            // What was playing fades from where it was, so the new strings
+            // start without a step.
+            self.takeover = self.last_sound;
+            self.takeover_left = 1.0;
+        }
         self.strings.retune(&stringing, i);
         self.stringing = stringing;
         self.share = 1.0 / self.strings.count() as f32;
@@ -99,6 +107,11 @@ impl StruckString {
             impedance: hammer.impedance,
             imbalance: hammer.imbalance,
         });
+    }
+
+    /// The step a takeover's fade moves each frame.
+    pub(super) fn takeover_step(&self) -> f32 {
+        declick_step(self.sample_rate)
     }
 
     /// Applies a control write.
