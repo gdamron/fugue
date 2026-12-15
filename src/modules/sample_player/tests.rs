@@ -413,8 +413,9 @@ fn test_sample_player_loads_flac() {
     let sample = &player.sample;
     assert_eq!(sample.len(), frames.len());
     for (index, frame) in frames.iter().enumerate() {
-        assert!((sample.left[index] - frame[0]).abs() < 1e-3);
-        assert!((sample.right[index] - frame[1]).abs() < 1e-3);
+        let (left, right) = sample.frame_at(index);
+        assert!((left - frame[0]).abs() < 1e-3);
+        assert!((right - frame[1]).abs() < 1e-3);
     }
 
     let _ = std::fs::remove_file(path);
@@ -432,7 +433,7 @@ fn test_sample_player_detects_flac_by_header() {
     let (player, _) = player(&path);
     let sample = &player.sample;
     assert_eq!(sample.len(), frames.len());
-    assert!((sample.left[5] - frames[5][0]).abs() < 1e-3);
+    assert!((sample.frame_at(5).0 - frames[5][0]).abs() < 1e-3);
 
     let _ = std::fs::remove_file(path);
 }

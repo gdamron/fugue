@@ -1,6 +1,7 @@
 use std::io::Cursor;
 
 use super::{decode, reservation, split, Decoded, FLAC_MAX_EXPANSION};
+use crate::modules::sample_loading::store::{self, Channels, Frames};
 
 /// A WAV file in memory holding `samples`, interleaved over `channels`.
 fn wav(channels: u16, bits: u16, float: bool, samples: &[i32]) -> Vec<u8> {
@@ -32,47 +33,71 @@ fn decoded(name: &str, bytes: Vec<u8>) -> Decoded {
     decode(name, Box::new(Cursor::new(bytes)), size).unwrap()
 }
 
-/// Each channel is held at exactly its length, with no slack.
-fn assert_exact(channel: &[f32], capacity: usize, frames: usize) {
-    assert_eq!(channel.len(), frames);
-    assert_eq!(capacity, frames, "a channel holds no slack");
+/// A file's channels held as 16-bit integers.
+fn ints(frames: &Frames) -> &Channels<i16> {
+    match frames {
+        Frames::I16(channels) => channels,
+        Frames::F32(_) => panic!("expected channels held as 16-bit integers"),
+    }
 }
 
-#[test]
-fn a_stereo_wav_decodes_into_two_channels_of_exact_size() {
-    let samples: Vec<i32> = (0..2000).map(|i| (i * 13 % 6000) - 3000).collect();
-    let out = decoded("a.wav", wav(2, 16, false, &samples));
-    let right = out
-        .right
-        .as_ref()
-        .expect("a stereo file keeps its second channel");
-    assert_exact(&out.left, out.left.capacity(), 1000);
-    assert_exact(right, right.capacity(), 1000);
-    assert_eq!(out.sample_rate, 44_100);
-    for (frame, pair) in samples.chunks(2).enumerate() {
-        assert_eq!(out.left[frame], pair[0] as f32 / 32768.0);
-        assert_eq!(right[frame], pair[1] as f32 / 32768.0);
+/// A file's channels held as floats.
+fn floats(frames: &Frames) -> &Channels<f32> {
+    match frames {
+        Frames::F32(channels) => channels,
+        Frames::I16(_) => panic!("expected channels held as floats"),
     }
 }
 
 #[test]
-fn a_mono_wav_decodes_into_one_channel() {
-    let samples: Vec<i32> = (0..500).map(|i| i * 7 - 1700).collect();
-    let out = decoded("a.wav", wav(1, 16, false, &samples));
-    assert!(out.right.is_none());
-    assert_exact(&out.left, out.left.capacity(), 500);
+fn a_16_bit_stereo_wav_is_held_as_its_integers() {
+    let samples: Vec<i32> = (0..2000).map(|i| (i * 13 % 6000) - 3000).collect();
+    let out = decoded("a.wav", wav(2, 16, false, &samples));
+    let held = ints(&out.frames);
+    let right = held
+        .right
+        .as_ref()
+        .expect("a stereo file keeps its second channel");
+    assert_eq!(out.sample_rate, 44_100);
+    assert_eq!(held.left.len(), 1000);
+    for (frame, pair) in samples.chunks(2).enumerate() {
+        assert_eq!(i32::from(held.left[frame]), pair[0]);
+        assert_eq!(i32::from(right[frame]), pair[1]);
+        // Read back as the float a decode to floats makes.
+        let expected = (pair[0] as f32 / 32768.0, pair[1] as f32 / 32768.0);
+        assert_eq!(out.frames.frame(frame), expected);
+    }
 }
 
 #[test]
-fn integer_and_float_wavs_keep_their_scaling() {
+fn a_mono_wav_is_held_once_and_reads_on_both_sides() {
+    let samples: Vec<i32> = (0..500).map(|i| i * 7 - 1700).collect();
+    let out = decoded("a.wav", wav(1, 16, false, &samples));
+    assert!(ints(&out.frames).right.is_none());
+    assert_eq!(out.frames.len(), 500);
+    let value = samples[3] as f32 / 32768.0;
+    assert_eq!(out.frames.frame(3), (value, value));
+}
+
+#[test]
+fn an_8_bit_wav_is_held_widened_to_16_bits() {
+    let out = decoded("a.wav", wav(1, 8, false, &[127, -128, 1]));
+    assert_eq!(*ints(&out.frames).left, [127 << 8, -128 << 8, 1 << 8]);
+    assert_eq!(out.frames.frame(0).0, 127.0 / 128.0);
+    assert_eq!(out.frames.frame(1).0, -1.0);
+}
+
+#[test]
+fn other_depths_are_held_as_floats_with_their_scaling() {
     let out = decoded("a.wav", wav(1, 24, false, &[8_388_607, -8_388_608, 1]));
     assert_eq!(
-        out.left,
+        *floats(&out.frames).left,
         [8_388_607.0 / 8_388_608.0, -1.0, 1.0 / 8_388_608.0]
     );
     let out = decoded("a.wav", wav(1, 32, true, &[250, -1500]));
+    let held = floats(&out.frames);
     assert_eq!(
-        out.left,
+        *held.left,
         [0.25, -1.5],
         "float samples pass through unclamped"
     );
@@ -81,8 +106,44 @@ fn integer_and_float_wavs_keep_their_scaling() {
 #[test]
 fn channels_past_the_second_are_not_kept() {
     let out = decoded("a.wav", wav(3, 16, false, &[1, 2, 3, 4, 5, 6]));
-    assert_eq!(out.left, [1.0 / 32768.0, 4.0 / 32768.0]);
-    assert_eq!(out.right.unwrap(), [2.0 / 32768.0, 5.0 / 32768.0]);
+    let held = ints(&out.frames);
+    assert_eq!(*held.left, [1, 4]);
+    assert_eq!(**held.right.as_ref().unwrap(), [2, 5]);
+}
+
+#[test]
+fn a_file_without_a_sample_rate_is_refused() {
+    let mut bytes = wav(1, 16, false, &[1, 2, 3]);
+    bytes[24..28].copy_from_slice(&0u32.to_le_bytes());
+    assert!(decode("a.wav", Box::new(Cursor::new(bytes)), None).is_err());
+}
+
+#[test]
+fn held_integers_read_through_the_kernel_as_their_floats() {
+    let left: Vec<i16> = (0..64).map(|i| (i * 977 % 60000 - 30000) as i16).collect();
+    let right: Vec<i16> = left.iter().map(|v| v.wrapping_mul(3)).collect();
+    let float = |v: &[i16]| {
+        v.iter()
+            .map(|&v| f32::from(v) / 32768.0)
+            .collect::<Vec<_>>()
+    };
+    let held = Frames::I16(Channels::new(left.clone(), Some(right.clone())));
+    let floats = Frames::F32(Channels::new(float(&left), Some(float(&right))));
+    for step in 0..400 {
+        let pos = step as f64 * 0.173 - 2.0;
+        let (a, b) = (held.cubic(pos), floats.cubic(pos));
+        assert_eq!(
+            (a.0.to_bits(), a.1.to_bits()),
+            (b.0.to_bits(), b.1.to_bits()),
+            "at {pos}"
+        );
+    }
+}
+
+#[test]
+fn a_corrupt_integer_past_16_bits_is_held_at_the_edge() {
+    assert_eq!(store::to_i16(40_000, 16), i16::MAX);
+    assert_eq!(store::to_i16(-40_000, 16), i16::MIN);
 }
 
 #[test]
@@ -148,7 +209,7 @@ fn a_long_file_with_a_truthful_header_ends_at_exactly_its_length() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_flac_decodes_into_channels_of_exact_size() {
+fn a_16_bit_flac_is_held_as_its_integers() {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
 
@@ -160,11 +221,10 @@ fn a_flac_decodes_into_channels_of_exact_size() {
     stream.write(&mut sink).unwrap();
 
     let out = decoded("a.flac", sink.as_slice().to_vec());
-    let right = out.right.as_ref().unwrap();
-    assert_exact(&out.left, out.left.capacity(), 2000);
-    assert_exact(right, right.capacity(), 2000);
-    assert_eq!(out.left[7], samples[14] as f32 / 32768.0);
-    assert_eq!(right[7], samples[15] as f32 / 32768.0);
+    let held = ints(&out.frames);
+    assert_eq!(held.left.len(), 2000);
+    assert_eq!(i32::from(held.left[7]), samples[14]);
+    assert_eq!(i32::from(held.right.as_ref().unwrap()[7]), samples[15]);
 }
 
 #[test]

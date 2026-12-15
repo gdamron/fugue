@@ -14,10 +14,10 @@
 //! }
 //! ```
 //!
-//! Every slot's buffer is decoded and resampled to the engine rate at build
-//! time (or on a control thread, for an `asset.<i>` write), so the audio
-//! thread only mixes: one voice per slot, retrigger restarts the slot,
-//! distinct slots overlap freely. Every control is declared (see
+//! Every slot's buffer is decoded at build time (or on a control thread, for
+//! an `asset.<i>` write), so the audio thread only reads and mixes: one
+//! voice per slot, retrigger restarts the slot, distinct slots overlap
+//! freely. Every control is declared (see
 //! `controls`): writes reach the kit as requests it applies between blocks.
 
 use std::sync::Arc;

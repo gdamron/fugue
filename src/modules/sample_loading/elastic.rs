@@ -72,7 +72,8 @@ impl ElasticAnalysis {
         let len = sample.len();
         let mut mono = Vec::with_capacity(len);
         for i in 0..len {
-            mono.push(0.5 * (sample.left[i] + sample.right[i]));
+            let (left, right) = sample.frame_at(i);
+            mono.push(0.5 * (left + right));
         }
         Self { mono }
     }
