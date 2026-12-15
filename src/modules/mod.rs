@@ -67,6 +67,7 @@ pub(crate) mod sample_loading;
 pub mod sample_player;
 pub mod sample_slicer;
 pub mod step_sequencer;
+pub mod struck_string;
 pub mod sustain;
 pub mod vca;
 #[cfg(not(target_arch = "wasm32"))]

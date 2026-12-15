@@ -15,6 +15,7 @@ mod unison;
 
 pub(crate) use modal::{ModalSettings, ModalVoice, MAX_MODES};
 pub(crate) use string::{KarplusString, StringSettings};
+pub(crate) use unison::MAX_STRINGS;
 
 /// The time the fundamental takes to fall 60 dB at `damping` 0, and how
 /// many octaves of time the damping curve spans.
