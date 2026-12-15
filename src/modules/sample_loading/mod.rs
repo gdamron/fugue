@@ -38,9 +38,10 @@ mod tests;
 /// It holds the file's frames as recorded: at the file's own rate, a 16-bit
 /// file as 16-bit integers (see [`store`]), and a mono file once, read on
 /// both sides. The frames are shared: a provided file's buffers at every
-/// engine rate read the one decode the provided store holds. A file at another rate than the engine's is converted in each
-/// read, with the cubic kernel the reads share, so positions and lengths
-/// are in engine-rate frames throughout.
+/// engine rate read the one decode the provided store holds. A file at
+/// another rate than the engine's is converted in each read, with the cubic
+/// kernel the reads share, so positions and lengths are in engine-rate
+/// frames throughout.
 ///
 /// # Ownership
 ///
@@ -241,12 +242,13 @@ pub(crate) fn resolve_source(source: &str) -> Result<String, String> {
 }
 
 /// Provides the file `path` of package `id` at `version` as `bytes`, for an
-/// engine with no package cache (the browser engine), and decodes it at
-/// `sample_rate` into the sample cache, so a load at that rate finds it.
-/// A document's package refs then resolve to provided files (see
-/// [`provided`]). Returns the source the file resolves to. The file is held
-/// once, decoded, and its bytes are dropped here; bytes that do not decode
-/// are refused, naming the sample, and are not kept. Control thread.
+/// engine with no package cache (the browser engine). It is decoded once,
+/// at its own rate, into the provided store, which holds it from then on in
+/// place of its bytes, and a buffer reading those frames at `sample_rate`
+/// goes into the sample cache, so a load at that rate finds it. A document's
+/// package refs then resolve to provided files (see [`provided`]). Returns
+/// the source the file resolves to. Bytes that do not decode are refused,
+/// naming the sample, and are not kept. Control thread.
 #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
 pub(crate) fn provide_package_sample(
     id: &str,
