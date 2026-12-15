@@ -4,6 +4,9 @@
 use crate::dsp::exp2;
 
 mod modal;
+// Used by the struck strings that follow.
+#[allow(dead_code)]
+mod stiff_string;
 mod string;
 
 pub(crate) use modal::{ModalSettings, ModalVoice, MAX_MODES};
