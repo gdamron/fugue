@@ -207,24 +207,78 @@ fn a_long_file_with_a_truthful_header_ends_at_exactly_its_length() {
     assert_eq!(left.capacity(), frames);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_16_bit_flac_is_held_as_its_integers() {
+/// A stereo 16-bit FLAC of `samples`, interleaved.
+fn flac(samples: &[i32]) -> Vec<u8> {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
 
-    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
     let config = flacenc::config::Encoder::default().into_verified().unwrap();
-    let source = flacenc::source::MemSource::from_samples(&samples, 2, 16, 44_100);
+    let source = flacenc::source::MemSource::from_samples(samples, 2, 16, 44_100);
     let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).unwrap();
     let mut sink = flacenc::bitsink::ByteSink::new();
     stream.write(&mut sink).unwrap();
+    sink.as_slice().to_vec()
+}
 
-    let out = decoded("a.flac", sink.as_slice().to_vec());
+#[test]
+fn a_16_bit_flac_is_held_as_its_integers() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let out = decoded("a.flac", flac(&samples));
     let held = ints(&out.frames);
     assert_eq!(held.left.len(), 2000);
     assert_eq!(i32::from(held.left[7]), samples[14]);
     assert_eq!(i32::from(held.right.as_ref().unwrap()[7]), samples[15]);
+}
+
+#[test]
+fn a_flac_that_ends_before_its_header_says_is_refused() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let mut bytes = flac(&samples);
+    // STREAMINFO's total samples end at byte 26 ("fLaC", a block header and
+    // 18 bytes of block and frame sizes, rate, channels and depth first):
+    // claim one frame more than every frame of the stream holds.
+    assert_eq!(&bytes[22..26], 2000u32.to_be_bytes());
+    bytes[22..26].copy_from_slice(&2001u32.to_be_bytes());
+    let size = Some(bytes.len() as u64);
+    let err = decode("a.flac", Box::new(Cursor::new(bytes)), size)
+        .err()
+        .expect("refused");
+    assert!(
+        err.contains("holds 2000 frames, but its header says 2001"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_flac_that_runs_past_its_header_is_refused_before_it_grows() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let mut bytes = flac(&samples);
+    bytes[22..26].copy_from_slice(&1999u32.to_be_bytes());
+    let size = Some(bytes.len() as u64);
+    let err = decode("a.flac", Box::new(Cursor::new(bytes)), size)
+        .err()
+        .expect("refused");
+    assert!(
+        err.contains("holds more than the 1999 frames its header says"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_flac_length_past_32_bits_is_checked_in_full() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let mut bytes = flac(&samples);
+    // The top 4 of the length's 36 bits share byte 21 with the bit depth.
+    bytes[21] |= 0x01;
+    let size = Some(bytes.len() as u64);
+    let err = decode("a.flac", Box::new(Cursor::new(bytes)), size)
+        .err()
+        .expect("refused");
+    let claimed = (1u64 << 32) + 2000;
+    assert!(
+        err.contains(&format!("header says {claimed}")) || err.contains("more than can be held"),
+        "{err}"
+    );
 }
 
 #[test]

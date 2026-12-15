@@ -65,9 +65,9 @@ fn a_pinned_source_resolves_to_itself() {
         resolve(&reference(&source)).as_deref(),
         Some(source.as_str())
     );
-    assert!(bytes(&source).is_some());
-    assert!(bytes("test.provided.pinned@^1:dir/hat.wav").is_none());
-    assert!(bytes("/tmp/dir/hat.wav").is_none());
+    assert!(held(&source).is_some());
+    assert!(held("test.provided.pinned@^1:dir/hat.wav").is_none());
+    assert!(held("/tmp/dir/hat.wav").is_none());
 }
 
 #[test]
@@ -122,8 +122,89 @@ fn a_provided_sample_decodes_at_the_engine_rate_through_the_cache() {
         &sample,
         &load_cached_sample(&resolved, 48_000).unwrap()
     ));
-    // Another engine rate decodes the same bytes, resampled.
-    assert_eq!(load_cached_sample(&resolved, 24_000).unwrap().len(), 240);
+    // Another engine rate reads the same frames, converted as it reads.
+    let other = load_cached_sample(&resolved, 24_000).unwrap();
+    assert_eq!(other.len(), 240);
+    assert!(Arc::ptr_eq(&sample.frames, &other.frames));
+}
+
+/// A stereo 16-bit FLAC of `frames` frames at `rate`, each frame different.
+fn flac(frames: usize, rate: usize) -> Vec<u8> {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+
+    let samples: Vec<i32> = (0..frames * 2)
+        .map(|i| (i as i32 * 37 % 20_000) - 10_000)
+        .collect();
+    let config = flacenc::config::Encoder::default().into_verified().unwrap();
+    let source = flacenc::source::MemSource::from_samples(&samples, 2, 16, rate);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).unwrap();
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).unwrap();
+    sink.as_slice().to_vec()
+}
+
+#[test]
+fn a_provided_flac_plays_as_the_same_audio_in_a_wav_does() {
+    let id = "test.provided.flac";
+    let frames = 10_000;
+    let bytes = flac(frames, 44_100);
+    // The same 16-bit frames, as a WAV.
+    let wav = {
+        let decoded = decode::decode(
+            "a.flac",
+            Box::new(std::io::Cursor::new(bytes.clone())),
+            None,
+        )
+        .unwrap();
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut cursor, spec).unwrap();
+        for frame in 0..frames {
+            let (left, right) = decoded.frames.frame(frame);
+            writer.write_sample((left * 32_768.0) as i16).unwrap();
+            writer.write_sample((right * 32_768.0) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        cursor.into_inner()
+    };
+    let from_flac = provide_package_sample(id, "1.0.0", "a.flac", bytes, 48_000).unwrap();
+    let from_wav = provide_package_sample(id, "1.0.0", "a.wav", wav, 48_000).unwrap();
+    let flac = load_cached_sample(&from_flac, 48_000).unwrap();
+    let wav = load_cached_sample(&from_wav, 48_000).unwrap();
+    assert_eq!(flac.len(), wav.len());
+    for frame in 0..flac.len() {
+        assert_eq!(flac.frame_at(frame), wav.frame_at(frame), "frame {frame}");
+        let pos = frame as f64 * 0.7;
+        assert_eq!(flac.sample_at(pos), wav.sample_at(pos));
+    }
+}
+
+#[test]
+fn a_corrupt_flac_is_refused_naming_the_file() {
+    let id = "test.provided.corrupt";
+    let good = flac(10_000, 48_000);
+
+    // A flipped byte mid-stream fails a frame's checksum.
+    let mut flipped = good.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0x5a;
+    // A stream cut short, and one cut at what may be a frame's end.
+    let cut = good[..good.len() * 2 / 3].to_vec();
+    for (path, bytes) in [("flipped.flac", flipped), ("cut.flac", cut)] {
+        let err = provide_package_sample(id, "1.0.0", path, bytes, 48_000).unwrap_err();
+        assert!(
+            err.contains(&format!("sample {id}@=1.0.0:{path} did not load")),
+            "{err}"
+        );
+        assert_eq!(resolve(&reference(&format!("{id}@^1:{path}"))), None);
+    }
+    provide_package_sample(id, "1.0.0", "flipped.flac", good, 48_000).unwrap();
 }
 
 #[test]

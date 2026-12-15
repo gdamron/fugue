@@ -55,16 +55,17 @@ impl WasmFugueEngine {
     }
 
     #[wasm_bindgen(js_name = provideSample)]
-    /// Hands the engine the bytes of one file of a package (a WAV sample),
-    /// named by the package id, its version and the file's path in it, and
-    /// decodes it at the engine's rate. A document's package ref
+    /// Hands the engine the bytes of one file of a package (a WAV or FLAC
+    /// sample), named by the package id, its version and the file's path in
+    /// it, and decodes it. A document's package ref
     /// (`id@requirement:file`) then plays the highest provided version that
     /// meets the requirement; one with no provided match fails to load,
     /// naming the ref. Provide samples before loading the piece that plays
     /// them. Returns the source the file resolves to (`id@=version:file`).
     /// Provided samples are shared by every engine in this WebAssembly
     /// instance (an AudioWorklet's engine has an instance of its own) and
-    /// stay for its lifetime. Decoding runs here, on the calling thread: in
+    /// stay for its lifetime, held once as decoded audio: the bytes are
+    /// not kept. Decoding runs here, on the calling thread: in
     /// an AudioWorklet that is the render thread, so provide samples before
     /// the piece that plays them starts, not while something plays.
     pub fn provide_sample(

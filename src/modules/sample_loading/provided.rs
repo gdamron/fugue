@@ -12,18 +12,26 @@
 //!
 //! The resolved source is itself a package ref pinned to the version
 //! (`id@=version:file`), so resolving it again names the same sample.
+//!
+//! A file is decoded as it is provided and held once, as its decoded frames
+//! at its own rate: every engine rate's buffer reads those frames, and the
+//! bytes are not kept. What is kept of them is their length and a hash,
+//! enough to tell the same file provided again from other bytes.
 //! Everything here runs on a control thread: providing, resolving and
-//! reading the bytes all happen while a module builds or a write loads.
+//! reading the frames all happen while a module builds or a write loads.
 
 // Only the browser engine provides and resolves; native builds read the
 // package cache, and reach this only through tests.
 #![cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
 
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use semver::{Version, VersionReq};
 
+use super::decode;
+use super::store::Frames;
 use crate::audio_thread::ControlLock;
 use crate::pkg::PackageAudioRef;
 
@@ -32,8 +40,36 @@ use crate::pkg::PackageAudioRef;
 pub(crate) const MAX_PROVIDED_BYTES: usize =
     crate::pkg::read_limit::AUDIO_ASSET_READ_LIMIT as usize;
 
+/// A provided file as held: decoded, at its own rate.
+#[derive(Clone)]
+pub(super) struct Held {
+    pub(super) frames: Arc<Frames>,
+    pub(super) sample_rate: u32,
+    fingerprint: Fingerprint,
+}
+
+/// What is kept of a provided file's bytes: their length and a 64-bit hash
+/// of them. The host checks each file against its SHA-256 before providing
+/// it; this only tells a file provided again from other bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Fingerprint {
+    len: usize,
+    hash: u64,
+}
+
+impl Fingerprint {
+    fn of(bytes: &[u8]) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Self {
+            len: bytes.len(),
+            hash: hasher.finish(),
+        }
+    }
+}
+
 /// Provided files by package id, then version, then path.
-type Provided = BTreeMap<String, BTreeMap<Version, BTreeMap<String, Arc<[u8]>>>>;
+type Provided = BTreeMap<String, BTreeMap<Version, BTreeMap<String, Held>>>;
 
 static PROVIDED: ControlLock<Provided> = ControlLock::new(BTreeMap::new());
 
@@ -43,7 +79,8 @@ fn provided() -> std::sync::MutexGuard<'static, Provided> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Records `bytes` as the file `path` of package `id` at `version`.
+/// Decodes `bytes` and records them as the file `path` of package `id` at
+/// `version`.
 /// Returns the source the file now resolves to (`id@=version:path`).
 /// Providing a file again with the same bytes changes nothing; other bytes
 /// for a file already provided are refused, since a published version's
@@ -59,7 +96,10 @@ pub(crate) fn provide(
 }
 
 /// Records a file as `provide` does, also saying whether the file is new here
-/// (`false` when the same bytes were already provided).
+/// (`false` when the same bytes were already provided). A new file is
+/// decoded here, outside the lock, and its bytes are dropped once it has
+/// been; bytes that do not decode are refused, naming the file, and nothing
+/// is recorded.
 pub(crate) fn record(
     id: &str,
     version: &str,
@@ -81,26 +121,42 @@ pub(crate) fn record(
             bytes.len()
         ));
     }
+    let fingerprint = Fingerprint::of(&bytes);
+    let known = |held: &Held| -> Result<(), String> {
+        if held.fingerprint == fingerprint {
+            Ok(())
+        } else {
+            Err(format!(
+                "sample {source} was already provided with other bytes; a package version's \
+                 files do not change"
+            ))
+        }
+    };
+    if let Some(held) = held(&source) {
+        return known(&held).map(|()| (source, false));
+    }
+    let size = Some(bytes.len() as u64);
+    let decoded = decode::decode(&source, Box::new(std::io::Cursor::new(bytes)), size)
+        .map_err(|err| format!("sample {source} did not load: {err}"))?;
+    let held = Held {
+        frames: Arc::new(decoded.frames),
+        sample_rate: decoded.sample_rate,
+        fingerprint,
+    };
     let mut provided = provided();
     let files = provided
         .entry(id.to_string())
         .or_default()
         .entry(version)
         .or_default();
-    let new = match files.get(path) {
-        Some(held) if **held == *bytes => false,
-        Some(_) => {
-            return Err(format!(
-                "sample {source} was already provided with other bytes; a package version's \
-                 files do not change"
-            ))
-        }
+    // Another thread may have provided the file while this one decoded.
+    match files.get(path) {
+        Some(other) => known(other).map(|()| (source, false)),
         None => {
-            files.insert(path.to_string(), Arc::from(bytes));
-            true
+            files.insert(path.to_string(), held);
+            Ok((source, true))
         }
-    };
-    Ok((source, new))
+    }
 }
 
 /// Forgets the file `source` names, if it was provided (a provide whose
@@ -139,8 +195,8 @@ pub(crate) fn resolve(reference: &PackageAudioRef) -> Option<String> {
     Some(pinned(&reference.id, version, &reference.path))
 }
 
-/// The bytes provided for a pinned `source`, if it names a provided file.
-pub(crate) fn bytes(source: &str) -> Option<Arc<[u8]>> {
+/// The file provided for a pinned `source`, as held, if it names one.
+pub(super) fn held(source: &str) -> Option<Held> {
     let (id, version, path) = parts(source)?;
     provided().get(&id)?.get(&version)?.get(&path).cloned()
 }
