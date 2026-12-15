@@ -1,7 +1,8 @@
-//! The struck string's interface, its strike and its settings, and its
-//! loop cut.
+//! The struck string's interface, its strike and its settings, its loop
+//! cut and its rest.
 
 use super::*;
+use crate::traits::rest::{Skip, Unbounded};
 use crate::traits::ControlKind;
 
 pub(super) const RATE: u32 = 48_000;
@@ -280,7 +281,7 @@ fn a_loop_through_the_bridge_plays_the_same_in_any_pieces() {
 }
 
 #[test]
-fn a_damped_note_falls_to_exact_silence() {
+fn a_damped_note_falls_to_exact_silence_and_rests() {
     let mut module = strings(serde_json::json!({}));
     // Struck, released at 0.2 s.
     let (audio, _) = play(&mut *module, 96_000, BLOCK, |m, n, len| {
@@ -292,4 +293,50 @@ fn a_damped_note_falls_to_exact_silence() {
         "silent {} s after the strike",
         last as f32 / 48_000.0
     );
+    assert!(matches!(module.skip(&Unbounded), Skip::Exact(_)));
+    assert!(module.tail().is_none());
+}
+
+#[test]
+fn resting_moves_it_on_as_playing_would() {
+    let strike_at = 120_000;
+    let render = |rest: bool| {
+        let mut module = strings(serde_json::json!({}));
+        let (mut audio, _) = play(&mut *module, 96_000, BLOCK, |m, n, len| {
+            gate(m, n, len, 0, 4_800)
+        });
+        if rest {
+            assert!(matches!(module.skip(&Unbounded), Skip::Exact(_)));
+            module.advance((strike_at - 96_000) as u64);
+            audio.resize(strike_at, 0.0);
+        } else {
+            let (more, _) = play(&mut *module, strike_at - 96_000, BLOCK, |m, _, _| {
+                m.input_block_mut(GATE_IN).fill(0.0)
+            });
+            audio.extend(more);
+        }
+        let (more, _) = play(&mut *module, 9_600, 100, |m, n, len| {
+            gate(m, n, len, 0, 9_600)
+        });
+        audio.extend(more);
+        audio
+    };
+    assert_eq!(render(true), render(false));
+}
+
+#[test]
+fn an_undamped_tail_retires_into_silence() {
+    let mut module = strings(serde_json::json!({ "release": 10.0 }));
+    assert!(module.rings_down());
+    play(&mut *module, 9_600, BLOCK, |m, n, len| {
+        gate(m, n, len, 0, 4_800)
+    });
+    let tail = module.tail().expect("it rings");
+    assert!(tail.level > 0.1 && tail.cleared.is_some());
+    module.retire();
+    let (audio, _) = play(&mut *module, BLOCK, BLOCK, |m, _, _| {
+        m.input_block_mut(GATE_IN).fill(0.0)
+    });
+    assert!(audio.iter().all(|x| *x == 0.0));
+    assert!(matches!(module.skip(&Unbounded), Skip::Exact(_)));
 }

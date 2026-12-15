@@ -49,11 +49,11 @@ pub(super) fn voiced(type_id: &str) -> bool {
     matches!(
         type_id,
         VOICED | SAMPLED | SHAPED | STRUCK | RINGING | ECHOING | ROOM
-    )
+    ) || super::catalog_string_voices::voiced(type_id)
 }
 
 /// A rig declaring `voice` as the development `name`, beside a dac.
-fn voice_rig(name: &str, voice: serde_json::Value) -> Rig {
+pub(super) fn voice_rig(name: &str, voice: serde_json::Value) -> Rig {
     let rig = serde_json::json!({
         "version": "1.0.0",
         "developments": [{ "name": name, "definition": voice }],

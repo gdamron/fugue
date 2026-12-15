@@ -4,6 +4,7 @@
 
 use super::tests::{gate, hold, play, strings, BLOCK, RATE};
 use super::*;
+use crate::traits::rest::{Skip, Unbounded};
 
 /// A struck string held directly, to run its loop cut by hand.
 fn concrete(config: serde_json::Value) -> StruckString {
@@ -92,6 +93,19 @@ fn bridge_motion_as_the_strings_fall_silent_plays_the_same_in_any_pieces() {
             );
         }
     }
+}
+
+#[test]
+fn bridge_motion_not_yet_heard_keeps_it_awake() {
+    let mut module = strings(serde_json::json!({}));
+    play(&mut *module, 96_000, BLOCK, |m, n, len| {
+        gate(m, n, len, 0, 4_800)
+    });
+    assert!(matches!(module.skip(&Unbounded), Skip::Exact(_)));
+    hold(&mut *module, BRIDGE_IN, 0.5);
+    module.process(1);
+    hold(&mut *module, BRIDGE_IN, 0.0);
+    assert_eq!(module.skip(&Unbounded), Skip::Never);
 }
 
 /// Damped strings at 1 kHz knocked through the bridge at frames `at`, run

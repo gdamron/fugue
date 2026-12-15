@@ -133,6 +133,11 @@ impl Quiet {
         self.loud_at = self.now;
     }
 
+    /// Whether bridge motion was taken in that is not yet counted.
+    pub fn pending(&self) -> bool {
+        self.moved != 0
+    }
+
     /// Whether the strings, not yet silenced, have carried nothing loud for
     /// `pass` frames, counting the bridge only to `back` frames ago.
     #[inline]

@@ -50,11 +50,13 @@ impl StruckString {
             if high && !self.gate_high {
                 self.strike(i);
                 self.quiet.struck();
+                self.ringing.fed = true;
             }
             self.gate_high = high;
             let damper = self.step_damper();
             let (sound, force) = self.strings.frame(&self.losses, damper, i);
             let sent = self.strings.take_written();
+            self.ringing.sent(sent);
             self.quiet.played(sent, self.back);
             let flying = self.strings.hammer_flying();
             if !flying && self.quiet.fallen(self.strings.pass(), self.back) {
@@ -108,6 +110,7 @@ impl StruckString {
             if moved != 0.0 && !faint {
                 self.quiet.took_in(i, moved);
                 self.strings.move_bridge(moved, i);
+                self.ringing.fed = true;
             }
         }
     }
