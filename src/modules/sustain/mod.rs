@@ -44,8 +44,9 @@ use crate::{InputBounds, Module, MAX_BLOCK};
 
 const INPUTS: [&str; 2] = ["gate", "pedal"];
 const OUTPUTS: [&str; 1] = ["gate"];
-/// `gate`, by bit.
+/// `gate` and `pedal`, by bit.
 const GATE: Ports = 0b1;
+const PEDAL: Ports = 0b10;
 
 /// Factory for constructing sustain modules. Takes no configuration.
 pub struct SustainFactory;
@@ -78,6 +79,9 @@ pub struct Sustain {
     /// by the pedal. Cleared by a re-strike or by the pedal coming up.
     held: bool,
     last_gate_high: bool,
+    /// Whether the last sample played dipped for a re-strike: the next
+    /// plays high whatever the inputs do.
+    dipped: bool,
 }
 
 impl Sustain {
@@ -88,6 +92,7 @@ impl Sustain {
             gate_out: [0.0; MAX_BLOCK],
             held: false,
             last_gate_high: false,
+            dipped: false,
         }
     }
 }
@@ -132,6 +137,7 @@ impl Module for Sustain {
                 1.0
             };
             self.last_gate_high = gate_high;
+            self.dipped = dip;
         }
         true
     }
@@ -169,11 +175,17 @@ impl Module for Sustain {
         }
     }
 
-    /// With no key down and no note held its output stays low whatever
-    /// the pedal does, until the gate rises.
+    /// Its output holds while its inputs do: with no key down and no note
+    /// held it stays low whatever the pedal does, until the gate rises; a
+    /// key down holds it high until the gate falls (once a re-strike's
+    /// one-sample dip is over); a note the pedal holds stays high while the
+    /// gate stays low and the pedal down.
     fn skip(&self, _inputs: &dyn InputBounds) -> Skip {
-        if self.held || self.last_gate_high {
+        if self.dipped {
+            // A re-strike's dip ended the block: the next sample rises.
             Skip::Never
+        } else if self.held {
+            Skip::Still(GATE | PEDAL)
         } else {
             Skip::Still(GATE)
         }
@@ -283,6 +295,29 @@ mod tests {
         sustain.set_input("pedal", 1.0).unwrap();
         run(&mut sustain, 2);
         assert_eq!(sustain.get_output("gate").unwrap(), 0.0);
+    }
+
+    #[test]
+    fn its_output_holds_while_its_inputs_do() {
+        let mut sustain = Sustain::new();
+        assert_eq!(sustain.skip(&crate::Unbounded), Skip::Still(GATE));
+        sustain.set_input("gate", 1.0).unwrap();
+        run(&mut sustain, 2);
+        assert_eq!(sustain.skip(&crate::Unbounded), Skip::Still(GATE));
+        // A note the pedal holds stays high while the key stays up and the
+        // pedal down.
+        sustain.set_input("pedal", 1.0).unwrap();
+        sustain.set_input("gate", 0.0).unwrap();
+        run(&mut sustain, 2);
+        assert_eq!(sustain.skip(&crate::Unbounded), Skip::Still(GATE | PEDAL));
+        assert_eq!(sustain.get_output("gate").unwrap(), 1.0);
+        // A re-strike's dip on the last sample: the next sample rises.
+        sustain.set_input("gate", 1.0).unwrap();
+        run(&mut sustain, 1);
+        assert_eq!(sustain.get_output("gate").unwrap(), 0.0);
+        assert_eq!(sustain.skip(&crate::Unbounded), Skip::Never);
+        run(&mut sustain, 1);
+        assert_eq!(sustain.skip(&crate::Unbounded), Skip::Still(GATE));
     }
 
     #[test]
