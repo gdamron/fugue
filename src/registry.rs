@@ -371,6 +371,7 @@ impl Default for ModuleRegistry {
         reg.register(crate::modules::MacroOscillatorFactory);
         reg.register(crate::modules::ContourFactory);
         reg.register(crate::modules::ResonatorFactory);
+        reg.register(crate::modules::StruckStringFactory);
         reg.register(AdsrFactory);
         reg.register(VcaFactory);
         reg.register(MelodyFactory);
