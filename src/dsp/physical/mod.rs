@@ -3,11 +3,15 @@
 
 use crate::dsp::exp2;
 
+// Used by the struck string module that follows.
+#[allow(dead_code)]
+mod felt_hammer;
 mod modal;
-// Used by the struck strings that follow.
 #[allow(dead_code)]
 mod stiff_string;
 mod string;
+#[allow(dead_code)]
+mod unison;
 
 pub(crate) use modal::{ModalSettings, ModalVoice, MAX_MODES};
 pub(crate) use string::{KarplusString, StringSettings};
