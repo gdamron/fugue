@@ -14,6 +14,7 @@ mod catalog;
 mod catalog_choices;
 mod catalog_inner_keep;
 mod catalog_inner_keep_voiced;
+mod catalog_string_voices;
 mod catalog_voice_count;
 mod catalog_voice_shrink;
 mod catalog_voices;

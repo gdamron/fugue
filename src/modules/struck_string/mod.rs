@@ -35,6 +35,7 @@ mod edge_tests;
 mod live;
 mod play;
 mod quiet;
+mod rest;
 mod strike;
 #[cfg(test)]
 mod tests;
@@ -178,8 +179,11 @@ pub struct StruckString {
     out_blocker: DcBlocker,
     /// The fewest frames anything at `bridge` takes to reach an output.
     back: usize,
-    /// When the strings fall silent.
+    /// When the strings fall silent, and what they have rung.
     quiet: quiet::Quiet,
+    ringing: rest::Ringing,
+    /// The last frame of the last block played.
+    last_frame: usize,
 
     inputs: [[f32; MAX_BLOCK]; INPUTS.len()],
     connected: [bool; INPUTS.len()],
@@ -240,6 +244,8 @@ impl StruckString {
             out_blocker: DcBlocker::with_cutoff(sample_rate, OUT_CUTOFF_HZ),
             back,
             quiet: quiet::Quiet::default(),
+            ringing: rest::Ringing::default(),
+            last_frame: 0,
             inputs: [[0.0; MAX_BLOCK]; INPUTS.len()],
             connected: [false; INPUTS.len()],
             audio: [0.0; MAX_BLOCK],
@@ -264,8 +270,35 @@ impl Module for StruckString {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        self.run(frames.min(MAX_BLOCK));
+        let frames = frames.min(MAX_BLOCK);
+        self.ringing.begin();
+        self.run(frames);
+        self.heard_block(frames);
         true
+    }
+
+    fn skip(&self, _inputs: &dyn crate::InputBounds) -> crate::Skip {
+        self.rest_skip()
+    }
+
+    fn silent_while(&self, _output: usize) -> Option<crate::Ports> {
+        self.rest_silent_while()
+    }
+
+    fn advance(&mut self, frames: u64) {
+        self.rest_advance(frames);
+    }
+
+    fn rings_down(&self) -> bool {
+        true
+    }
+
+    fn tail(&self) -> Option<crate::Tail> {
+        self.rest_tail()
+    }
+
+    fn retire(&mut self) {
+        self.rest_retire();
     }
 
     fn feedback_cut(&self) -> Option<FeedbackCut> {
@@ -276,11 +309,15 @@ impl Module for StruckString {
     }
 
     fn emit(&mut self, frames: usize) {
-        self.emit_frames(0, frames.min(self.back).min(MAX_BLOCK));
+        let frames = frames.min(self.back).min(MAX_BLOCK);
+        self.ringing.begin();
+        self.emit_frames(0, frames);
     }
 
     fn absorb(&mut self, frames: usize) {
-        self.absorb_frames(0, frames.min(self.back).min(MAX_BLOCK));
+        let frames = frames.min(self.back).min(MAX_BLOCK);
+        self.absorb_frames(0, frames);
+        self.heard_block(frames);
     }
 
     fn inputs(&self) -> &[&str] {

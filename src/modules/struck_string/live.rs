@@ -67,4 +67,15 @@ impl StruckString {
         };
         1.0 - self.damper * (1.0 - self.damped)
     }
+
+    /// Whether a live setting or the damper is still moving.
+    pub(super) fn live_moving(&self) -> bool {
+        self.decay.is_gliding()
+            || self.brightness.is_gliding()
+            || self.mute.is_gliding()
+            || self.release.is_gliding()
+            || self.level.is_gliding()
+            || self.stale
+            || self.damper != if self.gate_high { 0.0 } else { 1.0 }
+    }
 }
