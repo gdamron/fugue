@@ -37,7 +37,8 @@ mod tests;
 ///
 /// It holds the file's frames as recorded: at the file's own rate, a 16-bit
 /// file as 16-bit integers (see [`store`]), and a mono file once, read on
-/// both sides. A file at another rate than the engine's is converted in each
+/// both sides. The frames are shared: a provided file's buffers at every
+/// engine rate read the one decode the provided store holds. A file at another rate than the engine's is converted in each
 /// read, with the cubic kernel the reads share, so positions and lengths
 /// are in engine-rate frames throughout.
 ///
@@ -50,7 +51,7 @@ mod tests;
 /// the audio thread. An asset payload ([`asset`]) carries the cache's `Arc`
 /// itself, and only the module's handle on it is retired.
 pub(crate) struct SampleData {
-    frames: store::Frames,
+    frames: Arc<store::Frames>,
     /// Length in engine-rate frames.
     len: usize,
     /// Whether the file is at the engine rate, so frames read as stored.
@@ -66,7 +67,7 @@ pub(crate) struct SampleData {
 }
 
 impl SampleData {
-    fn new(frames: store::Frames, source_sample_rate: u32, target_sample_rate: u32) -> Self {
+    fn new(frames: Arc<store::Frames>, source_sample_rate: u32, target_sample_rate: u32) -> Self {
         let held = frames.len();
         let native = source_sample_rate == target_sample_rate;
         // The length a conversion of the whole file at load would have had.
@@ -90,7 +91,7 @@ impl SampleData {
 
     /// No sample: what a player holds before its first is written.
     pub(crate) fn empty(sample_rate: u32) -> Self {
-        Self::new(store::Frames::empty(), sample_rate, sample_rate)
+        Self::new(Arc::new(store::Frames::empty()), sample_rate, sample_rate)
     }
 
     /// Length in engine-rate frames.
@@ -150,7 +151,11 @@ impl SampleData {
 
     /// A decoded file, read at `target_sample_rate`.
     fn from_decoded(decoded: decode::Decoded, target_sample_rate: u32) -> Self {
-        Self::new(decoded.frames, decoded.sample_rate, target_sample_rate)
+        Self::new(
+            Arc::new(decoded.frames),
+            decoded.sample_rate,
+            target_sample_rate,
+        )
     }
 
     /// Float samples interleaved over `channels`, as a decoder would give
@@ -165,7 +170,11 @@ impl SampleData {
         let frames = samples.len().div_ceil(channels.max(1));
         let samples = samples.into_iter().map(Ok::<f32, String>);
         let split = decode::split(samples, channels, frames, frames).expect("in memory");
-        Self::new(decode::float_frames(split), sample_rate, target_sample_rate)
+        Self::new(
+            Arc::new(decode::float_frames(split)),
+            sample_rate,
+            target_sample_rate,
+        )
     }
 }
 
@@ -235,8 +244,9 @@ pub(crate) fn resolve_source(source: &str) -> Result<String, String> {
 /// engine with no package cache (the browser engine), and decodes it at
 /// `sample_rate` into the sample cache, so a load at that rate finds it.
 /// A document's package refs then resolve to provided files (see
-/// [`provided`]). Returns the source the file resolves to. Bytes that do not
-/// decode are refused, naming the sample, and are not kept. Control thread.
+/// [`provided`]). Returns the source the file resolves to. The file is held
+/// once, decoded, and its bytes are dropped here; bytes that do not decode
+/// are refused, naming the sample, and are not kept. Control thread.
 #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
 pub(crate) fn provide_package_sample(
     id: &str,
@@ -322,7 +332,10 @@ pub(crate) fn load_cached_sample(
 
     let sample = match bytes {
         Some(bytes) => decode_sample(source, Opened::bytes(bytes), target_sample_rate)?,
-        None => load_sample(source, target_sample_rate)?,
+        None => match provided_sample(source, target_sample_rate) {
+            Some(sample) => sample?,
+            None => load_sample(source, target_sample_rate)?,
+        },
     };
     Ok(cache_loaded(key, Arc::new(sample)))
 }
@@ -360,6 +373,23 @@ fn cache_loaded(key: SampleKey, sample: Arc<SampleData>) -> Arc<SampleData> {
     kept
 }
 
+/// The buffer at `target_sample_rate` for a provided file, reading the
+/// frames the provided store holds; `None` when `source` names none. Only
+/// the browser engine is provided samples; native loads read files.
+fn provided_sample(source: &str, target_sample_rate: u32) -> Option<Result<SampleData, String>> {
+    #[cfg(not(any(test, target_arch = "wasm32")))]
+    {
+        let _ = (source, target_sample_rate);
+        None
+    }
+    #[cfg(any(test, target_arch = "wasm32"))]
+    {
+        let held = provided::held(source)?;
+        let data = SampleData::new(held.frames, held.sample_rate, target_sample_rate);
+        Some(checked(data, false, target_sample_rate))
+    }
+}
+
 fn load_sample(source: &str, target_sample_rate: u32) -> Result<SampleData, String> {
     decode_sample(source, open_source(source)?, target_sample_rate)
 }
@@ -393,7 +423,12 @@ fn decode_sample(
     target_sample_rate: u32,
 ) -> Result<SampleData, String> {
     let data = SampleData::from_decoded(decode::decode(source, reader, size)?, target_sample_rate);
+    checked(data, remote, target_sample_rate)
+}
 
+/// Refuses a buffer with no frames, or more engine-rate frames than reads
+/// can index.
+fn checked(data: SampleData, remote: bool, target_sample_rate: u32) -> Result<SampleData, String> {
     if data.len() == 0 {
         let location = if remote { "URL" } else { "file" };
         return Err(format!("Decoded empty sample from {}", location));
@@ -412,12 +447,6 @@ fn decode_sample(
 }
 
 fn open_source(source: &str) -> Result<Opened, String> {
-    // Only the browser engine is provided samples; native loads read files.
-    #[cfg(any(test, target_arch = "wasm32"))]
-    if let Some(bytes) = provided::bytes(source) {
-        return Ok(Opened::bytes(bytes));
-    }
-
     #[cfg(target_arch = "wasm32")]
     {
         Err(format!(

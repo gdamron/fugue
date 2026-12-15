@@ -59,7 +59,6 @@ const FIRST_RESERVATION: usize = 1 << 20;
 /// still have that length reserved up front. Real recordings compress to
 /// about half; a stream claiming more (long silence, or a false header)
 /// grows as it decodes instead.
-#[cfg(any(test, not(target_arch = "wasm32")))]
 const FLAC_MAX_EXPANSION: u64 = 8;
 
 /// The frames to reserve per channel before decoding: the header's `frames`
@@ -220,8 +219,10 @@ fn decode_wav<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String> 
 }
 
 /// Decodes a FLAC stream, matching the normalization used for integer WAV so
-/// both formats share the downstream contract.
-#[cfg(not(target_arch = "wasm32"))]
+/// both formats share the downstream contract. A stream whose header gives
+/// its length must decode to exactly that many frames: one that ends early
+/// at a frame boundary decodes without an error otherwise, and would play
+/// cut short.
 fn decode_flac<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String> {
     let mut flac =
         claxon::FlacReader::new(reader).map_err(|err| format!("Failed to decode FLAC: {}", err))?;
@@ -229,10 +230,8 @@ fn decode_flac<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String>
     let channels = info.channels.max(1) as usize;
     // The stream's length is optional in its header; unknown, the channels
     // grow and are trimmed after.
-    let frames = info
-        .samples
-        .and_then(|frames| usize::try_from(frames).ok())
-        .unwrap_or(0);
+    let claimed = info.samples.and_then(|frames| usize::try_from(frames).ok());
+    let frames = claimed.unwrap_or(0);
     let bytes_per_sample = u64::from(info.bits_per_sample).div_ceil(8);
     let reserved = reservation(frames, channels, bytes_per_sample, size, FLAC_MAX_EXPANSION);
     let frames = int_frames(
@@ -241,16 +240,19 @@ fn decode_flac<R: Read>(reader: R, size: Option<u64>) -> Result<Decoded, String>
         channels,
         frames,
         reserved,
-    )?;
+    )
+    .map_err(|err| format!("Failed to decode FLAC: {}", err))?;
+    if let Some(claimed) = claimed.filter(|&claimed| claimed != frames.len()) {
+        return Err(format!(
+            "Failed to decode FLAC: the stream holds {} frames, but its header says {}",
+            frames.len(),
+            claimed
+        ));
+    }
     Ok(Decoded {
         sample_rate: info.sample_rate,
         frames,
     })
-}
-
-#[cfg(target_arch = "wasm32")]
-fn decode_flac<R: Read>(_reader: R, _size: Option<u64>) -> Result<Decoded, String> {
-    Err("FLAC decoding is not available on wasm32".to_string())
 }
 
 /// Splits integer samples `bits` deep into frames: held as 16-bit
