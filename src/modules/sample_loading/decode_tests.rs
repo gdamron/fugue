@@ -250,6 +250,38 @@ fn a_flac_that_ends_before_its_header_says_is_refused() {
 }
 
 #[test]
+fn a_flac_that_runs_past_its_header_is_refused_before_it_grows() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let mut bytes = flac(&samples);
+    bytes[22..26].copy_from_slice(&1999u32.to_be_bytes());
+    let size = Some(bytes.len() as u64);
+    let err = decode("a.flac", Box::new(Cursor::new(bytes)), size)
+        .err()
+        .expect("refused");
+    assert!(
+        err.contains("holds more than the 1999 frames its header says"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_flac_length_past_32_bits_is_checked_in_full() {
+    let samples: Vec<i32> = (0..4000).map(|i| (i * 31 % 20000) - 10000).collect();
+    let mut bytes = flac(&samples);
+    // The top 4 of the length's 36 bits share byte 21 with the bit depth.
+    bytes[21] |= 0x01;
+    let size = Some(bytes.len() as u64);
+    let err = decode("a.flac", Box::new(Cursor::new(bytes)), size)
+        .err()
+        .expect("refused");
+    let claimed = (1u64 << 32) + 2000;
+    assert!(
+        err.contains(&format!("header says {claimed}")) || err.contains("more than can be held"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_file_or_bytes_give_the_decoder_their_size() {
     use crate::modules::sample_loading::{open_source, Opened};
 
