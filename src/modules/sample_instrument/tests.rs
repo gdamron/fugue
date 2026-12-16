@@ -825,6 +825,7 @@ fn the_retired_spellings_are_refused() {
 }
 
 mod levels;
+mod pedal;
 mod release_order;
 mod release_zero;
 mod swaps;
