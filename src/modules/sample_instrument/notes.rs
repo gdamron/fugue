@@ -129,13 +129,14 @@ impl SampleInstrument {
         self.pedal_holds |= matched && hold;
     }
 
-    /// The `note_off` control: a key coming up. Unpatched, the pedal holds
-    /// nothing, and the note releases at once, its fade set as the block
-    /// starts (see `process`). Patched, the note waits for the pedal on the
-    /// sample the control lands on (the first the instrument renders next):
-    /// it stays held if the pedal is down then, and releases then if not.
+    /// The `note_off` control: a key coming up, held if the pedal is
+    /// down on the sample it lands on. A write is applied once the block
+    /// that starts at its sample has gathered its inputs (see the graph's
+    /// `process_span`), so that sample's pedal is frame 0's. Unpatched, the
+    /// pedal holds nothing. A released note's fade is set as the block
+    /// starts (see `process`).
     pub(super) fn note_off_control(&mut self, note: u8) {
-        let hold = self.inputs.pedal_connected();
+        let hold = self.inputs.pedal(0) > 0.0;
         self.note_off(note, (0.0, false), false, hold);
         if !hold {
             self.releasing = true;

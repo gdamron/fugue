@@ -162,9 +162,10 @@ fn a_note_off_control_takes_the_pedal_on_the_sample_it_lands_on() {
         pedal(&mut instrument, !down);
         instrument.set_control("note_on", 60.0).unwrap();
         run(&mut instrument, 100);
-        // The pedal moves on the very sample the note off lands on.
-        instrument.set_control("note_off", 60.0).unwrap();
+        // The pedal moves on the very sample the note off lands on: the
+        // block gathers its inputs, then applies the write.
         pedal(&mut instrument, down);
+        instrument.set_control("note_off", 60.0).unwrap();
         run(&mut instrument, RELEASED);
         let want = if down { 0.25 } else { 0.0 };
         assert!(
@@ -258,7 +259,20 @@ fn a_full_pool_steals_a_note_the_pedal_holds_before_a_key_still_down() {
 #[test]
 fn a_pedal_held_up_plays_exactly_as_an_unpatched_one() {
     let play = |patched: bool| {
-        let (mut instrument, path) = constant(0.25);
+        // Two voices, each note on its own level, so a different steal or
+        // fade shows.
+        let paths: Vec<_> = [0.1, 0.2, 0.3, 0.4]
+            .iter()
+            .map(|&level| write_level_wav(level, 44_100))
+            .collect();
+        let zones: Vec<_> = [48, 60, 64, 67]
+            .iter()
+            .zip(&paths)
+            .map(|(note, path)| serde_json::json!({ "root_note": note, "asset": path.to_str().unwrap() }))
+            .collect();
+        let (mut instrument, _surface) = build_instrument(serde_json::json!({
+            "voice_count": 2, "release": 0.01, "zones": zones
+        }));
         if patched {
             pedal(&mut instrument, false);
         }
@@ -276,11 +290,25 @@ fn a_pedal_held_up_plays_exactly_as_an_unpatched_one() {
             instrument.set_input("gate", 0.0).unwrap();
             keep(&mut instrument, 30);
         }
-        instrument.set_control("note_on", 62.0).unwrap();
+        // An older held note let go and a new one struck in one batch,
+        // with a younger note still releasing: the steal picks the same.
+        instrument.set_control("note_on", 48.0).unwrap();
         keep(&mut instrument, 50);
-        instrument.set_control("note_off", 62.0).unwrap();
-        keep(&mut instrument, RELEASED);
-        let _ = std::fs::remove_file(path);
+        instrument.set_input("frequency", freq(64)).unwrap();
+        instrument.set_input("gate", 1.0).unwrap();
+        keep(&mut instrument, 50);
+        instrument.set_input("gate", 0.0).unwrap();
+        keep(&mut instrument, 5);
+        instrument.set_control("note_off", 48.0).unwrap();
+        instrument.set_control("note_on", 67.0).unwrap();
+        keep(&mut instrument, 50);
+        // A release written after a note off in one batch takes its fade.
+        instrument.set_control("note_off", 67.0).unwrap();
+        instrument.set_control("release", 1.0).unwrap();
+        keep(&mut instrument, 2_000);
+        for path in paths {
+            let _ = std::fs::remove_file(path);
+        }
         heard_all
     };
     assert_eq!(play(false), play(true));
