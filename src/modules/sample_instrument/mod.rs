@@ -204,6 +204,8 @@ pub struct SampleInstrument {
     /// release of 0), fixed at build.
     declick_step: f32,
     last_gate: f32,
+    /// Whether the damper pedal was down on the last sample rendered.
+    pedal_down: bool,
     /// Whether a note the pedal holds may still sound, to release as the
     /// pedal comes up.
     pedal_holds: bool,
@@ -266,6 +268,7 @@ impl SampleInstrument {
             sample_rate: sample_rate as f32,
             declick_step: declick_step(sample_rate as f32),
             last_gate: 0.0,
+            pedal_down: false,
             pedal_holds: false,
         }
     }

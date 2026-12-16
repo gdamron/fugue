@@ -3,9 +3,9 @@
 //! faded, it sounds nothing and keeps no time until `gate` rises. A zone
 //! level still listed as gliding lands on its target a frame later, so it
 //! rests only once that list is empty. `frequency` and `velocity` are read
-//! only as the gate rises, so they need not hold, and `pedal` changes
-//! nothing while no note sounds: it holds only notes still sounding, and
-//! reads afresh on the frame the instrument wakes.
+//! only as the gate rises, so they need not hold. `pedal` must hold, so
+//! a `note_off` written as the instrument wakes reads the pedal as it
+//! stands (see `notes`); unpatched, it always holds.
 //!
 //! Its outputs must also have carried exactly zero on the last frame it
 //! played: a resting instance holds what each output last carried, and a
@@ -17,6 +17,8 @@ use crate::traits::rest::{Ports, Skip};
 
 /// `gate`, by bit.
 const GATE: Ports = 0b10;
+/// `pedal`, by bit.
+const PEDAL: Ports = 0b1000;
 
 impl SampleInstrument {
     /// No voice sounds or fades, no zone level glides, and no note or
@@ -29,10 +31,10 @@ impl SampleInstrument {
             && self.outputs.ended_silent()
     }
 
-    /// Still while quiet and `gate` holds; never while a note sounds.
+    /// Still while quiet and `gate` and `pedal` hold; never while a note sounds.
     pub(super) fn rest_skip(&self) -> Skip {
         if self.quiet() {
-            Skip::Still(GATE)
+            Skip::Still(GATE | PEDAL)
         } else {
             Skip::Never
         }

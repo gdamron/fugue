@@ -156,21 +156,27 @@ fn the_note_off_control_is_a_key_coming_up_so_the_pedal_holds_it() {
 }
 
 #[test]
-fn a_note_off_control_takes_the_pedal_on_the_sample_it_lands_on() {
-    for down in [true, false] {
+fn a_note_off_control_takes_the_pedal_as_the_last_sample_heard_it() {
+    // (pedal before, pedal on the note off's sample, held)
+    for (before, on, held) in [
+        (true, true, true),
+        (false, false, false),
+        (true, false, true),
+        (false, true, false),
+    ] {
         let (mut instrument, path) = constant(0.25);
-        pedal(&mut instrument, !down);
+        pedal(&mut instrument, before);
         instrument.set_control("note_on", 60.0).unwrap();
         run(&mut instrument, 100);
-        // The pedal moves on the very sample the note off lands on: the
-        // block gathers its inputs, then applies the write.
-        pedal(&mut instrument, down);
+        // A note off lands before its block's inputs are read: the pedal
+        // moving on its very sample comes after it.
         instrument.set_control("note_off", 60.0).unwrap();
+        pedal(&mut instrument, on);
         run(&mut instrument, RELEASED);
-        let want = if down { 0.25 } else { 0.0 };
+        let want = if held && on { 0.25 } else { 0.0 };
         assert!(
             (heard(&instrument) - want).abs() < TOL,
-            "pedal down: {down}, heard {}",
+            "pedal {before} then {on}: heard {}",
             heard(&instrument)
         );
         let _ = std::fs::remove_file(path);

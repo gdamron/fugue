@@ -9,8 +9,8 @@
 //! key struck again while the pedal holds its note retriggers that note's
 //! voice, as any re-strike does, and leaves the other held notes ringing.
 //! A pedal pressed after a note's key came up does not catch it again.
-//! The `note_off` control is a key coming up, so the pedal holds it too,
-//! as the pedal stands on the sample the control lands on;
+//! The `note_off` control is a key coming up, so the pedal holds it too
+//! (see [`SampleInstrument::note_off_control`]);
 //! `note_on` is a key struck, whatever the pedal does. With `pedal`
 //! unpatched, nothing is ever held by it.
 
@@ -129,14 +129,14 @@ impl SampleInstrument {
         self.pedal_holds |= matched && hold;
     }
 
-    /// The `note_off` control: a key coming up, held if the pedal is
-    /// down on the sample it lands on. A write is applied once the block
-    /// that starts at its sample has gathered its inputs (see the graph's
-    /// `process_span`), so that sample's pedal is frame 0's. Unpatched, the
-    /// pedal holds nothing. A released note's fade is set as the block
-    /// starts (see `process`).
+    /// The `note_off` control: a key coming up, held if the pedal was
+    /// down on the last sample the instrument rendered. A control lands
+    /// before its block's inputs are read, so a pedal pressed on the very
+    /// sample a note off lands on comes too late to catch it, as a damper
+    /// already falling is not caught. Unpatched, the pedal holds nothing.
+    /// A released note's fade is set as the block starts (see `process`).
     pub(super) fn note_off_control(&mut self, note: u8) {
-        let hold = self.inputs.pedal(0) > 0.0;
+        let hold = self.pedal_down;
         self.note_off(note, (0.0, false), false, hold);
         if !hold {
             self.releasing = true;
@@ -148,6 +148,7 @@ impl SampleInstrument {
     #[inline]
     pub(super) fn follow_pedal(&mut self, i: usize, (step, curved): (f32, bool)) -> bool {
         let down = self.inputs.pedal(i) > 0.0;
+        self.pedal_down = down;
         if self.pedal_holds && !down {
             self.pedal_holds = false;
             for voice in self.voices.iter_mut() {
