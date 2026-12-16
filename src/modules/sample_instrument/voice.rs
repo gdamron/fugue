@@ -82,6 +82,9 @@ pub(crate) struct Voice {
     pub velocity: f32,
     pub active: bool,
     pub held: bool,
+    /// Whether the note's key is up and the damper pedal holds it: it is
+    /// still `held`, and releases as the pedal comes up.
+    pub pedaled: bool,
     /// Whether a `note_on` started the voice since the instrument last
     /// rendered: it has sounded nothing yet, so a zone swap at the same
     /// instant reaches it (see [`Self::relatch`]).
@@ -131,6 +134,7 @@ impl Voice {
             velocity: 1.0,
             active: false,
             held: false,
+            pedaled: false,
             fresh: false,
             wraps: true,
             release_gain: 1.0,
@@ -245,6 +249,7 @@ impl Voice {
         self.ratio = ratio;
         self.velocity = velocity.max(0.0);
         self.held = true;
+        self.pedaled = false;
         self.wraps = true;
         self.release_gain = 1.0;
         self.release_step = 0.0;
@@ -275,9 +280,26 @@ impl Voice {
     /// [`Self::still_wraps`]).
     pub fn release(&mut self, step: f32, curved: bool) {
         self.held = false;
+        self.pedaled = false;
         self.release_step = f64::from(step);
         self.release_curved = curved;
         self.wraps = self.still_wraps();
+    }
+
+    /// Whether the note sounds with its key down.
+    #[inline]
+    pub fn key_down(&self) -> bool {
+        self.active && self.held && !self.pedaled
+    }
+
+    /// The note's key comes up: it releases (see [`Self::release`]), or
+    /// with the pedal down stays held for the pedal.
+    pub fn key_up(&mut self, pedal: bool, step: f32, curved: bool) {
+        if pedal {
+            self.pedaled = true;
+        } else {
+            self.release(step, curved);
+        }
     }
 
     /// Sets the fade of a release begun with no step yet (a note off

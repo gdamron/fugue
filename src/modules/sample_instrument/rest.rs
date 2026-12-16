@@ -3,7 +3,9 @@
 //! faded, it sounds nothing and keeps no time until `gate` rises. A zone
 //! level still listed as gliding lands on its target a frame later, so it
 //! rests only once that list is empty. `frequency` and `velocity` are read
-//! only as the gate rises, so they need not hold.
+//! only as the gate rises, so they need not hold, and `pedal` changes
+//! nothing while no note sounds: it holds only notes still sounding, and
+//! reads afresh on the frame the instrument wakes.
 //!
 //! Its outputs must also have carried exactly zero on the last frame it
 //! played: a resting instance holds what each output last carried, and a

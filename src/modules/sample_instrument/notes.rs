@@ -1,0 +1,146 @@
+//! How notes start and end on a sample instrument's voice pool, and how
+//! the damper pedal holds them.
+//!
+//! The `pedal` input is a piano's damper pedal: while it is above 0 a key
+//! that comes up leaves its note held (it keeps sounding, on its sustain
+//! loop if it has one), and when the pedal comes up every note whose key
+//! is up releases over the release in force. A note whose key is still
+//! down when the pedal comes up keeps sounding until its key comes up. A
+//! key struck again while the pedal holds its note retriggers that note's
+//! voice, as any re-strike does, and leaves the other held notes ringing.
+//! A pedal pressed after a note's key came up does not catch it again.
+//! The `note_off` control is a key coming up, so the pedal holds it too;
+//! `note_on` is a key struck, whatever the pedal does. With `pedal`
+//! unpatched, nothing is ever held by it.
+
+use super::voice::{note_from_freq, resolve_zone, Voice};
+use super::SampleInstrument;
+
+impl SampleInstrument {
+    /// Starts a note, returning the voice it took.
+    pub(super) fn note_on(&mut self, freq: f32, velocity: f32) -> Option<usize> {
+        if !freq.is_finite() || freq <= 0.0 {
+            return None;
+        }
+        let note = note_from_freq(freq);
+        let zone_index = resolve_zone(&self.zones, note, velocity)?;
+        let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
+
+        // A zone silent since a write plays its next note at the level
+        // written, not partway along a glide.
+        if !self.sounds(zone_index) {
+            self.settle_level(zone_index);
+        }
+        let slot = self.claim_voice(note, zone_index);
+        // Taking over a sounding voice would cut its waveform mid-cycle;
+        // hand the old note to the crossfade slot so it rings out instead.
+        if self.voices[slot].active {
+            let voice = &self.voices[slot];
+            let amp = voice.velocity * self.levels[voice.zone] * voice.release_gain();
+            self.voices[slot].begin_steal_fade(amp, self.declick_step);
+        }
+        self.voices[slot].start(
+            note,
+            zone_index,
+            &self.zones[zone_index],
+            ratio,
+            velocity,
+            self.next_started,
+        );
+        self.next_started = self.next_started.wrapping_add(1);
+        Some(slot)
+    }
+
+    /// Picks the voice for a note-on. Keyed by note and zone: a note
+    /// already sounding on the same zone retriggers its own voice, so
+    /// distinct notes sharing a sparse zone never choke each other, and a
+    /// note struck at another dynamic leaves the first ringing on its own
+    /// recording. Otherwise an idle voice, then steal-oldest, preferring
+    /// voices already releasing, then notes the pedal holds, over notes
+    /// whose keys are down.
+    fn claim_voice(&self, note: u8, zone: usize) -> usize {
+        let mut idle = None;
+        let mut oldest_releasing: Option<(usize, u64)> = None;
+        let mut oldest_pedaled: Option<(usize, u64)> = None;
+        let mut oldest: Option<(usize, u64)> = None;
+        let older = |voice: &Voice, than: Option<(usize, u64)>| {
+            than.map(|(_, s)| voice.started < s).unwrap_or(true)
+        };
+        for (index, voice) in self.voices.iter().enumerate() {
+            if !voice.active {
+                idle.get_or_insert(index);
+                continue;
+            }
+            if voice.note == note && voice.zone == zone {
+                return index;
+            }
+            if !voice.held && older(voice, oldest_releasing) {
+                oldest_releasing = Some((index, voice.started));
+            }
+            if voice.held && voice.pedaled && older(voice, oldest_pedaled) {
+                oldest_pedaled = Some((index, voice.started));
+            }
+            if older(voice, oldest) {
+                oldest = Some((index, voice.started));
+            }
+        }
+        idle.or(oldest_releasing.map(|(index, _)| index))
+            .or(oldest_pedaled.map(|(index, _)| index))
+            .or(oldest.map(|(index, _)| index))
+            .unwrap_or(0)
+    }
+
+    /// A key comes up: the voices keyed by `note` whose keys are down,
+    /// one per zone, as a key struck at two dynamics sounds on two,
+    /// release (or stay held, while the pedal is down). With
+    /// `fallback_newest` (the gate-input path, where a falling edge always
+    /// means "the note that just ended") an unmatched note lets go of the
+    /// most recently started voice whose key is down instead; the explicit
+    /// `note_off` control stays strictly keyed, so releasing a note the
+    /// pool already stole is a no-op rather than cutting an unrelated held
+    /// note. Returns whether a voice began to release.
+    pub(super) fn note_off(
+        &mut self,
+        note: u8,
+        (step, curved): (f32, bool),
+        fallback_newest: bool,
+    ) -> bool {
+        let pedal = self.pedal_down;
+        let mut matched = false;
+        for voice in self.voices.iter_mut() {
+            if voice.key_down() && voice.note == note {
+                voice.key_up(pedal, step, curved);
+                matched = true;
+            }
+        }
+        if !matched && fallback_newest {
+            let mut newest_held: Option<(usize, u64)> = None;
+            for (index, voice) in self.voices.iter().enumerate() {
+                if voice.key_down() && newest_held.map(|(_, s)| voice.started > s).unwrap_or(true) {
+                    newest_held = Some((index, voice.started));
+                }
+            }
+            if let Some((index, _)) = newest_held {
+                self.voices[index].key_up(pedal, step, curved);
+                matched = true;
+            }
+        }
+        self.pedal_holds |= matched && pedal;
+        matched && !pedal
+    }
+
+    /// Reads the pedal for frame `i`: as it comes up, every note it held
+    /// releases over `release`.
+    #[inline]
+    pub(super) fn follow_pedal(&mut self, i: usize, (step, curved): (f32, bool)) {
+        self.pedal_down = self.inputs.pedal(i) > 0.0;
+        if self.pedal_holds && !self.pedal_down {
+            self.pedal_holds = false;
+            for voice in self.voices.iter_mut() {
+                if voice.active && voice.held && voice.pedaled {
+                    voice.release(step, curved);
+                }
+            }
+        }
+    }
+}

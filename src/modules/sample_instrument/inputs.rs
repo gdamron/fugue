@@ -2,13 +2,15 @@
 
 use crate::MAX_BLOCK;
 
-pub const INPUTS: [&str; 3] = ["frequency", "gate", "velocity"];
+pub const INPUTS: [&str; 4] = ["frequency", "gate", "velocity", "pedal"];
 
 pub struct SampleInstrumentInputs {
     frequency: [f32; MAX_BLOCK],
     gate: [f32; MAX_BLOCK],
     velocity: [f32; MAX_BLOCK],
+    pedal: [f32; MAX_BLOCK],
     velocity_connected: bool,
+    pedal_connected: bool,
 }
 
 impl SampleInstrumentInputs {
@@ -17,7 +19,9 @@ impl SampleInstrumentInputs {
             frequency: [0.0; MAX_BLOCK],
             gate: [0.0; MAX_BLOCK],
             velocity: [1.0; MAX_BLOCK],
+            pedal: [0.0; MAX_BLOCK],
             velocity_connected: false,
+            pedal_connected: false,
         }
     }
 
@@ -37,6 +41,11 @@ impl SampleInstrumentInputs {
                 self.velocity_connected = true;
                 Ok(())
             }
+            "pedal" => {
+                self.pedal.fill(value);
+                self.pedal_connected = true;
+                Ok(())
+            }
             _ => Err(format!("Unknown input port: {}", port)),
         }
     }
@@ -47,14 +56,17 @@ impl SampleInstrumentInputs {
         match index {
             0 => &mut self.frequency,
             1 => &mut self.gate,
-            _ => &mut self.velocity,
+            2 => &mut self.velocity,
+            _ => &mut self.pedal,
         }
     }
 
     /// Records whether an input port is fed by an upstream connection.
     pub fn set_connected(&mut self, index: usize, connected: bool) {
-        if index == 2 {
-            self.velocity_connected = connected;
+        match index {
+            2 => self.velocity_connected = connected,
+            3 => self.pedal_connected = connected,
+            _ => {}
         }
     }
 
@@ -75,6 +87,16 @@ impl SampleInstrumentInputs {
             self.velocity[i]
         } else {
             1.0
+        }
+    }
+
+    /// The damper pedal at frame `i`; up when nothing is patched in.
+    #[inline]
+    pub fn pedal(&self, i: usize) -> f32 {
+        if self.pedal_connected {
+            self.pedal[i]
+        } else {
+            0.0
         }
     }
 }

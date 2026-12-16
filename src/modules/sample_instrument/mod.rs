@@ -88,6 +88,8 @@
 //! - `frequency`: Note pitch in Hz, latched at note-on
 //! - `gate`: Note gate; rising edge starts, falling edge releases
 //! - `velocity`: Note level, latched at note-on (1.0 when unconnected)
+//! - `pedal`: Damper pedal; above 0, a key that comes up stays held until
+//!   the pedal comes up (see `notes`)
 //!
 //! # Outputs
 //! - `audio_left`, `audio_right`: Stereo mix of the voice pool
@@ -100,9 +102,8 @@ use crate::control_request::{
 };
 use crate::dsp::{declick_step, LinearRamp};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::module_config::{finite_f32, whole_number, whole_number_in, ConfigKey, ConfigReader};
+use crate::module_config::ConfigKey;
 use crate::modules::mixer::gain_ramp_frames;
-use crate::modules::sample_loading::check_entry_fields;
 use crate::music::Note;
 use crate::payload::{Payload, Retired, Shared};
 use crate::{ControlMeta, Module};
@@ -110,13 +111,15 @@ use crate::{ControlMeta, Module};
 pub use self::controls::{LoopSpec, ZoneSpec};
 pub use self::voice::MAX_VOICES;
 
+use self::config::parse_config;
 use self::controls::{control_at, index_of, midi_note, InstrumentControl, ZoneAudio};
 use self::controls::{held_release, RELEASE_RANGE};
-use self::velocity::{parse_velocity_range, VelocityRange};
-use self::voice::{note_from_freq, resolve_zone, Voice, ZoneRuntime};
+use self::voice::{note_from_freq, Voice, ZoneRuntime};
 
+mod config;
 mod controls;
 mod inputs;
+mod notes;
 mod outputs;
 mod rest;
 mod velocity;
@@ -130,15 +133,6 @@ pub struct SampleInstrumentFactory;
 const TYPE_ID: &str = "sample_instrument";
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
-/// The fields a `zones` entry takes.
-const ZONE_FIELDS: &[&str] = &[
-    "root_note",
-    "key_range",
-    "velocity_range",
-    "asset",
-    "level",
-    "loop",
-];
 
 impl ModuleFactory for SampleInstrumentFactory {
     fn type_id(&self) -> &'static str {
@@ -179,148 +173,6 @@ impl ModuleFactory for SampleInstrumentFactory {
     }
 }
 
-/// Parses the `zones` list plus pool-wide settings. A missing or null
-/// config builds an empty instrument (module type discovery constructs
-/// every type with a null config).
-fn parse_config(config: &serde_json::Value) -> Result<(Vec<ZoneSpec>, usize, f32), String> {
-    let reader = ConfigReader::new(TYPE_ID, config);
-    let voices = reader
-        .int::<usize>(&VOICE_COUNT)
-        .map_err(|error| error.to_string())?
-        .unwrap_or(DEFAULT_VOICE_COUNT);
-
-    let release = match reader.float(&RELEASE).map_err(|error| error.to_string())? {
-        None => DEFAULT_RELEASE,
-        Some(release) => held_release(release),
-    };
-
-    let Some(zones) = config.get("zones") else {
-        return Ok((Vec::new(), voices, release));
-    };
-    let Some(entries) = zones.as_array() else {
-        return Err("'zones' must be an array of zone objects".to_string());
-    };
-
-    let mut specs: Vec<ZoneSpec> = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.iter().enumerate() {
-        let zone = entry
-            .as_object()
-            .ok_or_else(|| format!("zones[{}] must be an object", index))?;
-        specs.push(parse_zone(zone, index, &reader)?);
-    }
-    Ok((specs, voices, release))
-}
-
-fn parse_zone(
-    zone: &serde_json::Map<String, serde_json::Value>,
-    index: usize,
-    reader: &ConfigReader,
-) -> Result<ZoneSpec, String> {
-    check_entry_fields(zone, &format!("zones[{index}]"), ZONE_FIELDS)?;
-    let midi_note = |value, path: String| {
-        whole_number_in::<u8>(value, 0, 127).map_err(|r| reader.refuse(&path, r).to_string())
-    };
-    let root_note = zone.get("root_note").ok_or_else(|| {
-        format!(
-            "zones[{}]: 'root_note' must be a MIDI note number 0..=127",
-            index
-        )
-    })?;
-    let root_note = midi_note(root_note, format!("zones[{index}].root_note"))?;
-
-    let (key_low, key_high) = match zone.get("key_range") {
-        // A zone without a range covers only its root note; other notes reach
-        // it through nearest-zone resolution.
-        None => (root_note, root_note),
-        Some(value) => {
-            let range = value
-                .as_array()
-                .filter(|range| range.len() == 2)
-                .ok_or_else(|| format!("zones[{}]: 'key_range' must be [low, high]", index))?;
-            let low = midi_note(&range[0], format!("zones[{index}].key_range[0]"))?;
-            let high = midi_note(&range[1], format!("zones[{index}].key_range[1]"))?;
-            if low > high {
-                return Err(format!("zones[{}]: 'key_range' low exceeds high", index));
-            }
-            (low, high)
-        }
-    };
-
-    let velocity = match zone.get("velocity_range") {
-        Some(value) => parse_velocity_range(value, index, reader)?,
-        None => VelocityRange::FULL,
-    };
-
-    let asset = zone
-        .get("asset")
-        .ok_or_else(|| format!("zones[{}] is missing 'asset'", index))?;
-    let asset: crate::pkg::AudioAssetRef = serde_json::from_value(asset.clone())
-        .map_err(|err| format!("zones[{}]: invalid asset reference: {}", index, err))?;
-    let asset = match asset {
-        crate::pkg::AudioAssetRef::Text(text) => text,
-        crate::pkg::AudioAssetRef::Local { path } => path,
-    };
-
-    let level = match zone.get("level") {
-        Some(value) => finite_f32(value).map_err(|r| {
-            reader
-                .refuse(&format!("zones[{index}].level"), r)
-                .to_string()
-        })?,
-        None => 1.0,
-    };
-
-    let loop_spec = zone
-        .get("loop")
-        .map(|value| parse_loop(value, index, reader))
-        .transpose()?;
-
-    Ok(ZoneSpec {
-        root_note,
-        key_low,
-        key_high,
-        velocity,
-        asset,
-        level,
-        loop_spec,
-    })
-}
-
-fn parse_loop(
-    value: &serde_json::Value,
-    index: usize,
-    reader: &ConfigReader,
-) -> Result<LoopSpec, String> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| format!("zones[{}]: 'loop' must be an object", index))?;
-    let frames = |key: &str| {
-        object.get(key).map(|value| {
-            whole_number::<u64>(value).map_err(|r| {
-                reader
-                    .refuse(&format!("zones[{index}].loop.{key}"), r)
-                    .to_string()
-            })
-        })
-    };
-    let start_frames = frames("start_frames")
-        .ok_or_else(|| format!("zones[{}]: loop is missing 'start_frames'", index))??;
-    let end_frames = frames("end_frames")
-        .ok_or_else(|| format!("zones[{}]: loop is missing 'end_frames'", index))??;
-    let crossfade_frames = frames("crossfade_frames").transpose()?.unwrap_or(0);
-    if end_frames <= start_frames {
-        return Err(format!(
-            "zones[{}]: loop end_frames must be greater than start_frames",
-            index
-        ));
-    }
-    Ok(LoopSpec {
-        start_frames,
-        end_frames,
-        crossfade_frames,
-    })
-}
-
 pub struct SampleInstrument {
     table: ControlTable,
     cells: Arc<ControlCells>,
@@ -352,6 +204,11 @@ pub struct SampleInstrument {
     /// release of 0), fixed at build.
     declick_step: f32,
     last_gate: f32,
+    /// Whether the damper pedal was down on the frame last played.
+    pedal_down: bool,
+    /// Whether a note the pedal holds may still sound, to release as the
+    /// pedal comes up.
+    pedal_holds: bool,
 }
 
 impl SampleInstrument {
@@ -411,6 +268,8 @@ impl SampleInstrument {
             sample_rate: sample_rate as f32,
             declick_step: declick_step(sample_rate as f32),
             last_gate: 0.0,
+            pedal_down: false,
+            pedal_holds: false,
         }
     }
 
@@ -502,106 +361,6 @@ impl SampleInstrument {
             false,
         )
     }
-
-    /// Starts a note, returning the voice it took.
-    fn note_on(&mut self, freq: f32, velocity: f32) -> Option<usize> {
-        if !freq.is_finite() || freq <= 0.0 {
-            return None;
-        }
-        let note = note_from_freq(freq);
-        let zone_index = resolve_zone(&self.zones, note, velocity)?;
-        let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
-
-        // A zone silent since a write plays its next note at the level
-        // written, not partway along a glide.
-        if !self.sounds(zone_index) {
-            self.settle_level(zone_index);
-        }
-        let slot = self.claim_voice(note, zone_index);
-        // Taking over a sounding voice would cut its waveform mid-cycle;
-        // hand the old note to the crossfade slot so it rings out instead.
-        if self.voices[slot].active {
-            let voice = &self.voices[slot];
-            let amp = voice.velocity * self.levels[voice.zone] * voice.release_gain();
-            self.voices[slot].begin_steal_fade(amp, self.declick_step);
-        }
-        self.voices[slot].start(
-            note,
-            zone_index,
-            &self.zones[zone_index],
-            ratio,
-            velocity,
-            self.next_started,
-        );
-        self.next_started = self.next_started.wrapping_add(1);
-        Some(slot)
-    }
-
-    /// Picks the voice for a note-on. Keyed by note and zone: a note
-    /// already sounding on the same zone retriggers its own voice, so
-    /// distinct notes sharing a sparse zone never choke each other, and a
-    /// note struck at another dynamic leaves the first ringing on its own
-    /// recording. Otherwise an idle voice, then steal-oldest (preferring
-    /// voices already releasing).
-    fn claim_voice(&self, note: u8, zone: usize) -> usize {
-        let mut idle = None;
-        let mut oldest_releasing: Option<(usize, u64)> = None;
-        let mut oldest: Option<(usize, u64)> = None;
-        for (index, voice) in self.voices.iter().enumerate() {
-            if !voice.active {
-                idle.get_or_insert(index);
-                continue;
-            }
-            if voice.note == note && voice.zone == zone {
-                return index;
-            }
-            if !voice.held
-                && oldest_releasing
-                    .map(|(_, s)| voice.started < s)
-                    .unwrap_or(true)
-            {
-                oldest_releasing = Some((index, voice.started));
-            }
-            if oldest.map(|(_, s)| voice.started < s).unwrap_or(true) {
-                oldest = Some((index, voice.started));
-            }
-        }
-        idle.or(oldest_releasing.map(|(index, _)| index))
-            .or(oldest.map(|(index, _)| index))
-            .unwrap_or(0)
-    }
-
-    /// Releases the held voices keyed by `note`: one per zone, as a key
-    /// struck at two dynamics sounds on two. With `fallback_newest`
-    /// (the gate-input path, where a falling edge always means "the note
-    /// that just ended") an unmatched note releases the most recently
-    /// started held voice instead; the explicit `note_off` control stays
-    /// strictly keyed, so releasing a note the pool already stole is a
-    /// no-op rather than cutting an unrelated held note.
-    fn note_off(&mut self, note: u8, (step, curved): (f32, bool), fallback_newest: bool) {
-        let mut matched = false;
-        let mut newest_held: Option<(usize, u64)> = None;
-        for voice in self.voices.iter_mut() {
-            if voice.active && voice.held && voice.note == note {
-                voice.release(step, curved);
-                matched = true;
-            }
-        }
-        if matched || !fallback_newest {
-            return;
-        }
-        for (index, voice) in self.voices.iter().enumerate() {
-            if voice.active
-                && voice.held
-                && newest_held.map(|(_, s)| voice.started > s).unwrap_or(true)
-            {
-                newest_held = Some((index, voice.started));
-            }
-        }
-        if let Some((index, _)) = newest_held {
-            self.voices[index].release(step, curved);
-        }
-    }
 }
 
 impl Module for SampleInstrument {
@@ -618,6 +377,7 @@ impl Module for SampleInstrument {
 
         for i in 0..frames {
             self.next_levels();
+            self.follow_pedal(i, release);
             let gate = self.inputs.gate(i);
             if gate > 0.5 && self.last_gate <= 0.5 {
                 self.note_on(self.inputs.frequency(i), self.inputs.velocity(i));
@@ -687,7 +447,7 @@ impl Module for SampleInstrument {
     }
 
     fn input_rest(&self, index: usize) -> Option<f32> {
-        // Unpatched, `velocity` is full.
+        // Unpatched, `velocity` is full and `pedal` up.
         Some(if index == 2 { 1.0 } else { 0.0 })
     }
 
@@ -740,9 +500,12 @@ impl Module for SampleInstrument {
             }
             Some(InstrumentControl::NoteOff) => {
                 let note = midi_note(number).ok_or(Refusal::Invalid)?;
-                // Its fade is set as the block starts (see `process`).
+                // Its fade is set as the block starts (see `process`);
+                // while the pedal is down, the note stays held.
                 self.note_off(note, (0.0, false), false);
-                self.releasing = true;
+                if !self.pedal_down {
+                    self.releasing = true;
+                }
                 Ok(RtValue::F32(0.0))
             }
             Some(InstrumentControl::Level(zone)) => {

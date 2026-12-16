@@ -93,7 +93,11 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
     ("resonator", &["audio"], &["frequency", "strum", "damping"]),
     ("reverb", &["audio_left"], &["audio_right"]),
     ("rtmp_sink", &["audio", "audio_left", "audio_right"], &[]),
-    ("sample_instrument", &[], &["frequency", "gate", "velocity"]),
+    (
+        "sample_instrument",
+        &[],
+        &["frequency", "gate", "velocity", "pedal"],
+    ),
     ("sample_kit", &[], &["play", "key"]),
     ("sample_player", &[], &["play", "loop", "pitch_ratio"]),
     ("sample_slicer", &[], &["play", "slice"]),
