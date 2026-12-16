@@ -13,6 +13,8 @@ pub struct ContentCatalog {
     entries: Vec<ContentEntry>,
     diagnostics: Vec<ContentError>,
     diagnostics_truncated: bool,
+    /// Packages the host makes available on demand ([`Self::set_on_demand`]).
+    on_demand: std::sync::Arc<closure::OnDemand>,
 }
 impl ContentCatalog {
     /// Create an empty session-local catalog. No indexing runs on the audio thread.
@@ -26,7 +28,17 @@ impl ContentCatalog {
             entries: Vec::new(),
             diagnostics: Vec::new(),
             diagnostics_truncated: false,
+            on_demand: Default::default(),
         }
+    }
+
+    /// Packages, as (id, exact version), that the host makes available on
+    /// demand. An entry whose only missing dependencies are among them is
+    /// listed and described as if they were installed; any other missing
+    /// dependency is a diagnostic as before. Loading still needs every
+    /// dependency installed, so the host installs one before it loads.
+    pub fn set_on_demand(&mut self, packages: impl IntoIterator<Item = (String, String)>) {
+        self.on_demand = std::sync::Arc::new(packages.into_iter().collect());
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -99,7 +111,7 @@ impl ContentCatalog {
         for reference in refs {
             match self
                 .roots
-                .inspect(&reference, Hashing::Cached, Purpose::Browse)
+                .browse(&reference, Hashing::Cached, self.on_demand.clone())
             {
                 Ok(resolved) => {
                     fingerprints.extend(resolved.fingerprints);
@@ -209,9 +221,9 @@ impl ContentCatalog {
         validate_reference(&query.reference)?;
         self.refresh()?;
         let _guard = package_read_guard(&self.roots.packages)?;
-        let resolved = self
-            .roots
-            .inspect(&query.reference, Hashing::Cached, Purpose::Browse)?;
+        let resolved =
+            self.roots
+                .browse(&query.reference, Hashing::Cached, self.on_demand.clone())?;
         let interface = resolved
             .document
             .is_development()
