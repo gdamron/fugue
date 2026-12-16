@@ -181,11 +181,22 @@ impl ContentRoots {
         purpose: Purpose,
     ) -> Result<Resolved> {
         match purpose {
-            Purpose::Load => self.inspect_as(reference, hashing, purpose),
-            Purpose::Browse => {
-                pkg::lock::govern_here(None, || self.inspect_as(reference, hashing, purpose))
-            }
+            Purpose::Load => self.inspect_as(reference, hashing, purpose, Default::default()),
+            Purpose::Browse => self.browse(reference, hashing, Default::default()),
         }
+    }
+
+    /// Inspects `reference` to list or describe it, taking a dependency in
+    /// `on_demand` that is not installed as met.
+    fn browse(
+        &self,
+        reference: &ContentRef,
+        hashing: Hashing,
+        on_demand: std::sync::Arc<closure::OnDemand>,
+    ) -> Result<Resolved> {
+        pkg::lock::govern_here(None, || {
+            self.inspect_as(reference, hashing, Purpose::Browse, on_demand)
+        })
     }
 
     fn inspect_as(
@@ -193,10 +204,12 @@ impl ContentRoots {
         reference: &ContentRef,
         hashing: Hashing,
         purpose: Purpose,
+        on_demand: std::sync::Arc<closure::OnDemand>,
     ) -> Result<Resolved> {
         let mut closure = Closure {
             hashing,
             governed: matches!(purpose, Purpose::Load),
+            on_demand,
             ..Default::default()
         };
         let (path, root, manifest) = self.reference_path(reference, purpose)?;
@@ -477,6 +490,8 @@ use std::fs;
 mod compressed_tests;
 #[cfg(test)]
 mod diagnostic_tests;
+#[cfg(test)]
+mod on_demand_tests;
 #[cfg(test)]
 mod read_limit_tests;
 #[cfg(test)]

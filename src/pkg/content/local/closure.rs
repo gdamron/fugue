@@ -51,16 +51,28 @@ impl ContentRoots {
                 let dep = pkg::DepRef::parse(dep)
                     .ok_or_else(|| err("invalid_content", "Invalid package dependency"))?;
                 let pin = self.dependency_pin(root, &dep.id)?;
-                let resolved = pkg::select_package_asset(
+                let resolved = match pkg::select_package_asset(
                     &PackageAudioRef {
                         id: dep.id.clone(),
-                        requirement: dep.requirement,
+                        requirement: dep.requirement.clone(),
                         path: "fugue.pkg.json".into(),
                     },
                     &self.packages,
                     pin.as_deref(),
-                )
-                .map_err(|e| err("dependency_not_found", e))?;
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(_)
+                        if closure.on_demand(
+                            &self.packages,
+                            &dep.id,
+                            &dep.requirement,
+                            pin.as_deref(),
+                        ) =>
+                    {
+                        continue
+                    }
+                    Err(e) => return Err(err("dependency_not_found", e)),
+                };
                 let dep_manifest =
                     pkg::parse_path(&resolved.file).map_err(|e| err("invalid_content", e))?;
                 self.package_integrity(&resolved.install_dir, &dep_manifest, closure)?;
@@ -157,6 +169,7 @@ impl ContentRoots {
                     active: closure.active.clone(),
                     visits: closure.visits.clone(),
                     hashing: closure.hashing,
+                    on_demand: closure.on_demand.clone(),
                     ..Default::default()
                 };
                 let child_doc = self.walk_document(
@@ -188,6 +201,7 @@ impl ContentRoots {
                     active: closure.active.clone(),
                     visits: closure.visits.clone(),
                     hashing: closure.hashing,
+                    on_demand: closure.on_demand.clone(),
                     ..Default::default()
                 };
                 let child_doc =
@@ -252,12 +266,25 @@ impl ContentRoots {
                                 }
                             }
                             let pin = self.dependency_pin(parent, &reference.id)?;
-                            let resolved = pkg::select_package_asset(
+                            let resolved = match pkg::select_package_asset(
                                 &reference,
                                 &self.packages,
                                 pin.as_deref(),
-                            )
-                            .map_err(|e| err("dependency_not_found", e))?;
+                            ) {
+                                Ok(resolved) => resolved,
+                                Err(_)
+                                    if closure.on_demand(
+                                        &self.packages,
+                                        &reference.id,
+                                        &reference.requirement,
+                                        pin.as_deref(),
+                                    ) =>
+                                {
+                                    push_unique(&mut closure.assets, text);
+                                    continue;
+                                }
+                                Err(e) => return Err(err("dependency_not_found", e)),
+                            };
                             contained(&resolved.install_dir, &resolved.file)?;
                             let m = pkg::parse_path(resolved.install_dir.join("fugue.pkg.json"))
                                 .map_err(|e| err("invalid_content", e))?;
@@ -429,8 +456,14 @@ impl ContentRoots {
     }
 }
 
+/// Packages, as (id, exact version), that a host makes available on demand:
+/// a dependency on one that is not installed is taken as met while browsing.
+pub(super) type OnDemand = BTreeSet<(String, String)>;
+
 #[derive(Default)]
 pub(super) struct Closure {
+    /// What a browse may take as met without it installed; empty to load.
+    pub(super) on_demand: std::sync::Arc<OnDemand>,
     pub(super) visits: std::rc::Rc<std::cell::Cell<usize>>,
     pub(super) hashing: Hashing,
     /// Whether the document walked is to load, so its bytes are checked
@@ -442,6 +475,25 @@ pub(super) struct Closure {
     pub(super) fingerprints: BTreeMap<String, String>,
     pub(super) dependencies: Vec<ContentRef>,
     pub(super) assets: Vec<String>,
+}
+
+impl Closure {
+    /// Whether a dependency on `id` at `requirement` (and `pin`, when a
+    /// lockfile pins it) that could not be resolved is one available on
+    /// demand and simply absent from `packages`. A version that is there but
+    /// broken, or a checkout of the package, keeps its own error.
+    fn on_demand(&self, packages: &Path, id: &str, requirement: &str, pin: Option<&str>) -> bool {
+        let Ok(requirement) = semver::VersionReq::parse(requirement) else {
+            return false;
+        };
+        self.on_demand.iter().any(|(listed, version)| {
+            listed == id
+                && pin.is_none_or(|pin| pin == version)
+                && semver::Version::parse(version).is_ok_and(|v| requirement.matches(&v))
+                && !packages.join(id).join(version).exists()
+                && !packages.join(id).join("fugue.pkg.json").exists()
+        })
+    }
 }
 
 fn merge_closure(parent: &mut Closure, child: Closure) -> Result<()> {
