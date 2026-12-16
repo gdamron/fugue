@@ -96,27 +96,41 @@ fn a_pedal_pressed_after_a_key_came_up_does_not_catch_its_note() {
 
 #[test]
 fn a_key_struck_again_under_the_pedal_sounds_again_beside_the_others() {
-    let (mut instrument, path) = constant(0.25);
+    // Each note strikes at 0.4 and settles to 0.2 after 400 frames, so a
+    // re-strike shows as its own attack.
+    let mut levels = vec![0.4; 400];
+    levels.resize(44_100, 0.2);
+    let path = write_levels_wav(&levels);
+    let (mut instrument, _surface) = build_instrument(serde_json::json!({
+        "release": 0.01,
+        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
+    }));
     pedal(&mut instrument, true);
     strike(&mut instrument, 60, 100);
     lift(&mut instrument, 100);
     strike(&mut instrument, 64, 100);
-    lift(&mut instrument, 100);
-    // C4 again: its own voice retriggers, E4 keeps ringing.
-    strike(&mut instrument, 60, RELEASED);
+    lift(&mut instrument, 400);
     assert!(
-        (heard(&instrument) - 0.5).abs() < TOL,
+        (heard(&instrument) - 0.4).abs() < TOL,
+        "{}",
+        heard(&instrument)
+    );
+    // C4 again: its own voice strikes anew, E4 keeps ringing.
+    strike(&mut instrument, 60, 200);
+    assert!(
+        (heard(&instrument) - 0.6).abs() < TOL,
+        "{}",
+        heard(&instrument)
+    );
+    // Its key is down again: the pedal coming up lets E4 go, not C4.
+    pedal(&mut instrument, false);
+    run(&mut instrument, RELEASED);
+    assert!(
+        (heard(&instrument) - 0.2).abs() < TOL,
         "{}",
         heard(&instrument)
     );
     lift(&mut instrument, RELEASED);
-    assert!(
-        (heard(&instrument) - 0.5).abs() < TOL,
-        "{}",
-        heard(&instrument)
-    );
-    pedal(&mut instrument, false);
-    run(&mut instrument, RELEASED);
     assert!(heard(&instrument).abs() < TOL, "{}", heard(&instrument));
     let _ = std::fs::remove_file(path);
 }
@@ -142,8 +156,29 @@ fn the_note_off_control_is_a_key_coming_up_so_the_pedal_holds_it() {
 }
 
 #[test]
-fn the_pedal_release_steps_no_more_than_the_note_does_while_it_sounds() {
-    // A 220.5 Hz sine at its root, so the note's own steps are known.
+fn a_note_off_control_takes_the_pedal_on_the_sample_it_lands_on() {
+    for down in [true, false] {
+        let (mut instrument, path) = constant(0.25);
+        pedal(&mut instrument, !down);
+        instrument.set_control("note_on", 60.0).unwrap();
+        run(&mut instrument, 100);
+        // The pedal moves on the very sample the note off lands on.
+        instrument.set_control("note_off", 60.0).unwrap();
+        pedal(&mut instrument, down);
+        run(&mut instrument, RELEASED);
+        let want = if down { 0.25 } else { 0.0 };
+        assert!(
+            (heard(&instrument) - want).abs() < TOL,
+            "pedal down: {down}, heard {}",
+            heard(&instrument)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn the_pedal_release_fades_without_a_step_larger_than_the_note_makes() {
+    // A sine of 200 frames per cycle at its root.
     let sine: Vec<f32> = (0..44_100)
         .map(|n| 0.5 * (std::f32::consts::TAU * n as f32 / 200.0).sin())
         .collect();
@@ -155,25 +190,38 @@ fn the_pedal_release_steps_no_more_than_the_note_does_while_it_sounds() {
     pedal(&mut instrument, true);
     instrument.set_input("frequency", freq(57)).unwrap();
     instrument.set_input("gate", 1.0).unwrap();
-    let mut last = 0.0;
-    let mut largest = 0.0_f32;
-    let mut step = |instrument: &mut Instrument, frames: usize, largest: &mut f32| {
+    let mut out = Vec::new();
+    let mut play = |instrument: &mut Instrument, frames: usize| {
         for _ in 0..frames {
             instrument.process(1);
-            let now = heard(instrument);
-            *largest = largest.max((now - last).abs());
-            last = now;
+            out.push(heard(instrument));
         }
     };
-    step(&mut instrument, 500, &mut largest);
+    play(&mut instrument, 500);
     instrument.set_input("gate", 0.0).unwrap();
-    step(&mut instrument, 1_000, &mut largest);
-    let sounding = largest;
-    let mut releasing = 0.0;
+    // The pedal lifts at a peak of the wave, where a cut would step most.
+    play(&mut instrument, 1_050);
     pedal(&mut instrument, false);
-    step(&mut instrument, 4_000, &mut releasing);
-    assert!(releasing <= sounding + 1e-6, "{releasing} > {sounding}");
-    assert!(last.abs() < TOL, "the note has faded: {last}");
+    play(&mut instrument, 4_000);
+    let largest = |from: usize, to: usize| {
+        out[from..to]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f32, f32::max)
+    };
+    let peak = |from: usize, to: usize| out[from..to].iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    let lift = 1_550;
+    assert!(
+        out[lift].abs() > 0.45,
+        "the lift is at a peak: {}",
+        out[lift]
+    );
+    assert!(largest(lift - 1, out.len()) <= largest(0, lift) + 1e-6);
+    // A 50 ms (2205-frame) fade: about half the note 1100 frames on, and
+    // nothing once it has run.
+    let midway = peak(lift + 1_000, lift + 1_200);
+    assert!(midway > 0.2 && midway < 0.3, "{midway}");
+    assert!(peak(lift + 2_300, out.len()) < TOL);
     let _ = std::fs::remove_file(path);
 }
 

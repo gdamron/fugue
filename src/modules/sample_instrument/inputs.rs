@@ -90,6 +90,12 @@ impl SampleInstrumentInputs {
         }
     }
 
+    /// Whether a cable feeds the damper pedal.
+    #[inline]
+    pub fn pedal_connected(&self) -> bool {
+        self.pedal_connected
+    }
+
     /// The damper pedal at frame `i`; up when nothing is patched in.
     #[inline]
     pub fn pedal(&self, i: usize) -> f32 {

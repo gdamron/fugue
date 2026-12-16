@@ -9,7 +9,8 @@
 //! key struck again while the pedal holds its note retriggers that note's
 //! voice, as any re-strike does, and leaves the other held notes ringing.
 //! A pedal pressed after a note's key came up does not catch it again.
-//! The `note_off` control is a key coming up, so the pedal holds it too;
+//! The `note_off` control is a key coming up, so the pedal holds it too,
+//! as the pedal stands on the sample the control lands on;
 //! `note_on` is a key struck, whatever the pedal does. With `pedal`
 //! unpatched, nothing is ever held by it.
 
@@ -92,49 +93,61 @@ impl SampleInstrument {
 
     /// A key comes up: the voices keyed by `note` whose keys are down,
     /// one per zone, as a key struck at two dynamics sounds on two,
-    /// release (or stay held, while the pedal is down). With
+    /// release, or with `hold` stay held for the pedal. With
     /// `fallback_newest` (the gate-input path, where a falling edge always
     /// means "the note that just ended") an unmatched note lets go of the
     /// most recently started voice whose key is down instead; the explicit
     /// `note_off` control stays strictly keyed, so releasing a note the
     /// pool already stole is a no-op rather than cutting an unrelated held
-    /// note. Returns whether a voice began to release.
+    /// note.
     pub(super) fn note_off(
         &mut self,
         note: u8,
         (step, curved): (f32, bool),
         fallback_newest: bool,
-    ) -> bool {
-        let pedal = self.pedal_down;
+        hold: bool,
+    ) {
         let mut matched = false;
         for voice in self.voices.iter_mut() {
             if voice.key_down() && voice.note == note {
-                voice.key_up(pedal, step, curved);
+                voice.key_up(hold, step, curved);
                 matched = true;
             }
         }
         if !matched && fallback_newest {
-            let mut newest_held: Option<(usize, u64)> = None;
+            let mut newest: Option<(usize, u64)> = None;
             for (index, voice) in self.voices.iter().enumerate() {
-                if voice.key_down() && newest_held.map(|(_, s)| voice.started > s).unwrap_or(true) {
-                    newest_held = Some((index, voice.started));
+                if voice.key_down() && newest.map(|(_, s)| voice.started > s).unwrap_or(true) {
+                    newest = Some((index, voice.started));
                 }
             }
-            if let Some((index, _)) = newest_held {
-                self.voices[index].key_up(pedal, step, curved);
+            if let Some((index, _)) = newest {
+                self.voices[index].key_up(hold, step, curved);
                 matched = true;
             }
         }
-        self.pedal_holds |= matched && pedal;
-        matched && !pedal
+        self.pedal_holds |= matched && hold;
     }
 
-    /// Reads the pedal for frame `i`: as it comes up, every note it held
-    /// releases over `release`.
+    /// The `note_off` control: a key coming up. Unpatched, the pedal holds
+    /// nothing, and the note releases at once, its fade set as the block
+    /// starts (see `process`). Patched, the note waits for the pedal on the
+    /// sample the control lands on (the first the instrument renders next):
+    /// it stays held if the pedal is down then, and releases then if not.
+    pub(super) fn note_off_control(&mut self, note: u8) {
+        let hold = self.inputs.pedal_connected();
+        self.note_off(note, (0.0, false), false, hold);
+        if !hold {
+            self.releasing = true;
+        }
+    }
+
+    /// Reads the pedal for frame `i`, returning whether it is down: as it
+    /// comes up, every note it held releases over `release`.
     #[inline]
-    pub(super) fn follow_pedal(&mut self, i: usize, (step, curved): (f32, bool)) {
-        self.pedal_down = self.inputs.pedal(i) > 0.0;
-        if self.pedal_holds && !self.pedal_down {
+    pub(super) fn follow_pedal(&mut self, i: usize, (step, curved): (f32, bool)) -> bool {
+        let down = self.inputs.pedal(i) > 0.0;
+        if self.pedal_holds && !down {
             self.pedal_holds = false;
             for voice in self.voices.iter_mut() {
                 if voice.active && voice.held && voice.pedaled {
@@ -142,5 +155,6 @@ impl SampleInstrument {
                 }
             }
         }
+        down
     }
 }

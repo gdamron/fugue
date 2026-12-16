@@ -204,8 +204,6 @@ pub struct SampleInstrument {
     /// release of 0), fixed at build.
     declick_step: f32,
     last_gate: f32,
-    /// Whether the damper pedal was down on the frame last played.
-    pedal_down: bool,
     /// Whether a note the pedal holds may still sound, to release as the
     /// pedal comes up.
     pedal_holds: bool,
@@ -268,7 +266,6 @@ impl SampleInstrument {
             sample_rate: sample_rate as f32,
             declick_step: declick_step(sample_rate as f32),
             last_gate: 0.0,
-            pedal_down: false,
             pedal_holds: false,
         }
     }
@@ -377,12 +374,13 @@ impl Module for SampleInstrument {
 
         for i in 0..frames {
             self.next_levels();
-            self.follow_pedal(i, release);
+            let pedal = self.follow_pedal(i, release);
             let gate = self.inputs.gate(i);
             if gate > 0.5 && self.last_gate <= 0.5 {
                 self.note_on(self.inputs.frequency(i), self.inputs.velocity(i));
             } else if gate <= 0.5 && self.last_gate > 0.5 {
-                self.note_off(note_from_freq(self.inputs.frequency(i)), release, true);
+                let note = note_from_freq(self.inputs.frequency(i));
+                self.note_off(note, release, true, pedal);
             }
             self.last_gate = gate;
 
@@ -500,12 +498,7 @@ impl Module for SampleInstrument {
             }
             Some(InstrumentControl::NoteOff) => {
                 let note = midi_note(number).ok_or(Refusal::Invalid)?;
-                // Its fade is set as the block starts (see `process`);
-                // while the pedal is down, the note stays held.
-                self.note_off(note, (0.0, false), false);
-                if !self.pedal_down {
-                    self.releasing = true;
-                }
+                self.note_off_control(note);
                 Ok(RtValue::F32(0.0))
             }
             Some(InstrumentControl::Level(zone)) => {
