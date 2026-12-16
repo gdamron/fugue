@@ -61,7 +61,14 @@ impl ContentRoots {
                     pin.as_deref(),
                 ) {
                     Ok(resolved) => resolved,
-                    Err(_) if closure.on_demand(&dep.id, &dep.requirement, pin.as_deref()) => {
+                    Err(_)
+                        if closure.on_demand(
+                            &self.packages,
+                            &dep.id,
+                            &dep.requirement,
+                            pin.as_deref(),
+                        ) =>
+                    {
                         continue
                     }
                     Err(e) => return Err(err("dependency_not_found", e)),
@@ -267,6 +274,7 @@ impl ContentRoots {
                                 Ok(resolved) => resolved,
                                 Err(_)
                                     if closure.on_demand(
+                                        &self.packages,
                                         &reference.id,
                                         &reference.requirement,
                                         pin.as_deref(),
@@ -471,8 +479,10 @@ pub(super) struct Closure {
 
 impl Closure {
     /// Whether a dependency on `id` at `requirement` (and `pin`, when a
-    /// lockfile pins it) that is not installed is one available on demand.
-    fn on_demand(&self, id: &str, requirement: &str, pin: Option<&str>) -> bool {
+    /// lockfile pins it) that could not be resolved is one available on
+    /// demand and simply absent from `packages`. A version that is there but
+    /// broken, or a checkout of the package, keeps its own error.
+    fn on_demand(&self, packages: &Path, id: &str, requirement: &str, pin: Option<&str>) -> bool {
         let Ok(requirement) = semver::VersionReq::parse(requirement) else {
             return false;
         };
@@ -480,6 +490,8 @@ impl Closure {
             listed == id
                 && pin.is_none_or(|pin| pin == version)
                 && semver::Version::parse(version).is_ok_and(|v| requirement.matches(&v))
+                && !packages.join(id).join(version).exists()
+                && !packages.join(id).join("fugue.pkg.json").exists()
         })
     }
 }

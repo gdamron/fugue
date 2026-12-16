@@ -147,3 +147,26 @@ fn loading_still_needs_the_package_installed() {
     fs::write(grand.join("samples/c4.wav"), b"RIFF").unwrap();
     catalog.load_invention(&detail(&piece)).unwrap();
 }
+
+#[test]
+fn an_installed_package_missing_a_recording_keeps_its_diagnostic() {
+    let (_temp, roots) = roots();
+    keys_and_piece(&roots);
+    // The grand is installed, but without the recording the keys play.
+    let grand = roots.packages.join(GRAND).join("1.0.0");
+    write(
+        &grand.join("fugue.pkg.json"),
+        json!({"id": GRAND, "version": "1.0.0", "kind": "sample-pack", "license": "MIT",
+            "authors": [{"name": "Test"}], "targets": ["external-agent"],
+            "entry": {"samples": "samples.json"}}),
+    );
+    write(
+        &grand.join("samples.json"),
+        json!({"license": "MIT", "sample_rate": [48000], "files": []}),
+    );
+    let mut catalog = ContentCatalog::new(roots, "session");
+    catalog.set_on_demand([(GRAND.to_string(), "1.0.0".to_string())]);
+    let (items, diagnostics) = listed(&mut catalog);
+    assert!(!items.contains(&"fugue.test.keys".to_string()), "{items:?}");
+    assert!(!diagnostics.is_empty());
+}
