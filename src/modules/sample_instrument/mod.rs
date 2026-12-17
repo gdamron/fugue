@@ -166,36 +166,57 @@ impl ModuleFactory for SampleInstrumentFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let parsed = parse_config(config)?;
-        let specs = parsed.specs;
-        let built = controls::build(sample_rate, parsed.release, &specs, parsed.loading)?;
-        // A recorded `level.N` write is later than the zone's authored
-        // level, so it wins; a `root_note.N` is refused, as a live write is.
-        crate::factory::apply_control_keys(&built.surface, config, |key| {
-            key.starts_with("level.") || key.starts_with("root_note.")
-        })?;
-        let mut instrument = SampleInstrument::new(
-            built.table,
-            built.cells,
-            &specs,
-            built.audio,
-            parsed.voices,
-            sample_rate,
-        );
-        if parsed.loading == loading::Loading::AsNeeded {
-            let loads = instrument.loading_as_needed(&specs, sample_rate);
-            // What it loads is decided where it is built (see
-            // `crate::invention::sample_loading`).
-            crate::invention::sample_loading::register(loads)?;
-        }
-
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(instrument)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(built.surface)),
-            sink: None,
-        })
+        build(sample_rate, config, false)
     }
+
+    /// Built to describe or validate, it loads no recording: every zone is
+    /// pending, a missing recording still refuses it, and nothing plays.
+    fn build_for_inspection(
+        &self,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        build(sample_rate, config, true)
+    }
+}
+
+/// Builds an instrument from `config`; `inspecting`, it loads nothing.
+fn build(
+    sample_rate: u32,
+    config: &serde_json::Value,
+    inspecting: bool,
+) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+    let parsed = parse_config(config)?;
+    let specs = parsed.specs;
+    let as_needed = parsed.loading == loading::Loading::AsNeeded;
+    let pending = as_needed || inspecting;
+    let built = controls::build(sample_rate, parsed.release, &specs, parsed.loading, pending)?;
+    // A recorded `level.N` write is later than the zone's authored
+    // level, so it wins; a `root_note.N` is refused, as a live write is.
+    crate::factory::apply_control_keys(&built.surface, config, |key| {
+        key.starts_with("level.") || key.starts_with("root_note.")
+    })?;
+    let mut instrument = SampleInstrument::new(
+        built.table,
+        built.cells,
+        &specs,
+        built.audio,
+        parsed.voices,
+        sample_rate,
+    );
+    if as_needed && !inspecting {
+        let loads = instrument.loading_as_needed(&specs, sample_rate);
+        // What it loads is decided where it is built (see
+        // `crate::invention::sample_loading`).
+        crate::invention::sample_loading::register(loads)?;
+    }
+
+    Ok(ModuleBuildResult {
+        module: GraphModule::Module(Box::new(instrument)),
+        handles: Vec::new(),
+        control_surface: Some(Arc::new(built.surface)),
+        sink: None,
+    })
 }
 
 pub struct SampleInstrument {

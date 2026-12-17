@@ -272,6 +272,7 @@ pub(super) fn build(
     release: f32,
     specs: &[ZoneSpec],
     loading: Loading,
+    pending: bool,
 ) -> Result<BuiltControls, String> {
     let zones = specs.len();
     if zones > MAX_ZONES {
@@ -281,7 +282,7 @@ pub(super) fn build(
     }
     let loader = AssetLoader::current(sample_rate);
     let mut audio = Vec::with_capacity(zones);
-    if loading == Loading::AsNeeded {
+    if pending {
         super::loading::check_present(specs)?;
         let empty = Arc::new(SampleData::empty(sample_rate));
         for _ in specs {

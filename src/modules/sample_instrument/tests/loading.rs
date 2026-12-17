@@ -32,7 +32,8 @@ fn pending(
 ) {
     let parsed = parse_config(config).unwrap();
     assert_eq!(parsed.loading, Loading::AsNeeded);
-    let built = controls::build(44_100, parsed.release, &parsed.specs, parsed.loading).unwrap();
+    let built =
+        controls::build(44_100, parsed.release, &parsed.specs, parsed.loading, true).unwrap();
     let mut instrument = SampleInstrument::new(
         built.table,
         built.cells,
@@ -184,4 +185,35 @@ fn an_instance_refuses_a_loading_its_instrument_refuses() {
     engine.load_json(&piece("as_needed")).unwrap();
     let error = engine.load_json(&piece("sometimes")).err().unwrap();
     assert!(error.to_string().contains("'loading'"), "{error}");
+}
+
+#[test]
+fn an_instrument_built_to_inspect_loads_nothing_but_refuses_a_missing_recording() {
+    let (config, files) = two_zones();
+    let mut all_config = config.clone();
+    all_config["loading"] = "all".into();
+    for config in [&config, &all_config] {
+        let built = SampleInstrumentFactory
+            .build_for_inspection(44_100, config)
+            .unwrap();
+        let mut instrument = match built.module {
+            crate::factory::GraphModule::Module(module) => module,
+            crate::factory::GraphModule::Sink(_) => unreachable!(),
+        };
+        instrument.set_control("note_on", 72.0).unwrap();
+        instrument.process(1);
+        assert_eq!(instrument.get_output("audio_left").unwrap(), 0.0);
+    }
+    std::fs::remove_file(&files[1]).unwrap();
+    for config in [&config, &all_config] {
+        let error = SampleInstrumentFactory
+            .build_for_inspection(44_100, config)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("Failed to open sample"),
+            "{error}"
+        );
+    }
+    let _ = std::fs::remove_file(&files[0]);
 }
