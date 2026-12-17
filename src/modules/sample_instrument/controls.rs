@@ -1,7 +1,7 @@
 //! The SampleInstrument's controls, all declared, in a table built for each
 //! instrument since its zone count is fixed at build: `release`,
-//! `note_on`, `note_off`, and per zone `root_note.N`, `asset.N` and
-//! `level.N`. A zone past the count is no control at all.
+//! `note_on`, `note_off`, per zone `root_note.N`, `asset.N` and
+//! `level.N`, and `loading`. A zone past the count is no control at all.
 //!
 //! - `release` is the release fade in seconds, held within 0.001..30. One
 //!   of 0 or less is held at 0 and stops a note at once without a click:
@@ -20,6 +20,9 @@
 //!   adopted by the instrument at a block boundary; the zone audio it
 //!   replaces is retired off the audio thread.
 //! - `level.N` is a number the instrument clamps to 0..2.
+//! - `loading` is when the recordings load, `all` or `as_needed` (see
+//!   `loading`); it is read as the instrument is built, so a development
+//!   can expose it for each instance to set.
 
 use std::sync::Arc;
 
@@ -32,6 +35,7 @@ use crate::modules::sample_loading::{AssetLoader, SampleData};
 use crate::payload::{Payload, Shared};
 use crate::ControlValue;
 
+use super::loading::{Loading, CHOICES as LOADING_CHOICES};
 use super::velocity::VelocityRange;
 
 /// One keymap zone as authored in config: a sample, the note it was
@@ -83,6 +87,7 @@ pub(super) enum InstrumentControl {
     RootNote(usize),
     Asset(usize),
     Level(usize),
+    Loading,
 }
 
 /// Controls before the zones' own.
@@ -90,7 +95,7 @@ const FIRST_ZONE_CONTROL: usize = 3;
 
 /// The index of `control` in the table of an instrument of `zones` zones:
 /// `release`, `note_on`, `note_off`, then each zone's `root_note`, `asset`
-/// and `level` in turn.
+/// and `level` in turn, then `loading`.
 pub(super) const fn index_of(control: InstrumentControl, zones: usize) -> ControlIndex {
     let index = match control {
         InstrumentControl::Release => 0,
@@ -99,6 +104,7 @@ pub(super) const fn index_of(control: InstrumentControl, zones: usize) -> Contro
         InstrumentControl::RootNote(zone) => FIRST_ZONE_CONTROL + zone,
         InstrumentControl::Asset(zone) => FIRST_ZONE_CONTROL + zones + zone,
         InstrumentControl::Level(zone) => FIRST_ZONE_CONTROL + 2 * zones + zone,
+        InstrumentControl::Loading => FIRST_ZONE_CONTROL + 3 * zones,
     };
     ControlIndex(index as u16)
 }
@@ -113,6 +119,9 @@ pub(super) fn control_at(index: ControlIndex, zones: usize) -> Option<Instrument
         _ => {}
     }
     let index = index - FIRST_ZONE_CONTROL;
+    if index == 3 * zones {
+        return Some(InstrumentControl::Loading);
+    }
     let (group, zone) = (index / zones.max(1), index % zones.max(1));
     match group {
         _ if zone >= zones => None,
@@ -123,8 +132,9 @@ pub(super) fn control_at(index: ControlIndex, zones: usize) -> Option<Instrument
     }
 }
 
-/// The most zones an instrument takes: one control index per zone control.
-pub(super) const MAX_ZONES: usize = (u16::MAX as usize - FIRST_ZONE_CONTROL) / 3;
+/// The most zones an instrument takes: one control index per zone control,
+/// and one for `loading` after them.
+pub(super) const MAX_ZONES: usize = (u16::MAX as usize - FIRST_ZONE_CONTROL - 1) / 3;
 
 /// How many scheduled notes an instrument takes between two blocks.
 pub(super) const NOTE_QUEUE: usize = 256;
@@ -230,6 +240,15 @@ fn table(zones: usize) -> ControlTable {
         )
         .clamped(0.0, 2.0)
         .indexed(count),
+        ControlDecl::new(
+            "loading",
+            DeclKind::Choice(LOADING_CHOICES),
+            RtValue::U32(0),
+            "When the recordings load: all as the piece loads, or as_needed, \
+             only those its notes can reach before it starts and the rest as \
+             a change brings them into reach",
+        )
+        .read_at_build(),
     ];
     ControlTable::built(decls)
         .expect("an instrument's table is valid for every zone count it takes")
@@ -244,13 +263,15 @@ pub(super) struct BuiltControls {
     pub(super) audio: Vec<Shared<ZoneAudio>>,
 }
 
-/// Builds an instrument's controls from its zone specs, loading every
-/// sample here (decoding and loop scaling happen on this thread,
-/// under its build lock).
+/// Builds an instrument's controls from its zone specs. With `"all"` it
+/// loads every sample here (decoding and loop scaling happen on this
+/// thread, under its build lock); with `"as_needed"` every zone starts
+/// pending, an empty buffer, and loads when its runtime fills it.
 pub(super) fn build(
     sample_rate: u32,
     release: f32,
     specs: &[ZoneSpec],
+    loading: Loading,
 ) -> Result<BuiltControls, String> {
     let zones = specs.len();
     if zones > MAX_ZONES {
@@ -260,10 +281,21 @@ pub(super) fn build(
     }
     let loader = AssetLoader::current(sample_rate);
     let mut audio = Vec::with_capacity(zones);
-    for (index, spec) in specs.iter().enumerate() {
-        let loaded = zone_audio(&loader, &spec.asset, spec.loop_spec.as_ref())
-            .map_err(|err| format!("zones[{}]: {}", index, err))?;
-        audio.push(Shared::new(loaded));
+    if loading == Loading::AsNeeded {
+        super::loading::check_present(specs)?;
+        let empty = Arc::new(SampleData::empty(sample_rate));
+        for _ in specs {
+            audio.push(Shared::new(ZoneAudio {
+                sample: empty.clone(),
+                loop_region: None,
+            }));
+        }
+    } else {
+        for (index, spec) in specs.iter().enumerate() {
+            let loaded = zone_audio(&loader, &spec.asset, spec.loop_spec.as_ref())
+                .map_err(|err| format!("zones[{}]: {}", index, err))?;
+            audio.push(Shared::new(loaded));
+        }
     }
 
     let table = table(zones);
@@ -276,7 +308,8 @@ pub(super) fn build(
         .into_iter()
         .chain(roots)
         .chain(unheld)
-        .chain(levels);
+        .chain(levels)
+        .chain(std::iter::once(loading.value()));
     let reserve = EventReserve {
         control: index_of(InstrumentControl::NoteOff, zones),
         places: NOTE_OFF_RESERVE,
@@ -310,7 +343,7 @@ pub(super) fn midi_note(number: f32) -> Option<u8> {
 
 /// Loads `asset` through `loader` (the shared decoded-buffer cache) and
 /// scales its sustain loop (authored in source frames) to the engine rate.
-fn zone_audio(
+pub(super) fn zone_audio(
     loader: &AssetLoader,
     asset: &str,
     loop_spec: Option<&LoopSpec>,

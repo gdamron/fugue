@@ -305,7 +305,8 @@ fn root_notes_are_read_only_and_a_zone_past_the_count_is_no_control() {
             "note_off",
             "root_note.0",
             "asset.0",
-            "level.0"
+            "level.0",
+            "loading"
         ]
     );
 }

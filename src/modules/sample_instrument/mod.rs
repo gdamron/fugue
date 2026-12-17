@@ -50,6 +50,15 @@
 //! ]
 //! ```
 //!
+//! # Loading
+//!
+//! `loading` says when the recordings load: `"all"` (the default) loads
+//! every zone's as the instrument is built; `"as_needed"` builds every zone
+//! pending and lets the piece load only those its notes can reach before it
+//! starts (see `loading` and `crate::invention::sample_loading`). A missing
+//! recording refuses the instrument either way. A development may expose
+//! it, for each instance to set; it is read as the instrument is built.
+//!
 //! # Gate semantics
 //!
 //! A note starts on a `gate` rising edge — the `frequency` and `velocity`
@@ -79,7 +88,8 @@
 //! # Controls
 //!
 //! All declared (see `controls`): `release`, the `note_on` / `note_off`
-//! events, and per zone `root_note.N` (fixed), `asset.N` and `level.N`. A
+//! events, per zone `root_note.N` (fixed), `asset.N` and `level.N`, and
+//! `loading` (`all` or `as_needed`, read at build; see `loading`). A
 //! note written by a control thread is a request, applied at a block
 //! boundary in the order sent; a scheduler's notes are queued, every one
 //! kept, so a chord at one step plays whole (see `controls`).
@@ -119,6 +129,7 @@ use self::voice::{note_from_freq, Voice, ZoneRuntime};
 mod config;
 mod controls;
 mod inputs;
+pub(crate) mod loading;
 mod notes;
 mod outputs;
 mod rest;
@@ -140,7 +151,14 @@ impl ModuleFactory for SampleInstrumentFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        const { &[VOICE_COUNT, RELEASE, ConfigKey::json("zones")] }
+        const {
+            &[
+                VOICE_COUNT,
+                RELEASE,
+                ConfigKey::json("zones"),
+                ConfigKey::text("loading"),
+            ]
+        }
     }
 
     fn build(
@@ -148,21 +166,28 @@ impl ModuleFactory for SampleInstrumentFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let (specs, voices, release) = parse_config(config)?;
-        let built = controls::build(sample_rate, release, &specs)?;
+        let parsed = parse_config(config)?;
+        let specs = parsed.specs;
+        let built = controls::build(sample_rate, parsed.release, &specs, parsed.loading)?;
         // A recorded `level.N` write is later than the zone's authored
         // level, so it wins; a `root_note.N` is refused, as a live write is.
         crate::factory::apply_control_keys(&built.surface, config, |key| {
             key.starts_with("level.") || key.starts_with("root_note.")
         })?;
-        let instrument = SampleInstrument::new(
+        let mut instrument = SampleInstrument::new(
             built.table,
             built.cells,
             &specs,
             built.audio,
-            voices,
+            parsed.voices,
             sample_rate,
         );
+        if parsed.loading == loading::Loading::AsNeeded {
+            let loads = instrument.loading_as_needed(&specs, sample_rate);
+            // What it loads is decided where it is built (see
+            // `crate::invention::sample_loading`).
+            crate::invention::sample_loading::register(loads)?;
+        }
 
         Ok(ModuleBuildResult {
             module: GraphModule::Module(Box::new(instrument)),
@@ -206,6 +231,14 @@ pub struct SampleInstrument {
     last_gate: f32,
     /// Whether the damper pedal was down on the last sample rendered.
     pedal_down: bool,
+    /// What an `"as_needed"` instrument shares with its runtime: the zones
+    /// notes reach and the notes that met a zone still pending; `None` for
+    /// one that loads all.
+    loading: Option<Arc<loading::LoadingState>>,
+    /// Which zones still wait for their recording; empty when all load.
+    pending: Vec<bool>,
+    /// Where the recordings of zones still pending arrive.
+    fills: Option<loading::Fills>,
     /// Whether a note the pedal holds may still sound, to release as the
     /// pedal comes up.
     pedal_holds: bool,
@@ -270,6 +303,9 @@ impl SampleInstrument {
             last_gate: 0.0,
             pedal_down: false,
             pedal_holds: false,
+            loading: None,
+            pending: Vec::new(),
+            fills: None,
         }
     }
 
@@ -346,6 +382,38 @@ impl SampleInstrument {
         }
     }
 
+    /// Starts every zone pending, to load as its runtime decides, and
+    /// returns the handle that loads them.
+    fn loading_as_needed(
+        &mut self,
+        specs: &[ZoneSpec],
+        sample_rate: u32,
+    ) -> Arc<loading::InstrumentLoads> {
+        let (loads, state, fills) = loading::InstrumentLoads::new(specs, sample_rate);
+        self.loading = Some(state);
+        self.fills = Some(fills);
+        self.pending = vec![true; specs.len()];
+        loads
+    }
+
+    /// Takes the zones whose recordings have arrived, handing back the
+    /// empty audio each replaces. A zone pending has no voice, so none
+    /// needs moving to the new audio.
+    fn take_fills(&mut self) {
+        let Some(fills) = self.fills.as_mut() else {
+            return;
+        };
+        while let Some((zone, audio)) = fills.next() {
+            let Some(runtime) = self.zones.get_mut(zone) else {
+                fills.give_back(audio);
+                continue;
+            };
+            let replaced = std::mem::replace(&mut runtime.audio, audio);
+            fills.give_back(replaced);
+            self.pending[zone] = false;
+        }
+    }
+
     fn control(&self, index: ControlIndex) -> Option<InstrumentControl> {
         control_at(index, self.zones.len())
     }
@@ -369,6 +437,7 @@ impl Module for SampleInstrument {
     }
 
     fn process(&mut self, frames: usize) -> bool {
+        self.take_fills();
         let release = self.release_fade();
         // A note off written for this sample fades over the release in
         // force as it sounds: one written beside it applies, whichever
@@ -480,6 +549,12 @@ impl Module for SampleInstrument {
     /// note reads back 0, as the instrument holds no note of its own.
     #[allow(private_interfaces)]
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
+        // Read as the instrument is built; a write is kept for a rebuild,
+        // and its runtime loads what it asks for (see `loading`).
+        if let (Some(InstrumentControl::Loading), RtValue::U32(_)) = (self.control(control), value)
+        {
+            return Ok(value);
+        }
         let RtValue::F32(number) = value else {
             return Err(Refusal::Unsupported);
         };
@@ -492,6 +567,7 @@ impl Module for SampleInstrument {
                 Ok(RtValue::F32(self.release))
             }
             Some(InstrumentControl::NoteOn) => {
+                self.take_fills();
                 let note = midi_note(number).ok_or(Refusal::Invalid)?;
                 if let Some(slot) = self.note_on(Note::new(note).frequency(), 1.0) {
                     self.voices[slot].fresh = true;
@@ -531,6 +607,9 @@ impl Module for SampleInstrument {
             .downcast::<ZoneAudio>()
             .map_err(|payload| (Refusal::Invalid, payload))?;
         let replaced = std::mem::replace(&mut self.zones[zone].audio, audio);
+        if let Some(pending) = self.pending.get_mut(zone) {
+            *pending = false;
+        }
         let audio = &self.zones[zone].audio;
         for voice in self.voices.iter_mut() {
             if voice.fresh && voice.zone == zone {

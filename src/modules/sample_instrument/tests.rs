@@ -534,7 +534,7 @@ fn test_null_config_builds_empty_instrument() {
         .into_iter()
         .map(|meta| meta.key)
         .collect();
-    assert_eq!(keys, ["release", "note_on", "note_off"]);
+    assert_eq!(keys, ["release", "note_on", "note_off", "loading"]);
 }
 
 #[test]
@@ -818,13 +818,15 @@ fn the_retired_spellings_are_refused() {
             "note_off",
             "root_note.0",
             "asset.0",
-            "level.0"
+            "level.0",
+            "loading"
         ]
     );
     let _ = std::fs::remove_file(wav);
 }
 
 mod levels;
+mod loading;
 mod pedal;
 mod release_order;
 mod release_zero;

@@ -107,9 +107,10 @@ fn eighty_eight_keys_at_four_dynamics_play_sixteen_notes_on_their_zones() {
         })
         .collect();
     let config = serde_json::json!({ "voice_count": MAX_VOICES, "zones": zones });
-    let (specs, voices, release) = parse_config(&config).unwrap();
+    let parsed = parse_config(&config).unwrap();
+    let (specs, voices) = (parsed.specs, parsed.voices);
     assert_eq!(specs.len(), 352);
-    let built = controls::build(44_100, release, &specs).unwrap();
+    let built = controls::build(44_100, parsed.release, &specs, parsed.loading).unwrap();
     let mut instrument = SampleInstrument::new(
         built.table,
         built.cells,

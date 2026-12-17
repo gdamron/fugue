@@ -46,6 +46,7 @@ pub(crate) mod render_health;
 pub mod request_log;
 pub mod rpc_snapshot;
 pub mod runtime;
+pub(crate) mod sample_loading;
 pub mod save;
 pub mod score;
 pub(crate) mod seeding;

@@ -5,6 +5,7 @@ use crate::module_config::{finite_f32, whole_number, whole_number_in, ConfigRead
 use crate::modules::sample_loading::check_entry_fields;
 
 use super::controls::{held_release, LoopSpec, ZoneSpec};
+use super::loading::Loading;
 use super::velocity::{parse_velocity_range, VelocityRange};
 use super::{DEFAULT_RELEASE, DEFAULT_VOICE_COUNT, RELEASE, TYPE_ID, VOICE_COUNT};
 
@@ -18,12 +19,29 @@ const ZONE_FIELDS: &[&str] = &[
     "loop",
 ];
 
+/// An instrument's config as read.
+pub(super) struct Parsed {
+    pub(super) specs: Vec<ZoneSpec>,
+    pub(super) voices: usize,
+    pub(super) release: f32,
+    pub(super) loading: Loading,
+}
+
 /// Parses the `zones` list plus pool-wide settings. A missing or null
 /// config builds an empty instrument (module type discovery constructs
 /// every type with a null config).
-pub(super) fn parse_config(
-    config: &serde_json::Value,
-) -> Result<(Vec<ZoneSpec>, usize, f32), String> {
+pub(super) fn parse_config(config: &serde_json::Value) -> Result<Parsed, String> {
+    let loading = Loading::parse(config.get("loading"))?;
+    let (specs, voices, release) = parse_zones(config)?;
+    Ok(Parsed {
+        specs,
+        voices,
+        release,
+        loading,
+    })
+}
+
+fn parse_zones(config: &serde_json::Value) -> Result<(Vec<ZoneSpec>, usize, f32), String> {
     let reader = ConfigReader::new(TYPE_ID, config);
     let voices = reader
         .int::<usize>(&VOICE_COUNT)

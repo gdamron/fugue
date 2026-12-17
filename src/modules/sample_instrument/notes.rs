@@ -25,6 +25,15 @@ impl SampleInstrument {
         }
         let note = note_from_freq(freq);
         let zone_index = resolve_zone(&self.zones, note, velocity)?;
+        if let Some(loading) = &self.loading {
+            loading.reach(zone_index);
+            // A zone still waiting for its recording plays nothing, and
+            // takes no voice from a note that sounds.
+            if self.pending[zone_index] {
+                loading.miss();
+                return None;
+            }
+        }
         let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
 
         // A zone silent since a write plays its next note at the level
