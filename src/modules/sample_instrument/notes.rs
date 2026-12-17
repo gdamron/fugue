@@ -17,6 +17,10 @@
 use super::voice::{note_from_freq, resolve_zone, Voice};
 use super::SampleInstrument;
 
+/// How far a stand-in note is scaled at most, either way: 24 dB, past the
+/// ten times between a recorded piano's softest and loudest takes of a key.
+const STAND_IN_RANGE: f32 = 16.0;
+
 impl SampleInstrument {
     /// Starts a note, returning the voice it took.
     pub(super) fn note_on(&mut self, freq: f32, velocity: f32) -> Option<usize> {
@@ -24,7 +28,8 @@ impl SampleInstrument {
             return None;
         }
         let note = note_from_freq(freq);
-        let zone_index = resolve_zone(&self.zones, note, velocity)?;
+        let zone_index = resolve_zone(&self.zones, note, velocity, false)?;
+        let velocity = velocity * self.stand_in(note, velocity, zone_index);
         let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
 
         // A zone silent since a write plays its next note at the level
@@ -50,6 +55,34 @@ impl SampleInstrument {
         );
         self.next_started = self.next_started.wrapping_add(1);
         Some(slot)
+    }
+
+    /// With a group named, how much louder the full instrument plays a note
+    /// than `zone`, which plays it here: the zone the full instrument would
+    /// play's loudness times level over `zone`'s, when both state their
+    /// loudness, else 1. Held within [`STAND_IN_RANGE`] of 1, so a
+    /// mistyped loudness cannot make a blast.
+    fn stand_in(&self, note: u8, velocity: f32, zone: usize) -> f32 {
+        if !self.grouped {
+            return 1.0;
+        }
+        let Some(full) = resolve_zone(&self.zones, note, velocity, true) else {
+            return 1.0;
+        };
+        let (full_loudness, loudness) = (self.zones[full].loudness, self.zones[zone].loudness);
+        if full == zone || full_loudness <= 0.0 || loudness <= 0.0 {
+            return 1.0;
+        }
+        let (level, full_level) = (self.levels[zone], self.levels[full]);
+        // Silent as the full instrument plays it, silent here too.
+        if full_level <= 0.0 {
+            return 0.0;
+        }
+        let ratio = full_loudness * full_level / (loudness * level);
+        match ratio.is_finite() {
+            true => ratio.clamp(1.0 / STAND_IN_RANGE, STAND_IN_RANGE),
+            false => 1.0,
+        }
     }
 
     /// Picks the voice for a note-on. Keyed by note and zone: a note

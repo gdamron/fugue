@@ -17,6 +17,7 @@ const ZONE_FIELDS: &[&str] = &[
     "level",
     "loop",
     "group",
+    "loudness",
 ];
 
 /// A sample instrument's config as read: its zones, voice count, release
@@ -180,6 +181,18 @@ fn parse_zone(
         None => 1.0,
     };
 
+    let loudness = match zone.get("loudness") {
+        None => None,
+        Some(value) => match finite_f32(value) {
+            Ok(loudness) if loudness > 0.0 => Some(loudness),
+            _ => {
+                return Err(format!(
+                    "zones[{index}]: 'loudness' must be a positive number"
+                ))
+            }
+        },
+    };
+
     let loop_spec = zone
         .get("loop")
         .map(|value| parse_loop(value, index, reader))
@@ -206,6 +219,7 @@ fn parse_zone(
         level,
         loop_spec,
         group,
+        loudness,
     })
 }
 

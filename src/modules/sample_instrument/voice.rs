@@ -24,6 +24,9 @@ pub(crate) struct ZoneRuntime {
     /// Whether the zone can sound: it is in the group the instrument was
     /// built with, or in none. One that cannot is never chosen.
     pub sounding: bool,
+    /// How loud its recording is (`loudness`), 0 when the zone does not
+    /// say.
+    pub loudness: f32,
     pub key_low: u8,
     pub key_high: u8,
     pub velocity: VelocityRange,
@@ -42,12 +45,17 @@ type ZoneRank = (i32, (f32, bool), i32);
 /// first listed. One pass over the zones, at note-on only, never per
 /// frame; zones without a velocity range all fit alike, so they resolve
 /// as they did before ranges existed. A zone that cannot sound is passed
-/// over.
-pub(crate) fn resolve_zone(zones: &[ZoneRuntime], note: u8, velocity: f32) -> Option<usize> {
+/// over, unless `every` asks which zone the full instrument would play.
+pub(crate) fn resolve_zone(
+    zones: &[ZoneRuntime],
+    note: u8,
+    velocity: f32,
+    every: bool,
+) -> Option<usize> {
     let note = i32::from(note);
     let velocity = velocity.clamp(0.0, 1.0);
     let mut best: Option<(usize, ZoneRank)> = None;
-    for (index, zone) in zones.iter().enumerate().filter(|(_, zone)| zone.sounding) {
+    for (index, zone) in (zones.iter().enumerate()).filter(|(_, zone)| every || zone.sounding) {
         let low = i32::from(zone.key_low);
         let high = i32::from(zone.key_high);
         let outside = (low - note).max(note - high).max(0);

@@ -52,6 +52,9 @@ pub struct ZoneSpec {
     pub loop_spec: Option<LoopSpec>,
     /// The group the zone belongs to, if any (see the module docs).
     pub group: Option<String>,
+    /// How loud its recording is, in a unit its instrument's zones share
+    /// (see the module docs).
+    pub loudness: Option<f32>,
 }
 
 /// A sustain loop authored in the source file's frame domain.
