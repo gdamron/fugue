@@ -860,11 +860,16 @@ impl LiveGraph {
             let mut state = state.lock().unwrap();
             for id in &removed {
                 state.modules.shift_remove(*id);
+                state.sample_loads.removed(id);
                 state.written_since.forget(id);
                 state.performed.forget(id);
                 state.document_remove_module(id);
             }
             for (id, module) in &published.built {
+                let carried = module.carried || module.kept;
+                state
+                    .sample_loads
+                    .built(id, module.sample_loads.as_ref(), carried);
                 // A carried instance plays on with what was written to it.
                 if module.carried {
                     state.carry_module(id, &module.info, false);

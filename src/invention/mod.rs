@@ -86,6 +86,7 @@ pub use request_log::{
 };
 pub use rpc_snapshot::ControlOverride;
 pub use runtime::{ControlAcks, GraphCommandError, InventionRuntime, RunningInvention};
+pub use sample_loading::SampleLoading;
 pub use score::{validate_score, Score, SCORE_SCHEMA_V1};
 pub use shown_controls::{ShownControl, MAX_LABEL_CHARS};
 pub use state::{RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeState, RuntimeStatus};

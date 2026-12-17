@@ -210,6 +210,9 @@ pub(crate) struct BuiltModule {
     /// It takes over the running instance it replaces, which keeps playing
     /// in it (see [`GraphChange::upsert_carried`]).
     pub(crate) carried: bool,
+    /// The `"as_needed"` sample instruments it holds (see
+    /// `crate::invention::sample_loading`).
+    pub(crate) sample_loads: Option<Arc<crate::invention::sample_loading::ModuleLoads>>,
     /// It takes over the inner modules of the running instance it replaces
     /// that its change left as they were, playing on with that instance's
     /// notes but not its values (see [`GraphChange::upsert_kept`]).
@@ -297,11 +300,20 @@ impl GraphChange {
             ));
         }
         let (result, warnings) = load_warnings::collected(|| {
-            registry
-                .build(module_type, sample_rate, config)
-                .map_err(|e| GraphCommandError::ModuleBuildFailed(format!("module '{id}': {e}")))
+            let failed =
+                |e: String| GraphCommandError::ModuleBuildFailed(format!("module '{id}': {e}"));
+            // What it builds loads every recording before the change applies.
+            crate::invention::sample_loading::change_build(
+                || {
+                    crate::invention::seeding::within_module(id, || {
+                        registry.build(module_type, sample_rate, config)
+                    })
+                    .map_err(|e| failed(e.to_string()))
+                },
+                failed,
+            )
         });
-        let result = result?;
+        let (result, sample_loads) = result?;
         let warnings: Vec<String> = warnings
             .into_iter()
             .map(|mut warning| {
@@ -335,6 +347,7 @@ impl GraphChange {
             warnings,
             carried: false,
             kept: false,
+            sample_loads,
         })
     }
 

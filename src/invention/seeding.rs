@@ -29,6 +29,10 @@ struct Scope {
 
 thread_local! {
     static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+    /// The ids of the modules this thread is building inside, outermost
+    /// first, seeded or not: a module built inside a development instance
+    /// is at `instance/inner`.
+    static PATH: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs `build` with `seed` as the invention seed; `None` leaves the seed
@@ -57,8 +61,15 @@ pub(crate) fn within_module<R>(id: &str, build: impl FnOnce() -> R) -> R {
         }
         None => false,
     });
+    PATH.with(|path| path.borrow_mut().push(id.to_string()));
     let _leave = Leave(entered);
     build()
+}
+
+/// Where the module being built on this thread sits, as `instance/inner`
+/// for a module inside a development instance; empty outside any build.
+pub(crate) fn module_path() -> String {
+    PATH.with(|path| path.borrow().join("/"))
 }
 
 /// The seed for a random source that has none of its own: derived from the
@@ -113,6 +124,9 @@ struct Leave(bool);
 
 impl Drop for Leave {
     fn drop(&mut self) {
+        PATH.with(|path| {
+            path.borrow_mut().pop();
+        });
         if self.0 {
             SCOPE.with(|scope| {
                 if let Some(scope) = scope.borrow_mut().as_mut() {

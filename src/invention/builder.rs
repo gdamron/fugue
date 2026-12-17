@@ -38,6 +38,7 @@ type BuildModulesResult = (
     IndexMap<String, ControlSurfaceInstance>,
     InventionHandles,
     Vec<super::load_warnings::Warning>,
+    IndexMap<String, Arc<super::sample_loading::ModuleLoads>>,
 );
 
 /// Invention builder that uses named port routing.
@@ -157,7 +158,14 @@ impl InventionBuilder {
         self,
         invention: Invention,
     ) -> Result<(InventionRuntime, InventionHandles), Box<dyn std::error::Error>> {
-        super::seeding::seeded(self.seed, || self.build_seeded(invention))
+        // A build nested in another (a development's, a planning copy's)
+        // leaves what its sample instruments load to the outermost one.
+        let outermost = !super::sample_loading::collecting();
+        let built = super::seeding::seeded(self.seed, || self.build_seeded(invention))?;
+        if outermost {
+            super::sample_loading::settle(&built.0)?;
+        }
+        Ok(built)
     }
 
     fn build_seeded(
@@ -193,7 +201,7 @@ impl InventionBuilder {
         self.validate_invention(&invention)?;
 
         // Build all module instances (including sinks)
-        let (modules, sinks, control_surfaces, handles, mut warnings) =
+        let (modules, sinks, control_surfaces, handles, mut warnings, sample_loads) =
             self.build_modules(&invention)?;
         // The controls the piece asks to show are read against what was
         // built, so a development's exposed controls count as its own.
@@ -254,6 +262,7 @@ impl InventionBuilder {
         let mut state = self.build_runtime_state(&invention, document);
         state.developments = development_definitions;
         state.load_warnings = warnings;
+        state.sample_loads = super::sample_loading::SampleLoads::of(sample_loads);
         let state = Arc::new(Mutex::new(state));
 
         let runtime = InventionRuntime {
@@ -315,6 +324,7 @@ impl InventionBuilder {
             authored_epoch: 0,
             authored_log: Default::default(),
             load_warnings: Vec::new(),
+            sample_loads: Default::default(),
             developments: Default::default(),
         }
     }
@@ -353,14 +363,17 @@ impl InventionBuilder {
         let mut control_surfaces = IndexMap::new();
         let mut all_handles: HashMap<String, Arc<dyn Any + Send + Sync>> = HashMap::new();
         let mut warnings = Vec::new();
+        let mut sample_loads = IndexMap::new();
 
         for spec in &invention.modules {
             // Build module via factory; a refusal names the module, and
             // refuses the whole document before anything plays.
             let (result, reported) = super::load_warnings::collected(|| {
-                super::seeding::within_module(&spec.id, || {
-                    self.registry
-                        .build(&spec.module_type, self.sample_rate, &spec.config)
+                super::sample_loading::module_build(&spec.id, &mut sample_loads, || {
+                    super::seeding::within_module(&spec.id, || {
+                        self.registry
+                            .build(&spec.module_type, self.sample_rate, &spec.config)
+                    })
                 })
             });
             let result = result.map_err(|error| format!("module '{}': {error}", spec.id))?;
@@ -396,6 +409,7 @@ impl InventionBuilder {
             control_surfaces,
             InventionHandles::new(all_handles),
             warnings,
+            sample_loads,
         ))
     }
 

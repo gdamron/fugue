@@ -104,9 +104,10 @@ pub use invention::{
     OrchestrationRuntime, OutputBins, OutputTap, PlayedNotes, Playhead, ReloadChange, ReloadError,
     ReloadReport, Reloaded, RenderEditsReport, RenderEngine, RenderHealthWatch, RenderReport,
     RequestLog, RunningInvention, RuntimeConnectionInfo, RuntimeController, RuntimeModuleInfo,
-    RuntimeSnapshot, RuntimeState, RuntimeStatus, Score, ShownControl, TimeSignature, ViewReading,
-    FEEDBACK_CHUNKS_ENV, MAX_OUTPUT_TAPS, MAX_TAP_BINS, NOTES_PER_MODULE, NOTE_WORDS_LEN,
-    PREVIEW_SAMPLE_RATE, REQUEST_LOG_CAPACITY, SCORE_SCHEMA_V1, TIMED_EDIT_LOG_CAPACITY,
+    RuntimeSnapshot, RuntimeState, RuntimeStatus, SampleLoading, Score, ShownControl,
+    TimeSignature, ViewReading, FEEDBACK_CHUNKS_ENV, MAX_OUTPUT_TAPS, MAX_TAP_BINS,
+    NOTES_PER_MODULE, NOTE_WORDS_LEN, PREVIEW_SAMPLE_RATE, REQUEST_LOG_CAPACITY, SCORE_SCHEMA_V1,
+    TIMED_EDIT_LOG_CAPACITY,
 };
 
 // Re-export music theory

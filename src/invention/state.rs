@@ -134,6 +134,9 @@ pub struct RuntimeState {
     /// move made inside one since. Kept here, under the state's own lock on
     /// the control side, so a timed reload adopts them as it lands.
     pub(crate) developments: crate::invention::reload::DevelopmentDefinitions,
+    /// The `"as_needed"` sample instruments, by the module holding them
+    /// (see `crate::invention::sample_loading`).
+    pub(crate) sample_loads: crate::invention::sample_loading::SampleLoads,
 }
 
 /// What each module's stored config does not show of the authored writes

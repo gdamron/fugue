@@ -102,4 +102,10 @@ impl RunningInvention {
     ) -> Result<(), GraphCommandError> {
         self.snapshot().set_control(module_id, key, value)
     }
+
+    /// What the piece's `"as_needed"` sample instruments hold (see
+    /// [`crate::SampleLoading`]); all zeros when none is.
+    pub fn sample_loading(&self) -> crate::SampleLoading {
+        self.state.lock().unwrap().sample_loads.report()
+    }
 }

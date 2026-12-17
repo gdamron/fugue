@@ -448,6 +448,12 @@ impl RenderEngine {
         Ok(())
     }
 
+    /// What the piece's `"as_needed"` sample instruments hold (see
+    /// [`crate::SampleLoading`]); all zeros when none is.
+    pub fn sample_loading(&self) -> crate::SampleLoading {
+        self.state.lock().unwrap().sample_loads.report()
+    }
+
     /// Gets a runtime control on a module.
     pub fn get_control(
         &self,

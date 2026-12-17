@@ -1,17 +1,252 @@
-//! Loading only the recordings a piece plays.
+//! Loading only the recordings a piece plays, before it starts.
 //!
 //! A sample instrument set to `loading: "as_needed"` is built with every
 //! zone pending (see `crate::modules::sample_instrument::loading`) and
-//! registers its control-side handle here, which decides what it loads.
-//! For now every such instrument loads all its zones as it is built, so
-//! it sounds exactly as one set to `"all"`.
+//! registers its control-side handle with the build it is part of. Once a
+//! document is built, its runtime decides what each such instrument needs
+//! ([`settle`]); for now, every zone, so it sounds as `"all"` does. The
+//! runtime keeps the instruments it built by the module holding them, as
+//! edits and reloads build and remove modules, and reports what they hold
+//! ([`SampleLoading`]).
+//!
+//! Every recording it loads is in before the first frame, so nothing
+//! waits once the music has started. An instrument built outside a
+//! document's build (by an edit, a reload or on its own) loads all its
+//! zones as it is built.
 
+use std::cell::RefCell;
 use std::sync::Arc;
+
+use indexmap::IndexMap;
 
 use crate::modules::sample_instrument::loading::InstrumentLoads;
 
-/// Registers an `"as_needed"` instrument being built, which loads all its
-/// zones now. Control thread.
+#[cfg(test)]
+mod tests;
+
+/// What a runtime's `"as_needed"` sample instruments hold. Instruments
+/// that load all their recordings are not counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SampleLoading {
+    /// The `"as_needed"` instruments built, each instance of a development
+    /// holding one counted apart.
+    pub instruments: usize,
+    /// The distinct recordings their zones name, summed over instruments.
+    pub recordings_named: usize,
+    /// The distinct recordings they hold, or have asked to load.
+    pub recordings_held: usize,
+    /// Notes that met a zone whose recording had not loaded, and so played
+    /// nothing. Zero unless something went wrong.
+    pub missed_notes: u64,
+}
+
+/// One instrument as a build registered it: where it is in the piece
+/// (`instance/inner` inside a development), and its handle.
+#[derive(Clone)]
+pub(crate) struct Registered {
+    pub(crate) path: String,
+    pub(crate) loads: Arc<InstrumentLoads>,
+}
+
+thread_local! {
+    /// The builds collecting instruments on this thread, innermost last.
+    static FRAMES: RefCell<Vec<Vec<Registered>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Registers an `"as_needed"` instrument being built with the build that
+/// collects it; built outside any (on its own), it loads all its zones
+/// now. Control thread.
 pub(crate) fn register(loads: Arc<InstrumentLoads>) -> Result<(), String> {
-    loads.fill_all()
+    let path = super::seeding::module_path();
+    let unclaimed = FRAMES.with(|frames| match frames.borrow_mut().last_mut() {
+        Some(frame) => {
+            frame.push(Registered { path, loads });
+            None
+        }
+        None => Some(loads),
+    });
+    match unclaimed {
+        Some(loads) => loads.fill_all(),
+        None => Ok(()),
+    }
+}
+
+/// Whether a build on this thread collects instruments: a build nested in
+/// one leaves deciding what they load to it.
+pub(crate) fn collecting() -> bool {
+    FRAMES.with(|frames| !frames.borrow().is_empty())
+}
+
+/// Runs `build`, returning with what it built the instruments it
+/// registered that are still built. A frame nested in another hands them
+/// on to it as well.
+pub(crate) fn collect<R>(build: impl FnOnce() -> R) -> (R, Vec<Registered>) {
+    FRAMES.with(|frames| frames.borrow_mut().push(Vec::new()));
+    let leave = Leave;
+    let built = build();
+    drop(leave);
+    let registered = FRAMES.with(|frames| frames.borrow_mut().pop().unwrap_or_default());
+    // A probe or validation build drops what it built at once.
+    let registered: Vec<Registered> = (registered.into_iter())
+        .filter(|entry| entry.loads.alive())
+        .collect();
+    FRAMES.with(|frames| {
+        if let Some(outer) = frames.borrow_mut().last_mut() {
+            outer.extend(registered.iter().cloned());
+        }
+    });
+    (built, registered)
+}
+
+/// Pops a frame left by a build that panicked.
+struct Leave;
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            FRAMES.with(|frames| frames.borrow_mut().pop());
+        }
+    }
+}
+
+/// The instruments one module of a piece holds: an instrument itself, or
+/// a development instance holding some.
+#[derive(Debug)]
+pub(crate) struct ModuleLoads {
+    instruments: Vec<(String, Arc<InstrumentLoads>)>,
+}
+
+impl ModuleLoads {
+    /// The loads of `registered`, or none.
+    pub(crate) fn of(registered: Vec<Registered>) -> Option<Arc<Self>> {
+        (!registered.is_empty()).then(|| {
+            Arc::new(Self {
+                instruments: (registered.into_iter())
+                    .map(|entry| (entry.path, entry.loads))
+                    .collect(),
+            })
+        })
+    }
+
+    fn live(&self) -> impl Iterator<Item = &(String, Arc<InstrumentLoads>)> {
+        self.instruments.iter().filter(|(_, loads)| loads.alive())
+    }
+
+    /// Loads every zone of every instrument it holds.
+    pub(crate) fn fill_all(&self) -> Result<(), String> {
+        self.live().try_for_each(|(_, loads)| loads.fill_all())
+    }
+}
+
+/// A runtime's `"as_needed"` instruments, by the piece's module holding
+/// them. Kept with its state, and moved along as edits and reloads build
+/// and remove modules.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SampleLoads {
+    modules: IndexMap<String, Arc<ModuleLoads>>,
+}
+
+impl SampleLoads {
+    /// The loads a document's build recorded, by module.
+    pub(crate) fn of(modules: IndexMap<String, Arc<ModuleLoads>>) -> Self {
+        Self { modules }
+    }
+
+    /// Records what module `id`, built by a change, holds. A module that
+    /// takes over the instance it replaces keeps that one's instruments
+    /// too, as some play on in it.
+    pub(crate) fn built(&mut self, id: &str, loads: Option<&Arc<ModuleLoads>>, carried: bool) {
+        let old = match carried {
+            true => self.modules.get(id).cloned(),
+            false => None,
+        };
+        let merged = match (old, loads) {
+            (Some(old), Some(new)) => Some(Arc::new(ModuleLoads {
+                instruments: (old.instruments.iter().chain(new.instruments.iter()))
+                    .cloned()
+                    .collect(),
+            })),
+            (old, new) => new.cloned().or(old),
+        };
+        match merged {
+            Some(loads) => self.modules.insert(id.to_string(), loads),
+            None => self.modules.shift_remove(id),
+        };
+    }
+
+    /// Forgets module `id`, removed.
+    pub(crate) fn removed(&mut self, id: &str) {
+        self.modules.shift_remove(id);
+    }
+
+    /// What its instruments hold.
+    pub(crate) fn report(&self) -> SampleLoading {
+        let mut report = SampleLoading::default();
+        for (_, loads) in self.modules.values().flat_map(|module| module.live()) {
+            let (named, held) = loads.recordings();
+            report.instruments += 1;
+            report.recordings_named += named;
+            report.recordings_held += held;
+            report.missed_notes += loads.missed();
+        }
+        report
+    }
+
+    fn all(&self) -> Vec<(String, Arc<ModuleLoads>)> {
+        (self.modules.iter())
+            .map(|(id, loads)| (id.clone(), loads.clone()))
+            .collect()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.modules.is_empty()
+    }
+}
+
+/// Builds `build` as a document's own build, recording what each module
+/// built for it holds into `loads`.
+pub(crate) fn module_build<R>(
+    id: &str,
+    loads: &mut IndexMap<String, Arc<ModuleLoads>>,
+    build: impl FnOnce() -> R,
+) -> R {
+    let (built, registered) = collect(build);
+    if let Some(module) = ModuleLoads::of(registered) {
+        loads.insert(id.to_string(), module);
+    }
+    built
+}
+
+/// Builds `build` for a change, which loads every zone of what it builds
+/// before the change applies, refusing it when one does not load. A change
+/// nested in a document's build leaves that to it.
+pub(crate) fn change_build<R, E>(
+    build: impl FnOnce() -> Result<R, E>,
+    refused: impl FnOnce(String) -> E,
+) -> Result<(R, Option<Arc<ModuleLoads>>), E> {
+    let outermost = !collecting();
+    let (built, registered) = collect(build);
+    let built = built?;
+    let loads = ModuleLoads::of(registered);
+    if let (true, Some(loads)) = (outermost, &loads) {
+        loads.fill_all().map_err(refused)?;
+    }
+    Ok((built, loads))
+}
+
+/// Loads what each `"as_needed"` instrument of a document just built needs
+/// before it starts: for now, every zone. `runtime` is the document's own
+/// build. Refuses the document when a recording does not load.
+pub(crate) fn settle(runtime: &super::runtime::InventionRuntime) -> Result<(), String> {
+    let modules = {
+        let state = runtime.state.lock().unwrap();
+        if state.sample_loads.is_empty() {
+            return Ok(());
+        }
+        state.sample_loads.all()
+    };
+    for (_, module) in &modules {
+        module.fill_all()?;
+    }
+    Ok(())
 }
