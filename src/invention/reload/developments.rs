@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::invention::layout::Layout;
+use crate::module_config::same_spelled;
 use crate::rpc::{DevelopmentDeclaration, RpcError, RpcErrorCode};
 use crate::Invention;
 
@@ -213,14 +214,22 @@ pub(crate) fn inline_definition_mut<'a>(
 
 /// Two declarations build the same development when they differ at most in
 /// how they are declared, the minimum core they declare, their layout or
-/// their module names: saving
-/// writes that minimum into the file, presentation builds nothing, and
-/// reloading must not rebuild
-/// instances nobody touched.
+/// their module names, or in how a whole number is spelled (`1.0` or `1`):
+/// saving writes that minimum into the file, presentation builds nothing,
+/// a client that parses the document and writes it again respells its
+/// numbers, and reloading must not rebuild instances nobody touched.
 impl PartialEq for LoadedDevelopment {
     fn eq(&self, other: &Self) -> bool {
-        self.scope == other.scope && self.definition.as_built() == other.definition.as_built()
+        self.scope == other.scope && same_built(&self.definition, &other.definition)
     }
+}
+
+/// Whether two definitions build the same (see [`Invention::as_built`]),
+/// their numbers compared however spelled.
+fn same_built(a: &Invention, b: &Invention) -> bool {
+    let (a, b) = (a.as_built(), b.as_built());
+    let value = |document: &Invention| serde_json::to_value(document).ok();
+    a == b || matches!((value(&a), value(&b)), (Some(a), Some(b)) if same_spelled(&a, &b))
 }
 
 impl LoadedDevelopments {

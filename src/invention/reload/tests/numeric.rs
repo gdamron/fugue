@@ -1,6 +1,6 @@
 //! Reload compares a declared numeric key by value, so `440` and `440.0`
-//! are no change, while an integer key stays exact and an undeclared key
-//! compares as JSON.
+//! are no change, a declared list number by number, while an integer key
+//! stays exact and an undeclared key compares as JSON.
 
 use serde_json::{json, Value};
 
@@ -175,15 +175,47 @@ fn a_seed_past_2_pow_53_compares_exactly_and_never_equals_a_float() {
 }
 
 #[test]
-fn an_undeclared_key_compares_as_json() {
-    // Mixer `levels` elements and an oscillator's undeclared keys are not
-    // declared numeric keys, so their spelling still counts.
-    let plan = plan(
+fn a_declared_list_compares_number_by_number() {
+    // As a client that parses the document and writes it again spells
+    // whole numbers: nothing is rebuilt or written.
+    let mixer =
+        |levels: Value, pans: Value| json!({ "channel_count": 2, "levels": levels, "pans": pans });
+    let respelled = plan(
         "mixer",
-        json!({ "channel_count": 2, "levels": [1, 1] }),
-        json!({ "channel_count": 2.0, "levels": [1.0, 1] }),
+        mixer(json!([1.0, 0.5]), json!([0.0, -1.0])),
+        mixer(json!([1, 0.5]), json!([0, -1])),
     );
-    assert_eq!(plan.swapped.len(), 1, "{plan:?}");
+    assert!(writes(&respelled).is_empty(), "{respelled:?}");
+    assert_eq!(respelled.unchanged, ["m"]);
+    // Another number, or another length, is a change.
+    for levels in [json!([1, 0.25]), json!([1])] {
+        let changed = plan(
+            "mixer",
+            mixer(json!([1.0, 0.5]), json!([0.0, -1.0])),
+            mixer(levels, json!([0, -1])),
+        );
+        assert!(
+            changed.unchanged.is_empty() || !changed.control_updates.is_empty(),
+            "{changed:?}"
+        );
+    }
+}
+
+#[test]
+fn an_undeclared_key_compares_as_json() {
+    // A key no type declares may be read some other way, so its spelling
+    // still counts, inside a list too.
+    let made_up = |previous: Value, new: Value| {
+        plan(
+            "mixer",
+            json!({ "channel_count": 2, "made_up": previous }),
+            json!({ "channel_count": 2.0, "made_up": new }),
+        )
+    };
+    let scalar = made_up(json!(1), json!(1.0));
+    assert_eq!(writes(&scalar), ["made_up = Number(1.0)"]);
+    let list = made_up(json!([1, 1]), json!([1.0, 1]));
+    assert_eq!(list.swapped.len(), 1, "{list:?}");
 }
 
 /// A development exposing its oscillator's frequency as `freq`, played at

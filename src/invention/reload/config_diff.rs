@@ -5,7 +5,8 @@
 //! performed since. A key the module type declares
 //! ([`ModuleFactory::config_keys`](crate::ModuleFactory::config_keys)), or
 //! a declared control of the running module, compares by the value its
-//! reader reads. Any other value compares as JSON: an undeclared key may be
+//! reader reads: a structured one number by number, so `[0.0, 1.0]` and
+//! `[0, 1]` are no change. Any other value compares as JSON: an undeclared key may be
 //! read some other way (a `serde` struct that takes `72` but not `72.0`),
 //! and comparing it by value could keep a module the file would not build
 //! the same way.

@@ -55,8 +55,9 @@ impl ConfigKind {
     /// integer. An integer compares exactly, never through a float, and a
     /// float beyond 2^53 never equals an integer (the reader refuses it). A
     /// float compares as the `f32` the reader makes, bit for bit. A value
-    /// the reader refuses is never the same as another. Other kinds compare
-    /// as written.
+    /// the reader refuses is never the same as another. A structured value
+    /// compares number by number (see [`same_spelled`]); text and booleans
+    /// compare as written.
     pub fn same_value(self, a: &Value, b: &Value) -> bool {
         match self {
             Self::Integer { min, max } => {
@@ -67,8 +68,30 @@ impl ConfigKind {
                 (finite_f32(a), finite_f32(b)),
                 (Ok(a), Ok(b)) if a.to_bits() == b.to_bits()
             ),
-            Self::Text | Self::Bool | Self::Json => a == b,
+            Self::Json => same_spelled(a, b),
+            Self::Text | Self::Bool => a == b,
         }
+    }
+}
+
+/// Whether `a` and `b` are one structure whose numbers are the same however
+/// each is spelled: a whole number written as a float (`1.0`) is the
+/// integer (`1`), which is how a client that parses JSON and writes it
+/// again, any JavaScript one, spells it. So a document that went through
+/// such a client rebuilds nothing. Every other value compares as written.
+pub(crate) fn same_spelled(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            x == y || matches!((exact_whole(a), exact_whole(b)), (Some(a), Some(b)) if a == b)
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_spelled(a, b))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && (x.iter()).all(|(key, a)| y.get(key).is_some_and(|b| same_spelled(a, b)))
+        }
+        _ => a == b,
     }
 }
 
