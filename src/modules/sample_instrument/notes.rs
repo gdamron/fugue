@@ -73,10 +73,14 @@ impl SampleInstrument {
         if full == zone || full_loudness <= 0.0 || loudness <= 0.0 {
             return 1.0;
         }
-        let level = self.levels[zone];
-        match level > 0.0 {
-            true => (full_loudness * self.levels[full] / (loudness * level))
-                .clamp(1.0 / STAND_IN_RANGE, STAND_IN_RANGE),
+        let (level, full_level) = (self.levels[zone], self.levels[full]);
+        // Silent as the full instrument plays it, silent here too.
+        if full_level <= 0.0 {
+            return 0.0;
+        }
+        let ratio = full_loudness * full_level / (loudness * level);
+        match ratio.is_finite() {
+            true => ratio.clamp(1.0 / STAND_IN_RANGE, STAND_IN_RANGE),
             false => 1.0,
         }
     }

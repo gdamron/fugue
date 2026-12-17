@@ -107,6 +107,22 @@ fn a_mistyped_loudness_scales_a_note_at_most_sixteen_times() {
 }
 
 #[test]
+fn a_note_the_full_instrument_mutes_stays_muted_and_an_overflow_is_not_scaled() {
+    let mut config = layered(Some("loud"), None);
+    config["zones"][0]["loudness"] = 0.25.into();
+    config["zones"][1]["loudness"] = 0.75.into();
+    config["zones"][0]["level"] = 0.0.into();
+    assert_eq!(struck(config, 0.1), 0.0);
+    let mut config = layered(Some("loud"), None);
+    for zone in 0..2 {
+        config["zones"][zone]["loudness"] = 3.0e38.into();
+        config["zones"][zone]["level"] = 2.0.into();
+    }
+    let strike = struck(config, 0.1);
+    assert!((strike - 0.1 * 2.0 * 0.75).abs() < TOL, "{strike}");
+}
+
+#[test]
 fn a_zone_loudness_must_be_positive() {
     for loudness in [
         serde_json::json!(0.0),
