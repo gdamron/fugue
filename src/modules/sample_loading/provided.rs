@@ -66,6 +66,19 @@ impl Fingerprint {
             hash: hasher.finish(),
         }
     }
+
+    /// Refuses `other`, the bytes `source` is provided with again, unless
+    /// they are the bytes it is held with.
+    fn unchanged(self, other: Self, source: &str) -> Result<(), String> {
+        if self == other {
+            Ok(())
+        } else {
+            Err(format!(
+                "sample {source} was already provided with other bytes; a package version's \
+                 files do not change"
+            ))
+        }
+    }
 }
 
 /// Provided files by package id, then version, then path.
@@ -106,34 +119,11 @@ pub(crate) fn record(
     path: &str,
     bytes: Vec<u8>,
 ) -> Result<(String, bool), String> {
-    let version = Version::parse(version)
-        .map_err(|err| format!("package version '{version}' is not a version: {err}"))?;
-    let source = pinned(id, &version, path);
-    if PackageAudioRef::parse(&source).is_none() {
-        return Err(format!(
-            "'{id}' and '{path}' do not name a package file (an id of letters, digits, '.', \
-             '-' and '_', and a clean relative path)"
-        ));
-    }
-    if bytes.len() > MAX_PROVIDED_BYTES {
-        return Err(format!(
-            "sample {source} is {} bytes; a provided sample may be at most {MAX_PROVIDED_BYTES}",
-            bytes.len()
-        ));
-    }
+    let (version, source) = named(id, version, path)?;
+    within_limit(&source, bytes.len())?;
     let fingerprint = Fingerprint::of(&bytes);
-    let known = |held: &Held| -> Result<(), String> {
-        if held.fingerprint == fingerprint {
-            Ok(())
-        } else {
-            Err(format!(
-                "sample {source} was already provided with other bytes; a package version's \
-                 files do not change"
-            ))
-        }
-    };
     if let Some(held) = held(&source) {
-        return known(&held).map(|()| (source, false));
+        return (held.fingerprint.unchanged(fingerprint, &source)).map(|()| (source, false));
     }
     let size = Some(bytes.len() as u64);
     let decoded = decode::decode(&source, Box::new(std::io::Cursor::new(bytes)), size)
@@ -143,18 +133,25 @@ pub(crate) fn record(
         sample_rate: decoded.sample_rate,
         fingerprint,
     };
+    keep(id, version, path, &source, held).map(|new| (source, new))
+}
+
+/// Holds `held` as the file `path` of package `id` at `version`, which
+/// `source` names: whether it is new here, or the refusal of other bytes
+/// than it is already held with.
+fn keep(id: &str, version: Version, path: &str, source: &str, held: Held) -> Result<bool, String> {
     let mut provided = provided();
     let files = provided
         .entry(id.to_string())
         .or_default()
         .entry(version)
         .or_default();
-    // Another thread may have provided the file while this one decoded.
+    // Another thread may have provided the file since the caller looked.
     match files.get(path) {
-        Some(other) => known(other).map(|()| (source, false)),
+        Some(other) => (other.fingerprint.unchanged(held.fingerprint, source)).map(|()| false),
         None => {
             files.insert(path.to_string(), held);
-            Ok((source, true))
+            Ok(true)
         }
     }
 }
@@ -228,6 +225,32 @@ pub(crate) fn unresolved(reference: &PackageAudioRef) -> String {
             reference.id, reference.requirement
         )
     }
+}
+
+/// The version and pinned source of the file `path` of package `id` at
+/// `version`, or why they name no package file.
+fn named(id: &str, version: &str, path: &str) -> Result<(Version, String), String> {
+    let version = Version::parse(version)
+        .map_err(|err| format!("package version '{version}' is not a version: {err}"))?;
+    let source = pinned(id, &version, path);
+    if PackageAudioRef::parse(&source).is_none() {
+        return Err(format!(
+            "'{id}' and '{path}' do not name a package file (an id of letters, digits, '.', \
+             '-' and '_', and a clean relative path)"
+        ));
+    }
+    Ok((version, source))
+}
+
+/// Refuses a file of `len` bytes when that is more than one provided sample
+/// may be.
+fn within_limit(source: &str, len: usize) -> Result<(), String> {
+    if len > MAX_PROVIDED_BYTES {
+        return Err(format!(
+            "sample {source} is {len} bytes; a provided sample may be at most {MAX_PROVIDED_BYTES}"
+        ));
+    }
+    Ok(())
 }
 
 fn pinned(id: &str, version: &Version, path: &str) -> String {
