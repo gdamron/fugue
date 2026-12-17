@@ -234,16 +234,21 @@ fn a_write_that_can_change_a_note_loads_its_instrument_s_every_zone_first() {
         super::fill_reached(modules.clone(), |id, module| {
             super::written_reaches(id, module, module_id, key)
         })
+        .check(|_| false)
         .unwrap();
         assert_eq!(modules[0].1.holds_all(), loads, "{module_id}.{key}");
     }
 
     // A change loads them all, and leaves one holding all as it is.
     let (modules, _instrument) = built_pending("keys", &zones);
-    super::fill_reached(modules.clone(), |_, _| true).unwrap();
+    super::fill_reached(modules.clone(), |_, _| true)
+        .check(|_| false)
+        .unwrap();
     assert!(modules[0].1.holds_all());
     std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
-    super::fill_reached(modules, |_, _| true).unwrap();
+    super::fill_reached(modules, |_, _| true)
+        .check(|_| false)
+        .unwrap();
 }
 
 #[test]
@@ -252,8 +257,16 @@ fn a_write_whose_recording_is_gone_is_refused_naming_it() {
     let zones = two_zones(dir.path());
     let (modules, _instrument) = built_pending("keys", &zones);
     std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
-    let error = super::fill_reached(modules, |_, _| true).err().unwrap();
-    assert!(error.contains("zone-1.wav"), "{error}");
+    let unloaded = super::fill_reached(modules.clone(), |_, _| true);
+    let error = unloaded.check(|_| false).err().unwrap();
+    assert!(
+        error.contains("zone-1.wav") && error.contains("'keys'"),
+        "{error}"
+    );
+    // A change that removes or replaces it, or rewrites its recordings,
+    // goes through.
+    let unloaded = super::fill_reached(modules, |_, _| true);
+    assert!(unloaded.check(|id| id == "keys").is_ok());
 }
 
 #[test]
@@ -265,6 +278,7 @@ fn a_development_s_own_keys_may_alias_anything_and_load_every_zone() {
         super::fill_reached(modules.clone(), |id, module| {
             super::written_reaches(id, module, "piano", key)
         })
+        .check(|_| false)
         .unwrap();
         assert!(modules[0].1.holds_all(), "{key}");
     }

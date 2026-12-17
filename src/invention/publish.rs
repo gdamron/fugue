@@ -514,10 +514,11 @@ impl LiveGraph {
 
     /// Loads every recording of the piece's `"as_needed"` sample
     /// instruments before a change that could bring more of them into reach
-    /// (see `crate::invention::sample_loading`), with no lock held.
-    pub(crate) fn load_ahead(&self) -> Result<(), GraphCommandError> {
-        crate::invention::sample_loading::before_change(&self.state)
-            .map_err(GraphCommandError::ModuleBuildFailed)
+    /// (see `crate::invention::sample_loading`), with no lock held. What
+    /// did not load refuses the change unless it settles those instruments
+    /// ([`LoadedAhead::check`]).
+    pub(crate) fn load_ahead(&self) -> LoadedAhead {
+        LoadedAhead(crate::invention::sample_loading::before_change(&self.state))
     }
 
     fn change_on(&self, publisher: &Publisher) -> GraphChange {
@@ -663,7 +664,7 @@ impl LiveGraph {
         built_with: Option<&Arc<ModuleRegistry>>,
         edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
     ) -> Result<Committed, GraphCommandError> {
-        self.load_ahead()?;
+        let loaded = self.load_ahead();
         self.reclaim();
         let publisher = self.lock();
         if built_with.is_some_and(|registry| !self.registry.is_current(registry)) {
@@ -671,7 +672,10 @@ impl LiveGraph {
             return Err(GraphCommandError::TopologyMoved);
         }
         let mut change = self.change_on(&publisher);
-        if let Err(error) = edit(&mut change).and_then(|()| change.attach()) {
+        let edited = edit(&mut change)
+            .and_then(|()| loaded.check(&change, &[]))
+            .and_then(|()| change.attach());
+        if let Err(error) = edited {
             // The change's instances drop off the lock.
             drop(publisher);
             drop(change);
@@ -1073,5 +1077,33 @@ pub(crate) fn edge(from: &str, from_port: &str, to: &str, to_port: &str) -> Rout
         from_port: from_port.to_string(),
         to_module: to.to_string(),
         to_port: to_port.to_string(),
+    }
+}
+
+/// What a change loaded ahead of itself (see [`LiveGraph::load_ahead`]).
+pub(crate) struct LoadedAhead(crate::invention::sample_loading::Unloaded);
+
+impl LoadedAhead {
+    /// Loads ahead for a change to the runtime holding `state`.
+    pub(crate) fn of(state: &Mutex<RuntimeState>) -> Self {
+        Self(crate::invention::sample_loading::before_change(state))
+    }
+
+    /// Refuses `change` unless it removes or rebuilds each module whose
+    /// recordings did not load, or `writes` (module, key) rewrite its
+    /// recordings or its `loading`.
+    pub(crate) fn check(
+        self,
+        change: &GraphChange,
+        writes: &[(&str, &str)],
+    ) -> Result<(), GraphCommandError> {
+        let rewrites = |id: &str| {
+            (writes.iter()).any(|(module, key)| {
+                *module == id && (*key == "loading" || key.starts_with("asset."))
+            })
+        };
+        (self.0)
+            .check(|id| change.replaces(id) || rewrites(id))
+            .map_err(GraphCommandError::ModuleBuildFailed)
     }
 }

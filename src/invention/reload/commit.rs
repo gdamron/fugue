@@ -140,12 +140,15 @@ impl RunningInvention {
         added: Vec<BuiltModule>,
         writes: impl IntoIterator<Item = (&'a str, &'a str, &'a ControlValue)>,
     ) -> Result<PreparedChange, GraphCommandError> {
-        self.live.load_ahead()?;
+        let loaded = self.live.load_ahead();
         let mut change = self.live.begin();
         if change.base_generation != base_generation {
             return Err(GraphCommandError::TopologyMoved);
         }
-        let written = stage(&mut change, plan, swapped, added, writes)?;
+        let writes: Vec<_> = writes.into_iter().collect();
+        let keys: Vec<(&str, &str)> = writes.iter().map(|(id, key, _)| (*id, *key)).collect();
+        let written = stage(&mut change, plan, swapped, added, writes.iter().copied())?;
+        loaded.check(&change, &keys)?;
         let mut prepared = change.prepare()?;
         prepared.writes = written;
         Ok(prepared)

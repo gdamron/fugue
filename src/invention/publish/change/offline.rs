@@ -72,8 +72,8 @@ pub(crate) fn edit_offline_adopting(
 ) -> Result<Committed, GraphCommandError> {
     let (directory, module_ports, state) = mirrors;
     // What could come into reach loads first, with no lock held.
-    crate::invention::sample_loading::before_change(state)
-        .map_err(GraphCommandError::ModuleBuildFailed)?;
+    let loaded = crate::invention::publish::LoadedAhead::of(state);
+    let edit = |change: &mut GraphChange| edit(change).and_then(|()| loaded.check(change, &[]));
     let mut locked = lock_adopted(graph, settle)?;
     let (prepared, discarded) = prepare_offline(&mut locked, directory, edit);
     let prepared = match prepared {

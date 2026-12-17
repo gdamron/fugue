@@ -245,7 +245,7 @@ impl RenderEngine {
         }
         // Replayed requests reach the graph directly, past the writes that
         // load an "as_needed" instrument's zones first: load them all now.
-        super::sample_loading::before_change(&self.state)?;
+        super::sample_loading::before_change(&self.state).check(|_| false)?;
         self.replay = replay;
         Ok(())
     }

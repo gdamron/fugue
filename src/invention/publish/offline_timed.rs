@@ -137,8 +137,7 @@ pub(crate) fn queue_offline_adopting(
 ) -> Result<RequestId, QueueRefused> {
     let (surfaces, _, state, _) = targets;
     // What could come into reach loads first, with no lock held.
-    crate::invention::sample_loading::before_change(state)
-        .map_err(|error| QueueRefused::Queue(GraphCommandError::ModuleBuildFailed(error)))?;
+    let loaded = crate::invention::publish::LoadedAhead::of(state);
     let mut locked = graph.lock().unwrap();
     // Not retried: its one caller, the render engine, settles first, and
     // renders on the same thread, so none lands in between.
@@ -148,7 +147,15 @@ pub(crate) fn queue_offline_adopting(
     }
     let running = TopologyMirror::of(&locked.modules, &locked.edges);
     let mut writes = Vec::new();
-    let edit = |change: &mut GraphChange| edit(change).map(|staged| writes = staged);
+    let edit = |change: &mut GraphChange| {
+        let staged = edit(change)?;
+        let keys: Vec<(&str, &str)> = (staged.iter())
+            .map(|(id, key, _)| (id.as_str(), key.as_str()))
+            .collect();
+        loaded.check(change, &keys)?;
+        writes = staged;
+        Ok(())
+    };
     let (prepared, discarded) = prepare_offline(&mut locked, surfaces, edit);
     let mut prepared = match prepared {
         Ok(prepared) => prepared,

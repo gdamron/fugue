@@ -252,9 +252,44 @@ pub(crate) fn change_build<R, E>(
 /// Makes every `"as_needed"` instrument of the runtime load all its zones,
 /// before a change that could bring any into reach applies. Control
 /// thread; loads with no lock held.
-pub(crate) fn before_change(state: &Mutex<RuntimeState>) -> Result<(), String> {
+pub(crate) fn before_change(state: &Mutex<RuntimeState>) -> Unloaded {
     let modules = state.lock().unwrap().sample_loads.all();
     fill_reached(modules, |_, _| true)
+}
+
+/// The modules whose recordings a change could not load first, each with
+/// why. The change goes through only if it settles each of them.
+#[derive(Debug, Default)]
+#[must_use]
+pub(crate) struct Unloaded(Vec<(String, String)>);
+
+impl Unloaded {
+    /// Refuses the change unless, for each module whose recordings did
+    /// not load, `settles` says it removes or replaces the module or
+    /// rewrites its recordings or its `loading`.
+    pub(crate) fn check(self, settles: impl Fn(&str) -> bool) -> Result<(), String> {
+        (self.0.into_iter()).try_for_each(|(id, error)| unloadable(&id, &error, settles(&id)))
+    }
+}
+
+/// What a change does when the recordings of module `id` did not load:
+/// one that settles the module (see [`Unloaded::check`]) goes through, as
+/// it no longer plays them; any other is refused, naming the recording
+/// and how to recover. The one place this choice is made.
+fn unloadable(id: &str, error: &str, settles: bool) -> Result<(), String> {
+    match settles {
+        true => Ok(()),
+        false => Err(format!(
+            "module '{id}' could not load a recording it may now play: {error}. Restore the \
+             recording, or remove or replace '{id}', or change its recordings, then try again"
+        )),
+    }
+}
+
+/// Whether a write of `key` to instrument `id` settles it: it rewrites a
+/// recording or the instrument's `loading`.
+fn write_settles(module: &ModuleLoads, id: &str, key: &str) -> bool {
+    module.is_instrument(id) && (key == "loading" || key.starts_with("asset."))
 }
 
 /// The keys of an instrument that change no note it plays.
@@ -279,9 +314,13 @@ pub(crate) fn before_write(
         }
         state.sample_loads.all()
     };
+    let settled = (modules.iter())
+        .find(|(id, _)| id == module_id)
+        .is_some_and(|(id, module)| write_settles(module, id, key));
     fill_reached(modules, |id, module| {
         written_reaches(id, module, module_id, key)
     })
+    .check(|id| settled && id == module_id)
 }
 
 /// Whether a write to `module_id`'s `key` can bring a zone of the
@@ -292,17 +331,20 @@ fn written_reaches(id: &str, module: &ModuleLoads, module_id: &str, key: &str) -
 }
 
 /// Loads every zone of each module `reaches` names that does not hold
-/// them all yet.
+/// them all yet, keeping the modules whose recordings did not load.
 fn fill_reached(
     modules: Vec<(String, Arc<ModuleLoads>)>,
     reaches: impl Fn(&str, &ModuleLoads) -> bool,
-) -> Result<(), String> {
+) -> Unloaded {
+    let mut unloaded = Unloaded::default();
     for (id, module) in modules {
         if reaches(&id, &module) && !module.holds_all() {
-            module.fill_all()?;
+            if let Err(error) = module.fill_all() {
+                unloaded.0.push((id, error));
+            }
         }
     }
-    Ok(())
+    unloaded
 }
 
 /// Loads what each `"as_needed"` instrument of a document just built needs

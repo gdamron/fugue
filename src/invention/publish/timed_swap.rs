@@ -36,7 +36,7 @@ impl LiveGraph {
                 }
                 Err(error) => return Err(error),
             };
-            self.load_ahead()?;
+            let loaded = self.load_ahead();
             let mut change = self.begin();
             // A reload that committed another policy before `begin` is not
             // caught when the swap publishes; one after it is.
@@ -57,6 +57,7 @@ impl LiveGraph {
                 true => change.upsert_carried(id, built),
                 false => change.upsert(id, built),
             }
+            loaded.check(&change, &[])?;
             let prepared = change.prepare()?;
             // The swap's document change is the module's, which adopting
             // it records (see `commit_mirrors`): nothing more to retain.
