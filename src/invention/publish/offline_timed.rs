@@ -136,6 +136,9 @@ pub(crate) fn queue_offline_adopting(
     edit: impl FnOnce(&mut GraphChange) -> Result<Vec<Write>, GraphCommandError>,
 ) -> Result<RequestId, QueueRefused> {
     let (surfaces, _, state, _) = targets;
+    // What could come into reach loads first, with no lock held.
+    crate::invention::sample_loading::before_change(state)
+        .map_err(|error| QueueRefused::Queue(GraphCommandError::ModuleBuildFailed(error)))?;
     let mut locked = graph.lock().unwrap();
     // Not retried: its one caller, the render engine, settles first, and
     // renders on the same thread, so none lands in between.

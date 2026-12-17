@@ -10,15 +10,20 @@
 //! ([`SampleLoading`]).
 //!
 //! Every recording it loads is in before the first frame, so nothing
-//! waits once the music has started. An instrument built outside a
+//! waits once the music has started. A change that could bring another
+//! zone into reach makes the instrument load all its zones before the
+//! change applies ([`before_write`], [`before_change`]): an edit or a
+//! reload, a note played on it directly, or a write of its `loading`. An
+//! instrument built outside a
 //! document's build (by an edit, a reload or on its own) loads all its
 //! zones as it is built.
 
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 
+use super::state::RuntimeState;
 use crate::modules::sample_instrument::loading::InstrumentLoads;
 
 #[cfg(test)]
@@ -136,6 +141,10 @@ impl ModuleLoads {
     pub(crate) fn fill_all(&self) -> Result<(), String> {
         self.live().try_for_each(|(_, loads)| loads.fill_all())
     }
+
+    fn holds_all(&self) -> bool {
+        self.live().all(|(_, loads)| loads.holds_all())
+    }
 }
 
 /// A runtime's `"as_needed"` instruments, by the piece's module holding
@@ -232,6 +241,59 @@ pub(crate) fn change_build<R, E>(
         loads.fill_all().map_err(refused)?;
     }
     Ok((built, loads))
+}
+
+/// Makes every `"as_needed"` instrument of the runtime load all its zones,
+/// before a change that could bring any into reach applies. Control
+/// thread; loads with no lock held.
+pub(crate) fn before_change(state: &Mutex<RuntimeState>) -> Result<(), String> {
+    let modules = state.lock().unwrap().sample_loads.all();
+    fill_reached(modules, |_, _| true)
+}
+
+/// The keys of an instrument that change no note it plays.
+fn changes_no_note(key: &str) -> bool {
+    matches!(key, "release" | "note_off" | "level") || key.starts_with("level.")
+}
+
+/// Makes the `"as_needed"` instruments a write to `module_id`'s `key`
+/// could bring more zones into reach for load all their zones before it
+/// applies: a write to the module holding them, other than one that
+/// changes no note it plays. Refuses the write when a recording does not
+/// load, naming it. Control thread; loads with no lock held.
+pub(crate) fn before_write(
+    state: &Mutex<RuntimeState>,
+    module_id: &str,
+    key: &str,
+) -> Result<(), String> {
+    let modules = {
+        let state = state.lock().unwrap();
+        if state.sample_loads.is_empty() {
+            return Ok(());
+        }
+        state.sample_loads.all()
+    };
+    fill_reached(modules, |id, _| written_reaches(id, module_id, key))
+}
+
+/// Whether a write to `module_id`'s `key` can bring a zone of the
+/// instruments module `id` holds into reach.
+fn written_reaches(id: &str, module_id: &str, key: &str) -> bool {
+    id == module_id && !changes_no_note(key)
+}
+
+/// Loads every zone of each module `reaches` names that does not hold
+/// them all yet.
+fn fill_reached(
+    modules: Vec<(String, Arc<ModuleLoads>)>,
+    reaches: impl Fn(&str, &ModuleLoads) -> bool,
+) -> Result<(), String> {
+    for (id, module) in modules {
+        if reaches(&id, &module) && !module.holds_all() {
+            module.fill_all()?;
+        }
+    }
+    Ok(())
 }
 
 /// Loads what each `"as_needed"` instrument of a document just built needs

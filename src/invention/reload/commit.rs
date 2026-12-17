@@ -140,6 +140,7 @@ impl RunningInvention {
         added: Vec<BuiltModule>,
         writes: impl IntoIterator<Item = (&'a str, &'a str, &'a ControlValue)>,
     ) -> Result<PreparedChange, GraphCommandError> {
+        self.live.load_ahead()?;
         let mut change = self.live.begin();
         if change.base_generation != base_generation {
             return Err(GraphCommandError::TopologyMoved);

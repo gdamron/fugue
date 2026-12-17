@@ -512,6 +512,14 @@ impl LiveGraph {
         self.change_on(&publisher)
     }
 
+    /// Loads every recording of the piece's `"as_needed"` sample
+    /// instruments before a change that could bring more of them into reach
+    /// (see `crate::invention::sample_loading`), with no lock held.
+    pub(crate) fn load_ahead(&self) -> Result<(), GraphCommandError> {
+        crate::invention::sample_loading::before_change(&self.state)
+            .map_err(GraphCommandError::ModuleBuildFailed)
+    }
+
     fn change_on(&self, publisher: &Publisher) -> GraphChange {
         change_against(publisher, self.control_surfaces.clone(), &self.requests)
     }
@@ -655,6 +663,7 @@ impl LiveGraph {
         built_with: Option<&Arc<ModuleRegistry>>,
         edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
     ) -> Result<Committed, GraphCommandError> {
+        self.load_ahead()?;
         self.reclaim();
         let publisher = self.lock();
         if built_with.is_some_and(|registry| !self.registry.is_current(registry)) {

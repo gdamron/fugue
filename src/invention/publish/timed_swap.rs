@@ -36,6 +36,7 @@ impl LiveGraph {
                 }
                 Err(error) => return Err(error),
             };
+            self.load_ahead()?;
             let mut change = self.begin();
             // A reload that committed another policy before `begin` is not
             // caught when the swap publishes; one after it is.

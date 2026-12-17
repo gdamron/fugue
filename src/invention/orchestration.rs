@@ -274,6 +274,10 @@ impl RuntimeSnapshot {
         intent: ControlWriteIntent,
         options: WriteOptions,
     ) -> Result<ControlAck, GraphCommandError> {
+        // A write that could bring more zones of an "as_needed" sample
+        // instrument into reach waits for them to load.
+        crate::invention::sample_loading::before_write(&self.state, module_id, key)
+            .map_err(GraphCommandError::ControlError)?;
         let options = options.performing().announcing();
         // An event (a clock's reset) fires; there is no state to author.
         let ack = if intent.is_authoring() && !self.is_event(module_id, key) {

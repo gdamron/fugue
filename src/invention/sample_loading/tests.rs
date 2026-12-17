@@ -187,3 +187,65 @@ fn a_missing_recording_refuses_the_piece_either_way() {
         );
     }
 }
+
+/// The loads of an `"as_needed"` instrument over `zones` built as module
+/// `id` of a document's build, nothing loaded yet, with the instrument.
+fn built_pending(
+    id: &str,
+    zones: &Value,
+) -> (
+    Vec<(String, std::sync::Arc<super::ModuleLoads>)>,
+    crate::factory::ModuleBuildResult,
+) {
+    let registry = crate::ModuleRegistry::default();
+    let mut loads = indexmap::IndexMap::new();
+    let built = super::collect(|| {
+        super::module_build(id, &mut loads, || {
+            crate::invention::seeding::within_module(id, || {
+                registry.build("sample_instrument", 48_000, zones).unwrap()
+            })
+        })
+    })
+    .0;
+    (super::SampleLoads::of(loads).all(), built)
+}
+
+#[test]
+fn a_write_that_can_change_a_note_loads_its_instrument_s_every_zone_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let writes = [
+        ("keys", "release", false),
+        ("keys", "level.1", false),
+        ("keys", "note_off", false),
+        ("other", "note_on", false),
+        ("keys", "note_on", true),
+        ("keys", "loading", true),
+        ("keys", "asset.0", true),
+    ];
+    for (module_id, key, loads) in writes {
+        let (modules, _instrument) = built_pending("keys", &zones);
+        super::fill_reached(modules.clone(), |id, _| {
+            super::written_reaches(id, module_id, key)
+        })
+        .unwrap();
+        assert_eq!(modules[0].1.holds_all(), loads, "{module_id}.{key}");
+    }
+
+    // A change loads them all, and leaves one holding all as it is.
+    let (modules, _instrument) = built_pending("keys", &zones);
+    super::fill_reached(modules.clone(), |_, _| true).unwrap();
+    assert!(modules[0].1.holds_all());
+    std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
+    super::fill_reached(modules, |_, _| true).unwrap();
+}
+
+#[test]
+fn a_write_whose_recording_is_gone_is_refused_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let (modules, _instrument) = built_pending("keys", &zones);
+    std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
+    let error = super::fill_reached(modules, |_, _| true).err().unwrap();
+    assert!(error.contains("zone-1.wav"), "{error}");
+}
