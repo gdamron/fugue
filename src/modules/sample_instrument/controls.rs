@@ -1,7 +1,7 @@
 //! The SampleInstrument's controls, all declared, in a table built for each
 //! instrument since its zone count is fixed at build: `release`,
-//! `note_on`, `note_off`, and per zone `root_note.N`, `asset.N` and
-//! `level.N`. A zone past the count is no control at all.
+//! `note_on`, `note_off`, per zone `root_note.N`, `asset.N` and
+//! `level.N`, and `groups`. A zone past the count is no control at all.
 //!
 //! - `release` is the release fade in seconds, held within 0.001..30. One
 //!   of 0 or less is held at 0 and stops a note at once without a click:
@@ -20,6 +20,10 @@
 //!   adopted by the instrument at a block boundary; the zone audio it
 //!   replaces is retired off the audio thread.
 //! - `level.N` is a number the instrument clamps to 0..2.
+//! - `groups` reads back the group of zones the instrument was built with
+//!   (`all` for every zone). It is read as the instrument is built, so a
+//!   development can expose it for each instance to set, and a live write
+//!   is refused: a change takes an edit or reload of the piece.
 
 use std::sync::Arc;
 
@@ -32,6 +36,7 @@ use crate::modules::sample_loading::{AssetLoader, SampleData};
 use crate::payload::{Payload, Shared};
 use crate::ControlValue;
 
+use super::config::{group_names, ALL_GROUPS};
 use super::velocity::VelocityRange;
 
 /// One keymap zone as authored in config: a sample, the note it was
@@ -45,6 +50,8 @@ pub struct ZoneSpec {
     pub asset: String,
     pub level: f32,
     pub loop_spec: Option<LoopSpec>,
+    /// The group the zone belongs to, if any (see the module docs).
+    pub group: Option<String>,
 }
 
 /// A sustain loop authored in the source file's frame domain.
@@ -83,6 +90,7 @@ pub(super) enum InstrumentControl {
     RootNote(usize),
     Asset(usize),
     Level(usize),
+    Groups,
 }
 
 /// Controls before the zones' own.
@@ -90,7 +98,7 @@ const FIRST_ZONE_CONTROL: usize = 3;
 
 /// The index of `control` in the table of an instrument of `zones` zones:
 /// `release`, `note_on`, `note_off`, then each zone's `root_note`, `asset`
-/// and `level` in turn.
+/// and `level` in turn, then `groups`.
 pub(super) const fn index_of(control: InstrumentControl, zones: usize) -> ControlIndex {
     let index = match control {
         InstrumentControl::Release => 0,
@@ -99,6 +107,7 @@ pub(super) const fn index_of(control: InstrumentControl, zones: usize) -> Contro
         InstrumentControl::RootNote(zone) => FIRST_ZONE_CONTROL + zone,
         InstrumentControl::Asset(zone) => FIRST_ZONE_CONTROL + zones + zone,
         InstrumentControl::Level(zone) => FIRST_ZONE_CONTROL + 2 * zones + zone,
+        InstrumentControl::Groups => FIRST_ZONE_CONTROL + 3 * zones,
     };
     ControlIndex(index as u16)
 }
@@ -113,6 +122,9 @@ pub(super) fn control_at(index: ControlIndex, zones: usize) -> Option<Instrument
         _ => {}
     }
     let index = index - FIRST_ZONE_CONTROL;
+    if index == 3 * zones {
+        return Some(InstrumentControl::Groups);
+    }
     let (group, zone) = (index / zones.max(1), index % zones.max(1));
     match group {
         _ if zone >= zones => None,
@@ -123,8 +135,9 @@ pub(super) fn control_at(index: ControlIndex, zones: usize) -> Option<Instrument
     }
 }
 
-/// The most zones an instrument takes: one control index per zone control.
-pub(super) const MAX_ZONES: usize = (u16::MAX as usize - FIRST_ZONE_CONTROL) / 3;
+/// The most zones an instrument takes: one control index per zone control,
+/// and one for `groups` after them.
+pub(super) const MAX_ZONES: usize = (u16::MAX as usize - FIRST_ZONE_CONTROL - 1) / 3;
 
 /// How many scheduled notes an instrument takes between two blocks.
 pub(super) const NOTE_QUEUE: usize = 256;
@@ -162,11 +175,46 @@ const ZONE_AUDIO: PayloadCodec = PayloadCodec {
 };
 
 fn prepare_zone_audio(context: &ControlContext<'_>, value: &ControlValue) -> Prepared {
+    let Grouped { sounding, .. } = context.module::<Grouped>()?;
+    let zone = usize::from(context.position);
+    if !sounding.get(zone).copied().unwrap_or(true) {
+        return Err(format!(
+            "zone {zone} is outside the group the instrument was built with, so it never \
+             sounds and loads no recording"
+        ));
+    }
     let ZoneLoops(loops) = context.module::<ZoneLoops>()?;
     let loop_spec = loops.get(usize::from(context.position)).copied().flatten();
     let loader = context.module::<AssetLoader>()?;
     let audio = zone_audio(loader, value.as_string()?, loop_spec.as_ref())?;
     Ok((Payload::new(audio), value.clone()))
+}
+
+/// The instrument's groups, attached to the surface: each zone's place in
+/// the chosen group (whether it can sound), and every name `groups`
+/// takes, for its refusals.
+struct Grouped {
+    sounding: Vec<bool>,
+    names: Vec<String>,
+}
+
+/// The codec of `groups`: read only as the instrument is built, so every
+/// live write is refused, saying why.
+const GROUP_CHOICE: PayloadCodec = PayloadCodec {
+    prepare: prepare_groups,
+};
+
+fn prepare_groups(context: &ControlContext<'_>, value: &ControlValue) -> Prepared {
+    let Grouped { names, .. } = context.module::<Grouped>()?;
+    let name = value.as_string()?;
+    if !names.iter().any(|known| known == name) {
+        return Err(super::config::unknown_group(name, names));
+    }
+    Err(
+        "'groups' is read as the instrument is built: change it by an edit or a reload \
+         of the piece"
+            .into(),
+    )
 }
 
 const NOTE: DeclKind = DeclKind::Number {
@@ -230,6 +278,15 @@ fn table(zones: usize) -> ControlTable {
         )
         .clamped(0.0, 2.0)
         .indexed(count),
+        ControlDecl::payload(
+            "groups",
+            GROUP_CHOICE,
+            "Which group of zones the instrument builds and loads: \"all\" (the default), \
+             or the name a zone's `group` field gives; only that group's zones and those \
+             in no group sound and load their recordings. Set it in config or by an edit \
+             or reload; a live write is refused",
+        )
+        .read_at_build(),
     ];
     ControlTable::built(decls)
         .expect("an instrument's table is valid for every zone count it takes")
@@ -242,15 +299,22 @@ pub(super) struct BuiltControls {
     pub(super) cells: Arc<ControlCells>,
     pub(super) surface: DeclaredSurface,
     pub(super) audio: Vec<Shared<ZoneAudio>>,
+    /// Whether each zone can sound: it is in the chosen group or in none.
+    pub(super) sounding: Vec<bool>,
 }
 
-/// Builds an instrument's controls from its zone specs, loading every
-/// sample here (decoding and loop scaling happen on this thread,
-/// under its build lock).
+/// Builds an instrument's controls from its zone specs, loading the
+/// sample of every zone that can sound here (decoding and loop scaling
+/// happen on this thread, under its build lock): with a group named
+/// (`groups`), the zones in it and those in none; with `None`, every zone.
+/// A zone outside the group holds no audio and is never chosen. Without
+/// `load`, no zone loads (an instrument built only to read its controls).
 pub(super) fn build(
     sample_rate: u32,
     release: f32,
     specs: &[ZoneSpec],
+    groups: Option<&str>,
+    load: bool,
 ) -> Result<BuiltControls, String> {
     let zones = specs.len();
     if zones > MAX_ZONES {
@@ -259,10 +323,20 @@ pub(super) fn build(
         ));
     }
     let loader = AssetLoader::current(sample_rate);
+    let sounding: Vec<bool> = (specs.iter())
+        .map(|spec| groups.is_none() || spec.group.is_none() || spec.group.as_deref() == groups)
+        .collect();
     let mut audio = Vec::with_capacity(zones);
+    let silent = Arc::new(SampleData::empty(sample_rate));
     for (index, spec) in specs.iter().enumerate() {
-        let loaded = zone_audio(&loader, &spec.asset, spec.loop_spec.as_ref())
-            .map_err(|err| format!("zones[{}]: {}", index, err))?;
+        let loaded = match load && sounding[index] {
+            true => zone_audio(&loader, &spec.asset, spec.loop_spec.as_ref())
+                .map_err(|err| format!("zones[{}]: {}", index, err))?,
+            false => ZoneAudio {
+                sample: silent.clone(),
+                loop_region: None,
+            },
+        };
         audio.push(Shared::new(loaded));
     }
 
@@ -276,7 +350,8 @@ pub(super) fn build(
         .into_iter()
         .chain(roots)
         .chain(unheld)
-        .chain(levels);
+        .chain(levels)
+        .chain([RtValue::Bool(false)]);
     let reserve = EventReserve {
         control: index_of(InstrumentControl::NoteOff, zones),
         places: NOTE_OFF_RESERVE,
@@ -290,15 +365,22 @@ pub(super) fn build(
     for (zone, spec) in specs.iter().enumerate() {
         surface.show_payload(&format!("asset.{zone}"), spec.asset.as_str().into());
     }
+    surface.show_payload("groups", groups.unwrap_or(ALL_GROUPS).into());
     let loops = ZoneLoops(specs.iter().map(|spec| spec.loop_spec).collect());
+    let grouped = Grouped {
+        names: group_names(specs),
+        sounding: sounding.clone(),
+    };
     let surface = surface
         .with_context(Arc::new(loader))
-        .with_context(Arc::new(loops));
+        .with_context(Arc::new(loops))
+        .with_context(Arc::new(grouped));
     Ok(BuiltControls {
         table,
         cells,
         surface,
         audio,
+        sounding,
     })
 }
 

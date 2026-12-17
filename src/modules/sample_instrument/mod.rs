@@ -42,6 +42,22 @@
 //!   zones' `level`s.
 //! - `asset` (required), `level` (default 1), `loop`: the sample, its
 //!   level and its sustain loop.
+//! - `group`: a name the zone is grouped under (a piano's dynamic, a string
+//!   instrument's articulation, a drum machine's kit). A zone is in at most
+//!   one group.
+//!
+//! # Groups
+//!
+//! `groups` chooses which zones the instrument builds and loads: `"all"`
+//! (the default) or one group's name. With a group named, only that
+//! group's zones and the zones in no group can sound, and only their
+//! recordings load; every note resolves among them by the usual rule (the
+//! nearest key, then the nearest velocity range), so none is silent. The
+//! other zones keep their places, so per-zone controls keep their numbers,
+//! but hold no audio and are never chosen. A name no zone carries is
+//! refused, listing those they do. It is read as the instrument is built: a
+//! development can expose it under a name of its own for each instance to
+//! set, and a live write is refused.
 //!
 //! ```json
 //! "zones": [
@@ -79,7 +95,8 @@
 //! # Controls
 //!
 //! All declared (see `controls`): `release`, the `note_on` / `note_off`
-//! events, and per zone `root_note.N` (fixed), `asset.N` and `level.N`. A
+//! events, per zone `root_note.N` (fixed), `asset.N` and `level.N`, and
+//! `groups` (read at build). A
 //! note written by a control thread is a request, applied at a block
 //! boundary in the order sent; a scheduler's notes are queued, every one
 //! kept, so a chord at one step plays whole (see `controls`).
@@ -133,6 +150,7 @@ pub struct SampleInstrumentFactory;
 const TYPE_ID: &str = "sample_instrument";
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
+const GROUPS: ConfigKey = ConfigKey::text("groups");
 
 impl ModuleFactory for SampleInstrumentFactory {
     fn type_id(&self) -> &'static str {
@@ -140,7 +158,7 @@ impl ModuleFactory for SampleInstrumentFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        const { &[VOICE_COUNT, RELEASE, ConfigKey::json("zones")] }
+        const { &[VOICE_COUNT, RELEASE, ConfigKey::json("zones"), GROUPS] }
     }
 
     fn build(
@@ -148,29 +166,53 @@ impl ModuleFactory for SampleInstrumentFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let (specs, voices, release) = parse_config(config)?;
-        let built = controls::build(sample_rate, release, &specs)?;
-        // A recorded `level.N` write is later than the zone's authored
-        // level, so it wins; a `root_note.N` is refused, as a live write is.
-        crate::factory::apply_control_keys(&built.surface, config, |key| {
-            key.starts_with("level.") || key.starts_with("root_note.")
-        })?;
-        let instrument = SampleInstrument::new(
-            built.table,
-            built.cells,
-            &specs,
-            built.audio,
-            voices,
-            sample_rate,
-        );
-
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(instrument)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(built.surface)),
-            sink: None,
-        })
+        build(sample_rate, config, true)
     }
+
+    /// Its controls are the same whatever it loads, so a probe loads none.
+    fn build_for_probe(
+        &self,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        build(sample_rate, config, false)
+    }
+}
+
+/// An instrument built from `config`, loading the recordings of the zones
+/// that can sound unless `load` is false (see [`controls::build`]).
+fn build(
+    sample_rate: u32,
+    config: &serde_json::Value,
+    load: bool,
+) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+    let config::Parsed {
+        specs,
+        voices,
+        release,
+        groups,
+    } = parse_config(config)?;
+    let built = controls::build(sample_rate, release, &specs, groups.as_deref(), load)?;
+    // A recorded `level.N` write is later than the zone's authored
+    // level, so it wins; a `root_note.N` is refused, as a live write is.
+    crate::factory::apply_control_keys(&built.surface, config, |key| {
+        key.starts_with("level.") || key.starts_with("root_note.")
+    })?;
+    let instrument = SampleInstrument::new(
+        built.table,
+        built.cells,
+        &specs,
+        (built.audio, built.sounding),
+        voices,
+        sample_rate,
+    );
+
+    Ok(ModuleBuildResult {
+        module: GraphModule::Module(Box::new(instrument)),
+        handles: Vec::new(),
+        control_surface: Some(Arc::new(built.surface)),
+        sink: None,
+    })
 }
 
 pub struct SampleInstrument {
@@ -216,16 +258,17 @@ impl SampleInstrument {
         table: ControlTable,
         cells: Arc<ControlCells>,
         specs: &[ZoneSpec],
-        audio: Vec<Shared<ZoneAudio>>,
+        (audio, sounding): (Vec<Shared<ZoneAudio>>, Vec<bool>),
         voices: usize,
         sample_rate: u32,
     ) -> Self {
         // A note_on request, applied on the audio thread, reads a frequency.
         crate::music::force_frequencies();
         let zone_count = audio.len();
-        let zones = (audio.into_iter().zip(specs))
-            .map(|(audio, spec)| ZoneRuntime {
+        let zones = (audio.into_iter().zip(specs).zip(sounding))
+            .map(|((audio, spec), sounding)| ZoneRuntime {
                 audio,
+                sounding,
                 key_low: spec.key_low,
                 key_high: spec.key_high,
                 velocity: spec.velocity,

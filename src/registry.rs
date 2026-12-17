@@ -190,8 +190,8 @@ impl ModuleRegistry {
         matches!(self.mode, BuildMode::Live)
     }
 
-    /// A throwaway instance of `type_id` at `config`, built to validate
-    /// (see [`ModuleFactory::build_for_validation`]) without the checks of
+    /// A throwaway instance of `type_id` at `config`, built to probe (see
+    /// [`ModuleFactory::build_for_probe`]) without the checks of
     /// [`Self::build`], to ask it about its controls; `None` when it does
     /// not build.
     pub(crate) fn probe(
@@ -201,7 +201,7 @@ impl ModuleRegistry {
         config: &serde_json::Value,
     ) -> Option<ModuleBuildResult> {
         let factory = self.factories.get(type_id)?;
-        factory.build_for_validation(sample_rate, config).ok()
+        factory.build_for_probe(sample_rate, config).ok()
     }
 
     /// Returns true if a factory is registered for the given type.
