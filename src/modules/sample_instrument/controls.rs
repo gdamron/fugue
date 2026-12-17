@@ -23,7 +23,7 @@
 //! - `groups` reads back the group of zones the instrument was built with
 //!   (`all` for every zone). It is read as the instrument is built, so a
 //!   development can expose it for each instance to set, and a live write
-//!   is refused: a change takes an edit or reload of the piece.
+//!   is refused: a change takes a reload of the piece or a module swap.
 
 use std::sync::Arc;
 
@@ -211,8 +211,9 @@ fn prepare_groups(context: &ControlContext<'_>, value: &ControlValue) -> Prepare
         return Err(super::config::unknown_group(name, names));
     }
     Err(
-        "'groups' is read as the instrument is built: change it by an edit or a reload \
-         of the piece"
+        "'groups' is read as the instrument is built, so no write changes it: edit \
+         the piece's document and reload it, or swap the module for one with the new \
+         config"
             .into(),
     )
 }
