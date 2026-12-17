@@ -106,6 +106,9 @@ impl RunningInvention {
     /// What the piece's `"as_needed"` sample instruments hold (see
     /// [`crate::SampleLoading`]); all zeros when none is.
     pub fn sample_loading(&self) -> crate::SampleLoading {
-        self.state.lock().unwrap().sample_loads.report()
+        // Read off the state lock: an instrument loading holds its own
+        // lock through a decode.
+        let loads = self.state.lock().unwrap().sample_loads.clone();
+        loads.report()
     }
 }
