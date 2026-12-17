@@ -40,9 +40,9 @@ use crate::audio_thread::ControlLock;
 use crate::modules::sample_instrument::loading::InstrumentLoads;
 
 mod plan;
-mod reach;
 #[cfg(test)]
 mod planning_tests;
+mod reach;
 #[cfg(test)]
 mod tests;
 
