@@ -291,6 +291,9 @@ impl RuntimeSnapshot {
             }
             ack
         };
+        if !ack.lost {
+            crate::invention::sample_loading::after_write(&self.state, module_id, key);
+        }
         // Those that applied earlier go first.
         self.announce_applied();
         // One submitted as a request is announced once it applies, maybe

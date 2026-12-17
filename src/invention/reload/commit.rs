@@ -369,6 +369,9 @@ pub(crate) fn write_updates(
     let mut kept = Vec::new();
     for (module_id, key, value) in control_updates {
         let written = snapshot.set_control_committed((&module_id, &key), value, contested);
+        if written.is_ok() {
+            crate::invention::sample_loading::after_write(&snapshot.state, &module_id, &key);
+        }
         if let Err(error) = written {
             // The topology is already published; the module keeps its
             // previous value rather than failing a change that landed.

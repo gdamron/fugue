@@ -451,12 +451,12 @@ impl GraphChange {
         std::mem::take(&mut self.discarded)
     }
 
-    /// Removes module `id` and its connections; a missing id is a no-op.
     /// Whether this change removes module `id` or builds it anew.
     pub(crate) fn replaces(&self, id: &str) -> bool {
         self.built.contains_key(id) || !self.contains(id)
     }
 
+    /// Removes module `id` and its connections; a missing id is a no-op.
     pub(crate) fn remove(&mut self, id: &str) {
         if self.contains(id) {
             if let Some(removed) = self.built.shift_remove(id) {

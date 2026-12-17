@@ -286,6 +286,22 @@ fn unloadable(id: &str, error: &str, settles: bool) -> Result<(), String> {
     }
 }
 
+/// Records a write of `key` to module `id` that was taken: a recording
+/// written to a zone of an `"as_needed"` instrument is what the zone
+/// holds from then on. Control thread.
+pub(crate) fn after_write(state: &Mutex<RuntimeState>, id: &str, key: &str) {
+    let Some(zone) = key
+        .strip_prefix("asset.")
+        .and_then(|zone| zone.parse().ok())
+    else {
+        return;
+    };
+    let module = state.lock().unwrap().sample_loads.modules.get(id).cloned();
+    if let Some(module) = module.filter(|module| module.is_instrument(id)) {
+        module.live().for_each(|(_, loads)| loads.written(zone));
+    }
+}
+
 /// Whether a write of `key` to instrument `id` settles it: it rewrites a
 /// recording or the instrument's `loading`.
 fn write_settles(module: &ModuleLoads, id: &str, key: &str) -> bool {

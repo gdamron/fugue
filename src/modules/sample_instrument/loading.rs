@@ -210,6 +210,14 @@ impl InstrumentLoads {
         (named.len(), holding.len())
     }
 
+    /// Records that `zone` holds a recording written to it (`asset.N`),
+    /// so no later fill loads the one it was built with.
+    pub(crate) fn written(&self, zone: usize) {
+        if let Some(held) = self.held.lock().unwrap().0.get_mut(zone) {
+            *held = true;
+        }
+    }
+
     /// Whether every zone is held.
     pub(crate) fn holds_all(&self) -> bool {
         self.held.lock().unwrap().0.iter().all(|held| *held)
