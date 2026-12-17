@@ -644,3 +644,31 @@ fn a_replayed_log_loads_every_zone_before_it_plays() {
     assert_eq!(engine.replay_refused(), 0);
     assert_eq!(engine.sample_loading().missed_notes, 0);
 }
+
+#[test]
+fn a_lane_an_instance_only_repatterns_is_still_planned_and_a_ranged_tempo_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    // A key that moves no timing: the copy plays the instance's own notes.
+    let mut document: Value = serde_json::from_str(&riff_piece(&zones, json!({}))).unwrap();
+    let definition = &mut document["developments"][0]["definition"];
+    (definition["controls"].as_array_mut().unwrap())
+        .push(json!({ "name": "notes", "module": "seq", "control": "root_note" }));
+    document["modules"][0]["config"] = json!({ "notes": 72 });
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 1);
+    rendered(&mut engine, 2 * 48_000);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+
+    // A tempo alias whose range holds the clock below its config.
+    let mut document: Value = serde_json::from_str(&riff_piece(&zones, json!({}))).unwrap();
+    let definition = &mut document["developments"][0]["definition"];
+    (definition["controls"].as_array_mut().unwrap()).push(json!({
+        "name": "tempo", "module": "clock", "control": "bpm",
+        "range": { "min": 30, "max": 60 }
+    }));
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 2);
+}

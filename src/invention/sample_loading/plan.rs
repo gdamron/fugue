@@ -369,21 +369,31 @@ impl Tracer {
     }
 }
 
-/// Whether module `id` of the innermost document of `chain` starts at a
-/// value its instance sets, rather than as its definition has it: a
-/// control the instance's config sets (or one an outer instance's sets
-/// through it) reaches it.
+/// The keys that decide how long a lane or a clock takes to turn.
+const TIMING: &[&str] = &["step_count", "mode", "cells", "follow_cell_length", "bpm"];
+
+/// Whether module `id` of the innermost document of `chain` may start
+/// timed otherwise than its config says: a control reaching one of its
+/// timing keys is set by an instance's config (or by an outer instance's,
+/// through an alias), or starts within a range its alias declares. What
+/// the module plays is the copy's to find; only its timing is read here.
 fn configured_by_instance(chain: &Chain<'_>, id: &str) -> bool {
+    use crate::invention::format::DevelopmentControl;
+    // An alias holds its start within its range, or maps it onto its
+    // target's: it starts its target, set or not.
+    let starts = |alias: &DevelopmentControl, set: &HashSet<&str>| {
+        set.contains(alias.name.as_str()) || alias.range.is_some() || alias.target_range.is_some()
+    };
     let mut configured: HashSet<&str> = HashSet::new();
     for pair in chain.windows(2) {
         let (outer, inner) = (pair[0], pair[1]);
         let Some(instance) = find(outer.document, inner.id) else {
             return true;
         };
-        // The aliases of the outer definition the configured names reach
-        // on this instance, then the instance's own config.
+        // What the outer aliases start on this instance, then the
+        // instance's own config.
         let mut next: HashSet<&str> = (outer.document.controls.iter())
-            .filter(|alias| alias.module == inner.id && configured.contains(alias.name.as_str()))
+            .filter(|alias| alias.module == inner.id && starts(alias, &configured))
             .map(|alias| alias.control.as_str())
             .collect();
         if let Some(config) = instance.config.as_object() {
@@ -394,8 +404,9 @@ fn configured_by_instance(chain: &Chain<'_>, id: &str) -> bool {
     let Some(level) = chain.last() else {
         return true;
     };
-    (level.document.controls.iter())
-        .any(|alias| alias.module == id && configured.contains(alias.name.as_str()))
+    (level.document.controls.iter()).any(|alias| {
+        alias.module == id && TIMING.contains(&alias.control.as_str()) && starts(alias, &configured)
+    })
 }
 
 /// The piece's module that holds module `id` of the innermost document.
