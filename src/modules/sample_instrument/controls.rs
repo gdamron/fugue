@@ -283,8 +283,8 @@ fn table(zones: usize) -> ControlTable {
             GROUP_CHOICE,
             "Which group of zones the instrument builds and loads: \"all\" (the default), \
              or the name a zone's `group` field gives; only that group's zones and those \
-             in no group sound and load their recordings. Set it in config or by an edit \
-             or reload; a live write is refused",
+             in no group sound and load their recordings. Set it in config; a change \
+             takes a reload of the piece, and a live write is refused",
         )
         .read_at_build(),
     ];
