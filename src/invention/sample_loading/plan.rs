@@ -41,6 +41,8 @@ const PASSING: &[&str] = &["curve", "sustain"];
 pub(super) struct Plan {
     pub(super) seconds: f64,
     pub(super) sources: Vec<String>,
+    /// The piece's module holding its clock.
+    pub(super) clock: String,
 }
 
 /// A clock output's gates, in eighths of a beat apart.
@@ -96,12 +98,17 @@ fn knowable<'a>(level: &Level<'a>, seen: &mut HashSet<&'a str>) -> bool {
         if UNKNOWABLE.contains(&kind) {
             return false;
         }
+        // The planning copy keeps a development whole: one that records or
+        // streams would do so twice.
+        if !level.id.is_empty() && kind != "dac" && level.registry.is_sink(kind) {
+            return false;
+        }
         match level.registry.development(kind) {
             Some(factory) if seen.insert(kind) => knowable(
                 &Level {
                     document: &factory.definition,
                     registry: &factory.registry,
-                    id: "",
+                    id: kind,
                 },
                 seen,
             ),
@@ -167,6 +174,9 @@ struct Tracer {
     /// The clock: where it is, and its tempo.
     clock: Option<(String, f64)>,
     sources: HashSet<String>,
+    /// What is being traced now, by path and port: met again, the signal
+    /// feeds back into itself.
+    tracing: HashSet<(String, Option<String>)>,
 }
 
 impl Tracer {
@@ -175,6 +185,19 @@ impl Tracer {
     /// and all of it is known, `Some(false)` when nothing does, `None` when
     /// any of it is unknowable.
     fn feeds(&mut self, chain: &Chain<'_>, id: &str, port: Option<&str>) -> Option<bool> {
+        let key = (
+            format!("into {}", path_of(chain, id)),
+            port.map(str::to_string),
+        );
+        if !self.tracing.insert(key.clone()) {
+            return None;
+        }
+        let fed = self.feeds_once(chain, id, port);
+        self.tracing.remove(&key);
+        fed
+    }
+
+    fn feeds_once(&mut self, chain: &Chain<'_>, id: &str, port: Option<&str>) -> Option<bool> {
         let level = *chain.last()?;
         let mut fed = false;
         for connection in into(level.document, id) {
@@ -197,6 +220,19 @@ impl Tracer {
 
     /// Traces output `port` of module `id` of the innermost document.
     fn source(&mut self, chain: &Chain<'_>, id: &str, port: Option<&str>) -> Option<()> {
+        let key = (
+            format!("from {}", path_of(chain, id)),
+            port.map(str::to_string),
+        );
+        if !self.tracing.insert(key.clone()) {
+            return None;
+        }
+        let traced = self.source_once(chain, id, port);
+        self.tracing.remove(&key);
+        traced
+    }
+
+    fn source_once(&mut self, chain: &Chain<'_>, id: &str, port: Option<&str>) -> Option<()> {
         let level = *chain.last()?;
         let spec = find(level.document, id)?;
         self.sources.insert(top_id(chain, id));
@@ -220,6 +256,9 @@ impl Tracer {
 
     /// A lane: only its clock may be patched, from a clock.
     fn lane(&mut self, chain: &Chain<'_>, spec: &ModuleSpec) -> Option<()> {
+        if configured_by_instance(chain, &spec.id) {
+            return None;
+        }
         let level = *chain.last()?;
         let mut eighths = None;
         for connection in into(level.document, &spec.id) {
@@ -281,6 +320,9 @@ impl Tracer {
         let spec = find(level.document, id)?;
         let port = port?;
         if spec.module_type == "clock" {
+            if configured_by_instance(chain, id) {
+                return None;
+            }
             let unpatched = into(level.document, id).next().is_none()
                 && (chain.len() == 1 || !level.document.inputs.iter().any(|i| i.to == id));
             let bpm = match spec.config.get("bpm") {
@@ -310,7 +352,8 @@ impl Tracer {
 
     /// The plan, when the lanes turn together within the preview's limit.
     fn plan(self) -> Option<Plan> {
-        let (_, bpm) = self.clock?;
+        let (clock, bpm) = self.clock?;
+        let clock = clock.split('/').next()?.to_string();
         let once = self.lanes.iter().map(|lane| lane.once).max()?;
         let mut turn: u64 = 1;
         for lane in &self.lanes {
@@ -321,8 +364,38 @@ impl Tracer {
         (seconds <= MAX_SECONDS as f64).then(|| Plan {
             seconds,
             sources: self.sources.into_iter().collect(),
+            clock,
         })
     }
+}
+
+/// Whether module `id` of the innermost document of `chain` starts at a
+/// value its instance sets, rather than as its definition has it: a
+/// control the instance's config sets (or one an outer instance's sets
+/// through it) reaches it.
+fn configured_by_instance(chain: &Chain<'_>, id: &str) -> bool {
+    let mut configured: HashSet<&str> = HashSet::new();
+    for pair in chain.windows(2) {
+        let (outer, inner) = (pair[0], pair[1]);
+        let Some(instance) = find(outer.document, inner.id) else {
+            return true;
+        };
+        // The aliases of the outer definition the configured names reach
+        // on this instance, then the instance's own config.
+        let mut next: HashSet<&str> = (outer.document.controls.iter())
+            .filter(|alias| alias.module == inner.id && configured.contains(alias.name.as_str()))
+            .map(|alias| alias.control.as_str())
+            .collect();
+        if let Some(config) = instance.config.as_object() {
+            next.extend(config.keys().map(String::as_str));
+        }
+        configured = next;
+    }
+    let Some(level) = chain.last() else {
+        return true;
+    };
+    (level.document.controls.iter())
+        .any(|alias| alias.module == id && configured.contains(alias.name.as_str()))
 }
 
 /// The piece's module that holds module `id` of the innermost document.

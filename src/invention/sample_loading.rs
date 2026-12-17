@@ -29,6 +29,7 @@
 //! zones as it is built.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -420,7 +421,17 @@ pub(crate) fn settle(
         plans.values().map(|plan| plan.seconds).reduce(f64::max),
     ) {
         (Some(document), Some(seconds)) => {
-            reach::run(document, runtime.sample_rate, seed, seconds).unwrap_or_default()
+            let holders: HashSet<String> = (plans.keys())
+                .filter_map(|path| path.split('/').next().map(str::to_string))
+                .collect();
+            let mut keep = holders.clone();
+            for plan in plans.values() {
+                keep.extend(plan.sources.iter().cloned());
+                keep.insert(plan.clock.clone());
+            }
+            reach::pruned(document, &keep, &holders)
+                .and_then(|copy| reach::run(&copy, runtime.sample_rate, seed, seconds))
+                .unwrap_or_default()
         }
         _ => Default::default(),
     };

@@ -519,3 +519,128 @@ fn a_piece_whose_notes_cannot_be_known_loads_everything() {
     // left, played by the lane alone, loads everything too.
     assert_eq!((report.recordings_named, report.recordings_held), (6, 6));
 }
+
+/// A development of its own clock, a lane over both zones and an
+/// `"as_needed"` instrument, exposing the lane's length as `steps`; the
+/// lane's first four steps play only the low zone.
+fn riff_piece(zones: &Value, config: Value) -> String {
+    let pattern: Vec<Value> = [0, 3, 7, 0, 24, 27, 24, 3]
+        .iter()
+        .map(|note| json!({ "note": note }))
+        .collect();
+    let definition = json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": 240 } },
+            { "id": "seq", "type": "step_sequencer",
+              "config": { "root_note": 48, "step_count": 4, "pattern": pattern } },
+            { "id": "keys", "type": "sample_instrument", "config": zones }
+        ],
+        "connections": [
+            wire("clock", "beat", "seq", "clock"),
+            wire("seq", "gate", "keys", "gate"),
+            wire("seq", "frequency", "keys", "frequency")
+        ],
+        "outputs": [{ "name": "audio", "from": "keys", "from_port": "audio_left" }],
+        "controls": [{ "name": "steps", "module": "seq", "control": "step_count" }]
+    });
+    json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "riff", "definition": definition }],
+        "modules": [
+            { "id": "riff", "type": "riff", "config": config },
+            { "id": "out", "type": "dac", "config": {} }
+        ],
+        "connections": [wire("riff", "audio", "out", "audio_left")]
+    })
+    .to_string()
+}
+
+#[test]
+fn a_lane_an_instance_sets_is_not_timed_from_its_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&riff_piece(&zones, json!({}))).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 1);
+    // Lengthened by its instance, it reaches the high zone too.
+    let mut engine = RenderEngine::new(48_000);
+    engine
+        .load_json(&riff_piece(&zones, json!({ "steps": 8 })))
+        .unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 2);
+    rendered(&mut engine, 4 * 48_000);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+}
+
+#[test]
+fn a_note_path_feeding_back_into_itself_loads_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+    let modules = document["modules"].as_array_mut().unwrap();
+    modules.push(json!({ "id": "a", "type": "curve", "config": {} }));
+    modules.push(json!({ "id": "b", "type": "curve", "config": {} }));
+    let connections = document["connections"].as_array_mut().unwrap();
+    connections
+        .retain(|connection| connection["to"] != "solo" || connection["to_port"] != "frequency");
+    connections.extend([
+        wire("seq", "frequency", "a", "value"),
+        wire("b", "value", "a", "value"),
+        wire("a", "value", "b", "value"),
+        wire("a", "value", "solo", "frequency"),
+    ]);
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    // The instance on the left still loads only the low zone.
+    assert_eq!(engine.sample_loading().recordings_held, 5);
+}
+
+#[test]
+fn planning_a_piece_records_nothing_before_it_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let take = dir.path().join("take.wav");
+    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+    (document["modules"].as_array_mut().unwrap()).push(json!({
+        "id": "rec", "type": "audio_file_sink", "config": { "path": take.to_str().unwrap() }
+    }));
+    (document["connections"].as_array_mut().unwrap()).push(wire(
+        "solo",
+        "audio_left",
+        "rec",
+        "audio_left",
+    ));
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 4);
+    assert!(!take.exists(), "the planning copy recorded the piece");
+}
+
+#[test]
+fn a_replayed_log_loads_every_zone_before_it_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&low_piece(&zones, "as_needed")).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 4);
+    // A transposition into the high zone, replayed at the first frame.
+    let log = crate::RequestLog {
+        sample_rate: 48_000,
+        block_size: engine.block_size(),
+        requests: vec![crate::LoggedRequest {
+            sample: 0,
+            module_id: "seq".into(),
+            key: "root_note".into(),
+            value: crate::LoggedValue::Integer(72),
+            due: None,
+            beat: None,
+        }],
+        ..crate::RequestLog::default()
+    };
+    engine.replay(&log).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 6);
+    rendered(&mut engine, 48_000);
+    assert_eq!(engine.replay_refused(), 0);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+}
