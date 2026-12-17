@@ -98,6 +98,15 @@ fn a_note_from_another_group_sounds_as_loud_as_the_full_instrument_plays_it() {
 }
 
 #[test]
+fn a_mistyped_loudness_scales_a_note_at_most_sixteen_times() {
+    let mut config = layered(Some("soft"), None);
+    config["zones"][0]["loudness"] = 0.001.into();
+    config["zones"][1]["loudness"] = 1.0.into();
+    let strike = struck(config, 0.8);
+    assert!((strike - 0.8 * 0.25 * 16.0).abs() < TOL, "{strike}");
+}
+
+#[test]
 fn a_zone_loudness_must_be_positive() {
     for loudness in [
         serde_json::json!(0.0),

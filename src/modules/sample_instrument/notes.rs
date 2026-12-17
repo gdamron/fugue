@@ -17,6 +17,10 @@
 use super::voice::{note_from_freq, resolve_zone, Voice};
 use super::SampleInstrument;
 
+/// How far a stand-in note is scaled at most, either way: 24 dB, past the
+/// ten times between a recorded piano's softest and loudest takes of a key.
+const STAND_IN_RANGE: f32 = 16.0;
+
 impl SampleInstrument {
     /// Starts a note, returning the voice it took.
     pub(super) fn note_on(&mut self, freq: f32, velocity: f32) -> Option<usize> {
@@ -56,7 +60,8 @@ impl SampleInstrument {
     /// With a group named, how much louder the full instrument plays a note
     /// than `zone`, which plays it here: the zone the full instrument would
     /// play's loudness times level over `zone`'s, when both state their
-    /// loudness, else 1.
+    /// loudness, else 1. Held within [`STAND_IN_RANGE`] of 1, so a
+    /// mistyped loudness cannot make a blast.
     fn stand_in(&self, note: u8, velocity: f32, zone: usize) -> f32 {
         if !self.grouped {
             return 1.0;
@@ -70,7 +75,8 @@ impl SampleInstrument {
         }
         let level = self.levels[zone];
         match level > 0.0 {
-            true => full_loudness * self.levels[full] / (loudness * level),
+            true => (full_loudness * self.levels[full] / (loudness * level))
+                .clamp(1.0 / STAND_IN_RANGE, STAND_IN_RANGE),
             false => 1.0,
         }
     }
