@@ -19,10 +19,15 @@
 //! enough to tell the same file provided again from other bytes.
 //! Everything here runs on a control thread: providing, resolving and
 //! reading the frames all happen while a module builds or a write loads.
+//!
+//! An engine can also take a file another engine decoded, as its frames
+//! (see [`in_pieces`]), and holds it the same way.
 
 // Only the browser engine provides and resolves; native builds read the
 // package cache, and reach this only through tests.
 #![cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+
+pub(crate) mod in_pieces;
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};

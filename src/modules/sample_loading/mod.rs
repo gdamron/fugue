@@ -28,6 +28,9 @@ pub(crate) use asset::LOADS;
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use asset::{AssetLoader, SAMPLE_ASSET};
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
+pub(crate) use provided::in_pieces;
+
 #[cfg(test)]
 mod conversion_tests;
 #[cfg(test)]
