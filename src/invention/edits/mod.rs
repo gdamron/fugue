@@ -30,6 +30,8 @@ mod candidate;
 pub(crate) mod refusals;
 #[cfg(test)]
 mod tests;
+mod unbuilt;
+pub(crate) use unbuilt::edit_unbuilt;
 
 use std::collections::{BTreeMap, BTreeSet};
 

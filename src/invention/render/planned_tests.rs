@@ -158,6 +158,77 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
 }
 
 #[test]
+fn an_unbuilt_edit_gives_the_document_the_checked_edit_gives() {
+    let engine = render();
+    let before = Invention::from_json(DOCUMENT).unwrap();
+    for batch in BATCHES {
+        let mut checked = json(engine.edited_document(&before, &edits(batch)).ok());
+        let unbuilt = json(engine.edited_unbuilt(&before, &edits(batch)).ok());
+        // Only a build tells that noise has no `audio` output: swapped in
+        // unbuilt, it keeps the wire the oscillator had.
+        if batch.contains(r#""id":"osc","module_type":"noise""#) {
+            assert_eq!(
+                unbuilt["connections"],
+                json(Some(before.clone()))["connections"]
+            );
+            assert_eq!(checked["connections"].as_array().unwrap().len(), 1);
+            checked["connections"] = unbuilt["connections"].clone();
+        }
+        assert_eq!(unbuilt, checked, "{batch}");
+    }
+    // Each of these is refused without a build, so in the same words.
+    for (batch, _) in REFUSED {
+        let expected = engine.edited_document(&before, &edits(batch)).unwrap_err();
+        let error = engine.edited_unbuilt(&before, &edits(batch)).unwrap_err();
+        assert_eq!(error, expected, "{batch}");
+    }
+    assert_eq!(json(engine.document()), json(render().document()));
+}
+
+#[test]
+fn an_unbuilt_edit_gives_the_document_of_a_batch_whose_modules_do_not_build_yet() {
+    // Each added or swapped module plays a recording this engine does not
+    // have, so the checked edit refuses the first.
+    let batch = edits(
+        r#"[{"op":"add_module","id":"keys","module_type":"sample_player",
+             "config":{"asset":"test.unbuilt.absent@^1:keys.wav"}},
+            {"op":"connect","from":"keys","from_port":"audio_left","to":"mix","to_port":"audio.1"},
+            {"op":"set_control","module_id":"keys","key":"loop","value":true},
+            {"op":"swap_module","id":"osc","module_type":"sample_player",
+             "config":{"asset":"test.unbuilt.absent@^1:osc.wav"}}]"#,
+    );
+    let engine = render();
+    let before = Invention::from_json(DOCUMENT).unwrap();
+    let refused = engine.edited_document(&before, &batch).unwrap_err();
+    let blamed = refused.edit.map(|edit| (edit.index, edit.reason));
+    assert_eq!(blamed, Some((0, EditFailureReason::InvalidConfig)));
+
+    let edited = json(engine.edited_unbuilt(&before, &batch).ok());
+    let module = |id: &str| {
+        let modules = edited["modules"].as_array().unwrap();
+        modules
+            .iter()
+            .find(|spec| spec["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let keys = serde_json::json!({"asset": "test.unbuilt.absent@^1:keys.wav", "loop": true});
+    assert_eq!(module("keys")["config"], keys);
+    assert_eq!(module("osc")["type"], "sample_player");
+    // Wired as the batch says, the swapped module keeping its wire.
+    let wires: Vec<String> = (edited["connections"].as_array().unwrap().iter())
+        .map(|wire| format!("{}.{}", wire["from"], wire["from_port"]))
+        .collect();
+    let expected = [
+        r#""osc"."audio""#,
+        r#""mix"."audio_left""#,
+        r#""keys"."audio_left""#,
+    ];
+    assert_eq!(wires, expected);
+    assert_eq!(json(engine.document()), json(render().document()));
+}
+
+#[test]
 fn an_unplanned_batch_leaves_presentation_and_structure_unreported() {
     let engine = render();
     let batch = edits(BATCHES[1]);

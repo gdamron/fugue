@@ -8,14 +8,15 @@
 //! added, removed, rebuilt and rewired, from the daemon's own plan, and
 //! the render retains the batch's document, moves and names included.
 //! [`RenderEngine::edited_document`] makes the daemon's edit of any
-//! document whose modules the render holds, changing nothing.
+//! document whose modules the render holds, changing nothing, and
+//! [`RenderEngine::edited_unbuilt`] makes it with no module built.
 
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::authored_document;
 use crate::invention::edits::refusals::{unknown_module, Refusal};
 use crate::invention::edits::{
-    check_offline, only_presentation, plan_edits, refuse_development_moves, refuse_mixed,
-    report_for, EditedCandidate,
+    check_offline, edit_unbuilt, only_presentation, plan_edits, refuse_development_moves,
+    refuse_mixed, report_for, EditedCandidate,
 };
 use crate::rpc::{
     check_edit_batch, ApplyEditsReport, EditFailure, RpcError, RpcErrorCode, StructuralEdit,
@@ -61,6 +62,31 @@ impl RenderEngine {
     ) -> Result<Invention, RpcError> {
         self.check_presentation(edits)?;
         let candidate = check_offline(document, edits, self.graph_facts())?;
+        Ok(candidate.document)
+    }
+
+    /// `document` with `edits` applied in order as [`Self::edited_document`]
+    /// applies them, but with no module built or checked, so a batch that
+    /// is refused only because a module does not build yet (it plays a
+    /// recording this engine was not given, say) gives the document it
+    /// would leave, for a host to learn what that document needs.
+    ///
+    /// What a build alone tells is taken on trust: a module the batch adds
+    /// or swaps in has every port its wires name and takes its config and
+    /// its writes as sent. Where the batch builds, the two give the same
+    /// document unless a module's new type or config changes its ports or
+    /// controls: this keeps a wire to a port the new module lacks, which
+    /// the checked edit drops. So it is no substitute for the checked
+    /// edit. A batch is still refused where that shows without a build: a
+    /// module or type that does not exist, a running module's missing
+    /// port or control. Changes nothing, here or in the render.
+    pub fn edited_unbuilt(
+        &self,
+        document: &Invention,
+        edits: &[StructuralEdit],
+    ) -> Result<Invention, RpcError> {
+        self.check_presentation(edits)?;
+        let candidate = edit_unbuilt(document, edits, self.graph_facts())?;
         Ok(candidate.document)
     }
 
