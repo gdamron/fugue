@@ -51,11 +51,13 @@ pub fn zone_recordings_with<'a>(
     let mut walk = Walk {
         definition: &definition,
         modules: 0,
+        blind: false,
         found: ZoneRecordings::default(),
     };
     walk.document(document, &BTreeMap::new(), &BTreeMap::new(), 0);
     let mut found = walk.found;
-    if walk.modules > MAX_MODULES {
+    // What it could not read may play any recording, so none is left out.
+    if walk.blind || walk.modules > MAX_MODULES {
         found.left_out.clear();
     }
     let loaded = found.loaded.clone();
@@ -71,10 +73,12 @@ type Scope<'a> = BTreeMap<&'a str, &'a Value>;
 /// What an enclosing instance sets on each inner module, by module id.
 type Settings = BTreeMap<String, Map<String, Value>>;
 
-/// One reading of a document, counting the modules it reads.
+/// One reading of a document, counting the modules and zones it reads.
 struct Walk<'d, 'a> {
     definition: &'d dyn Fn(&'a Value) -> Option<&'a Value>,
     modules: usize,
+    /// Whether a development's definition was not found, or nested too deep.
+    blind: bool,
     found: ZoneRecordings,
 }
 
@@ -94,8 +98,12 @@ impl<'a> Walk<'_, 'a> {
             let name = development.get("name").and_then(Value::as_str);
             let definition =
                 (development.get("definition")).or_else(|| (self.definition)(development));
-            if let (Some(name), Some(definition)) = (name, definition) {
-                scope.insert(name, definition);
+            match (name, definition) {
+                // As the builder does, an outer development keeps its name.
+                (Some(name), Some(definition)) => {
+                    scope.entry(name).or_insert(definition);
+                }
+                _ => self.blind = true,
             }
         }
         for module in (document.get("modules").and_then(Value::as_array))
@@ -119,8 +127,17 @@ impl<'a> Walk<'_, 'a> {
                 config.extend(set.clone());
             }
             if kind == TYPE_ID {
+                let zones = config.get("zones").and_then(Value::as_array);
+                self.modules += zones.map_or(0, Vec::len);
+                if self.modules > MAX_MODULES {
+                    return;
+                }
                 instrument(&config, &mut self.found);
-            } else if let Some(definition) = scope.get(kind).filter(|_| depth < MAX_DEPTH) {
+            } else if let Some(definition) = scope.get(kind) {
+                if depth >= MAX_DEPTH {
+                    self.blind = true;
+                    continue;
+                }
                 let inner = inner_settings(definition, &config);
                 self.document(definition, &scope, &inner, depth + 1);
             }
@@ -276,6 +293,32 @@ mod tests {
         });
         assert_eq!(found.left_out, set(&["a.wav"]));
         assert!(zone_recordings(&document).loaded.is_empty());
+    }
+
+    #[test]
+    fn an_outer_development_keeps_its_name_and_an_unfound_one_hides_nothing() {
+        let bowed = |groups| json!({ "modules": [strings(groups)] });
+        let document = json!({
+            "developments": [{ "name": "bowed", "definition": bowed(Some("pizz")) }],
+            "modules": [{ "id": "one", "type": "outer" }],
+        });
+        let mut document = document;
+        let push = |document: &mut Value, entry| {
+            document["developments"].as_array_mut().unwrap().push(entry)
+        };
+        push(
+            &mut document,
+            json!({ "name": "outer", "definition": {
+                "developments": [{ "name": "bowed", "definition": bowed(Some("arco")) }],
+                "modules": [{ "id": "inner", "type": "bowed" }]
+            }}),
+        );
+        assert_eq!(zone_recordings(&document).left_out, set(&["a.wav"]));
+        push(
+            &mut document,
+            json!({ "name": "lost", "ref": { "package": "x" } }),
+        );
+        assert!(zone_recordings(&document).left_out.is_empty());
     }
 
     #[test]
