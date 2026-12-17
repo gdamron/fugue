@@ -86,7 +86,7 @@ pub use modules::{
     SampleSlicerFactory, StreamErrorKind, Vca, VcaFactory, FORCED_SLOW_ENV,
 };
 
-pub use modules::sample_instrument::{zone_recordings, ZoneRecordings};
+pub use modules::sample_instrument::{zone_recordings, zone_recordings_with, ZoneRecordings};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use modules::{

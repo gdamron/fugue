@@ -133,7 +133,7 @@ use crate::payload::{Payload, Retired, Shared};
 use crate::{ControlMeta, Module};
 
 pub use self::controls::{LoopSpec, ZoneSpec};
-pub use self::recordings::{zone_recordings, ZoneRecordings};
+pub use self::recordings::{zone_recordings, zone_recordings_with, ZoneRecordings};
 pub use self::voice::MAX_VOICES;
 
 use self::config::parse_config;
