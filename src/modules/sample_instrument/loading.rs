@@ -18,8 +18,9 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use crate::audio_thread::ControlLock;
 use crate::control_request::RtValue;
 use crate::modules::sample_loading::AssetLoader;
 use crate::payload::Shared;
@@ -130,7 +131,7 @@ pub(crate) struct InstrumentLoads {
     loader: AssetLoader,
     zones: Vec<ZoneSource>,
     /// Which zones have been filled, with the ring the fills go through.
-    held: Mutex<(Vec<bool>, Producer<Fill>)>,
+    held: ControlLock<(Vec<bool>, Producer<Fill>)>,
     /// The pending audio the instrument handed back, freed here.
     replaced: Arc<Ring<Shared<ZoneAudio>>>,
 }
@@ -169,7 +170,7 @@ impl InstrumentLoads {
             state: state.clone(),
             loader: AssetLoader::current(sample_rate),
             zones,
-            held: Mutex::new((vec![false; specs.len()], Producer::claim(filled))),
+            held: ControlLock::new((vec![false; specs.len()], Producer::claim(filled))),
             replaced,
         };
         (Arc::new(loads), state, fills)
