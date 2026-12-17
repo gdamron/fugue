@@ -1,0 +1,243 @@
+//! Which of a document's sample instrument recordings it would load, read
+//! from the document alone, without building it: a host that fetches the
+//! recordings before the engine asks for them (a browser page) fetches only
+//! those.
+//!
+//! An instrument's `groups` setting is read as it is built (see the module
+//! docs), from its own config or from the instance of the development it
+//! sits in, which sets it under a name of its own. This follows those
+//! settings down through the developments a document writes in; a
+//! development it names only by package reference holds no zones the
+//! document shows. Where it cannot tell, it counts a recording as loaded.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value};
+
+use super::config::ALL_GROUPS;
+use super::TYPE_ID;
+
+/// Developments nest at most this deep here; deeper ones are not followed.
+const MAX_DEPTH: usize = 16;
+
+/// The recordings a document's sample instruments name in their zones.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ZoneRecordings {
+    /// Those a zone that can sound names: the document loads them.
+    pub loaded: BTreeSet<String>,
+    /// Those only zones that cannot sound name, in every instrument that
+    /// names them: the document loads none of them.
+    pub left_out: BTreeSet<String>,
+}
+
+/// The recordings the sample instruments of `document`, an invention
+/// document with the developments it uses written in, would load, and
+/// those they leave out.
+pub fn zone_recordings(document: &Value) -> ZoneRecordings {
+    let mut found = ZoneRecordings::default();
+    walk(document, &BTreeMap::new(), &BTreeMap::new(), 0, &mut found);
+    let loaded = found.loaded.clone();
+    found
+        .left_out
+        .retain(|recording| !loaded.contains(recording));
+    found
+}
+
+/// The definitions written into a document, by the name it uses them as.
+type Scope<'a> = BTreeMap<&'a str, &'a Value>;
+
+/// What an enclosing instance sets on each inner module, by module id.
+type Settings = BTreeMap<String, Map<String, Value>>;
+
+fn walk<'a>(
+    document: &'a Value,
+    outer: &Scope<'a>,
+    settings: &Settings,
+    depth: usize,
+    found: &mut ZoneRecordings,
+) {
+    let mut scope = outer.clone();
+    for development in (document.get("developments").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(name), Some(definition)) = (
+            development.get("name").and_then(Value::as_str),
+            development.get("definition"),
+        ) {
+            scope.insert(name, definition);
+        }
+    }
+    for module in (document.get("modules").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+    {
+        let (Some(id), Some(kind)) = (
+            module.get("id").and_then(Value::as_str),
+            module.get("type").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let mut config = (module.get("config").and_then(Value::as_object))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(set) = settings.get(id) {
+            config.extend(set.clone());
+        }
+        if kind == TYPE_ID {
+            instrument(&config, found);
+        } else if let Some(definition) = scope.get(kind).filter(|_| depth < MAX_DEPTH) {
+            walk(
+                definition,
+                &scope,
+                &inner_settings(definition, &config),
+                depth + 1,
+                found,
+            );
+        }
+    }
+}
+
+/// What an instance configured as `config` sets on its definition's inner
+/// modules: each key it sets, under each control its definition exposes
+/// that key as.
+fn inner_settings(definition: &Value, config: &Map<String, Value>) -> Settings {
+    let mut settings = Settings::new();
+    for control in (definition.get("controls").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+    {
+        let field = |key| control.get(key).and_then(Value::as_str);
+        let (Some(name), Some(module), Some(inner)) =
+            (field("name"), field("module"), field("control"))
+        else {
+            continue;
+        };
+        if let Some(value) = config.get(name) {
+            (settings.entry(module.to_string()).or_default())
+                .insert(inner.to_string(), value.clone());
+        }
+    }
+    settings
+}
+
+/// Sorts the recordings of one instrument configured as `config`.
+fn instrument(config: &Map<String, Value>, found: &mut ZoneRecordings) {
+    let zones = (config.get("zones").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
+    let group = |zone: &Value| {
+        zone.get("group")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    // A name no zone carries refuses the piece; counted as every zone.
+    let chosen = (config.get("groups").and_then(Value::as_str))
+        .filter(|name| *name != ALL_GROUPS)
+        .filter(|name| {
+            zones
+                .iter()
+                .any(|zone| group(zone).as_deref() == Some(*name))
+        });
+    for (index, zone) in zones.iter().enumerate() {
+        let written = config
+            .get(&format!("asset.{index}"))
+            .and_then(Value::as_str);
+        let Some(recording) = written.or_else(|| zone.get("asset").and_then(Value::as_str)) else {
+            continue;
+        };
+        let sounds = chosen.is_none() || group(zone).is_none() || group(zone).as_deref() == chosen;
+        match sounds {
+            true => found.loaded.insert(recording.to_string()),
+            false => found.left_out.insert(recording.to_string()),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::{zone_recordings, ZoneRecordings};
+
+    /// An instrument whose zones are grouped `arco`, `pizz` and none.
+    fn strings(groups: Option<&str>) -> Value {
+        let mut config = json!({ "zones": [
+            { "root_note": 60, "asset": "a.wav", "group": "arco" },
+            { "root_note": 60, "asset": "p.wav", "group": "pizz" },
+            { "root_note": 90, "asset": "x.wav" },
+        ] });
+        if let Some(groups) = groups {
+            config["groups"] = groups.into();
+        }
+        json!({ "id": "strings", "type": "sample_instrument", "config": config })
+    }
+
+    fn set(names: &[&str]) -> std::collections::BTreeSet<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn listed(modules: Value, developments: Value) -> ZoneRecordings {
+        zone_recordings(&json!({ "modules": modules, "developments": developments }))
+    }
+
+    #[test]
+    fn a_named_group_leaves_out_the_other_groups_recordings() {
+        let found = listed(json!([strings(Some("pizz"))]), json!([]));
+        assert_eq!(found.loaded, set(&["p.wav", "x.wav"]));
+        assert_eq!(found.left_out, set(&["a.wav"]));
+        for groups in [None, Some("all"), Some("col legno")] {
+            let found = listed(json!([strings(groups)]), json!([]));
+            assert_eq!(
+                found.loaded,
+                set(&["a.wav", "p.wav", "x.wav"]),
+                "{groups:?}"
+            );
+            assert!(found.left_out.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_instance_sets_the_group_under_its_development_s_name() {
+        let bowed = json!({
+            "modules": [strings(None)],
+            "controls": [{ "name": "playing", "module": "strings", "control": "groups" }]
+        });
+        let nested = json!({
+            "developments": [{ "name": "bowed", "definition": bowed }],
+            "modules": [{ "id": "inner", "type": "bowed" }],
+            "controls": [{ "name": "style", "module": "inner", "control": "playing" }]
+        });
+        let developments = json!([
+            { "name": "bowed", "definition": bowed },
+            { "name": "section", "definition": nested }
+        ]);
+        let found = listed(
+            json!([
+                { "id": "one", "type": "bowed", "config": { "playing": "arco" } },
+                { "id": "two", "type": "section", "config": { "style": "arco" } }
+            ]),
+            developments.clone(),
+        );
+        assert_eq!(found.loaded, set(&["a.wav", "x.wav"]));
+        assert_eq!(found.left_out, set(&["p.wav"]));
+        // Another instance playing pizz loads pizz's too.
+        let found = listed(
+            json!([
+                { "id": "one", "type": "bowed", "config": { "playing": "arco" } },
+                { "id": "two", "type": "section", "config": { "style": "pizz" } }
+            ]),
+            developments,
+        );
+        assert_eq!(found.loaded, set(&["a.wav", "p.wav", "x.wav"]));
+        assert!(found.left_out.is_empty());
+    }
+
+    #[test]
+    fn a_recording_written_to_a_zone_is_the_one_it_loads() {
+        let mut instrument = strings(Some("arco"));
+        instrument["config"]["asset.0"] = "b.wav".into();
+        instrument["config"]["asset.1"] = "q.wav".into();
+        let found = listed(json!([instrument]), json!([]));
+        assert_eq!(found.loaded, set(&["b.wav", "x.wav"]));
+        assert_eq!(found.left_out, set(&["q.wav"]));
+    }
+}
