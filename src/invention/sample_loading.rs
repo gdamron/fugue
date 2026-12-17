@@ -4,16 +4,26 @@
 //! zone pending (see `crate::modules::sample_instrument::loading`) and
 //! registers its control-side handle with the build it is part of. Once a
 //! document is built, its runtime decides what each such instrument needs
-//! ([`settle`]); for now, every zone, so it sounds as `"all"` does. The
-//! runtime keeps the instruments it built by the module holding them, as
-//! edits and reloads build and remove modules, and reports what they hold
-//! ([`SampleLoading`]).
+//! ([`settle`]):
+//!
+//! - When everything that plays it is written lanes on one clock, the
+//!   notes are known ahead: a private copy of the piece runs silently for
+//!   one turn of its lanes (see `plan` and `reach`), and the instrument
+//!   loads the zones those notes reach.
+//! - Otherwise (notes played live, chosen at random, performed by an agent
+//!   or code, gated by anything but lanes, or lanes turning longer than
+//!   the preview covers) it loads every zone.
+//!
+//! The runtime keeps the instruments it built by the module holding them,
+//! as edits and reloads build and remove modules, and reports what they
+//! hold ([`SampleLoading`]).
 //!
 //! Every recording it loads is in before the first frame, so nothing
 //! waits once the music has started. A change that could bring another
 //! zone into reach makes the instrument load all its zones before the
 //! change applies ([`before_write`], [`before_change`]): an edit or a
-//! reload, a note played on it directly, or a write of its `loading`. An
+//! reload, a write to a module that plays it, a note played on it
+//! directly, or a write of its `loading`. An
 //! instrument built outside a
 //! document's build (by an edit, a reload or on its own) loads all its
 //! zones as it is built.
@@ -24,8 +34,11 @@ use std::sync::{Arc, Mutex};
 use indexmap::IndexMap;
 
 use super::state::RuntimeState;
+use crate::audio_thread::ControlLock;
 use crate::modules::sample_instrument::loading::InstrumentLoads;
 
+mod plan;
+mod reach;
 #[cfg(test)]
 mod tests;
 
@@ -116,9 +129,20 @@ impl Drop for Leave {
 
 /// The instruments one module of a piece holds: an instrument itself, or
 /// a development instance holding some.
-#[derive(Debug)]
 pub(crate) struct ModuleLoads {
     instruments: Vec<(String, Arc<InstrumentLoads>)>,
+    /// The modules of the piece whose writes can change which zones its
+    /// planned instruments reach (the lanes that play them, and what lies
+    /// between).
+    sources: ControlLock<Vec<String>>,
+}
+
+impl std::fmt::Debug for ModuleLoads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (f.debug_struct("ModuleLoads"))
+            .field("instruments", &self.instruments)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ModuleLoads {
@@ -129,6 +153,7 @@ impl ModuleLoads {
                 instruments: (registered.into_iter())
                     .map(|entry| (entry.path, entry.loads))
                     .collect(),
+                sources: ControlLock::new(Vec::new()),
             })
         })
     }
@@ -180,6 +205,7 @@ impl SampleLoads {
                 instruments: (old.instruments.iter().chain(new.instruments.iter()))
                     .cloned()
                     .collect(),
+                sources: ControlLock::new(Vec::new()),
             })),
             (old, new) => new.cloned().or(old),
         };
@@ -315,8 +341,9 @@ fn changes_no_note(key: &str) -> bool {
 
 /// Makes the `"as_needed"` instruments a write to `module_id`'s `key`
 /// could bring more zones into reach for load all their zones before it
-/// applies: a write to the module holding them, other than one of an
-/// instrument's own keys that changes no note it plays. Refuses the write when a recording does not
+/// applies: a write to one of the modules playing them, or to the module
+/// holding them other than one of an instrument's own keys that changes
+/// no note it plays. Refuses the write when a recording does not
 /// load, naming it. Control thread; loads with no lock held.
 pub(crate) fn before_write(
     state: &Mutex<RuntimeState>,
@@ -343,7 +370,10 @@ pub(crate) fn before_write(
 /// instruments module `id` holds into reach. Only an instrument's own keys
 /// are known to change no note: a development's may alias anything.
 fn written_reaches(id: &str, module: &ModuleLoads, module_id: &str, key: &str) -> bool {
-    id == module_id && !(module.is_instrument(id) && changes_no_note(key))
+    match id == module_id {
+        true => !(module.is_instrument(id) && changes_no_note(key)),
+        false => (module.sources.lock().unwrap().iter()).any(|source| source == module_id),
+    }
 }
 
 /// Loads every zone of each module `reaches` names that does not hold
@@ -363,19 +393,49 @@ fn fill_reached(
     unloaded
 }
 
-/// Loads what each `"as_needed"` instrument of a document just built needs
-/// before it starts: for now, every zone. `runtime` is the document's own
-/// build. Refuses the document when a recording does not load.
-pub(crate) fn settle(runtime: &super::runtime::InventionRuntime) -> Result<(), String> {
-    let modules = {
+/// Decides and loads what each `"as_needed"` instrument of a document just
+/// built needs before it starts (see the module docs): `runtime` is the
+/// document's own build, under the invention seed `seed`. Refuses the
+/// document when a recording it needs does not load.
+pub(crate) fn settle(
+    runtime: &super::runtime::InventionRuntime,
+    seed: Option<u64>,
+) -> Result<(), String> {
+    let (modules, document) = {
         let state = runtime.state.lock().unwrap();
         if state.sample_loads.is_empty() {
             return Ok(());
         }
-        state.sample_loads.all()
+        (state.sample_loads.all(), state.document.clone())
+    };
+    let paths: Vec<String> = (modules.iter())
+        .flat_map(|(_, module)| module.live().map(|(path, _)| path.clone()))
+        .collect();
+    let plans = match &document {
+        Some(document) => plan::plan(&runtime.registry, document, &paths),
+        None => Default::default(),
+    };
+    let reached = match (
+        &document,
+        plans.values().map(|plan| plan.seconds).reduce(f64::max),
+    ) {
+        (Some(document), Some(seconds)) => {
+            reach::run(document, runtime.sample_rate, seed, seconds).unwrap_or_default()
+        }
+        _ => Default::default(),
     };
     for (_, module) in &modules {
-        module.fill_all()?;
+        let mut sources = Vec::new();
+        for (path, loads) in module.live() {
+            match (plans.get(path), reached.get(path)) {
+                (Some(plan), Some(zones)) if zones.len() == loads.zone_count() => {
+                    loads.fill(zones)?;
+                    sources.extend(plan.sources.iter().cloned());
+                }
+                _ => loads.fill_all()?,
+            }
+        }
+        *module.sources.lock().unwrap() = sources;
     }
     Ok(())
 }

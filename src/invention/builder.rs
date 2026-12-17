@@ -161,9 +161,10 @@ impl InventionBuilder {
         // A build nested in another (a development's, a planning copy's)
         // leaves what its sample instruments load to the outermost one.
         let outermost = !super::sample_loading::collecting();
-        let built = super::seeding::seeded(self.seed, || self.build_seeded(invention))?;
+        let seed = self.seed;
+        let built = super::seeding::seeded(seed, || self.build_seeded(invention))?;
         if outermost {
-            super::sample_loading::settle(&built.0)?;
+            super::sample_loading::settle(&built.0, seed)?;
         }
         Ok(built)
     }

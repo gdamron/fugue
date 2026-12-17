@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 
+use super::plan::plan;
 use crate::invention::Invention;
+use crate::invention::InventionBuilder;
 use crate::{RenderEngine, SampleLoading};
 
 fn write_wav(path: &std::path::Path, value: f32) {
@@ -282,4 +284,238 @@ fn a_development_s_own_keys_may_alias_anything_and_load_every_zone() {
         .unwrap();
         assert!(modules[0].1.holds_all(), "{key}");
     }
+}
+
+fn lane(id: &str, config: Value) -> Value {
+    json!({ "id": id, "type": "step_sequencer", "config": config })
+}
+
+fn sampler(id: &str) -> Value {
+    json!({ "id": id, "type": "sample_instrument", "config": {} })
+}
+
+fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
+    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
+}
+
+fn lanes_piece(modules: Vec<Value>, connections: Vec<Value>) -> Invention {
+    let document = json!({ "version": "1.0.0", "modules": modules, "connections": connections });
+    Invention::from_json(&document.to_string()).unwrap()
+}
+
+fn planned(invention: &Invention, path: &str) -> Option<super::plan::Plan> {
+    let registry = InventionBuilder::new(48_000)
+        .register_developments_only(invention)
+        .unwrap();
+    plan(&registry, invention, &[path.to_string()]).remove(path)
+}
+
+/// A clock at `bpm`, a lane of `steps` on `port`, playing `keys`.
+fn one_lane(bpm: f64, port: &str, steps: u64) -> Invention {
+    lanes_piece(
+        vec![
+            json!({ "id": "clock", "type": "clock", "config": { "bpm": bpm } }),
+            lane("seq", json!({ "step_count": steps })),
+            sampler("keys"),
+        ],
+        vec![
+            wire("clock", port, "seq", "clock"),
+            wire("seq", "gate", "keys", "gate"),
+            wire("seq", "frequency", "keys", "frequency"),
+        ],
+    )
+}
+
+#[test]
+fn a_lane_turns_over_its_steps_at_the_clock_output_s_rate() {
+    let plan = planned(&one_lane(120.0, "beat", 16), "keys").unwrap();
+    assert_eq!(plan.seconds, 8.0);
+    assert_eq!(plan.sources, vec!["seq".to_string()]);
+    let plan = planned(&one_lane(120.0, "beat_x8", 16), "keys").unwrap();
+    assert_eq!(plan.seconds, 1.0);
+    let plan = planned(&one_lane(60.0, "beat_d4", 3), "keys").unwrap();
+    assert_eq!(plan.seconds, 12.0);
+}
+
+#[test]
+fn a_turn_past_the_preview_or_an_unknown_output_plans_nothing() {
+    assert!(planned(&one_lane(12.0, "beat", 64), "keys").is_none());
+    assert!(planned(&one_lane(120.0, "bpm", 16), "keys").is_none());
+}
+
+#[test]
+fn lanes_of_different_lengths_turn_together_at_their_least_common_multiple() {
+    let invention = lanes_piece(
+        vec![
+            json!({ "id": "clock", "type": "clock", "config": { "bpm": 60 } }),
+            lane("notes", json!({ "step_count": 4 })),
+            lane("touch", json!({ "step_count": 6 })),
+            sampler("keys"),
+        ],
+        vec![
+            wire("clock", "beat", "notes", "clock"),
+            wire("clock", "beat", "touch", "clock"),
+            wire("notes", "gate", "keys", "gate"),
+            wire("notes", "frequency", "keys", "frequency"),
+            wire("touch", "velocity", "keys", "velocity"),
+        ],
+    );
+    let plan = planned(&invention, "keys").unwrap();
+    assert_eq!(plan.seconds, 12.0);
+    let mut sources = plan.sources;
+    sources.sort();
+    assert_eq!(sources, ["notes", "touch"]);
+}
+
+#[test]
+fn a_lane_playing_once_plays_through_then_rests() {
+    let invention = lanes_piece(
+        vec![
+            json!({ "id": "clock", "type": "clock", "config": { "bpm": 60 } }),
+            json!({ "id": "seq", "type": "cell_sequencer", "config": {
+                "mode": "one_shot", "step_count": 4,
+                "cells": [[{ "note": 0 }], [{ "note": 2 }], [{ "note": 4 }]] } }),
+            sampler("keys"),
+        ],
+        vec![
+            wire("clock", "beat", "seq", "clock"),
+            wire("seq", "gate", "keys", "gate"),
+        ],
+    );
+    // Three cells of four steps, then one turn of silence.
+    assert_eq!(planned(&invention, "keys").unwrap().seconds, 13.0);
+}
+
+#[test]
+fn an_unpatched_gate_a_patched_clock_or_a_scheduler_plans_nothing() {
+    let unpatched = lanes_piece(
+        vec![
+            json!({ "id": "clock", "type": "clock", "config": {} }),
+            sampler("keys"),
+        ],
+        vec![],
+    );
+    assert!(planned(&unpatched, "keys").is_none());
+
+    let mut driven = one_lane(120.0, "beat", 16);
+    driven
+        .modules
+        .push(serde_json::from_value(json!({ "id": "lfo", "type": "lfo", "config": {} })).unwrap());
+    driven
+        .connections
+        .push(serde_json::from_value(wire("lfo", "output", "clock", "bpm")).unwrap());
+    assert!(planned(&driven, "keys").is_none());
+
+    let mut scheduled = one_lane(120.0, "beat", 16);
+    scheduled.modules.push(
+        serde_json::from_value(
+            json!({ "id": "sched", "type": "control_scheduler", "config": { "schedule": [] } }),
+        )
+        .unwrap(),
+    );
+    assert!(planned(&scheduled, "keys").is_none());
+}
+
+#[test]
+fn a_sampler_inside_a_development_is_traced_through_its_inputs() {
+    let definition = json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "touch", "type": "curve", "config": {} },
+            sampler("strings"),
+        ],
+        "connections": [wire("touch", "output", "strings", "velocity")],
+        "inputs": [
+            { "name": "gate", "to": "strings", "to_port": "gate" },
+            { "name": "frequency", "to": "strings", "to_port": "frequency" },
+            { "name": "velocity", "to": "touch", "to_port": "input" }
+        ],
+        "outputs": [{ "name": "audio", "from": "strings", "from_port": "audio_left" }]
+    });
+    let mut document = json!({
+        "version": "1.0.0",
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
+            lane("seq", json!({ "step_count": 8 })),
+            { "id": "piano", "type": "voice", "config": {} },
+        ],
+        "connections": [
+            wire("clock", "beat", "seq", "clock"),
+            wire("seq", "gate", "piano", "gate"),
+            wire("seq", "frequency", "piano", "frequency"),
+            wire("seq", "velocity", "piano", "velocity"),
+        ],
+    });
+    document["developments"] = json!([{ "name": "voice", "definition": definition }]);
+    let invention = Invention::from_json(&document.to_string()).unwrap();
+    let plan = planned(&invention, "piano/strings").unwrap();
+    assert_eq!(plan.seconds, 4.0);
+    let mut sources = plan.sources;
+    sources.sort();
+    assert_eq!(sources, ["piano", "seq"]);
+}
+
+/// [`piece`] with its lane playing only the low zone's notes.
+fn low_piece(zones: &Value, loading: &str) -> String {
+    let mut document: Value = serde_json::from_str(&piece(zones, loading)).unwrap();
+    let seq = (document["modules"].as_array_mut().unwrap().iter_mut())
+        .find(|module| module["id"] == "seq")
+        .unwrap();
+    seq["config"]["pattern"] = json!([{ "note": 0 }, { "note": 3 }, { "note": 7 }]);
+    document.to_string()
+}
+
+#[test]
+fn a_piece_on_lanes_loads_only_the_zones_its_notes_reach_and_sounds_as_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut lazy = RenderEngine::new(48_000);
+    lazy.load_json(&low_piece(&zones, "as_needed")).unwrap();
+    let mut all = RenderEngine::new(48_000);
+    all.load_json(&low_piece(&zones, "all")).unwrap();
+    // The lane plays the instance on the left and the sampler of its own
+    // only low; nothing feeds the instance on the right, whose notes can
+    // only be written, so it loads both.
+    let report = lazy.sample_loading();
+    assert_eq!((report.recordings_named, report.recordings_held), (6, 4));
+    let heard = rendered(&mut lazy, 96_000);
+    assert!(heard.iter().any(|sample| sample.abs() > 0.01), "it plays");
+    assert_eq!(heard, rendered(&mut all, 96_000));
+    assert_eq!(lazy.sample_loading().missed_notes, 0);
+}
+
+#[test]
+fn a_write_to_a_lane_that_plays_it_loads_every_zone_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&low_piece(&zones, "as_needed")).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 4);
+    // The clock is not a source: its tempo moves no note to another zone.
+    engine.set_control("clock", "bpm", 200.0.into()).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 4);
+    engine.set_control("seq", "root_note", 72.0.into()).unwrap();
+    let report = engine.sample_loading();
+    assert_eq!(report.recordings_held, report.recordings_named);
+    rendered(&mut engine, 48_000);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+}
+
+#[test]
+fn a_piece_whose_notes_cannot_be_known_loads_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+    let modules = document["modules"].as_array_mut().unwrap();
+    modules.push(json!({ "id": "dice", "type": "chance", "config": {} }));
+    document["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "from": "dice", "from_port": "gate_1", "to": "solo", "to_port": "gate" }));
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    let report = engine.sample_loading();
+    // A chance anywhere makes every note unknowable: the instance on the
+    // left, played by the lane alone, loads everything too.
+    assert_eq!((report.recordings_named, report.recordings_held), (6, 6));
 }

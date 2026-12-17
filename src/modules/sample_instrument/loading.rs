@@ -124,8 +124,6 @@ impl Fills {
 /// An `"as_needed"` instrument's control-side handle: loads its zones'
 /// recordings on the calling (control) thread and hands them to the
 /// instrument, and reports what it holds.
-// What it reports is read by the runtime loading for it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct InstrumentLoads {
     state: Arc<LoadingState>,
     loader: AssetLoader,
@@ -144,7 +142,6 @@ impl std::fmt::Debug for InstrumentLoads {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl InstrumentLoads {
     /// The handle of an instrument built from `specs` at `sample_rate`,
     /// with the state and the end of the fills the instrument keeps.
