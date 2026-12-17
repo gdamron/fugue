@@ -672,3 +672,41 @@ fn a_lane_an_instance_only_repatterns_is_still_planned_and_a_ranged_tempo_is_not
     engine.load_json(&document.to_string()).unwrap();
     assert_eq!(engine.sample_loading().recordings_held, 2);
 }
+
+#[test]
+fn removing_an_instrument_whose_recording_is_gone_goes_through_and_other_changes_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+    let only_solo = |id: &Value| id != "left" && id != "right";
+    (document["modules"].as_array_mut().unwrap()).retain(|module| only_solo(&module["id"]));
+    (document["connections"].as_array_mut().unwrap())
+        .retain(|connection| only_solo(&connection["from"]) && only_solo(&connection["to"]));
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(&document.to_string()).unwrap();
+    assert_eq!(engine.sample_loading().recordings_held, 1);
+    std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
+    // A change that could bring the gone recording into reach is refused,
+    // naming it, and the piece plays on as it was.
+    let error = (engine.add_module("hum", "oscillator", &json!({})))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("zone-1.wav") && error.contains("'solo'"),
+        "{error}"
+    );
+    let error = (engine.set_control("seq", "root_note", 72.0.into()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("zone-1.wav"), "{error}");
+    assert!(!engine
+        .list_modules()
+        .iter()
+        .any(|module| module.id == "hum"));
+    rendered(&mut engine, 48_000);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+    // Removing the instrument always goes through, and then so does the rest.
+    engine.remove_module("solo").unwrap();
+    assert_eq!(engine.sample_loading().instruments, 0);
+    engine.add_module("hum", "oscillator", &json!({})).unwrap();
+}
