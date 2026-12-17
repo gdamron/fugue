@@ -24,7 +24,8 @@ impl SampleInstrument {
             return None;
         }
         let note = note_from_freq(freq);
-        let zone_index = resolve_zone(&self.zones, note, velocity)?;
+        let zone_index = resolve_zone(&self.zones, note, velocity, false)?;
+        let velocity = velocity * self.stand_in(note, velocity, zone_index);
         let ratio = f64::from(freq) / f64::from(self.zones[zone_index].root_freq);
 
         // A zone silent since a write plays its next note at the level
@@ -50,6 +51,28 @@ impl SampleInstrument {
         );
         self.next_started = self.next_started.wrapping_add(1);
         Some(slot)
+    }
+
+    /// With a group named, how much louder the full instrument plays a note
+    /// than `zone`, which plays it here: the zone the full instrument would
+    /// play's loudness times level over `zone`'s, when both state their
+    /// loudness, else 1.
+    fn stand_in(&self, note: u8, velocity: f32, zone: usize) -> f32 {
+        if !self.grouped {
+            return 1.0;
+        }
+        let Some(full) = resolve_zone(&self.zones, note, velocity, true) else {
+            return 1.0;
+        };
+        let (full_loudness, loudness) = (self.zones[full].loudness, self.zones[zone].loudness);
+        if full == zone || full_loudness <= 0.0 || loudness <= 0.0 {
+            return 1.0;
+        }
+        let level = self.levels[zone];
+        match level > 0.0 {
+            true => full_loudness * self.levels[full] / (loudness * level),
+            false => 1.0,
+        }
     }
 
     /// Picks the voice for a note-on. Keyed by note and zone: a note

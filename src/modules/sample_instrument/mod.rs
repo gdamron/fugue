@@ -45,6 +45,9 @@
 //! - `group`: a name the zone is grouped under (a piano's dynamic, a string
 //!   instrument's articulation, a drum machine's kit). A zone is in at most
 //!   one group.
+//! - `loudness`: how loud the zone's recording is (its RMS, say), in any
+//!   unit the instrument's zones share. Read only with a group named (see
+//!   below).
 //!
 //! # Groups
 //!
@@ -54,7 +57,11 @@
 //! recordings load; every note resolves among them by the usual rule (the
 //! nearest key, then the nearest velocity range), so none is silent. The
 //! other zones keep their places, so per-zone controls keep their numbers,
-//! but hold no audio and are never chosen. A name no zone carries is
+//! but hold no audio and are never chosen. Where the full instrument would
+//! play a note from another zone, and both zones state their `loudness`,
+//! the note is scaled by the other zone's loudness times level over its
+//! own, so it sounds as loud as the full instrument plays it, from the
+//! chosen group's recording. A name no zone carries is
 //! refused, listing those they do. It is read as the instrument is built: a
 //! development can expose it under a name of its own for each instance to
 //! set, and a live write is refused.
@@ -221,6 +228,8 @@ pub struct SampleInstrument {
     inputs: inputs::SampleInstrumentInputs,
     outputs: outputs::SampleInstrumentOutputs,
     zones: Vec<ZoneRuntime>,
+    /// Whether a group was named, leaving some zones unable to sound.
+    grouped: bool,
     voices: Vec<Voice>,
     /// Zone levels as the mix plays them on this frame, so a note stealing
     /// a voice fades the old note out at the level it was sounding at.
@@ -265,10 +274,12 @@ impl SampleInstrument {
         // A note_on request, applied on the audio thread, reads a frequency.
         crate::music::force_frequencies();
         let zone_count = audio.len();
+        let grouped = sounding.iter().any(|sounding| !sounding);
         let zones = (audio.into_iter().zip(specs).zip(sounding))
             .map(|((audio, spec), sounding)| ZoneRuntime {
                 audio,
                 sounding,
+                loudness: spec.loudness.unwrap_or(0.0),
                 key_low: spec.key_low,
                 key_high: spec.key_high,
                 velocity: spec.velocity,
@@ -295,6 +306,7 @@ impl SampleInstrument {
             inputs: inputs::SampleInstrumentInputs::new(),
             outputs: outputs::SampleInstrumentOutputs::new(),
             zones,
+            grouped,
             voices: (0..voices.clamp(1, MAX_VOICES))
                 .map(|_| Voice::new())
                 .collect(),

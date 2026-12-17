@@ -69,6 +69,54 @@ fn a_named_group_plays_every_velocity_from_its_zones_without_allocating() {
     );
 }
 
+/// The sound of a strike at `velocity` on middle C, on its first frame.
+fn struck(config: serde_json::Value, velocity: f32) -> f32 {
+    let (mut instrument, _) = build_instrument(config);
+    instrument.set_input("velocity", velocity).unwrap();
+    instrument.set_input("frequency", 261.6256).unwrap();
+    instrument.set_input("gate", 1.0).unwrap();
+    instrument.process(1);
+    instrument.get_output("audio_left").unwrap()
+}
+
+#[test]
+fn a_note_from_another_group_sounds_as_loud_as_the_full_instrument_plays_it() {
+    let with_loudness = |groups| {
+        let mut config = layered(groups, None);
+        config["zones"][0]["loudness"] = 0.25.into();
+        config["zones"][1]["loudness"] = 0.75.into();
+        config["zones"][1]["level"] = 0.5.into();
+        config
+    };
+    let full = struck(with_loudness(None), 0.1);
+    assert!((full - 0.1 * 0.25).abs() < TOL, "{full}");
+    let loud = struck(with_loudness(Some("loud")), 0.1);
+    assert!((loud - full).abs() < TOL, "loud alone {loud}, full {full}");
+    // Within its own range the chosen zone plays as it always does.
+    let strike = struck(with_loudness(Some("loud")), 0.8);
+    assert!((strike - 0.8 * 0.5 * 0.75).abs() < TOL, "{strike}");
+}
+
+#[test]
+fn a_zone_loudness_must_be_positive() {
+    for loudness in [
+        serde_json::json!(0.0),
+        serde_json::json!(-1.0),
+        serde_json::json!("x"),
+    ] {
+        let mut config = layered(None, None);
+        config["zones"][1]["loudness"] = loudness.clone();
+        let error = SampleInstrumentFactory
+            .build(44_100, &config)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("zones[1]: 'loudness'"),
+            "{loudness}: {error}"
+        );
+    }
+}
+
 #[test]
 fn a_zone_outside_the_group_takes_no_recording() {
     let path = write_level_wav(0.5, 8);
