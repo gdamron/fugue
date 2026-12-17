@@ -233,7 +233,10 @@ impl DevelopmentControls {
             };
             let first = &decls[position];
             let payload = first.kind == DeclKind::Payload || found.decl.kind == DeclKind::Payload;
-            let fans_out = first.loads_on_write && found.decl.loads_on_write;
+            // Each alias builds its own payload (a sample), or refuses every
+            // live write as one read only at build does.
+            let fans_out = (first.loads_on_write && found.decl.loads_on_write)
+                || (first.read_at_build && found.decl.read_at_build);
             if payload && !fans_out && !aliases[position].is_empty() {
                 return Err(format!(
                     "Development control '{}': a payload control reaches exactly one \

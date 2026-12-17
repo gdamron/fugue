@@ -240,6 +240,12 @@ pub(crate) struct ControlDecl {
     /// For a part of another control, how a write to it becomes a write of
     /// that control (see [`part`]). A part is never listed.
     pub(crate) part: Option<WholePart>,
+    /// Whether its module reads it only as it is built (a sample
+    /// instrument's `groups`). A development instance's starting value it
+    /// refuses cannot then be set aside and taken later, so it refuses the
+    /// instance, as a bad value in the module's own config refuses the
+    /// piece.
+    pub(crate) read_at_build: bool,
 }
 
 impl ControlDecl {
@@ -276,6 +282,7 @@ impl ControlDecl {
             option_labels: &[],
             widget: None,
             part: None,
+            read_at_build: false,
         }
     }
 
@@ -349,6 +356,12 @@ impl ControlDecl {
     /// Holds a number truncated toward zero (see the field).
     pub(crate) const fn whole(mut self) -> Self {
         self.whole = true;
+        self
+    }
+
+    /// Has its module read it only as it is built (see the field).
+    pub(crate) const fn read_at_build(mut self) -> Self {
+        self.read_at_build = true;
         self
     }
 

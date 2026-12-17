@@ -129,8 +129,10 @@ impl Running<'_> {
         let Some(surface) = surfaces.get(module_id) else {
             return false;
         };
-        let read_only = (surface.declaration(key))
-            .is_some_and(|declared| declared.decl.writer == Writer::Telemetry);
+        // A control read only as its module is built takes a rebuild.
+        let read_only = (surface.declaration(key)).is_some_and(|declared| {
+            declared.decl.writer == Writer::Telemetry || declared.decl.read_at_build
+        });
         surface.get_control(key).is_ok() && !read_only && !surface.refuses_writes(key)
     }
 }

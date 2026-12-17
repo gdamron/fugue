@@ -16,7 +16,9 @@
 //! reaches as a live write to them would be (each built on its own, at the
 //! definition's config): a value one of them refuses is left out, and the
 //! rest start in place, as each coerced it. The writes after the build
-//! then report the one left out (see `apply_development_config`).
+//! then report the one left out (see `apply_development_config`). A value
+//! read only as its module is built cannot be left out: its build's
+//! refusal refuses the instance.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -27,7 +29,7 @@ use serde_json::Value;
 use super::definition_starts::{definition_starts, MappedStart};
 use super::entries::{entry_map, Entries};
 use super::listing::Started;
-use super::probe::{declared_starts, event_names};
+use super::probe::{declared_starts, event_names, read_at_build};
 use super::ranges::{self, Ranges};
 use super::{DevelopmentFactory, DevelopmentModule, InventionBuilder};
 use crate::invention::authored_document;
@@ -91,7 +93,15 @@ pub(super) fn build_started(
         return as_written();
     };
     let folded = starting.folded.clone();
-    if let Ok(built) = assemble(starting) {
+    // A value read only as its module is built (a sample instrument's
+    // `groups`) cannot start elsewhere: the build it asked for refusing it
+    // refuses the instance, before any other build loads what it would not.
+    let read_at_build = |key: &String| read_at_build(factory, sample_rate).contains(key);
+    let first = match assemble(starting) {
+        Err(error) if folded.iter().any(read_at_build) => return Err(error),
+        first => first,
+    };
+    if let Ok(built) = first {
         // Events its modules could not say beforehand are found as they
         // were before: on the built surface, building again without them.
         let fired: Vec<&str> = match events {

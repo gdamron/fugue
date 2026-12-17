@@ -1,0 +1,186 @@
+//! Zones in groups: `groups` builds and loads one group's zones (and those
+//! in none), keeps every zone's place, and plays notes among them without
+//! allocating on the audio thread.
+
+use super::{build_instrument, write_level_wav, TOL};
+use crate::alloc_counter::allocator_events;
+use crate::audio_thread::AudioThreadScope;
+use crate::factory::ModuleFactory;
+use crate::modules::sample_instrument::controls::{control_at, index_of, InstrumentControl};
+use crate::modules::sample_instrument::SampleInstrumentFactory;
+use crate::ControlValue;
+
+/// Two velocity layers over every key, `soft` and `loud`, recorded at 0.25
+/// and 0.75, and a zone in no group at the top key at 0.5. `missing`
+/// names a group whose recording is not on disk.
+fn layered(groups: Option<&str>, missing: Option<&str>) -> serde_json::Value {
+    let recording = |group: &str, level: f32| match missing == Some(group) {
+        true => std::env::temp_dir()
+            .join("fugue-sample-groups-never-written.wav")
+            .to_str()
+            .unwrap()
+            .to_string(),
+        false => write_level_wav(level, 44_100).to_str().unwrap().to_string(),
+    };
+    let mut config = serde_json::json!({ "zones": [
+        { "root_note": 60, "key_range": [0, 126], "velocity_range": [0.0, 0.5],
+          "asset": recording("soft", 0.25), "group": "soft" },
+        { "root_note": 60, "key_range": [0, 126], "velocity_range": [0.5, 1.0],
+          "asset": recording("loud", 0.75), "group": "loud" },
+        { "root_note": 127, "key_range": [127, 127], "asset": recording("", 0.5) },
+    ] });
+    if let Some(groups) = groups {
+        config["groups"] = groups.into();
+    }
+    config
+}
+
+#[test]
+fn groups_is_listed_after_every_zone_control() {
+    for zones in [0, 1, 3] {
+        let index = index_of(InstrumentControl::Groups, zones);
+        assert_eq!(control_at(index, zones), Some(InstrumentControl::Groups));
+        assert_eq!(usize::from(index.0), 3 + 3 * zones);
+    }
+}
+
+#[test]
+fn a_named_group_plays_every_velocity_from_its_zones_without_allocating() {
+    let (mut instrument, surface) = build_instrument(layered(Some("loud"), Some("soft")));
+    assert_eq!(surface.get_control("groups").unwrap(), "loud".into());
+    let ((), allocs, frees) = allocator_events(|| {
+        let _audio = AudioThreadScope::enter();
+        // `note_on` strikes at full velocity; the gate below at a soft one.
+        instrument.set_control("note_on", 60.0).unwrap();
+        instrument.process(1);
+    });
+    assert_eq!((allocs, frees), (0, 0));
+    assert!((instrument.get_output("audio_left").unwrap() - 0.75).abs() < TOL);
+
+    let (mut instrument, _) = build_instrument(layered(Some("loud"), Some("soft")));
+    instrument.set_input("velocity", 0.1).unwrap();
+    instrument.set_input("frequency", 261.6256).unwrap();
+    instrument.set_input("gate", 1.0).unwrap();
+    instrument.process(1);
+    let sounded = instrument.get_output("audio_left").unwrap();
+    assert!(
+        (sounded - 0.1 * 0.75).abs() < TOL,
+        "soft strike, loud zone: {sounded}"
+    );
+}
+
+#[test]
+fn a_zone_outside_the_group_takes_no_recording() {
+    let path = write_level_wav(0.5, 8);
+    let (_, surface) = build_instrument(layered(Some("loud"), Some("soft")));
+    let refused = surface
+        .prepare_payload("asset.0", &path.to_str().unwrap().into())
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(refused.contains("outside the group"), "{refused}");
+    assert!(surface
+        .prepare_payload("asset.1", &path.to_str().unwrap().into())
+        .unwrap()
+        .is_ok());
+}
+
+#[test]
+fn a_zone_group_must_be_a_name_other_than_all() {
+    for group in [
+        serde_json::json!("all"),
+        serde_json::json!(""),
+        serde_json::json!(3),
+    ] {
+        let mut config = layered(None, None);
+        config["zones"][0]["group"] = group.clone();
+        let error = SampleInstrumentFactory
+            .build(44_100, &config)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("zones[0]: 'group'"), "{group}: {error}");
+    }
+}
+
+#[test]
+fn groups_must_be_a_name() {
+    let mut config = layered(None, None);
+    config["groups"] = serde_json::json!(["soft"]);
+    let error = SampleInstrumentFactory
+        .build(44_100, &config)
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("'groups' must be a name"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_live_write_to_groups_names_what_it_takes() {
+    let (_, surface) = build_instrument(layered(Some("soft"), None));
+    let unknown = surface
+        .prepare_payload("groups", &ControlValue::String("forte".into()))
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(unknown.contains(r#""all", "soft", "loud""#), "{unknown}");
+    let known = surface
+        .prepare_payload("groups", &ControlValue::String("loud".into()))
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(
+        known.contains("edit") && known.contains("reload"),
+        "{known}"
+    );
+}
+
+#[test]
+fn a_probe_loads_no_recording() {
+    // Every recording missing: a build refuses, a probe still answers.
+    let mut config = layered(None, Some("soft"));
+    config["zones"][1]["asset"] = config["zones"][0]["asset"].clone();
+    config["zones"][2]["asset"] = config["zones"][0]["asset"].clone();
+    assert!(SampleInstrumentFactory.build(44_100, &config).is_err());
+    let probed = SampleInstrumentFactory
+        .build_for_probe(44_100, &config)
+        .unwrap();
+    let surface = probed.control_surface.unwrap();
+    assert_eq!(surface.get_control("groups").unwrap(), "all".into());
+}
+
+#[test]
+fn a_development_playing_several_voices_takes_one_group_for_all() {
+    let strings = layered(None, Some("soft"));
+    let definition = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "strings", "type": "sample_instrument", "config": strings }],
+        "connections": [],
+        "inputs": [{ "name": "frequency", "to": "strings", "to_port": "frequency" },
+                   { "name": "gate", "to": "strings", "to_port": "gate" }],
+        "outputs": [{ "name": "audio", "from": "strings", "from_port": "audio_left" }],
+        "controls": [{ "name": "dynamics", "module": "strings", "control": "groups" }]
+    });
+    let document = |dynamics: &str| {
+        serde_json::json!({
+            "version": "1.0.0",
+            "developments": [{ "name": "piano", "definition": definition }],
+            "modules": [{ "id": "keys", "type": "piano",
+                          "config": { "voice_count": 2, "dynamics": dynamics } }],
+            "connections": []
+        })
+        .to_string()
+    };
+    let mut engine = crate::RenderEngine::new(44_100);
+    engine.load_json(&document("loud")).unwrap();
+    let refused = engine
+        .set_control("keys", "dynamics", "all".into())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("reload"), "{refused}");
+    // Every voice needs its group's recordings: soft's are missing.
+    let mut engine = crate::RenderEngine::new(44_100);
+    assert!(engine.load_json(&document("soft")).is_err());
+}

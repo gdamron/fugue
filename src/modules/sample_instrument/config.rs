@@ -6,7 +6,7 @@ use crate::modules::sample_loading::check_entry_fields;
 
 use super::controls::{held_release, LoopSpec, ZoneSpec};
 use super::velocity::{parse_velocity_range, VelocityRange};
-use super::{DEFAULT_RELEASE, DEFAULT_VOICE_COUNT, RELEASE, TYPE_ID, VOICE_COUNT};
+use super::{DEFAULT_RELEASE, DEFAULT_VOICE_COUNT, GROUPS, RELEASE, TYPE_ID, VOICE_COUNT};
 
 /// The fields a `zones` entry takes.
 const ZONE_FIELDS: &[&str] = &[
@@ -16,14 +16,22 @@ const ZONE_FIELDS: &[&str] = &[
     "asset",
     "level",
     "loop",
+    "group",
 ];
+
+/// A sample instrument's config as read: its zones, voice count, release
+/// and the group of zones it loads (`None` for all).
+pub(super) struct Parsed {
+    pub(super) specs: Vec<ZoneSpec>,
+    pub(super) voices: usize,
+    pub(super) release: f32,
+    pub(super) groups: Option<String>,
+}
 
 /// Parses the `zones` list plus pool-wide settings. A missing or null
 /// config builds an empty instrument (module type discovery constructs
 /// every type with a null config).
-pub(super) fn parse_config(
-    config: &serde_json::Value,
-) -> Result<(Vec<ZoneSpec>, usize, f32), String> {
+pub(super) fn parse_config(config: &serde_json::Value) -> Result<Parsed, String> {
     let reader = ConfigReader::new(TYPE_ID, config);
     let voices = reader
         .int::<usize>(&VOICE_COUNT)
@@ -35,8 +43,20 @@ pub(super) fn parse_config(
         Some(release) => held_release(release),
     };
 
+    let groups = match config.get(GROUPS.key) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(name)) => Some(name.clone()),
+        Some(other) => return Err(format!("{TYPE_ID} 'groups' must be a name, got {other}")),
+    };
     let Some(zones) = config.get("zones") else {
-        return Ok((Vec::new(), voices, release));
+        let specs = Vec::new();
+        let groups = chosen_group(groups, &specs)?;
+        return Ok(Parsed {
+            specs,
+            voices,
+            release,
+            groups,
+        });
     };
     let Some(entries) = zones.as_array() else {
         return Err("'zones' must be an array of zone objects".to_string());
@@ -49,7 +69,56 @@ pub(super) fn parse_config(
             .ok_or_else(|| format!("zones[{}] must be an object", index))?;
         specs.push(parse_zone(zone, index, &reader)?);
     }
-    Ok((specs, voices, release))
+    let groups = chosen_group(groups, &specs)?;
+    Ok(Parsed {
+        specs,
+        voices,
+        release,
+        groups,
+    })
+}
+
+/// The group `groups` names, or `None` for `"all"` (and when unset),
+/// refusing a name none of `specs` carries with the names they do.
+pub(super) fn chosen_group(
+    groups: Option<String>,
+    specs: &[ZoneSpec],
+) -> Result<Option<String>, String> {
+    match groups {
+        None => Ok(None),
+        Some(name) if name == ALL_GROUPS => Ok(None),
+        Some(name)
+            if specs
+                .iter()
+                .any(|spec| spec.group.as_deref() == Some(&name)) =>
+        {
+            Ok(Some(name))
+        }
+        Some(name) => Err(unknown_group(&name, &group_names(specs))),
+    }
+}
+
+/// What every group is called in `groups`.
+pub(super) const ALL_GROUPS: &str = "all";
+
+/// Every name `groups` takes for an instrument of zones `specs`:
+/// `"all"`, then each group in the order its first zone is listed.
+pub(super) fn group_names(specs: &[ZoneSpec]) -> Vec<String> {
+    let mut names = vec![ALL_GROUPS.to_string()];
+    for group in specs.iter().filter_map(|spec| spec.group.as_ref()) {
+        if !names.contains(group) {
+            names.push(group.clone());
+        }
+    }
+    names
+}
+
+/// Refuses `name` for `groups`, listing the `names` it takes.
+pub(super) fn unknown_group(name: &str, names: &[String]) -> String {
+    format!(
+        "{TYPE_ID} 'groups' takes \"{}\", not \"{name}\"",
+        names.join("\", \"")
+    )
 }
 
 fn parse_zone(
@@ -116,6 +185,18 @@ fn parse_zone(
         .map(|value| parse_loop(value, index, reader))
         .transpose()?;
 
+    let group = match zone.get("group") {
+        None => None,
+        Some(serde_json::Value::String(name)) if !name.is_empty() && name != ALL_GROUPS => {
+            Some(name.clone())
+        }
+        Some(_) => {
+            return Err(format!(
+                "zones[{index}]: 'group' must be a name other than \"{ALL_GROUPS}\""
+            ))
+        }
+    };
+
     Ok(ZoneSpec {
         root_note,
         key_low,
@@ -124,6 +205,7 @@ fn parse_zone(
         asset,
         level,
         loop_spec,
+        group,
     })
 }
 

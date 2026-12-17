@@ -97,6 +97,19 @@ pub trait ModuleFactory: Send + Sync + 'static {
         self.build_for_inspection(sample_rate, config)
     }
 
+    /// Constructs a throwaway instance only its controls are read from (a
+    /// development asking what an alias declares and starts at), so it
+    /// need not load what it would play. The default is
+    /// [`Self::build_for_validation`]; a factory whose build loads
+    /// recordings overrides it to skip them.
+    fn build_for_probe(
+        &self,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        self.build_for_validation(sample_rate, config)
+    }
+
     /// Returns true if this factory produces sink modules.
     ///
     /// Sink modules are final destinations in the signal chain (e.g., audio output,

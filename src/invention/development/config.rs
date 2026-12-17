@@ -83,8 +83,18 @@ pub(super) fn apply_development_config(
                 if is_listed && surface.get_control(key).is_err() {
                     continue;
                 }
-                if !is_listed && surface.declaration(key).is_none() {
+                let declaration = surface.declaration(key);
+                if !is_listed && declaration.is_none() {
                     return Err(format!("Development '{}' config: {}", name, error).into());
+                }
+                if declaration.is_some_and(|found| found.decl.read_at_build) {
+                    return Err(format!(
+                        "development '{name}' control '{key}' refused its starting value {} \
+                         ({error}); it is read as the instance is built, so it cannot start \
+                         elsewhere",
+                        map[key.as_str()]
+                    )
+                    .into());
                 }
                 refused.push(load_warnings::Warning {
                     modules: Vec::new(),
