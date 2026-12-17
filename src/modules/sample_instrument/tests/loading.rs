@@ -2,12 +2,14 @@
 //! plays no note on a zone still pending, and takes each zone's recording
 //! as its handle loads it, freeing nothing on the audio thread.
 
-use super::{build_instrument, freq, run, write_level_wav, TOL};
+use std::sync::Arc;
+
+use super::{build_instrument, freq, run, write_level_wav, Surface, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::modules::sample_instrument::config::parse_config;
 use crate::modules::sample_instrument::controls;
-use crate::modules::sample_instrument::loading::Loading;
+use crate::modules::sample_instrument::loading::{InstrumentLoads, Loading};
 use crate::modules::sample_instrument::{SampleInstrument, SampleInstrumentFactory};
 use crate::{ControlValue, Module, ModuleFactory};
 
@@ -23,13 +25,8 @@ fn two_zones() -> (serde_json::Value, Vec<std::path::PathBuf>) {
 }
 
 /// The instrument `config` builds, its zones pending, with the handle that
-/// loads them.
-fn pending(
-    config: &serde_json::Value,
-) -> (
-    SampleInstrument,
-    std::sync::Arc<super::super::loading::InstrumentLoads>,
-) {
+/// loads them and its surface.
+fn pending(config: &serde_json::Value) -> (SampleInstrument, Arc<InstrumentLoads>, Surface) {
     let parsed = parse_config(config).unwrap();
     assert_eq!(parsed.loading, Loading::AsNeeded);
     let built =
@@ -43,7 +40,7 @@ fn pending(
         44_100,
     );
     let loads = instrument.loading_as_needed(&parsed.specs, 44_100);
-    (instrument, loads)
+    (instrument, loads, Arc::new(built.surface))
 }
 
 /// Strikes `note` as a gate rising does, after the block takes what has
@@ -58,7 +55,7 @@ fn strike(instrument: &mut SampleInstrument, note: u8) -> f32 {
 #[test]
 fn a_note_on_a_pending_zone_plays_nothing_and_counts_as_missed() {
     let (config, files) = two_zones();
-    let (mut instrument, loads) = pending(&config);
+    let (mut instrument, loads, _) = pending(&config);
     assert_eq!(loads.recordings(), (2, 0));
     assert_eq!(loads.zone_count(), 2);
     assert!(strike(&mut instrument, 50).abs() < TOL);
@@ -86,7 +83,7 @@ fn a_note_on_a_pending_zone_plays_nothing_and_counts_as_missed() {
 #[test]
 fn taking_a_zone_s_recording_allocates_and_frees_nothing_on_the_audio_thread() {
     let (config, files) = two_zones();
-    let (mut instrument, loads) = pending(&config);
+    let (mut instrument, loads, _) = pending(&config);
     loads.fill_all().unwrap();
     let ((), allocs, frees) = allocator_events(|| {
         // Dropping the pending audio here panics in a debug build.
@@ -106,7 +103,7 @@ fn taking_a_zone_s_recording_allocates_and_frees_nothing_on_the_audio_thread() {
 #[test]
 fn a_note_written_takes_what_has_loaded_first() {
     let (config, files) = two_zones();
-    let (mut instrument, loads) = pending(&config);
+    let (mut instrument, loads, _) = pending(&config);
     loads.fill_all().unwrap();
     // Written before any block: the fills are taken as the note applies.
     instrument.set_control("note_on", 72.0).unwrap();
@@ -216,4 +213,23 @@ fn an_instrument_built_to_inspect_loads_nothing_but_refuses_a_missing_recording(
         );
     }
     let _ = std::fs::remove_file(&files[0]);
+}
+
+#[test]
+fn a_recording_written_to_a_pending_zone_is_kept_over_the_one_it_was_built_with() {
+    let (config, files) = two_zones();
+    let (mut instrument, loads, surface) = pending(&config);
+    let louder = write_level_wav(0.75, 44_100);
+    let (payload, _) = (surface.prepare_payload("asset.1", &louder.to_str().unwrap().into()))
+        .unwrap()
+        .unwrap();
+    // The write loads every zone first, then lands before the next block.
+    loads.fill_all().unwrap();
+    let index = controls::index_of(controls::InstrumentControl::Asset(1), 2);
+    drop(instrument.apply_payload(index, payload).ok().unwrap());
+    assert!((strike(&mut instrument, 72) - 0.75).abs() < TOL);
+    files
+        .iter()
+        .chain([&louder])
+        .for_each(|file| drop(std::fs::remove_file(file)));
 }

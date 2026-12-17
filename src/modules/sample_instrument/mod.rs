@@ -425,7 +425,9 @@ impl SampleInstrument {
             return;
         };
         while let Some((zone, audio)) = fills.next() {
-            let Some(runtime) = self.zones.get_mut(zone) else {
+            // A zone whose `asset.N` was written since keeps what was
+            // written: the recording it was built with comes too late.
+            let Some(runtime) = (self.zones.get_mut(zone)).filter(|_| self.pending[zone]) else {
                 fills.give_back(audio);
                 continue;
             };
