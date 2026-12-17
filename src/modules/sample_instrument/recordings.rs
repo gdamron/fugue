@@ -20,7 +20,8 @@ use super::TYPE_ID;
 /// Developments nest at most this deep here; deeper ones are not followed.
 const MAX_DEPTH: usize = 16;
 
-/// The most modules it reads, counting each instance's again: past it, it
+/// The most it reads (modules, zones, config keys, exposed controls and
+/// declared developments), counting each instance's again: past it, it
 /// stops and leaves nothing out.
 const MAX_MODULES: usize = 20_000;
 
@@ -83,6 +84,12 @@ struct Walk<'d, 'a> {
 }
 
 impl<'a> Walk<'_, 'a> {
+    /// Counts `work` more read, saying whether the reading is past its budget.
+    fn over(&mut self, work: usize) -> bool {
+        self.modules += work;
+        self.modules > MAX_MODULES
+    }
+
     fn document(
         &mut self,
         document: &'a Value,
@@ -90,18 +97,24 @@ impl<'a> Walk<'_, 'a> {
         settings: &Settings,
         depth: usize,
     ) {
+        let developments = document.get("developments").and_then(Value::as_array);
+        if self.over(outer.len() + developments.map_or(0, Vec::len)) {
+            return;
+        }
         let mut scope = outer.clone();
-        for development in (document.get("developments").and_then(Value::as_array))
-            .into_iter()
-            .flatten()
-        {
+        for development in developments.into_iter().flatten() {
             let name = development.get("name").and_then(Value::as_str);
             let definition =
                 (development.get("definition")).or_else(|| (self.definition)(development));
             match (name, definition) {
-                // As the builder does, an outer development keeps its name.
+                // A name declared again as something else resolves by the
+                // order of declaration in the builder, which this does not
+                // follow.
+                (Some(name), Some(definition)) if scope.contains_key(name) => {
+                    self.blind |= scope[name] != definition;
+                }
                 (Some(name), Some(definition)) => {
-                    scope.entry(name).or_insert(definition);
+                    scope.insert(name, definition);
                 }
                 _ => self.blind = true,
             }
@@ -110,8 +123,8 @@ impl<'a> Walk<'_, 'a> {
             .into_iter()
             .flatten()
         {
-            self.modules += 1;
-            if self.modules > MAX_MODULES {
+            let keys = module.get("config").and_then(Value::as_object);
+            if self.over(1 + keys.map_or(0, Map::len)) {
                 return;
             }
             let (Some(id), Some(kind)) = (
@@ -124,12 +137,14 @@ impl<'a> Walk<'_, 'a> {
                 .cloned()
                 .unwrap_or_default();
             if let Some(set) = settings.get(id) {
+                if self.over(set.len()) {
+                    return;
+                }
                 config.extend(set.clone());
             }
             if kind == TYPE_ID {
                 let zones = config.get("zones").and_then(Value::as_array);
-                self.modules += zones.map_or(0, Vec::len);
-                if self.modules > MAX_MODULES {
+                if self.over(zones.map_or(0, Vec::len)) {
                     return;
                 }
                 instrument(&config, &mut self.found);
@@ -137,6 +152,10 @@ impl<'a> Walk<'_, 'a> {
                 if depth >= MAX_DEPTH {
                     self.blind = true;
                     continue;
+                }
+                let controls = definition.get("controls").and_then(Value::as_array);
+                if self.over(controls.map_or(0, Vec::len)) {
+                    return;
                 }
                 let inner = inner_settings(definition, &config);
                 self.document(definition, &scope, &inner, depth + 1);
@@ -296,29 +315,55 @@ mod tests {
     }
 
     #[test]
-    fn an_outer_development_keeps_its_name_and_an_unfound_one_hides_nothing() {
+    fn a_development_name_declared_again_hides_nothing() {
         let bowed = |groups| json!({ "modules": [strings(groups)] });
-        let document = json!({
-            "developments": [{ "name": "bowed", "definition": bowed(Some("pizz")) }],
-            "modules": [{ "id": "one", "type": "outer" }],
+        let wrapper = json!({ "name": "wrapper", "definition": {
+            "developments": [{ "name": "bowed", "definition": bowed(Some("arco")) }],
+            "modules": [{ "id": "inner", "type": "bowed" }]
+        }});
+        let outer = json!({ "name": "bowed", "definition": bowed(Some("pizz")) });
+        // The builder plays the wrapper's own `bowed` when the wrapper is
+        // declared first, and the outer one when it comes second.
+        for developments in [[&wrapper, &outer], [&outer, &wrapper]] {
+            let document = json!({
+                "developments": developments,
+                "modules": [{ "id": "w", "type": "wrapper" }]
+            });
+            assert!(zone_recordings(&document).left_out.is_empty());
+        }
+        let lost = json!({
+            "developments": [{ "name": "lost", "ref": { "package": "x" } }],
+            "modules": [strings(Some("pizz"))]
         });
-        let mut document = document;
-        let push = |document: &mut Value, entry| {
-            document["developments"].as_array_mut().unwrap().push(entry)
-        };
-        push(
-            &mut document,
-            json!({ "name": "outer", "definition": {
-                "developments": [{ "name": "bowed", "definition": bowed(Some("arco")) }],
-                "modules": [{ "id": "inner", "type": "bowed" }]
-            }}),
-        );
-        assert_eq!(zone_recordings(&document).left_out, set(&["a.wav"]));
-        push(
-            &mut document,
-            json!({ "name": "lost", "ref": { "package": "x" } }),
-        );
-        assert!(zone_recordings(&document).left_out.is_empty());
+        assert!(zone_recordings(&lost).left_out.is_empty());
+    }
+
+    #[test]
+    fn past_its_depth_it_leaves_nothing_out() {
+        let mut level = json!({ "modules": [strings(Some("arco"))] });
+        for depth in 0..17 {
+            let below = format!("level{depth}");
+            level = json!({
+                "developments": [{ "name": below, "definition": level }],
+                "modules": [{ "id": "a", "type": below }]
+            });
+        }
+        level["modules"]
+            .as_array_mut()
+            .unwrap()
+            .push(strings(Some("pizz")));
+        assert!(zone_recordings(&level).left_out.is_empty());
+    }
+
+    #[test]
+    fn past_its_budget_in_zones_it_leaves_nothing_out() {
+        let mut many = strings(Some("pizz"));
+        let zone = json!({ "root_note": 60, "asset": "a.wav", "group": "arco" });
+        let zones = many["config"]["zones"].as_array_mut().unwrap();
+        zones.extend(std::iter::repeat_n(zone, 20_000));
+        assert!(zone_recordings(&json!({ "modules": [many] }))
+            .left_out
+            .is_empty());
     }
 
     #[test]
