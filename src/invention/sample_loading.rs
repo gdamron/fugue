@@ -29,7 +29,7 @@
 //! zones as it is built.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -70,6 +70,26 @@ pub(crate) struct Registered {
 thread_local! {
     /// The builds collecting instruments on this thread, innermost last.
     static FRAMES: RefCell<Vec<Vec<Registered>>> = const { RefCell::new(Vec::new()) };
+    /// Whether this thread is building a planning copy (see [`reach`]).
+    static PLANNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the build on this thread is a planning copy, whose instruments
+/// all load as needed and are never filled.
+pub(crate) fn planning() -> bool {
+    PLANNING.with(|planning| planning.get())
+}
+
+/// Runs `build` as a planning copy's build (see [`planning`]).
+fn as_planning<R>(build: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PLANNING.with(|planning| planning.set(self.0));
+        }
+    }
+    let _restore = Restore(PLANNING.with(|planning| planning.replace(true)));
+    build()
 }
 
 /// Registers an `"as_needed"` instrument being built with the build that
@@ -394,47 +414,65 @@ fn fill_reached(
     unloaded
 }
 
-/// Decides and loads what each `"as_needed"` instrument of a document just
-/// built needs before it starts (see the module docs): `runtime` is the
-/// document's own build, under the invention seed `seed`. Refuses the
-/// document when a recording it needs does not load.
+/// What planning found for a document before it is built: the plan of
+/// each instrument whose notes are known ahead, and the zones its notes
+/// reached, by where it sits in the piece.
+#[derive(Debug, Default)]
+pub(crate) struct Planned {
+    plans: HashMap<String, plan::Plan>,
+    reached: HashMap<String, Vec<bool>>,
+}
+
+/// Plans `document` before it is built (see the module docs): `registry`
+/// builds it, its developments registered. A private copy of the modules
+/// that play the planned instruments runs and is gone before the piece is
+/// built, so the two are never held at once. Plans nothing when no module
+/// says `"as_needed"`.
+pub(crate) fn plan_ahead(
+    registry: &crate::ModuleRegistry,
+    document: &super::Invention,
+    sample_rate: u32,
+    seed: Option<u64>,
+) -> Planned {
+    let (paths, as_needed) = plan::instruments(registry, document);
+    if !as_needed {
+        return Planned::default();
+    }
+    let plans = plan::plan(registry, document, &paths);
+    let Some(seconds) = plans.values().map(|plan| plan.seconds).reduce(f64::max) else {
+        return Planned::default();
+    };
+    let holders: HashSet<String> = (plans.keys())
+        .filter_map(|path| path.split('/').next().map(str::to_string))
+        .collect();
+    let mut keep = holders.clone();
+    for plan in plans.values() {
+        keep.extend(plan.sources.iter().cloned());
+        keep.insert(plan.clock.clone());
+    }
+    let reached = reach::pruned(document, &keep, &holders)
+        .and_then(|copy| reach::run(&copy, sample_rate, seed, seconds))
+        .unwrap_or_default();
+    Planned { plans, reached }
+}
+
+/// Loads what each `"as_needed"` instrument of a document just built needs
+/// before it starts, as `planned` found before the build: the zones its
+/// notes reach, or every zone when they could not be known. `runtime` is
+/// the document's own build. Refuses the document when a recording it
+/// needs does not load.
 pub(crate) fn settle(
     runtime: &super::runtime::InventionRuntime,
-    seed: Option<u64>,
+    planned: Planned,
 ) -> Result<(), String> {
-    let (modules, document) = {
+    let modules = {
         let state = runtime.state.lock().unwrap();
         if state.sample_loads.is_empty() {
             return Ok(());
         }
-        (state.sample_loads.all(), state.document.clone())
+        state.sample_loads.all()
     };
-    let paths: Vec<String> = (modules.iter())
-        .flat_map(|(_, module)| module.live().map(|(path, _)| path.clone()))
-        .collect();
-    let plans = match &document {
-        Some(document) => plan::plan(&runtime.registry, document, &paths),
-        None => Default::default(),
-    };
-    let reached = match (
-        &document,
-        plans.values().map(|plan| plan.seconds).reduce(f64::max),
-    ) {
-        (Some(document), Some(seconds)) => {
-            let holders: HashSet<String> = (plans.keys())
-                .filter_map(|path| path.split('/').next().map(str::to_string))
-                .collect();
-            let mut keep = holders.clone();
-            for plan in plans.values() {
-                keep.extend(plan.sources.iter().cloned());
-                keep.insert(plan.clock.clone());
-            }
-            reach::pruned(document, &keep, &holders)
-                .and_then(|copy| reach::run(&copy, runtime.sample_rate, seed, seconds))
-                .unwrap_or_default()
-        }
-        _ => Default::default(),
-    };
+    let Planned { plans, reached } = planned;
     for (_, module) in &modules {
         let mut sources = Vec::new();
         for (path, loads) in module.live() {

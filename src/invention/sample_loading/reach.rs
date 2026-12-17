@@ -25,8 +25,10 @@ pub(super) fn run(
     let mut copy = RenderEngine::new(sample_rate);
     copy.set_seed(seed);
     let (loaded, registered) = super::collect(|| {
-        copy.load_invention(document.clone())
-            .map_err(|e| e.to_string())
+        super::as_planning(|| {
+            copy.load_invention(document.clone())
+                .map_err(|e| e.to_string())
+        })
     });
     loaded.ok()?;
     // A step past the turn, so a last note's rising edge is in.

@@ -90,6 +90,58 @@ pub(super) fn plan(
         .collect()
 }
 
+/// Where each `sample_instrument` of `document` sits, as `instance/inner`
+/// inside development instances, and whether any module's config, there
+/// or in a development it plays, says `"as_needed"` (without which no
+/// instrument loads as needed).
+pub(super) fn instruments(registry: &ModuleRegistry, document: &Invention) -> (Vec<String>, bool) {
+    let mut found = (Vec::new(), false);
+    walk(registry, document, "", &mut Vec::new(), &mut found);
+    found
+}
+
+fn walk<'a>(
+    registry: &'a ModuleRegistry,
+    document: &'a Invention,
+    prefix: &str,
+    within: &mut Vec<&'a str>,
+    found: &mut (Vec<String>, bool),
+) {
+    for spec in &document.modules {
+        found.1 |= says_as_needed(&spec.config);
+        let path = format!("{prefix}{}", spec.id);
+        if spec.module_type == "sample_instrument" {
+            found.0.push(path);
+            continue;
+        }
+        let kind = spec.module_type.as_str();
+        match registry.development(kind) {
+            Some(factory) if !within.contains(&kind) => {
+                within.push(kind);
+                let prefix = format!("{path}/");
+                walk(
+                    &factory.registry,
+                    &factory.definition,
+                    &prefix,
+                    within,
+                    found,
+                );
+                within.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn says_as_needed(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text == "as_needed",
+        serde_json::Value::Array(items) => items.iter().any(says_as_needed),
+        serde_json::Value::Object(map) => map.values().any(says_as_needed),
+        _ => false,
+    }
+}
+
 /// Whether no module of `level`, nor of a development it plays, makes
 /// notes unknowable; `seen` holds the developments already looked at.
 fn knowable<'a>(level: &Level<'a>, seen: &mut HashSet<&'a str>) -> bool {

@@ -188,7 +188,10 @@ fn build(
 ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
     let parsed = parse_config(config)?;
     let specs = parsed.specs;
-    let as_needed = parsed.loading == loading::Loading::AsNeeded;
+    // A planning copy notes where every instrument's notes reach, and
+    // loads none (see `crate::invention::sample_loading`).
+    let as_needed = parsed.loading == loading::Loading::AsNeeded
+        || crate::invention::sample_loading::planning();
     let pending = as_needed || inspecting;
     let built = controls::build(sample_rate, parsed.release, &specs, parsed.loading, pending)?;
     // A recorded `level.N` write is later than the zone's authored
