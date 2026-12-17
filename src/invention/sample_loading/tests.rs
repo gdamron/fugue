@@ -200,9 +200,15 @@ fn built_pending(
     let registry = crate::ModuleRegistry::default();
     let mut loads = indexmap::IndexMap::new();
     let built = super::collect(|| {
-        super::module_build(id, &mut loads, || {
-            crate::invention::seeding::within_module(id, || {
-                registry.build("sample_instrument", 48_000, zones).unwrap()
+        super::module_build(id.split('/').next().unwrap(), &mut loads, || {
+            // An id with a slash is an instance holding the instrument.
+            let mut ids = id.split('/');
+            let outer = ids.next().unwrap();
+            crate::invention::seeding::within_module(outer, || match ids.next() {
+                Some(inner) => crate::invention::seeding::within_module(inner, || {
+                    registry.build("sample_instrument", 48_000, zones).unwrap()
+                }),
+                None => registry.build("sample_instrument", 48_000, zones).unwrap(),
             })
         })
     })
@@ -225,8 +231,8 @@ fn a_write_that_can_change_a_note_loads_its_instrument_s_every_zone_first() {
     ];
     for (module_id, key, loads) in writes {
         let (modules, _instrument) = built_pending("keys", &zones);
-        super::fill_reached(modules.clone(), |id, _| {
-            super::written_reaches(id, module_id, key)
+        super::fill_reached(modules.clone(), |id, module| {
+            super::written_reaches(id, module, module_id, key)
         })
         .unwrap();
         assert_eq!(modules[0].1.holds_all(), loads, "{module_id}.{key}");
@@ -248,4 +254,18 @@ fn a_write_whose_recording_is_gone_is_refused_naming_it() {
     std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
     let error = super::fill_reached(modules, |_, _| true).err().unwrap();
     assert!(error.contains("zone-1.wav"), "{error}");
+}
+
+#[test]
+fn a_development_s_own_keys_may_alias_anything_and_load_every_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    for key in ["level", "release", "level.0"] {
+        let (modules, _instrument) = built_pending("piano/strings", &zones);
+        super::fill_reached(modules.clone(), |id, module| {
+            super::written_reaches(id, module, "piano", key)
+        })
+        .unwrap();
+        assert!(modules[0].1.holds_all(), "{key}");
+    }
 }

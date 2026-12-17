@@ -243,6 +243,9 @@ impl RenderEngine {
         if let Some(graph) = &self.graph {
             replay.check_clocks(&mut graph.lock().unwrap())?;
         }
+        // Replayed requests reach the graph directly, past the writes that
+        // load an "as_needed" instrument's zones first: load them all now.
+        super::sample_loading::before_change(&self.state)?;
         self.replay = replay;
         Ok(())
     }

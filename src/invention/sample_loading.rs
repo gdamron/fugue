@@ -142,6 +142,12 @@ impl ModuleLoads {
         self.live().try_for_each(|(_, loads)| loads.fill_all())
     }
 
+    /// Whether module `id` is an instrument itself, not an instance
+    /// holding some.
+    fn is_instrument(&self, id: &str) -> bool {
+        (self.instruments.iter()).all(|(path, _)| path == id)
+    }
+
     fn holds_all(&self) -> bool {
         self.live().all(|(_, loads)| loads.holds_all())
     }
@@ -258,8 +264,8 @@ fn changes_no_note(key: &str) -> bool {
 
 /// Makes the `"as_needed"` instruments a write to `module_id`'s `key`
 /// could bring more zones into reach for load all their zones before it
-/// applies: a write to the module holding them, other than one that
-/// changes no note it plays. Refuses the write when a recording does not
+/// applies: a write to the module holding them, other than one of an
+/// instrument's own keys that changes no note it plays. Refuses the write when a recording does not
 /// load, naming it. Control thread; loads with no lock held.
 pub(crate) fn before_write(
     state: &Mutex<RuntimeState>,
@@ -273,13 +279,16 @@ pub(crate) fn before_write(
         }
         state.sample_loads.all()
     };
-    fill_reached(modules, |id, _| written_reaches(id, module_id, key))
+    fill_reached(modules, |id, module| {
+        written_reaches(id, module, module_id, key)
+    })
 }
 
 /// Whether a write to `module_id`'s `key` can bring a zone of the
-/// instruments module `id` holds into reach.
-fn written_reaches(id: &str, module_id: &str, key: &str) -> bool {
-    id == module_id && !changes_no_note(key)
+/// instruments module `id` holds into reach. Only an instrument's own keys
+/// are known to change no note: a development's may alias anything.
+fn written_reaches(id: &str, module: &ModuleLoads, module_id: &str, key: &str) -> bool {
+    id == module_id && !(module.is_instrument(id) && changes_no_note(key))
 }
 
 /// Loads every zone of each module `reaches` names that does not hold
