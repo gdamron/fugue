@@ -150,3 +150,37 @@ fn a_probe_loads_no_recording() {
     let surface = probed.control_surface.unwrap();
     assert_eq!(surface.get_control("groups").unwrap(), "all".into());
 }
+
+#[test]
+fn a_development_playing_several_voices_takes_one_group_for_all() {
+    let strings = layered(None, Some("soft"));
+    let definition = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "strings", "type": "sample_instrument", "config": strings }],
+        "connections": [],
+        "inputs": [{ "name": "frequency", "to": "strings", "to_port": "frequency" },
+                   { "name": "gate", "to": "strings", "to_port": "gate" }],
+        "outputs": [{ "name": "audio", "from": "strings", "from_port": "audio_left" }],
+        "controls": [{ "name": "dynamics", "module": "strings", "control": "groups" }]
+    });
+    let document = |dynamics: &str| {
+        serde_json::json!({
+            "version": "1.0.0",
+            "developments": [{ "name": "piano", "definition": definition }],
+            "modules": [{ "id": "keys", "type": "piano",
+                          "config": { "voice_count": 2, "dynamics": dynamics } }],
+            "connections": []
+        })
+        .to_string()
+    };
+    let mut engine = crate::RenderEngine::new(44_100);
+    engine.load_json(&document("loud")).unwrap();
+    let refused = engine
+        .set_control("keys", "dynamics", "all".into())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("reload"), "{refused}");
+    // Every voice needs its group's recordings: soft's are missing.
+    let mut engine = crate::RenderEngine::new(44_100);
+    assert!(engine.load_json(&document("soft")).is_err());
+}
