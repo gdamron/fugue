@@ -20,6 +20,7 @@ use super::graph::RoutingConnection;
 
 mod assets;
 mod development_definitions;
+mod planning;
 
 #[cfg(test)]
 use assets::resolve_asset_refs;
@@ -161,36 +162,13 @@ impl InventionBuilder {
         // A build nested in another (a development's, a planning copy's)
         // leaves what its sample instruments load to the outermost one.
         let outermost = !super::sample_loading::collecting();
-        let planned = match outermost {
-            true => self.plan_ahead(&invention),
-            false => Default::default(),
-        };
-        let built = super::seeding::seeded(self.seed, || self.build_seeded(invention))?;
+        let mut this = self;
+        let planned = this.plan_ahead(outermost, &invention);
+        let built = super::seeding::seeded(this.seed, || this.build_seeded(invention))?;
         if outermost {
             super::sample_loading::settle(&built.0, planned)?;
         }
         Ok(built)
-    }
-
-    /// Plans which recordings the piece's `"as_needed"` instruments need,
-    /// before it is built (see `super::sample_loading::plan_ahead`). A
-    /// document whose developments do not load plans nothing: its build
-    /// refuses it.
-    fn plan_ahead(&self, invention: &Invention) -> super::sample_loading::Planned {
-        let registered = self.registered.lock().unwrap().clone();
-        let builder = InventionBuilder {
-            sample_rate: self.sample_rate,
-            registry: self.registry.clone(),
-            registered: Arc::new(Mutex::new(registered)),
-            loaded: self.loaded.clone(),
-            seed: self.seed,
-        };
-        match builder.register_developments_only(invention) {
-            Ok(registry) => {
-                super::sample_loading::plan_ahead(&registry, invention, self.sample_rate, self.seed)
-            }
-            Err(_) => Default::default(),
-        }
     }
 
     fn build_seeded(

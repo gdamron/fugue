@@ -122,6 +122,17 @@ impl DevelopmentDefinitions {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct LoadedDevelopments(pub(super) IndexMap<String, LoadedDevelopment>);
 
+impl LoadedDevelopments {
+    /// Whether `test` holds for the config of a module of a definition
+    /// declared here, or declared inside one.
+    pub(crate) fn any_config(&self, test: &impl Fn(&serde_json::Value) -> bool) -> bool {
+        (self.0.values()).any(|development| {
+            (development.definition.modules.iter()).any(|spec| test(&spec.config))
+                || development.scope.any_config(test)
+        })
+    }
+}
+
 /// One loaded development declaration.
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedDevelopment {

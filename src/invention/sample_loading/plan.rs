@@ -91,11 +91,9 @@ pub(super) fn plan(
 }
 
 /// Where each `sample_instrument` of `document` sits, as `instance/inner`
-/// inside development instances, and whether any module's config, there
-/// or in a development it plays, says `"as_needed"` (without which no
-/// instrument loads as needed).
-pub(super) fn instruments(registry: &ModuleRegistry, document: &Invention) -> (Vec<String>, bool) {
-    let mut found = (Vec::new(), false);
+/// inside development instances.
+pub(super) fn instruments(registry: &ModuleRegistry, document: &Invention) -> Vec<String> {
+    let mut found = Vec::new();
     walk(registry, document, "", &mut Vec::new(), &mut found);
     found
 }
@@ -105,13 +103,12 @@ fn walk<'a>(
     document: &'a Invention,
     prefix: &str,
     within: &mut Vec<&'a str>,
-    found: &mut (Vec<String>, bool),
+    found: &mut Vec<String>,
 ) {
     for spec in &document.modules {
-        found.1 |= says_as_needed(&spec.config);
         let path = format!("{prefix}{}", spec.id);
         if spec.module_type == "sample_instrument" {
-            found.0.push(path);
+            found.push(path);
             continue;
         }
         let kind = spec.module_type.as_str();
@@ -133,7 +130,9 @@ fn walk<'a>(
     }
 }
 
-fn says_as_needed(value: &serde_json::Value) -> bool {
+/// Whether `value` says `"as_needed"` anywhere: without it in some
+/// module's config, no instrument of a piece loads as needed.
+pub(crate) fn says_as_needed(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::String(text) => text == "as_needed",
         serde_json::Value::Array(items) => items.iter().any(says_as_needed),

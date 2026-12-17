@@ -2,14 +2,15 @@
 //!
 //! A sample instrument set to `loading: "as_needed"` is built with every
 //! zone pending (see `crate::modules::sample_instrument::loading`) and
-//! registers its control-side handle with the build it is part of. Once a
-//! document is built, its runtime decides what each such instrument needs
-//! ([`settle`]):
+//! registers its control-side handle with the build it is part of. Before
+//! a piece is built, its build plans what each such instrument needs
+//! ([`plan_ahead`]), and once built loads it ([`settle`]):
 //!
 //! - When everything that plays it is written lanes on one clock, the
-//!   notes are known ahead: a private copy of the piece runs silently for
-//!   one turn of its lanes (see `plan` and `reach`), and the instrument
-//!   loads the zones those notes reach.
+//!   notes are known ahead: a private copy of the modules that play it
+//!   runs silently for one turn of its lanes (see `plan` and `reach`), and
+//!   is gone before the piece is built, so the two are never held at once.
+//!   The instrument loads the zones those notes reach.
 //! - Otherwise (notes played live, chosen at random, performed by an agent
 //!   or code, gated by anything but lanes, or lanes turning longer than
 //!   the preview covers) it loads every zone.
@@ -423,6 +424,8 @@ pub(crate) struct Planned {
     reached: HashMap<String, Vec<bool>>,
 }
 
+pub(crate) use plan::says_as_needed;
+
 /// Plans `document` before it is built (see the module docs): `registry`
 /// builds it, its developments registered. A private copy of the modules
 /// that play the planned instruments runs and is gone before the piece is
@@ -434,10 +437,7 @@ pub(crate) fn plan_ahead(
     sample_rate: u32,
     seed: Option<u64>,
 ) -> Planned {
-    let (paths, as_needed) = plan::instruments(registry, document);
-    if !as_needed {
-        return Planned::default();
-    }
+    let paths = plan::instruments(registry, document);
     let plans = plan::plan(registry, document, &paths);
     let Some(seconds) = plans.values().map(|plan| plan.seconds).reduce(f64::max) else {
         return Planned::default();

@@ -2,8 +2,9 @@
 //! piece's modules that play them, built with every instrument's zones
 //! pending, runs silently for one turn of its lanes, and each instrument
 //! notes the zones its notes resolve to. Nothing else of the piece is in
-//! the copy, so nothing it records or streams starts twice. Zone choice depends only on a note's pitch and velocity, so
-//! the copy needs no recording loaded and no audio kept.
+//! the copy, so nothing it records or streams starts twice. Zone choice
+//! depends only on a note's pitch and velocity, so the copy needs no
+//! recording loaded and no audio kept.
 
 use std::collections::{HashMap, HashSet};
 

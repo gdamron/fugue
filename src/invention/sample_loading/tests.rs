@@ -673,11 +673,10 @@ fn a_lane_an_instance_only_repatterns_is_still_planned_and_a_ranged_tempo_is_not
     assert_eq!(engine.sample_loading().recordings_held, 2);
 }
 
-#[test]
-fn removing_an_instrument_whose_recording_is_gone_goes_through_and_other_changes_do_not() {
-    let dir = tempfile::tempdir().unwrap();
-    let zones = two_zones(dir.path());
-    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+/// The piece of [`low_piece`] with only the sampler of its own, loaded
+/// as needed: it holds its low zone, not its high one.
+fn solo_engine(zones: &Value) -> RenderEngine {
+    let mut document: Value = serde_json::from_str(&low_piece(zones, "as_needed")).unwrap();
     let only_solo = |id: &Value| id != "left" && id != "right";
     (document["modules"].as_array_mut().unwrap()).retain(|module| only_solo(&module["id"]));
     (document["connections"].as_array_mut().unwrap())
@@ -685,6 +684,13 @@ fn removing_an_instrument_whose_recording_is_gone_goes_through_and_other_changes
     let mut engine = RenderEngine::new(48_000);
     engine.load_json(&document.to_string()).unwrap();
     assert_eq!(engine.sample_loading().recordings_held, 1);
+    engine
+}
+
+#[test]
+fn removing_an_instrument_whose_recording_is_gone_goes_through_and_other_changes_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = solo_engine(&two_zones(dir.path()));
     std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
     // A change that could bring the gone recording into reach is refused,
     // naming it, and the piece plays on as it was.
@@ -709,4 +715,54 @@ fn removing_an_instrument_whose_recording_is_gone_goes_through_and_other_changes
     engine.remove_module("solo").unwrap();
     assert_eq!(engine.sample_loading().instruments, 0);
     engine.add_module("hum", "oscillator", &json!({})).unwrap();
+}
+
+#[test]
+fn writing_another_recording_over_a_gone_one_lets_changes_through_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = solo_engine(&two_zones(dir.path()));
+    std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
+    let found = dir.path().join("found.wav");
+    write_wav(&found, 0.5);
+    engine
+        .set_control("solo", "asset.1", found.to_str().unwrap().into())
+        .unwrap();
+    engine.set_control("seq", "root_note", 72.0.into()).unwrap();
+    engine.add_module("hum", "oscillator", &json!({})).unwrap();
+    let report = engine.sample_loading();
+    assert_eq!(report.recordings_held, report.recordings_named);
+    rendered(&mut engine, 48_000);
+    assert_eq!(engine.sample_loading().missed_notes, 0);
+}
+
+#[test]
+fn replacing_an_instrument_whose_recording_is_gone_goes_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = solo_engine(&two_zones(dir.path()));
+    std::fs::remove_file(dir.path().join("zone-1.wav")).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    engine
+        .add_module("solo", "sample_instrument", &two_zones(other.path()))
+        .unwrap();
+    engine.set_control("seq", "root_note", 72.0.into()).unwrap();
+}
+
+#[test]
+fn a_planning_copy_loads_nothing_for_an_instrument_loading_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let zones = two_zones(dir.path());
+    let mut document: Value = serde_json::from_str(&low_piece(&zones, "as_needed")).unwrap();
+    let solo = (document["modules"].as_array_mut().unwrap().iter_mut())
+        .find(|module| module["id"] == "solo")
+        .unwrap();
+    solo["config"]["loading"] = "all".into();
+    let mut mixed = RenderEngine::new(48_000);
+    mixed.load_json(&document.to_string()).unwrap();
+    // The two instances: the planned one on the left holds its low zone.
+    let report = mixed.sample_loading();
+    assert_eq!((report.instruments, report.recordings_held), (2, 3));
+    let mut all = RenderEngine::new(48_000);
+    all.load_json(&low_piece(&zones, "all")).unwrap();
+    assert_eq!(rendered(&mut mixed, 96_000), rendered(&mut all, 96_000));
+    assert_eq!(mixed.sample_loading().missed_notes, 0);
 }
