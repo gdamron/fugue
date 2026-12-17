@@ -42,6 +42,8 @@ use crate::modules::sample_instrument::loading::InstrumentLoads;
 mod plan;
 mod reach;
 #[cfg(test)]
+mod planning_tests;
+#[cfg(test)]
 mod tests;
 
 /// What a runtime's `"as_needed"` sample instruments hold. Instruments
