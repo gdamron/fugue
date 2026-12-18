@@ -50,7 +50,7 @@ const DECLS: &[ControlDecl] = &[
         "Default gate length ratio",
     )
     .clamped(0.0, 1.0),
-    ControlDecl::payload("pattern", PatternCodec::CODEC, "Step pattern as JSON"),
+    ControlDecl::payload("pattern", PatternCodec::CODEC, PATTERN_DESCRIPTION),
     ControlDecl::new(
         "mode",
         DeclKind::Choice(&["loop", "one_shot"]),
@@ -95,6 +95,17 @@ pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
 /// each a note offset from `root_note` (see [`Step`]). A step's `velocity`
 /// reaches the `velocity` output, so it is heard only where that output is
 /// connected.
+/// The pattern's description, with an example of each kind of step a
+/// first pattern needs: a note, a held step and a rest.
+pub(crate) const PATTERN_DESCRIPTION: &str = "Steps as JSON, one per clock edge: a number is a \
+     note in semitones above root_note, {\"held\": true} holds the note before it, null is a \
+     rest; an object {\"note\": 7, \"velocity\": 0.8} may add gate_length, velocity or grace. \
+     Example, with step_count 4: [0, {\"held\": true}, null, 7]";
+
+/// The example [`PATTERN_DESCRIPTION`] shows, as a config would write it.
+#[cfg(test)]
+pub(crate) const PATTERN_EXAMPLE: &str = r#"[0, {"held": true}, null, 7]"#;
+
 pub(super) fn stored_notes() -> StoredNotes {
     use std::borrow::Cow::Borrowed;
     StoredNotes {

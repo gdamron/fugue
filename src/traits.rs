@@ -21,6 +21,7 @@ mod control_validation;
 pub(crate) mod exact_number;
 mod feedback_cut;
 pub(crate) mod labels;
+mod port_descriptions;
 pub mod rest;
 mod stored_notes;
 
@@ -29,6 +30,7 @@ pub use control_validation::ControlSurfaceMap;
 pub(crate) use control_validation::{check_finite, check_listed_control, read_only};
 pub use feedback_cut::FeedbackCut;
 pub use labels::{tidy_key, TypeLabels};
+pub use port_descriptions::PortDescriptions;
 pub use stored_notes::{StepFields, StoredCells, StoredNotes};
 
 /// Maximum number of frames the engine processes in a single block.

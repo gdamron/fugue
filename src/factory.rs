@@ -128,6 +128,12 @@ pub trait ModuleFactory: Send + Sync + 'static {
         crate::TypeLabels::NONE
     }
 
+    /// What each of the type's ports carries (see
+    /// [`PortDescriptions`](crate::PortDescriptions)); none by default.
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions::NONE
+    }
+
     /// How the notes this type stores in the document map to notes (see
     /// [`StoredNotes`](crate::StoredNotes)), for editors; none by default,
     /// as for a type that makes its notes as it plays.

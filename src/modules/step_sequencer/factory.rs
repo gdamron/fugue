@@ -57,6 +57,22 @@ impl ModuleFactory for StepSequencerFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("clock", "Gate: each rising edge moves to the next step (from a clock's beat, say)"),
+                ("reset", "Gate: a rising edge goes back to step 0, which the next clock edge plays, and lets a one_shot pattern play again"),
+            ],
+            outputs: &[
+                ("frequency", "Pitch of the current note in Hz, for an oscillator's frequency; 0 during a rest"),
+                ("gate", "Gate held while a note sounds: for gate_length of its step, and on through held steps; low on a rest"),
+                ("velocity", "The latest note's velocity, 0 to 1, set as its gate rises"),
+                ("step", "The current step's number, from 0"),
+                ("ended", "Gate that rises when a one_shot pattern finishes and stays high until reset or a switch to loop"),
+            ],
+        }
+    }
+
     fn stored_notes(&self) -> Option<crate::StoredNotes> {
         Some(controls::stored_notes())
     }

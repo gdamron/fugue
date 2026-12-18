@@ -52,6 +52,26 @@ impl ModuleFactory for ChanceFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("clock", "Gate: the timing reference (a clock's beat, say); each rising edge is a step at rate x1, which rate divides or subdivides"),
+                ("reset", "Gate: a rising edge starts the bar and the loop again from step 0"),
+            ],
+            outputs: &[
+                ("gate_1", "Gate on the steps the first rhythm picks: held while the clock pulse it fired with is high; a subdivided or jittered step's is held half a step"),
+                ("gate_2", "Gate on the steps the second rhythm picks, held as gate_1 is"),
+                ("tick", "Gate on every step, held as gate_1 is"),
+                ("frequency_1", "Pitch in Hz, in key and scale once steps is 0.5 or more; a new note as gate_1 fires"),
+                ("frequency_2", "Pitch in Hz, as frequency_1; a new note as gate_2 fires"),
+                ("frequency_3", "Pitch in Hz, as frequency_1; a new note every step"),
+                ("value_1", "A value from 0 to 1 for modulation, new as gate_1 fires"),
+                ("value_2", "A value from 0 to 1 for modulation, new as gate_2 fires"),
+                ("value_3", "A value from 0 to 1 for modulation, new every step"),
+            ],
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         &[SEED_KEY]
     }

@@ -63,6 +63,21 @@ impl ModuleFactory for DrumMapFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("clock", "Gate: each rising edge is one sixteenth-note step, 16 to a bar (from a clock's beat_x4)"),
+                ("reset", "Gate: a rising edge makes the next clock edge step 0 of the bar"),
+            ],
+            outputs: &[
+                ("kick", "Short 5 ms trigger on each kick hit"),
+                ("snare", "Short 5 ms trigger on each snare hit"),
+                ("hat", "Short 5 ms trigger on each hi-hat hit"),
+                ("accent", "Short 5 ms trigger alongside the hits on the bar's strongest steps"),
+            ],
+        }
+    }
+
     fn input_ports(&self) -> Option<&'static [&'static str]> {
         Some(&INPUTS)
     }

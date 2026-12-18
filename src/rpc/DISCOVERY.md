@@ -74,6 +74,11 @@ that has none. An available entry or module may carry `label` (the type's),
 module, port, control or option by its label; a surface shows the piece's
 module name first, then the type's label, then the tidied id.
 
+A type may also say what each port carries: `input_descriptions` and
+`output_descriptions`, by port, a line each (a pitch in Hz, a value from 0 to
+1, or a gate, and for a gate whether it is a short pulse or held). They are
+listed for the ports a type describes and left out where it describes none.
+
 Types are unique and sorted lexicographically. Full entries follow the same
 order; controls are sorted by key. Ports retain their declared order because
 port indices have meaning.

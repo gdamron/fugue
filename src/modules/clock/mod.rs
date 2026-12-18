@@ -41,6 +41,21 @@ impl ModuleFactory for ClockFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[],
+            outputs: &[
+                ("beat", "Gate once a beat, high for gate_length of the beat (a quarter by default)"),
+                ("beat_d4", "Gate once every four beats (a bar of 4/4), high for gate_length of that span"),
+                ("beat_d2", "Gate once every two beats, high for gate_length of that span"),
+                ("beat_x2", "Gate twice a beat (eighth notes), each high for gate_length of its span"),
+                ("beat_x4", "Gate four times a beat (sixteenth notes), each high for gate_length of its span; a drum_map's clock"),
+                ("beat_x8", "Gate eight times a beat (thirty-second notes), each high for gate_length of its span"),
+                ("bpm", "The tempo in beats per minute, as a steady value rather than a gate"),
+            ],
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         const {
             &[
