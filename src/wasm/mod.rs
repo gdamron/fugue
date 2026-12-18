@@ -14,6 +14,7 @@ mod preview;
 mod reload;
 mod resting;
 mod revision;
+mod samples;
 mod tables;
 mod timed;
 mod timed_edits;
@@ -33,6 +34,8 @@ pub struct WasmFugueEngine {
     /// What `takeNoteWordsInto` drains into, allocated as notes are first
     /// followed.
     note_words: Vec<f64>,
+    /// The file `beginSample` started taking, until `finishSample`.
+    intake: crate::modules::sample_loading::in_pieces::Intake,
 }
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -45,6 +48,7 @@ impl WasmFugueEngine {
             render_buffer: Vec::new(),
             views_clock: None,
             note_words: Vec::new(),
+            intake: Default::default(),
         }
     }
 
@@ -67,7 +71,8 @@ impl WasmFugueEngine {
     /// stay for its lifetime, held once as decoded audio: the bytes are
     /// not kept. Decoding runs here, on the calling thread: in
     /// an AudioWorklet that is the render thread, so provide samples before
-    /// the piece that plays them starts, not while something plays.
+    /// the piece that plays them starts, not while something plays: a file
+    /// another instance decoded arrives then through `beginSample`.
     pub fn provide_sample(
         &self,
         package: &str,
