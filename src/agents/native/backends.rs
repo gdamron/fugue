@@ -247,7 +247,7 @@ pub(super) fn call_anthropic(config: &Value, packet: &Value) -> Result<BackendRe
         .unwrap_or("claude-sonnet-4-5");
     let max_tokens = config
         .get("max_tokens")
-        .and_then(Value::as_u64)
+        .and_then(super::controls::whole)
         .unwrap_or(1024);
     let body = json!({
         "model": model,

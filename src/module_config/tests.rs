@@ -61,6 +61,36 @@ fn an_integer_key_reads_integers_and_whole_floats() {
 }
 
 #[test]
+fn a_structure_is_the_same_however_its_whole_numbers_are_spelled() {
+    let zones = |root: Value, range: Value| json!({ "zones": [{ "root_note": root, "range": range, "name": "a" }] });
+    assert!(same_spelled(
+        &zones(json!(21.0), json!([0.0, 0.5])),
+        &zones(json!(21), json!([0, 0.5]))
+    ));
+    assert!(same_spelled(&json!(-0.0), &json!(0)));
+    assert!(ConfigKind::Json.same_value(&json!([1.0, 2]), &json!([1, 2.0])));
+    // Another number, length, key or kind of value is another structure.
+    assert!(!same_spelled(
+        &zones(json!(21.0), json!([0.0, 0.5])),
+        &zones(json!(22), json!([0, 0.5]))
+    ));
+    assert!(!same_spelled(&json!([1.5]), &json!([1])));
+    assert!(!same_spelled(&json!([1, 2]), &json!([1])));
+    assert!(!same_spelled(&json!({ "a": 1 }), &json!({ "b": 1 })));
+    assert!(!same_spelled(&json!("1"), &json!(1)));
+    // A float past 2^53 holds no whole number exactly: it is no integer.
+    let big = 1_u64 << 60;
+    assert!(!same_spelled(&json!(big), &json!(big as f64)));
+    // Spelled whole, two values are equal exactly when they are the same.
+    let whole = |value: Value| spelled_whole(value).to_string();
+    assert_eq!(
+        whole(json!({ "a": [1.0, -0.0, 2.5, "1.0"] })),
+        r#"{"a":[1,0,2.5,"1.0"]}"#
+    );
+    assert_eq!(whole(json!(big as f64)), json!(big as f64).to_string());
+}
+
+#[test]
 fn an_integer_key_refuses_fractions_and_out_of_range_values() {
     assert_eq!(
         int_u8(json!({ "root_note": 72.5 })),

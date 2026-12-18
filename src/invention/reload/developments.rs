@@ -213,13 +213,13 @@ pub(crate) fn inline_definition_mut<'a>(
 
 /// Two declarations build the same development when they differ at most in
 /// how they are declared, the minimum core they declare, their layout or
-/// their module names: saving
-/// writes that minimum into the file, presentation builds nothing, and
-/// reloading must not rebuild
-/// instances nobody touched.
+/// their module names, or in how a whole number is spelled (`1.0` or `1`):
+/// saving writes that minimum into the file, presentation builds nothing,
+/// a client that parses the document and writes it again respells its
+/// numbers, and reloading must not rebuild instances nobody touched.
 impl PartialEq for LoadedDevelopment {
     fn eq(&self, other: &Self) -> bool {
-        self.scope == other.scope && self.definition.as_built() == other.definition.as_built()
+        self.scope == other.scope && self.definition.same_built(&other.definition)
     }
 }
 

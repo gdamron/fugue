@@ -31,6 +31,28 @@ const DEV_BASE: &str = r#"{
 }"#;
 
 #[test]
+fn a_definition_with_its_whole_numbers_respelled_rebuilds_no_instance() {
+    let mut running = start(DEV_BASE);
+    // As a client that parses the document and writes it again spells them.
+    let respelled = DEV_BASE.replace("300.0", "300").replace("440.0", "440");
+    let loaded = |json: &str| DevelopmentDefinitions::resolve(&doc(json)).unwrap();
+    assert!(loaded(DEV_BASE).loaded() == loaded(&respelled).loaded());
+
+    let report = running.reload(doc(&respelled)).expect("diff applies");
+    assert!(report.swapped.is_empty(), "{report:?}");
+    assert!(report.controls_updated.is_empty(), "{report:?}");
+    assert_eq!(report.unchanged, 4, "{report:?}");
+
+    // Another number in the definition still rebuilds its instances.
+    let report = running
+        .reload(doc(&respelled.replace("300", "301")))
+        .expect("diff applies");
+    let mut swapped = report.swapped.clone();
+    swapped.sort();
+    assert_eq!(swapped, ["v1", "v2"]);
+}
+
+#[test]
 fn changed_development_definition_swaps_only_its_instances() {
     let mut running = start(DEV_BASE);
     running

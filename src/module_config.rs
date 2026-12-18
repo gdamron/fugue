@@ -26,6 +26,9 @@
 use serde_json::Value;
 use std::fmt;
 
+mod spelling;
+pub(crate) use spelling::{same_spelled, spelled_whole};
+
 pub(crate) mod serde_whole;
 
 #[cfg(test)]
@@ -55,8 +58,9 @@ impl ConfigKind {
     /// integer. An integer compares exactly, never through a float, and a
     /// float beyond 2^53 never equals an integer (the reader refuses it). A
     /// float compares as the `f32` the reader makes, bit for bit. A value
-    /// the reader refuses is never the same as another. Other kinds compare
-    /// as written.
+    /// the reader refuses is never the same as another. A structured value
+    /// compares number by number (see [`same_spelled`]); text and booleans
+    /// compare as written.
     pub fn same_value(self, a: &Value, b: &Value) -> bool {
         match self {
             Self::Integer { min, max } => {
@@ -67,7 +71,8 @@ impl ConfigKind {
                 (finite_f32(a), finite_f32(b)),
                 (Ok(a), Ok(b)) if a.to_bits() == b.to_bits()
             ),
-            Self::Text | Self::Bool | Self::Json => a == b,
+            Self::Json => same_spelled(a, b),
+            Self::Text | Self::Bool => a == b,
         }
     }
 }
