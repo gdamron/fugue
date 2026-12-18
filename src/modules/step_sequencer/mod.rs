@@ -619,17 +619,22 @@ impl StepSequencer {
             self.set_finished(false);
         }
 
-        // Handle clock gate. Once a one-shot pattern has finished, clock
-        // edges are ignored until reset.
-        if gate_rising && !self.finished {
-            // Measure step duration from previous gate, unless the graph
-            // handed over the clock's step since then.
+        // Measure step duration from the previous clock edge, unless the
+        // graph handed over the clock's step since then. Edges a finished
+        // one-shot pattern ignores still keep time, so a reset plays its
+        // first step at the clock's length.
+        if gate_rising {
             if let Some(hint) = self.step_hint.take() {
                 self.step_duration_samples = hint;
             } else if self.first_gate_received && self.samples_since_gate > 0 {
                 self.step_duration_samples = self.samples_since_gate;
             }
+            self.samples_since_gate = 0;
+        }
 
+        // Handle clock gate. Once a one-shot pattern has finished, clock
+        // edges are ignored until reset.
+        if gate_rising && !self.finished {
             // Advance step on every gate EXCEPT the first one
             // First gate plays step 0, subsequent gates advance
             if self.first_gate_received && !self.restart {
@@ -643,7 +648,6 @@ impl StepSequencer {
             }
             self.first_gate_received = true;
             self.restart = false;
-            self.samples_since_gate = 0;
 
             if !self.finished {
                 self.start_step();

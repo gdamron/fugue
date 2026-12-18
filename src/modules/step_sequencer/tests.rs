@@ -131,6 +131,35 @@ fn resets_on_every_edge_keep_the_step_length_measured() {
     );
 }
 
+/// A one-shot pattern reset after its clock kept running plays its first
+/// step at the clock's length, not the whole time it waited.
+#[test]
+fn a_finished_one_shot_reset_late_keeps_the_clocks_step_length() {
+    let mut seq = StepSequencer::new(1000)
+        .with_step_count(2)
+        .with_gate_length(0.5)
+        .with_one_shot(true)
+        .with_pattern(vec![Step::note(0), Step::note(4)]);
+    let mut high = 0;
+    // Two steps, the edge that ends the pattern, three ignored edges, then a
+    // reset with the seventh edge.
+    for edge in 0..7 {
+        high = 0;
+        for sample in 0..100 {
+            let on = if sample == 0 { 1.0 } else { 0.0 };
+            seq.set_input("clock", on).unwrap();
+            seq.set_input("reset", if edge == 6 { on } else { 0.0 })
+                .unwrap();
+            seq.process(1);
+            high += (seq.get_output("gate").unwrap() > 0.5) as u32;
+        }
+    }
+    assert!(
+        (45..=55).contains(&high),
+        "half of a 100-sample step: {high}"
+    );
+}
+
 /// The clock edge after a reset plays step 0, not step 1, also when both
 /// rise together.
 #[test]
