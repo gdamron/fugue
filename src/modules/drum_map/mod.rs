@@ -70,9 +70,9 @@ impl ModuleFactory for DrumMapFactory {
                 ("reset", "Gate: a rising edge makes the next clock edge step 0 of the bar"),
             ],
             outputs: &[
-                ("kick", "Short 5 ms trigger on each kick hit, to play a drum sound"),
-                ("snare", "Short 5 ms trigger on each snare hit, to play a drum sound"),
-                ("hat", "Short 5 ms trigger on each hi-hat hit, to play a drum sound"),
+                ("kick", "Short 5 ms trigger on each kick hit"),
+                ("snare", "Short 5 ms trigger on each snare hit"),
+                ("hat", "Short 5 ms trigger on each hi-hat hit"),
                 ("accent", "Short 5 ms trigger alongside the hits on the bar's strongest steps"),
             ],
         }
