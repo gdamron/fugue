@@ -267,6 +267,11 @@ fn a_description_that_names_no_file_to_hold_is_refused() {
         assert!(refusal.contains("in one channel or two"), "{refusal}");
     }
     let refusal = refused(Description {
+        sample_rate: 0,
+        ..described.clone()
+    });
+    assert!(refusal.contains("is described at 0 Hz"), "{refusal}");
+    let refusal = refused(Description {
         frames: usize::MAX / 2,
         ..described.clone()
     });

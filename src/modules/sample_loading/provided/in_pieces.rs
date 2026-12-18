@@ -232,6 +232,11 @@ impl Intake {
                  sample has frames, in one channel or two"
             ));
         }
+        if description.sample_rate == 0 {
+            return Err(format!(
+                "sample {source} is described at 0 Hz; a held sample has a sample rate"
+            ));
+        }
         fn room<T>(source: &str, frames: usize, stereo: bool) -> Result<Taken<T>, String> {
             let channel = || {
                 let mut channel = Vec::new();
