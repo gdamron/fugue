@@ -100,7 +100,7 @@ pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
 pub(crate) const PATTERN_DESCRIPTION: &str = "Steps as JSON, one per clock edge: a number is a \
      note in semitones above root_note, {\"held\": true} holds the note before it, null is a \
      rest; an object {\"note\": 7, \"velocity\": 0.8} may add gate_length, velocity or grace. \
-     Example: [0, {\"held\": true}, null, 7]";
+     Example, with step_count 4: [0, {\"held\": true}, null, 7]";
 
 /// The example [`PATTERN_DESCRIPTION`] shows, as a config would write it.
 #[cfg(test)]

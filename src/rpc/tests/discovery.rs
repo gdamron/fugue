@@ -164,6 +164,10 @@ fn rhythm_and_note_types_describe_every_port() {
             }
         }
     }
+    // Where a control changes what a port carries, its line says so.
+    let chance = &full_detail(&["chance"])[0];
+    assert!(chance.input_descriptions["clock"].contains("rate"));
+    assert!(chance.output_descriptions["frequency_1"].contains("steps"));
     let drum_map = &full_detail(&["drum_map"])[0];
     assert!(drum_map.output_descriptions["kick"].contains("5 ms"));
     assert!(drum_map.input_descriptions["clock"].contains("beat_x4"));
