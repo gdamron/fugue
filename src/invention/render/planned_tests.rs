@@ -158,31 +158,38 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
 }
 
 #[test]
-fn an_unbuilt_edit_gives_the_document_the_checked_edit_gives() {
+fn an_unbuilt_edit_is_the_checked_edit_where_every_module_builds() {
     let engine = render();
     let before = Invention::from_json(DOCUMENT).unwrap();
     for batch in BATCHES {
-        let mut checked = json(engine.edited_document(&before, &edits(batch)).ok());
+        let checked = json(engine.edited_document(&before, &edits(batch)).ok());
         let unbuilt = json(engine.edited_unbuilt(&before, &edits(batch)).ok());
-        // Only a build tells that noise has no `audio` output: swapped in
-        // unbuilt, it keeps the wire the oscillator had.
-        if batch.contains(r#""id":"osc","module_type":"noise""#) {
-            assert_eq!(
-                unbuilt["connections"],
-                json(Some(before.clone()))["connections"]
-            );
-            assert_eq!(checked["connections"].as_array().unwrap().len(), 1);
-            checked["connections"] = unbuilt["connections"].clone();
-        }
         assert_eq!(unbuilt, checked, "{batch}");
     }
-    // Each of these is refused without a build, so in the same words.
     for (batch, _) in REFUSED {
         let expected = engine.edited_document(&before, &edits(batch)).unwrap_err();
         let error = engine.edited_unbuilt(&before, &edits(batch)).unwrap_err();
         assert_eq!(error, expected, "{batch}");
     }
     assert_eq!(json(engine.document()), json(render().document()));
+}
+
+#[test]
+fn an_unbuilt_edit_takes_a_write_to_a_control_an_earlier_write_lists() {
+    // The count gives the running melody the ninth degree the next edit writes.
+    let piece = r#"{"version":"1.0.0","modules":[
+        {"id":"tune","type":"melody","config":{"degrees":[0,2,4,5,7,9,11]}},
+        {"id":"dac","type":"dac"}],"connections":[]}"#;
+    let mut engine = RenderEngine::new(SAMPLE_RATE);
+    engine.load_json(piece).unwrap();
+    let before = Invention::from_json(piece).unwrap();
+    let batch = edits(
+        r#"[{"op":"set_control","module_id":"tune","key":"degree_count","value":9},
+            {"op":"set_control","module_id":"tune","key":"degree.8","value":2}]"#,
+    );
+    let checked = engine.edited_document(&before, &batch).unwrap();
+    let unbuilt = engine.edited_unbuilt(&before, &batch).unwrap();
+    assert_eq!(json(Some(unbuilt)), json(Some(checked)));
 }
 
 #[test]
@@ -215,7 +222,8 @@ fn an_unbuilt_edit_gives_the_document_of_a_batch_whose_modules_do_not_build_yet(
     let keys = serde_json::json!({"asset": "test.unbuilt.absent@^1:keys.wav", "loop": true});
     assert_eq!(module("keys")["config"], keys);
     assert_eq!(module("osc")["type"], "sample_player");
-    // Wired as the batch says, the swapped module keeping its wire.
+    // Wired as the batch says. On trust, the swapped module keeps the wire
+    // from `audio`, an output a sample player lacks.
     let wires: Vec<String> = (edited["connections"].as_array().unwrap().iter())
         .map(|wire| format!("{}.{}", wire["from"], wire["from_port"]))
         .collect();
@@ -225,7 +233,49 @@ fn an_unbuilt_edit_gives_the_document_of_a_batch_whose_modules_do_not_build_yet(
         r#""keys"."audio_left""#,
     ];
     assert_eq!(wires, expected);
+    // Beside a module on trust, one that builds is still the checked
+    // edit's: noise has no `audio` output, so the oscillator's wire goes.
+    let mixed = edits(
+        r#"[{"op":"add_module","id":"keys","module_type":"sample_player",
+             "config":{"asset":"test.unbuilt.absent@^1:keys.wav"}},
+            {"op":"swap_module","id":"osc","module_type":"noise","config":{}}]"#,
+    );
+    let edited = json(engine.edited_unbuilt(&before, &mixed).ok());
+    assert_eq!(edited["connections"].as_array().unwrap().len(), 1);
     assert_eq!(json(engine.document()), json(render().document()));
+}
+
+#[test]
+fn an_unbuilt_edit_keeps_a_schedule_that_targets_a_module_on_trust() {
+    let piece = r#"{"version":"1.0.0","modules":[
+        {"id":"sched","type":"control_scheduler","config":{"schedule":"[]"}},
+        {"id":"dac","type":"dac"}],"connections":[]}"#;
+    let mut engine = RenderEngine::new(SAMPLE_RATE);
+    engine.load_json(piece).unwrap();
+    let before = Invention::from_json(piece).unwrap();
+    let targets = |module: &str| {
+        let schedule =
+            format!(r#"[{{"at_step":0,"module":"{module}","control":"loop","value":1.0}}]"#);
+        serde_json::json!({"op":"set_control","module_id":"sched","key":"schedule","value":schedule})
+    };
+    let batch = |edits: serde_json::Value| -> Vec<StructuralEdit> {
+        serde_json::from_value(edits).unwrap()
+    };
+    // The scheduler cannot find a target that is not built: with the
+    // target on trust, its schedule is left to the checked edit.
+    let keys = serde_json::json!({"op":"add_module","id":"keys","module_type":"sample_player",
+        "config":{"asset":"test.unbuilt.absent@^1:keys.wav"}});
+    let edited = engine
+        .edited_unbuilt(&before, &batch(serde_json::json!([keys, targets("keys")])))
+        .unwrap();
+    let sched = edited.modules.iter().find(|spec| spec.id == "sched");
+    let schedule = sched.unwrap().config["schedule"].as_str().unwrap();
+    assert!(schedule.contains(r#""module":"keys""#), "{schedule}");
+    // With nothing on trust, a target that does not exist is refused as
+    // the checked edit refuses it.
+    let lost = batch(serde_json::json!([targets("nope")]));
+    let expected = engine.edited_document(&before, &lost).unwrap_err();
+    assert_eq!(engine.edited_unbuilt(&before, &lost).unwrap_err(), expected);
 }
 
 #[test]

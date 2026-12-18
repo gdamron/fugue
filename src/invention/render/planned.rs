@@ -66,20 +66,22 @@ impl RenderEngine {
     }
 
     /// `document` with `edits` applied in order as [`Self::edited_document`]
-    /// applies them, but with no module built or checked, so a batch that
-    /// is refused only because a module does not build yet (it plays a
-    /// recording this engine was not given, say) gives the document it
-    /// would leave, for a host to learn what that document needs.
+    /// applies and checks them, except that a module the batch adds or
+    /// swaps in that does not build (it plays a recording this engine was
+    /// not given, say) is taken on trust instead of refusing the batch, so
+    /// a host can learn what the document the batch would leave needs.
     ///
-    /// What a build alone tells is taken on trust: a module the batch adds
-    /// or swaps in has every port its wires name and takes its config and
-    /// its writes as sent. Where the batch builds, the two give the same
-    /// document unless a module's new type or config changes its ports or
-    /// controls: this keeps a wire to a port the new module lacks, which
-    /// the checked edit drops. So it is no substitute for the checked
-    /// edit. A batch is still refused where that shows without a build: a
-    /// module or type that does not exist, a running module's missing
-    /// port or control. Changes nothing, here or in the render.
+    /// Where every such module builds, this is [`Self::edited_document`],
+    /// refusals included. A module on trust has every port its wires name
+    /// and its config unchecked, so this keeps a wire the checked edit
+    /// would drop: one to a port the module, once it builds, turns out to
+    /// lack. Writes to a module on trust are kept as sent: not clamped,
+    /// not respelled as the option they name, not mapped from a part to
+    /// the whole it makes. While any module is on trust, a write another
+    /// module refuses is kept as well, since it may be refused only for
+    /// naming that module (a schedule's target). So it is no substitute
+    /// for the checked edit.
+    /// Changes nothing, here or in the render.
     pub fn edited_unbuilt(
         &self,
         document: &Invention,

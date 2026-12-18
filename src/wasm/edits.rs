@@ -47,17 +47,20 @@ impl WasmFugueEngine {
     }
 
     #[wasm_bindgen(js_name = editedUnbuilt)]
-    /// [`editDocument`](WasmFugueEngine::edit_document) with no module
-    /// built or checked (see [`RenderEngine::edited_unbuilt`]): the
-    /// document a batch would leave, as JSON text, even while this engine
-    /// cannot build a module the batch adds or swaps in (one that plays a
-    /// recording it was not provided, say). For learning what the edited
-    /// document needs before making the edit, never in place of
-    /// `editDocument`: a module added or swapped in is taken to have every
-    /// port its wires name, so this can keep a wire the real edit drops
-    /// (one to a port the new module lacks), and it takes a config no
-    /// build would. Changes nothing. Throws as `editDocument` does
-    /// wherever the refusal shows without a build.
+    /// [`editDocument`](WasmFugueEngine::edit_document) for a batch whose
+    /// new modules may not build yet (see
+    /// [`RenderEngine::edited_unbuilt`]): the document the batch would
+    /// leave, as JSON text, even while this engine cannot build a module
+    /// it adds or swaps in (one that plays a recording it was not
+    /// provided, say). For learning what the edited document needs before
+    /// making the edit, never in place of `editDocument`. Where every such
+    /// module builds, the two answer alike. One that does not build is
+    /// taken to have every port its wires name, so this can keep a wire
+    /// the real edit drops (one to a port the module lacks), and it takes
+    /// a config no build would. Writes to such a module are kept as sent:
+    /// not clamped, not respelled as the option they name, not mapped from
+    /// a part to the whole it makes. Changes nothing. Throws as
+    /// `editDocument` does for anything else.
     ///
     /// [`RenderEngine::edited_unbuilt`]: crate::RenderEngine::edited_unbuilt
     pub fn edited_unbuilt(&self, document_json: &str, edits_json: &str) -> Result<String, JsValue> {
