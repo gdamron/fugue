@@ -9,11 +9,11 @@
 //! play, or, inside a nested development, from what that development lists.
 //! A name whose inner control cannot be read so is left out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::entries::{entry_map, Entries};
 use super::listing::{listing, Started};
-use super::ranges::Ranges;
+use super::ranges::{self, Ranges};
 use crate::invention::load_warnings;
 use crate::traits::exact_number::json_scalar;
 use crate::{ControlMeta, Invention, ModuleRegistry};
@@ -32,6 +32,8 @@ pub(crate) fn exposed_controls(
     if named.check().is_err() {
         return Vec::new();
     }
+    // What each inner module lists, read once however many names reach it.
+    let mut surfaces: HashMap<&str, Vec<ControlMeta>> = HashMap::new();
     let mut listed = Vec::new();
     let mut seen = HashSet::new();
     for control in &definition.controls {
@@ -41,31 +43,37 @@ pub(crate) fn exposed_controls(
         let Some(spec) = (definition.modules.iter()).find(|spec| spec.id == control.module) else {
             continue;
         };
-        let nested = (definition.developments.iter())
-            .find(|development| development.name == spec.module_type)
-            .and_then(|development| development.definition.as_deref());
-        let source = match nested {
-            // As the nested development lists it, starting at what this
-            // definition configures it to.
-            Some(nested) => {
-                let inner = exposed_controls(&spec.module_type, nested, sample_rate);
-                (inner.into_iter().find(|meta| meta.key == control.control)).map(|mut meta| {
-                    if let Some(start) = spec.config.get(&control.control).and_then(json_scalar) {
-                        meta.default = start;
+        let inner = surfaces.entry(spec.id.as_str()).or_insert_with(|| {
+            let nested = (definition.developments.iter())
+                .find(|development| development.name == spec.module_type)
+                .and_then(|development| development.definition.as_deref());
+            match nested {
+                // As the nested development lists them, starting at what
+                // this definition configures, held in their ranges as the
+                // build holds them.
+                Some(nested) => {
+                    let declared = Ranges::of(&spec.module_type, nested);
+                    let mut inner = exposed_controls(&spec.module_type, nested, sample_rate);
+                    for meta in &mut inner {
+                        let start = spec.config.get(&meta.key).and_then(json_scalar);
+                        if let Some(start) = start {
+                            let range = declared.get(&meta.key).ok().flatten();
+                            meta.default = ranges::held(start, range);
+                        }
                     }
-                    meta
-                })
+                    inner
+                }
+                None => {
+                    let (built, _) = load_warnings::collected(|| {
+                        registry.probe(&spec.module_type, sample_rate, &spec.config)
+                    });
+                    (built.and_then(|built| built.control_surface))
+                        .map(|surface| surface.controls())
+                        .unwrap_or_default()
+                }
             }
-            None => {
-                let (built, _) = load_warnings::collected(|| {
-                    registry.probe(&spec.module_type, sample_rate, &spec.config)
-                });
-                (built.and_then(|built| built.control_surface)).and_then(|surface| {
-                    (surface.controls().into_iter()).find(|meta| meta.key == control.control)
-                })
-            }
-        };
-        let Some(source) = source else {
+        });
+        let Some(source) = (inner.iter()).find(|meta| meta.key == control.control) else {
             continue;
         };
         let range = ranges.get(&control.name).ok().flatten();
@@ -73,7 +81,7 @@ pub(crate) fn exposed_controls(
         let started = Started::default();
         listed.push(listing(
             control,
-            source,
+            source.clone(),
             (range, map),
             &named,
             false,

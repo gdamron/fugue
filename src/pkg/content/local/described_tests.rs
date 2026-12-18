@@ -6,19 +6,43 @@ use crate::{ControlKind, ControlValue};
 use serde_json::json;
 
 fn described(document: &serde_json::Value) -> Vec<crate::ControlMeta> {
+    described_beside(document, &[], &[])
+}
+
+/// What the development `document` describes, with `files` beside it and
+/// the development `packages` installed (each `(id, document)`, version
+/// 1.0.0), which it depends on.
+fn described_beside(
+    document: &serde_json::Value,
+    files: &[(&str, serde_json::Value)],
+    packages: &[(&str, serde_json::Value)],
+) -> Vec<crate::ControlMeta> {
     let temp = tempfile::tempdir().unwrap();
     let roots = ContentRoots {
         packages: temp.path().join("packs"),
         workspace: temp.path().join("inventions"),
     };
+    let install = |id: &str, document: &serde_json::Value, deps: Vec<String>| {
+        let root = roots.packages.join(id).join("1.0.0");
+        fs::create_dir_all(&root).unwrap();
+        let manifest = json!({"id":id,"version":"1.0.0","kind":"development","license":"MIT",
+            "authors":[{"name":"Test"}],"targets":["external-agent"],"deps":deps,
+            "entry":{"development":"voice.json"}});
+        fs::write(root.join("fugue.pkg.json"), manifest.to_string()).unwrap();
+        fs::write(root.join("voice.json"), document.to_string()).unwrap();
+        root
+    };
+    for (id, document) in packages {
+        install(id, document, Vec::new());
+    }
+    let deps = (packages.iter())
+        .map(|(id, _)| format!("{id}@=1.0.0"))
+        .collect();
     let id = "fugue.test.voice";
-    let root = roots.packages.join(id).join("1.0.0");
-    fs::create_dir_all(&root).unwrap();
-    let manifest = json!({"id":id,"version":"1.0.0","kind":"development","license":"MIT",
-        "authors":[{"name":"Test"}],"targets":["external-agent"],
-        "entry":{"development":"voice.json"}});
-    fs::write(root.join("fugue.pkg.json"), manifest.to_string()).unwrap();
-    fs::write(root.join("voice.json"), document.to_string()).unwrap();
+    let root = install(id, document, deps);
+    for (name, file) in files {
+        fs::write(root.join(name), file.to_string()).unwrap();
+    }
     let reference = ContentRef::Package {
         package: id.into(),
         version: "1.0.0".into(),
@@ -105,4 +129,35 @@ fn a_control_in_a_nested_development_lists_what_that_development_lists() {
     assert_eq!(controls.len(), 1);
     assert_eq!(controls[0].default, ControlValue::Number(1200.0));
     assert_eq!(range(&controls[0]), (300.0, 3000.0, Some("Hz".into())));
+}
+
+/// A nested development read from a file or another package lists what it
+/// lists inline, and a start outside its range is held in it, as the build
+/// holds it.
+#[test]
+fn a_development_nested_by_path_or_ref_lists_its_controls_held_in_range() {
+    let inner = json!({
+        "modules": [{"id": "lp", "type": "filter"}],
+        "connections": [],
+        "controls": [{"name": "tone", "module": "lp", "control": "cutoff",
+                      "range": {"min": 300, "max": 3000}}]
+    });
+    let outer = |development: serde_json::Value| {
+        json!({
+            "developments": [development],
+            "modules": [{"id": "b", "type": "body", "config": {"tone": 5000}}],
+            "connections": [],
+            "controls": [{"name": "tone", "module": "b", "control": "tone"}]
+        })
+    };
+    let by_path = outer(json!({"name": "body", "path": "body.json"}));
+    let controls = described_beside(&by_path, &[("body.json", inner.clone())], &[]);
+    let by_ref = outer(json!({"name": "body",
+        "ref": {"package": "fugue.test.body", "version": "1.0.0"}}));
+    let by_ref = described_beside(&by_ref, &[], &[("fugue.test.body", inner)]);
+    for controls in [controls, by_ref] {
+        assert_eq!(controls.len(), 1);
+        assert_eq!(controls[0].default, ControlValue::Number(3000.0));
+        assert_eq!(range(&controls[0]), (300.0, 3000.0, Some("Hz".into())));
+    }
 }
