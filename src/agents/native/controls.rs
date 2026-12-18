@@ -78,17 +78,17 @@ pub(super) fn string_config(config: &Value, key: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// `value` as a whole number, however it is spelled (`2.0` is 2), as a
+/// module's config reader reads one.
+pub(super) fn whole(value: &Value) -> Option<u64> {
+    crate::module_config::whole_number::<u64>(value).ok()
+}
+
 pub(super) fn history_limits(config: &Value) -> HistoryLimits {
     let history = config.get("history_limits").unwrap_or(&Value::Null);
     HistoryLimits {
-        max_turns: history
-            .get("max_turns")
-            .and_then(Value::as_u64)
-            .unwrap_or(6) as usize,
-        max_chars: history
-            .get("max_chars")
-            .and_then(Value::as_u64)
-            .unwrap_or(12_000) as usize,
+        max_turns: history.get("max_turns").and_then(whole).unwrap_or(6) as usize,
+        max_chars: history.get("max_chars").and_then(whole).unwrap_or(12_000) as usize,
     }
 }
 
@@ -141,4 +141,21 @@ pub(super) fn now_ms() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_history_limit_reads_a_whole_number_however_it_is_spelled() {
+        let turns = |value: Value| {
+            super::history_limits(&json!({ "history_limits": { "max_turns": value } })).max_turns
+        };
+        assert_eq!(turns(json!(2)), 2);
+        assert_eq!(turns(json!(2.0)), 2);
+        // No whole number: the default.
+        assert_eq!(turns(json!(2.5)), 6);
+        assert_eq!(turns(json!("2")), 6);
+    }
 }

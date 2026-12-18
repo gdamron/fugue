@@ -5,12 +5,17 @@
 
 use super::*;
 
+/// The pad voice's definition, as its file spells it.
+const PAD: &str = include_str!("../../../../../tests/fixtures/voices/pad_voice.json");
+
 /// The pad voice at eight voices as `pad`, into the dac.
 fn piece() -> Invention {
-    let definition: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../tests/fixtures/voices/pad_voice.json"
-    ))
-    .unwrap();
+    piece_of(PAD)
+}
+
+/// [`piece`], its pad voice defined by `definition`.
+fn piece_of(definition: &str) -> Invention {
+    let definition: serde_json::Value = serde_json::from_str(definition).unwrap();
     let piece = json!({
         "version": "1.0.0",
         "developments": [{ "name": "pad_voice", "definition": definition }],
@@ -68,6 +73,28 @@ fn one_count_only_swap_carries_the_ringing_voices() {
     );
     assert_eq!(carried, ["pad"]);
     assert!(change.abs() <= 3.0, "rings on: {change} dB");
+}
+
+#[test]
+fn a_count_only_swap_still_carries_after_a_reload_that_only_respelled_the_definition() {
+    let _ungoverned = crate::pkg::lock::ungoverned_here();
+    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(piece()).unwrap();
+    let (mut running, pump) = start_manual(runtime);
+    pump.render(2);
+    running.set_module_input("pad", "frequency", 220.0).unwrap();
+    running.set_module_input("pad", "gate", 1.0).unwrap();
+    pump.render(50);
+    // As a client that parses the document and writes it again spells it.
+    let respelled = PAD.replace("1500.0", "1500").replace("1600.0", "1600");
+    assert_ne!(respelled, PAD);
+    let report = running.reload(piece_of(&respelled)).expect("reloads");
+    assert!(report.swapped.is_empty(), "{report:?}");
+    pump.render(10);
+
+    let swap = r#"[{"op":"swap_module","id":"pad","module_type":"pad_voice","config":{"voice_count":12}}]"#;
+    let edits: Vec<StructuralEdit> = serde_json::from_str(swap).unwrap();
+    let report = running.apply_edits(&edits).expect("the batch commits");
+    assert_eq!(report.carried, ["pad"]);
 }
 
 #[test]

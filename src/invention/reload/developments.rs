@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::invention::layout::Layout;
-use crate::module_config::same_spelled;
 use crate::rpc::{DevelopmentDeclaration, RpcError, RpcErrorCode};
 use crate::Invention;
 
@@ -220,16 +219,8 @@ pub(crate) fn inline_definition_mut<'a>(
 /// numbers, and reloading must not rebuild instances nobody touched.
 impl PartialEq for LoadedDevelopment {
     fn eq(&self, other: &Self) -> bool {
-        self.scope == other.scope && same_built(&self.definition, &other.definition)
+        self.scope == other.scope && self.definition.same_built(&other.definition)
     }
-}
-
-/// Whether two definitions build the same (see [`Invention::as_built`]),
-/// their numbers compared however spelled.
-fn same_built(a: &Invention, b: &Invention) -> bool {
-    let (a, b) = (a.as_built(), b.as_built());
-    let value = |document: &Invention| serde_json::to_value(document).ok();
-    a == b || matches!((value(&a), value(&b)), (Some(a), Some(b)) if same_spelled(&a, &b))
 }
 
 impl LoadedDevelopments {

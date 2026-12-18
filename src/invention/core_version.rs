@@ -193,6 +193,16 @@ impl Invention {
         document
     }
 
+    /// Whether this document and `other` build the same ([`Self::as_built`]),
+    /// their whole numbers compared however spelled (`1.0` or `1`).
+    pub(crate) fn same_built(&self, other: &Invention) -> bool {
+        let (a, b) = (self.as_built(), other.as_built());
+        let value = |document: &Invention| serde_json::to_value(document).ok();
+        a == b
+            || matches!((value(&a), value(&b)), (Some(a), Some(b))
+                if crate::module_config::same_spelled(&a, &b))
+    }
+
     fn clear_unbuilt(&mut self) {
         self.minimum_core_version = None;
         self.layout = Default::default();

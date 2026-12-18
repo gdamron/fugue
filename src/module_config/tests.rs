@@ -81,6 +81,13 @@ fn a_structure_is_the_same_however_its_whole_numbers_are_spelled() {
     // A float past 2^53 holds no whole number exactly: it is no integer.
     let big = 1_u64 << 60;
     assert!(!same_spelled(&json!(big), &json!(big as f64)));
+    // Spelled whole, two values are equal exactly when they are the same.
+    let whole = |value: Value| spelled_whole(value).to_string();
+    assert_eq!(
+        whole(json!({ "a": [1.0, -0.0, 2.5, "1.0"] })),
+        r#"{"a":[1,0,2.5,"1.0"]}"#
+    );
+    assert_eq!(whole(json!(big as f64)), json!(big as f64).to_string());
 }
 
 #[test]

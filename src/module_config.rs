@@ -95,6 +95,27 @@ pub(crate) fn same_spelled(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// `value` with every whole number spelled as an integer: two values are
+/// [`same_spelled`] exactly when these are equal, so a hash of one tells
+/// the same.
+pub(crate) fn spelled_whole(mut value: Value) -> Value {
+    fn respell(value: &mut Value) {
+        match value {
+            Value::Number(number) if number.is_f64() => {
+                if let Some(whole) = exact_whole(value).and_then(|whole| i64::try_from(whole).ok())
+                {
+                    *value = Value::from(whole);
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(respell),
+            Value::Object(map) => map.values_mut().for_each(respell),
+            _ => {}
+        }
+    }
+    respell(&mut value);
+    value
+}
+
 /// A key a module's config may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigKey {
