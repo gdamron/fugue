@@ -76,7 +76,7 @@ fn one_count_only_swap_carries_the_ringing_voices() {
 }
 
 #[test]
-fn a_count_only_swap_still_carries_after_a_reload_that_only_respelled_the_definition() {
+fn a_count_only_swap_still_carries_after_a_reload_that_rebuilt_nothing() {
     let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(piece()).unwrap();
     let (mut running, pump) = start_manual(runtime);
@@ -84,10 +84,15 @@ fn a_count_only_swap_still_carries_after_a_reload_that_only_respelled_the_defini
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();
     pump.render(50);
-    // As a client that parses the document and writes it again spells it.
+    // As a client that parses the document and writes it again spells it,
+    // with a change to what the definition shows and none to what it builds.
     let respelled = PAD.replace("1500.0", "1500").replace("1600.0", "1600");
     assert_ne!(respelled, PAD);
-    let report = running.reload(piece_of(&respelled)).expect("reloads");
+    let mut sent: serde_json::Value = serde_json::from_str(&respelled).unwrap();
+    sent["keywords"] = json!(["warm"]);
+    let report = running
+        .reload(piece_of(&sent.to_string()))
+        .expect("reloads");
     assert!(report.swapped.is_empty(), "{report:?}");
     pump.render(10);
 
