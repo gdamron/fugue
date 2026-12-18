@@ -26,6 +26,8 @@ license = "MIT"
 rand = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+# Refusals of a document name the field at fault (src/invention/format/parsed.rs).
+serde_path_to_error = "0.1"
 indexmap = "2.0"
 hound = "3.5"
 # FLAC samples, on every target the browser engine included.

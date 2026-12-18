@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod parsed;
 mod partial_range;
 pub(crate) use partial_range::refuse_partial_ranges;
+#[cfg(test)]
+mod parsed_tests;
 #[cfg(test)]
 mod partial_range_tests;
 
@@ -18,8 +21,8 @@ mod partial_range_tests;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct Invention {
-    /// Version of the invention format.
-    #[serde(default = "default_version")]
+    /// Version of the invention format, a string such as "1.0.0".
+    #[serde(default = "default_version", deserialize_with = "parsed::version")]
     pub version: String,
 
     /// The oldest Fugue core, `YYYY.M.P`, that reads every field this
@@ -105,13 +108,14 @@ pub struct Invention {
 }
 
 fn default_version() -> String {
-    "1.0.0".to_string()
+    parsed::ACCEPTED_VERSION.to_string()
 }
 
 impl Invention {
-    /// Parses an invention from a JSON string.
+    /// Parses an invention from a JSON string. A refusal names the path of
+    /// the field it is about (`modules[0].id`).
     pub fn from_json(json: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut invention: Self = serde_json::from_str(json)?;
+        let mut invention = parsed::invention(json)?;
         invention.source_path = None;
         Ok(invention)
     }
