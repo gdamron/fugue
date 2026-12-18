@@ -82,7 +82,9 @@ External development/asset declarations are returned as authored paths/refs.
 Their contents are **not** part of the retained document and are not covered by
 its revision. An external development has no inline scope. Read its inside with
 `GetDevelopment` (below); `DescribeDevelopment`/`describe_development` gives a
-catalog ref's interface without loading it. Do not interpret independently
+catalog ref's interface without loading it, and what each control it exposes
+lists (`controls`, in a module description's control shape), found by probing
+the inner modules alone. Do not interpret independently
 loaded files as part of the same revision. Snapshot/file delivery remains
 `GetInvention`'s responsibility.
 

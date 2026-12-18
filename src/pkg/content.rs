@@ -148,6 +148,15 @@ pub struct ContentDetail {
     pub generation: String,
     pub entry: ContentEntry,
     pub interface: Option<ContentInterface>,
+    /// For a development, what each control it exposes lists, in the shape
+    /// [`crate::ModuleDescription`] lists a module's controls: its exposed
+    /// name as `key`, a description, its default, and its `kind` with the
+    /// range (the narrower one where the development declares one) and
+    /// unit. A name that reaches several controls lists the first; one
+    /// whose control cannot be read without loading the development is
+    /// left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<crate::ControlMeta>,
     pub dependencies: Vec<ContentRef>,
     pub assets: Vec<String>,
 }

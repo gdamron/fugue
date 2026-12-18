@@ -489,6 +489,8 @@ use std::fs;
 #[cfg(test)]
 mod compressed_tests;
 #[cfg(test)]
+mod described_tests;
+#[cfg(test)]
 mod diagnostic_tests;
 #[cfg(test)]
 mod on_demand_tests;

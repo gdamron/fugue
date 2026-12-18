@@ -224,19 +224,33 @@ impl ContentCatalog {
         let resolved =
             self.roots
                 .browse(&query.reference, Hashing::Cached, self.on_demand.clone())?;
-        let interface = resolved
-            .document
-            .is_development()
-            .then_some(ContentInterface {
-                inputs: resolved.document.inputs,
-                outputs: resolved.document.outputs,
-                controls: resolved.document.controls,
-            });
+        let development = resolved.document.is_development();
+        // As a load would build it, at the rate an idle daemon builds at;
+        // what a control lists does not depend on it.
+        let controls = match development {
+            true => {
+                let mut described = resolved.document.clone();
+                // Read as the browse above read it, whatever lock governs
+                // this thread, so any installed version is described.
+                pkg::lock::govern_here(None, || {
+                    inline_to_describe(&self.roots, &mut described, 0, &self.on_demand)
+                });
+                let id = &resolved.entry.id;
+                crate::invention::development::exposed_controls(id, &described, 44_100)
+            }
+            false => Vec::new(),
+        };
+        let interface = development.then_some(ContentInterface {
+            inputs: resolved.document.inputs,
+            outputs: resolved.document.outputs,
+            controls: resolved.document.controls,
+        });
         let detail = ContentDetail {
             schema_version: 1,
             generation: self.generation.clone(),
             entry: resolved.entry,
             interface,
+            controls,
             dependencies: resolved.dependencies,
             assets: resolved.assets,
         };
@@ -270,4 +284,46 @@ fn is_content(kind: pkg::PackageKind) -> bool {
         kind,
         pkg::PackageKind::Development | pkg::PackageKind::Invention
     )
+}
+
+/// Declares `document`'s nested developments inline, read as a browse reads
+/// them, so what they expose can be described; a load prepares them so too
+/// (`prepare_definition`). One that cannot be read stays as declared, and
+/// what it exposes goes undescribed. Recordings stay unresolved: describing
+/// loads none.
+fn inline_to_describe(
+    roots: &ContentRoots,
+    document: &mut Invention,
+    depth: usize,
+    on_demand: &std::sync::Arc<closure::OnDemand>,
+) {
+    if depth > 64 {
+        return;
+    }
+    let source = document.source_path.clone();
+    let parent = source.as_deref().and_then(Path::parent);
+    for development in &mut document.developments {
+        let child = if let Some(reference) = &development.reference {
+            let browsed = roots.browse(reference, Hashing::Cached, on_demand.clone());
+            browsed.ok().map(|resolved| resolved.document)
+        } else if let Some(path) = &development.path {
+            let path = parent.map(|parent| parent.join(path));
+            (path.as_deref().and_then(Path::to_str))
+                .and_then(|path| Invention::from_file(path).ok())
+        } else {
+            development.definition.as_deref().cloned().map(|mut child| {
+                child.source_path = source.clone();
+                child
+            })
+        };
+        let Some(mut child) = child else {
+            continue;
+        };
+        inline_to_describe(roots, &mut child, depth + 1, on_demand);
+        development.path = None;
+        development.reference = None;
+        development.definition = Some(Box::new(child));
+    }
+    // Config a JSON asset supplies, as a load reads it.
+    let _ = crate::invention::builder::resolve_json_assets(document);
 }
