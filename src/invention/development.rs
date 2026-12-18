@@ -36,6 +36,9 @@ mod declared_integer_tests;
 #[cfg(test)]
 mod declared_tests;
 mod definition_starts;
+// Read by the package catalog, which the browser engine lacks.
+#[cfg(not(target_arch = "wasm32"))]
+mod described;
 mod entries;
 #[cfg(test)]
 mod exact_tests;
@@ -105,6 +108,8 @@ use compiled_graph::{
 };
 use control_surface::DevelopmentControlSurface;
 use declared_controls::{enclose, DevelopmentControls};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use described::exposed_controls;
 pub(crate) use factory::DevelopmentFactory;
 use listing::Started;
 use retarget::{apply_reordered, InnerOrder};

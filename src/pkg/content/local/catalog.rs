@@ -224,19 +224,28 @@ impl ContentCatalog {
         let resolved =
             self.roots
                 .browse(&query.reference, Hashing::Cached, self.on_demand.clone())?;
-        let interface = resolved
-            .document
-            .is_development()
-            .then_some(ContentInterface {
-                inputs: resolved.document.inputs,
-                outputs: resolved.document.outputs,
-                controls: resolved.document.controls,
-            });
+        let development = resolved.document.is_development();
+        // As a load would build it, at the rate an idle daemon builds at;
+        // what a control lists does not depend on it.
+        let controls = match development {
+            true => crate::invention::development::exposed_controls(
+                &resolved.entry.id,
+                &resolved.document,
+                44_100,
+            ),
+            false => Vec::new(),
+        };
+        let interface = development.then_some(ContentInterface {
+            inputs: resolved.document.inputs,
+            outputs: resolved.document.outputs,
+            controls: resolved.document.controls,
+        });
         let detail = ContentDetail {
             schema_version: 1,
             generation: self.generation.clone(),
             entry: resolved.entry,
             interface,
+            controls,
             dependencies: resolved.dependencies,
             assets: resolved.assets,
         };
