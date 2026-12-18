@@ -76,6 +76,61 @@ fn test_step_sequencer_reset() {
     assert_eq!(seq.current_step(), 0);
 }
 
+/// A reset on a clock edge under a sounding note drops the gate for one
+/// sample, so the restarted step's note retriggers its envelope.
+#[test]
+fn a_reset_on_an_edge_under_a_held_note_retriggers_it() {
+    let mut seq = StepSequencer::new(1000)
+        .with_step_count(3)
+        .with_gate_length(0.9)
+        .with_pattern(vec![Step::note(0), Step::note(4), Step::held()]);
+    // Two steps 100 samples apart; the second's gate is still high.
+    for _ in 0..2 {
+        seq.set_input("clock", 1.0).unwrap();
+        seq.process(1);
+        seq.set_input("clock", 0.0).unwrap();
+        for _ in 0..99 {
+            seq.process(1);
+        }
+    }
+    assert_eq!(seq.get_output("gate").unwrap(), 1.0);
+    seq.set_input("reset", 1.0).unwrap();
+    seq.set_input("clock", 1.0).unwrap();
+    seq.process(1);
+    assert_eq!(seq.get_output("gate").unwrap(), 0.0, "the forced release");
+    seq.set_input("reset", 0.0).unwrap();
+    seq.set_input("clock", 0.0).unwrap();
+    seq.process(1);
+    assert_eq!(seq.get_output("gate").unwrap(), 1.0, "the new attack");
+    assert_eq!(seq.current_step(), 0);
+}
+
+/// A clock that resets on every edge still sets how long a step is, so a
+/// gate lasts its share of the real step.
+#[test]
+fn resets_on_every_edge_keep_the_step_length_measured() {
+    let mut seq = StepSequencer::new(1000)
+        .with_step_count(2)
+        .with_gate_length(0.5)
+        .with_pattern(vec![Step::note(0), Step::note(4)]);
+    let mut high = 0;
+    for edge in 0..4 {
+        high = 0;
+        for sample in 0..100 {
+            let on = if sample == 0 { 1.0 } else { 0.0 };
+            seq.set_input("clock", on).unwrap();
+            seq.set_input("reset", on).unwrap();
+            seq.process(1);
+            high += (seq.get_output("gate").unwrap() > 0.5) as u32;
+        }
+        assert_eq!(seq.current_step(), 0, "edge {edge}");
+    }
+    assert!(
+        (45..=55).contains(&high),
+        "half of a 100-sample step: {high}"
+    );
+}
+
 /// The clock edge after a reset plays step 0, not step 1, also when both
 /// rise together.
 #[test]

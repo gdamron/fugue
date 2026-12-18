@@ -192,6 +192,9 @@ pub struct StepSequencer {
     samples_since_gate: u32,
     /// Whether we've received at least one gate.
     first_gate_received: bool,
+    /// A reset since the last clock edge: the next edge plays step 0
+    /// rather than advancing past it (the step period is still measured).
+    restart: bool,
     /// The clock's expected step, handed over since the last clock edge
     /// (see [`Module::expect_clock_step`]): the next edge takes it rather
     /// than measuring the gap it closes, which a tempo change since the edge
@@ -279,6 +282,7 @@ impl StepSequencer {
             step_duration_samples: sample_rate / 2, // Default ~120 BPM
             samples_since_gate: 0,
             first_gate_received: false,
+            restart: false,
             step_hint: None,
             active_note: None,
             active_velocity: 1.0,
@@ -433,7 +437,10 @@ impl StepSequencer {
 
     fn start_step(&mut self) {
         let step = self.get_step(self.current_step);
-        let gate_still_high = self.gate_continuous
+        // The gate as last sent counts too: a reset on this edge has
+        // already cleared the note it was holding.
+        let gate_still_high = self.gate_was_high
+            || self.gate_continuous
             || self.gate_samples_remaining > 0
             || self.grace_player.is_active();
         let next_held = self.next_step_is_held();
@@ -572,7 +579,7 @@ impl StepSequencer {
     /// plays step 0, as the first one does.
     fn reset(&mut self) {
         self.current_step = 0;
-        self.first_gate_received = false;
+        self.restart = true;
         self.gate_samples_remaining = 0;
         self.gate_continuous = false;
         self.active_note = None;
@@ -625,7 +632,7 @@ impl StepSequencer {
 
             // Advance step on every gate EXCEPT the first one
             // First gate plays step 0, subsequent gates advance
-            if self.first_gate_received {
+            if self.first_gate_received && !self.restart {
                 if one_shot && self.current_step + 1 >= self.step_count {
                     // The final step has sounded for its full duration; this
                     // clock edge is the end of the pattern.
@@ -635,6 +642,7 @@ impl StepSequencer {
                 }
             }
             self.first_gate_received = true;
+            self.restart = false;
             self.samples_since_gate = 0;
 
             if !self.finished {
