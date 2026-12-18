@@ -32,8 +32,10 @@ pub(crate) fn exposed_controls(
     if named.check().is_err() {
         return Vec::new();
     }
-    // What each inner module lists, read once however many names reach it.
+    // What each inner module lists, read once however many names reach it,
+    // and what each nested development lists, once however many instances.
     let mut surfaces: HashMap<&str, Vec<ControlMeta>> = HashMap::new();
+    let mut developments: HashMap<&str, Vec<ControlMeta>> = HashMap::new();
     let mut listed = Vec::new();
     let mut seen = HashSet::new();
     for control in &definition.controls {
@@ -53,7 +55,9 @@ pub(crate) fn exposed_controls(
                 // build holds them.
                 Some(nested) => {
                     let declared = Ranges::of(&spec.module_type, nested);
-                    let mut inner = exposed_controls(&spec.module_type, nested, sample_rate);
+                    let mut inner = (developments.entry(spec.module_type.as_str()))
+                        .or_insert_with(|| exposed_controls(&spec.module_type, nested, sample_rate))
+                        .clone();
                     for meta in &mut inner {
                         let start = spec.config.get(&meta.key).and_then(json_scalar);
                         if let Some(start) = start {

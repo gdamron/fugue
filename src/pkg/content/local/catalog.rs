@@ -230,7 +230,11 @@ impl ContentCatalog {
         let controls = match development {
             true => {
                 let mut described = resolved.document.clone();
-                inline_to_describe(&self.roots, &mut described, 0, &self.on_demand);
+                // Read as the browse above read it, whatever lock governs
+                // this thread, so any installed version is described.
+                pkg::lock::govern_here(None, || {
+                    inline_to_describe(&self.roots, &mut described, 0, &self.on_demand)
+                });
                 let id = &resolved.entry.id;
                 crate::invention::development::exposed_controls(id, &described, 44_100)
             }
