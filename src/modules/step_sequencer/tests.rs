@@ -76,6 +76,33 @@ fn test_step_sequencer_reset() {
     assert_eq!(seq.current_step(), 0);
 }
 
+/// The clock edge after a reset plays step 0, not step 1, also when both
+/// rise together.
+#[test]
+fn the_edge_after_a_reset_plays_the_first_step() {
+    let notes = vec![Step::note(0), Step::note(4), Step::note(7)];
+    let step_0 = Note::new(DEFAULT_ROOT_NOTE).frequency();
+    for together in [false, true] {
+        let mut seq = StepSequencer::new(44100)
+            .with_step_count(3)
+            .with_pattern(notes.clone());
+        pulse(&mut seq);
+        pulse(&mut seq);
+        seq.set_input("reset", 1.0).unwrap();
+        if !together {
+            seq.process(1);
+        }
+        seq.set_input("clock", 1.0).unwrap();
+        seq.process(1);
+        seq.set_input("clock", 0.0).unwrap();
+        seq.set_input("reset", 0.0).unwrap();
+        seq.process(1);
+        assert_eq!(seq.current_step(), 0, "together: {together}");
+        let frequency = seq.get_output("frequency").unwrap();
+        assert!((frequency - step_0).abs() < 0.01, "together: {together}");
+    }
+}
+
 #[test]
 fn test_step_sequencer_held_steps_continue_active_note() {
     let mut seq = StepSequencer::new(10)
@@ -368,9 +395,10 @@ fn test_one_shot_reset_rearms() {
     assert_eq!(seq.get_output("ended").unwrap(), 0.0, "reset clears end");
 
     pulse(&mut seq);
+    let first = Note::new(DEFAULT_ROOT_NOTE).frequency();
     assert!(
-        seq.get_output("frequency").unwrap() > 0.0,
-        "plays again after reset"
+        (seq.get_output("frequency").unwrap() - first).abs() < 0.01,
+        "plays again from step 0 after reset"
     );
     pulse(&mut seq);
     pulse(&mut seq);

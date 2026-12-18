@@ -568,9 +568,11 @@ impl StepSequencer {
         self.current_step = (self.current_step + 1) % self.step_count;
     }
 
-    /// Resets to step 0 and re-arms one-shot playback.
+    /// Resets to step 0 and re-arms one-shot playback: the next clock edge
+    /// plays step 0, as the first one does.
     fn reset(&mut self) {
         self.current_step = 0;
+        self.first_gate_received = false;
         self.gate_samples_remaining = 0;
         self.gate_continuous = false;
         self.active_note = None;
