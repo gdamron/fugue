@@ -8,14 +8,15 @@
 //! added, removed, rebuilt and rewired, from the daemon's own plan, and
 //! the render retains the batch's document, moves and names included.
 //! [`RenderEngine::edited_document`] makes the daemon's edit of any
-//! document whose modules the render holds, changing nothing.
+//! document whose modules the render holds, changing nothing, and
+//! [`RenderEngine::edited_unbuilt`] makes it with no module built.
 
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::authored_document;
 use crate::invention::edits::refusals::{unknown_module, Refusal};
 use crate::invention::edits::{
-    check_offline, only_presentation, plan_edits, refuse_development_moves, refuse_mixed,
-    report_for, EditedCandidate,
+    check_offline, edit_unbuilt, only_presentation, plan_edits, refuse_development_moves,
+    refuse_mixed, report_for, EditedCandidate,
 };
 use crate::rpc::{
     check_edit_batch, ApplyEditsReport, EditFailure, RpcError, RpcErrorCode, StructuralEdit,
@@ -61,6 +62,33 @@ impl RenderEngine {
     ) -> Result<Invention, RpcError> {
         self.check_presentation(edits)?;
         let candidate = check_offline(document, edits, self.graph_facts())?;
+        Ok(candidate.document)
+    }
+
+    /// `document` with `edits` applied in order as [`Self::edited_document`]
+    /// applies and checks them, except that a module the batch adds or
+    /// swaps in that does not build (it plays a recording this engine was
+    /// not given, say) is taken on trust instead of refusing the batch, so
+    /// a host can learn what the document the batch would leave needs.
+    ///
+    /// Where every such module builds, this is [`Self::edited_document`],
+    /// refusals included. A module on trust has every port its wires name
+    /// and its config unchecked, so this keeps a wire the checked edit
+    /// would drop: one to a port the module, once it builds, turns out to
+    /// lack. Writes to a module on trust are kept as sent: not clamped,
+    /// not respelled as the option they name, not mapped from a part to
+    /// the whole it makes. While any module is on trust, a write another
+    /// module refuses is kept as well, since it may be refused only for
+    /// naming that module (a schedule's target). So it is no substitute
+    /// for the checked edit.
+    /// Changes nothing, here or in the render.
+    pub fn edited_unbuilt(
+        &self,
+        document: &Invention,
+        edits: &[StructuralEdit],
+    ) -> Result<Invention, RpcError> {
+        self.check_presentation(edits)?;
+        let candidate = edit_unbuilt(document, edits, self.graph_facts())?;
         Ok(candidate.document)
     }
 

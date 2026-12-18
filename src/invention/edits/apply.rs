@@ -37,6 +37,8 @@ pub(crate) use plan::plan_edits;
 #[cfg(test)]
 mod tests;
 mod timed;
+mod unbuilt;
+pub(crate) use unbuilt::edit_unbuilt;
 
 use std::collections::{HashMap, HashSet};
 

@@ -1,5 +1,6 @@
-//! `FugueEngine.applyEditsPlanned` and `FugueEngine.editDocument`: an edit
-//! batch reported and its document edited as the daemon's batch is.
+//! `FugueEngine.applyEditsPlanned`, `FugueEngine.editDocument` and
+//! `FugueEngine.editedUnbuilt`: an edit batch reported and its document
+//! edited as the daemon's batch is.
 
 use wasm_bindgen::prelude::*;
 
@@ -39,16 +40,43 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::edited_document`]: crate::RenderEngine::edited_document
     pub fn edit_document(&self, document_json: &str, edits_json: &str) -> Result<String, JsValue> {
-        let document = Invention::from_json(document_json).map_err(|err| {
-            invalid(format!(
-                "invalid invention JSON: {err}; nothing was applied"
-            ))
-        })?;
-        let edits = parse_edits(edits_json)?;
+        let (document, edits) = (parse_document(document_json)?, parse_edits(edits_json)?);
         let edited =
             (self.inner.edited_document(&document, &edits)).map_err(|err| rpc_error_value(&err))?;
         json(&edited)
     }
+
+    #[wasm_bindgen(js_name = editedUnbuilt)]
+    /// [`editDocument`](WasmFugueEngine::edit_document) for a batch whose
+    /// new modules may not build yet (see
+    /// [`RenderEngine::edited_unbuilt`]): the document the batch would
+    /// leave, as JSON text, even while this engine cannot build a module
+    /// it adds or swaps in (one that plays a recording it was not
+    /// provided, say). For learning what the edited document needs before
+    /// making the edit, never in place of `editDocument`. Where every such
+    /// module builds, the two answer alike. One that does not build is
+    /// taken to have every port its wires name, so this can keep a wire
+    /// the real edit drops (one to a port the module lacks), and it takes
+    /// a config no build would. Writes to such a module are kept as sent:
+    /// not clamped, not respelled as the option they name, not mapped from
+    /// a part to the whole it makes. Changes nothing. Throws as
+    /// `editDocument` does for anything else.
+    ///
+    /// [`RenderEngine::edited_unbuilt`]: crate::RenderEngine::edited_unbuilt
+    pub fn edited_unbuilt(&self, document_json: &str, edits_json: &str) -> Result<String, JsValue> {
+        let (document, edits) = (parse_document(document_json)?, parse_edits(edits_json)?);
+        let edited =
+            (self.inner.edited_unbuilt(&document, &edits)).map_err(|err| rpc_error_value(&err))?;
+        json(&edited)
+    }
+}
+
+fn parse_document(document_json: &str) -> Result<Invention, JsValue> {
+    Invention::from_json(document_json).map_err(|err| {
+        invalid(format!(
+            "invalid invention JSON: {err}; nothing was applied"
+        ))
+    })
 }
 
 pub(super) fn parse_edits(edits_json: &str) -> Result<Vec<StructuralEdit>, JsValue> {
