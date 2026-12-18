@@ -235,6 +235,13 @@ impl ModuleRegistry {
         (self.factories.get(type_id)).map_or(crate::TypeLabels::NONE, |f| f.labels())
     }
 
+    /// The port descriptions a type declares (see
+    /// [`ModuleFactory::port_descriptions`]); none for an unknown type.
+    pub fn port_descriptions(&self, type_id: &str) -> crate::PortDescriptions {
+        (self.factories.get(type_id))
+            .map_or(crate::PortDescriptions::NONE, |f| f.port_descriptions())
+    }
+
     /// The stored notes a type declares (see [`ModuleFactory::stored_notes`]);
     /// none for an unknown type.
     pub fn stored_notes(&self, type_id: &str) -> Option<crate::StoredNotes> {

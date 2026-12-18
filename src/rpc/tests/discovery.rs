@@ -130,3 +130,82 @@ fn control_metadata_from_before_labels_still_reads_and_an_unknown_editor_is_refu
     labeled["widget"] = serde_json::json!("dial");
     assert!(serde_json::from_value::<crate::ControlMeta>(labeled).is_err());
 }
+
+/// The types a first piece is built from say what each port carries, and
+/// whether a gate is a short pulse or held.
+#[test]
+fn rhythm_and_note_types_describe_every_port() {
+    let types = [
+        "chance",
+        "clock",
+        "drum_map",
+        "melody",
+        "step_sequencer",
+        "sustain",
+    ];
+    for info in full_detail(&types) {
+        let name = &info.type_name;
+        let inputs: Vec<_> = info.input_descriptions.keys().cloned().collect();
+        let outputs: Vec<_> = info.output_descriptions.keys().cloned().collect();
+        let mut ports = (info.inputs.clone(), info.outputs.clone());
+        ports.0.sort();
+        ports.1.sort();
+        assert_eq!((inputs, outputs), ports, "{name}");
+        let descriptions = info.input_descriptions.iter();
+        for (port, text) in descriptions.chain(&info.output_descriptions) {
+            assert!(!text.is_empty() && !text.contains('\n'), "{name}.{port}");
+            if text.starts_with("Gate") {
+                assert!(
+                    ["held", "high", "edge"]
+                        .iter()
+                        .any(|word| text.contains(word)),
+                    "{name}.{port} says how long its gate lasts: {text}"
+                );
+            }
+        }
+    }
+    let drum_map = &full_detail(&["drum_map"])[0];
+    assert!(drum_map.output_descriptions["kick"].contains("5 ms"));
+    assert!(drum_map.input_descriptions["clock"].contains("beat_x4"));
+    let wire = serde_json::to_value(drum_map).unwrap();
+    assert_eq!(
+        wire["input_descriptions"]["reset"],
+        drum_map.input_descriptions["reset"]
+    );
+}
+
+/// A type describes only ports it has, and lists nothing when it
+/// describes none.
+#[test]
+fn every_described_port_is_one_its_type_has() {
+    let registry = ModuleRegistry::default();
+    let query = ModuleTypeQuery::default();
+    let index = ModuleTypeList::from_registry(&registry, 44_100, RegistryScope::Builtins, &query);
+    let names = index.unwrap().index.types;
+    assert!(names.len() > 20);
+    let available = names.chunks(MAX_DISCOVERY_TYPES).flat_map(|chunk| {
+        let query = ModuleTypeQuery {
+            types: Some(chunk.to_vec()),
+            detail: TypeDetail::Full,
+        };
+        let list =
+            ModuleTypeList::from_registry(&registry, 44_100, RegistryScope::Builtins, &query);
+        (list.unwrap().details.unwrap().into_iter()).filter_map(|entry| match entry {
+            ModuleTypeDetail::Available { info } => Some(info),
+            ModuleTypeDetail::Unavailable { .. } => None,
+        })
+    });
+    for info in available.collect::<Vec<_>>() {
+        let declared = registry.port_descriptions(&info.type_name);
+        for (port, _) in declared.inputs {
+            assert!(info.inputs.iter().any(|name| name == port), "{port}");
+        }
+        for (port, _) in declared.outputs {
+            assert!(info.outputs.iter().any(|name| name == port), "{port}");
+        }
+    }
+    let filter = &full_detail(&["filter"])[0];
+    let wire = serde_json::to_value(filter).unwrap();
+    assert!(wire.get("input_descriptions").is_none());
+    assert!(wire.get("output_descriptions").is_none());
+}

@@ -147,7 +147,7 @@ fn the_pattern_reads_back_where_and_as_it_always_has() {
     );
     let shown = r#"[{"note":0,"gate_length":0.8},{"note":null}]"#;
     assert_eq!(surface.get_control("pattern").unwrap(), shown.into());
-    let listed = ControlMeta::string("pattern", "Step pattern as JSON")
+    let listed = ControlMeta::string("pattern", controls::PATTERN_DESCRIPTION)
         .with_default(crate::ControlValue::from(shown));
     assert_eq!(surface.controls()[3], listed);
     let module = built.module.module();
@@ -225,4 +225,19 @@ fn stored_notes_name_its_own_controls_and_step_fields() {
         );
     }
     assert_eq!(notes.offset_range, [i8::MIN as i32, i8::MAX as i32]);
+}
+
+/// The pattern's description shows one example, with a note, a held step
+/// and a rest, and a sequencer whose config sets the example builds.
+#[test]
+fn the_described_example_builds_with_a_note_a_held_step_and_a_rest() {
+    assert!(controls::PATTERN_DESCRIPTION.ends_with(controls::PATTERN_EXAMPLE));
+    let example: serde_json::Value = serde_json::from_str(controls::PATTERN_EXAMPLE).unwrap();
+    let steps = parse::parse_pattern(Some(&example), "pattern").unwrap();
+    assert_eq!(steps[0].note, Some(0));
+    assert!(steps[1].held);
+    assert!(steps[2].note.is_none() && !steps[2].held);
+    let config = serde_json::json!({ "pattern": example });
+    let built = crate::ModuleRegistry::default().build("step_sequencer", 48_000, &config);
+    assert!(built.is_ok(), "{:?}", built.err().map(|e| e.to_string()));
 }

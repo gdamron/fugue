@@ -47,8 +47,8 @@ pub use flush_to_zero::flush_to_zero_enabled;
 pub use traits::rest::{Cleared, InputBounds, Ports, Skip, Tail, Unbounded};
 pub use traits::{
     tidy_key, validate_port, ControlKind, ControlMeta, ControlScale, ControlSurface, ControlValue,
-    ControlWidget, FeedbackCut, Module, NumberFormat, NumberHints, SinkModule, SinkOutput,
-    StepFields, StoredCells, StoredNotes, TypeLabels, DEFAULT_BLOCK_SIZE, MAX_BLOCK,
+    ControlWidget, FeedbackCut, Module, NumberFormat, NumberHints, PortDescriptions, SinkModule,
+    SinkOutput, StepFields, StoredCells, StoredNotes, TypeLabels, DEFAULT_BLOCK_SIZE, MAX_BLOCK,
 };
 
 // Re-export factory system

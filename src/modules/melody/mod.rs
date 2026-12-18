@@ -45,6 +45,25 @@ impl ModuleFactory for MelodyFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[(
+                "gate",
+                "Gate: each rising edge picks the next note (from a clock's beat, say)",
+            )],
+            outputs: &[
+                (
+                    "frequency",
+                    "Pitch of the current note in Hz, for an oscillator's frequency",
+                ),
+                (
+                    "gate",
+                    "The input gate passed through, held as long as it is, for an envelope's gate",
+                ),
+            ],
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         const {
             &[

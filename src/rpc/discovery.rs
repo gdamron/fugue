@@ -218,6 +218,13 @@ pub struct ModuleTypeInfo {
     /// Labels of output ports, by port, as for inputs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub output_labels: BTreeMap<String, String>,
+    /// What each input port carries, in a line, by port, where the type
+    /// declares it (see [`PortDescriptions`](crate::PortDescriptions)).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_descriptions: BTreeMap<String, String>,
+    /// What each output port carries, as for inputs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub output_descriptions: BTreeMap<String, String>,
     /// How the notes the type stores map to notes, when it stores any; an
     /// editor edits a pattern through this, never by type name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,8 +233,9 @@ pub struct ModuleTypeInfo {
 
 impl ModuleTypeInfo {
     /// Takes the labels `labels` declares for the type and for the ports
-    /// it has, each only where it says more than the tidied name.
-    fn labeled(mut self, labels: crate::TypeLabels) -> Self {
+    /// it has, each only where it says more than the tidied name, and the
+    /// descriptions `described` declares for the ports it has.
+    fn labeled(mut self, labels: crate::TypeLabels, described: crate::PortDescriptions) -> Self {
         use crate::traits::labels::{listed_label, listed_labels};
         let ports = |declared: &[(&str, &str)], names: &[String]| {
             let mut listed = listed_labels(declared);
@@ -237,6 +245,14 @@ impl ModuleTypeInfo {
         self.label = listed_label(&self.type_name, labels.module);
         self.input_labels = ports(labels.inputs, &self.inputs);
         self.output_labels = ports(labels.outputs, &self.outputs);
+        let descriptions = |declared: &[(&str, &str)], names: &[String]| {
+            (declared.iter())
+                .filter(|(port, _)| names.iter().any(|name| name == port))
+                .map(|(port, text)| (port.to_string(), text.to_string()))
+                .collect()
+        };
+        self.input_descriptions = descriptions(described.inputs, &self.inputs);
+        self.output_descriptions = descriptions(described.outputs, &self.outputs);
         self
     }
 }
@@ -448,9 +464,11 @@ impl ModuleDescription {
                 label: None,
                 input_labels: BTreeMap::new(),
                 output_labels: BTreeMap::new(),
+                input_descriptions: BTreeMap::new(),
+                output_descriptions: BTreeMap::new(),
                 stored_notes: registry.stored_notes(name).map(Box::new),
             }
-            .labeled(registry.labels(name)),
+            .labeled(registry.labels(name), registry.port_descriptions(name)),
             control_values,
             values_omitted: BTreeMap::new(),
             timeline: None,
@@ -467,6 +485,7 @@ impl ModuleDescription {
         let type_name = snapshot.info.module_type;
         let is_sink = registry.is_sink(&type_name);
         let labels = registry.labels(&type_name);
+        let described = registry.port_descriptions(&type_name);
         let stored_notes = registry.stored_notes(&type_name).map(Box::new);
         let control_values = snapshot
             .controls
@@ -491,9 +510,11 @@ impl ModuleDescription {
                 label: None,
                 input_labels: BTreeMap::new(),
                 output_labels: BTreeMap::new(),
+                input_descriptions: BTreeMap::new(),
+                output_descriptions: BTreeMap::new(),
                 stored_notes,
             }
-            .labeled(labels),
+            .labeled(labels, described),
             control_values,
             values_omitted: BTreeMap::new(),
             timeline: snapshot.timeline,

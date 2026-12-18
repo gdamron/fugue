@@ -56,6 +56,19 @@ impl ModuleFactory for SustainFactory {
         "sustain"
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("gate", "Gate held while the key is down (a note's gate)"),
+                ("pedal", "Gate held while the sustain pedal is down"),
+            ],
+            outputs: &[(
+                "gate",
+                "Gate held while the key or the pedal holds the note, for an envelope's gate",
+            )],
+        }
+    }
+
     fn build(
         &self,
         _sample_rate: u32,
