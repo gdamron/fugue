@@ -46,3 +46,13 @@ fn a_refusal_of_the_whole_document_names_no_path() {
     assert!(!refused.starts_with('.'), "{refused}");
     assert!(Invention::from_json("not json").is_err());
 }
+
+#[test]
+fn only_whitespace_may_follow_the_document() {
+    let text = self::document().to_string();
+    assert!(Invention::from_json(&format!("{text} \n")).is_ok());
+    for after in [" garbage", "{}", &text] {
+        let refused = Invention::from_json(&format!("{text}{after}"));
+        assert!(refused.is_err(), "{after}");
+    }
+}

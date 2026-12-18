@@ -16,8 +16,8 @@ pub(super) const ACCEPTED_VERSION: &str = "1.0.0";
 /// Parses `json` as a document, naming the path of the field a refusal is
 /// about.
 pub(super) fn invention(json: &str) -> Result<Invention, serde_json::Error> {
-    let reader = &mut serde_json::Deserializer::from_str(json);
-    let invention: Invention = serde_path_to_error::deserialize(reader).map_err(|error| {
+    let mut reader = serde_json::Deserializer::from_str(json);
+    let invention: Invention = serde_path_to_error::deserialize(&mut reader).map_err(|error| {
         let path = error.path().to_string();
         let inner = error.into_inner();
         match path.as_str() {
@@ -26,6 +26,8 @@ pub(super) fn invention(json: &str) -> Result<Invention, serde_json::Error> {
             _ => de::Error::custom(format!("{path}: {inner}")),
         }
     })?;
+    // Nothing but whitespace may follow the document.
+    reader.end()?;
     Ok(invention)
 }
 
