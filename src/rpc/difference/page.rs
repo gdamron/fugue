@@ -153,7 +153,7 @@ impl DiffSource<'_> {
         if (read == 0 && offset < total) || !fits(&page, MAX_INSPECTION_BYTES) {
             return Err(RpcError::new(
                 RpcErrorCode::ResponseTooLarge,
-                "a difference exceeds 16384 bytes; read the piece with get_invention",
+                "a difference exceeds 16384 bytes; read the whole document instead",
             ));
         }
         Ok(page)

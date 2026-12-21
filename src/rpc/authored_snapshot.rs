@@ -66,7 +66,7 @@ impl AuthoredSnapshot {
             return Err(if error.is_io() {
                 RpcError::new(RpcErrorCode::ResponseTooLarge, match delivery {
                     SnapshotDelivery::Inline => format!("snapshot exceeds {limit} bytes; request delivery=file to a client-accessible filesystem"),
-                    SnapshotDelivery::File => format!("snapshot exceeds {limit} bytes; file transfer is unsupported at this size; use save_invention on the daemon and an explicit file-transfer mechanism"),
+                    SnapshotDelivery::File => format!("snapshot exceeds {limit} bytes; file transfer is unsupported at this size; save the document on the daemon host and move the file there"),
                 })
             } else {
                 RpcError::new(RpcErrorCode::Internal, error.to_string())

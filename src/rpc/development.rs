@@ -131,7 +131,7 @@ impl DevelopmentSnapshot {
                     path.join("/"),
                     match declared {
                         DevelopmentDeclaration::Inline =>
-                            "read its definition in parts with inspect_invention",
+                            "read its definition in parts by inspecting the document",
                         DevelopmentDeclaration::Path =>
                             "read the file its declaration names on the daemon host",
                         DevelopmentDeclaration::Ref => "read it from its package's source",

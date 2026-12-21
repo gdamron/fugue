@@ -182,7 +182,7 @@ impl AuthoredSnapshot {
             || !fits(&page, MAX_INSPECTION_BYTES)
         {
             return Err(RpcError::new(RpcErrorCode::ResponseTooLarge,
-                "inspection metadata exceeds 16384 bytes; narrow the selection or use get_invention delivery=file"));
+                "inspection metadata exceeds 16384 bytes; narrow the selection or read the whole document as a file"));
         }
         Ok(page)
     }

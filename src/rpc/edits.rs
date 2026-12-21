@@ -272,7 +272,7 @@ pub fn check_edit_batch(edits: &[StructuralEdit]) -> Result<(), RpcError> {
     if edits.is_empty() {
         return Err(RpcError::new(
             RpcErrorCode::InvalidRequest,
-            "apply_edits needs at least one edit",
+            "an edit batch needs at least one edit",
         ));
     }
     if edits.len() > MAX_EDITS_PER_BATCH {
