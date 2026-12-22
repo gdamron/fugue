@@ -217,7 +217,7 @@ fn a_development_past_the_bound_is_too_large_not_cut() {
     let error = read(&running, &["voice"]).unwrap_err();
     assert_eq!(error.code, RpcErrorCode::ResponseTooLarge);
     assert!(
-        error.message.contains("inspect_invention"),
+        error.message.contains("read its definition in parts"),
         "{}",
         error.message
     );

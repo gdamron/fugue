@@ -153,7 +153,7 @@ pub(super) fn guard(plan: &ReloadPlan, candidate: &EditedCandidate) -> Result<()
     for id in touched {
         if !candidate.named_modules.contains(id) {
             return Err(outside_batch(format!(
-                "apply_edits would change module '{id}', which no edit in the batch names"
+                "the edit batch would change module '{id}', which no edit in the batch names"
             )));
         }
     }
@@ -163,7 +163,7 @@ pub(super) fn guard(plan: &ReloadPlan, candidate: &EditedCandidate) -> Result<()
         .find(|spec| !candidate.replaced.contains(&spec.id))
     {
         return Err(outside_batch(format!(
-            "apply_edits would rebuild module '{}', which no edit in the batch replaces",
+            "the edit batch would rebuild module '{}', which no edit in the batch replaces",
             spec.id
         )));
     }
