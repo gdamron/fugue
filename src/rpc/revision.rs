@@ -234,14 +234,9 @@ impl RuntimeRevision {
 
 impl RpcCommand {
     /// Whether this command is an authoring change, advancing the daemon's
-    /// revision when it runs. Whether a refused one still advances is
-    /// [`advances_revision_after`](Self::advances_revision_after)'s to say.
-    ///
-    /// The single definition of the rule described in the module docs:
-    /// structural commands always author; a control write authors only when
-    /// its intent says so, which is what keeps a continuously running scheduler
-    /// from invalidating every peer's structural edit. Read-only and
-    /// runtime-lifecycle commands never advance it.
+    /// revision when it runs: the module docs' "What advances the revision".
+    /// A host asks [`Self::advances_revision_after`], which also weighs
+    /// whether the command was refused.
     pub fn advances_revision(&self) -> bool {
         match self {
             Self::LoadInvention { .. }
@@ -291,10 +286,8 @@ impl RpcCommand {
     }
 
     /// Whether this command's refusal leaves the document exactly as it
-    /// was: an [all-or-nothing](Self::is_all_or_nothing) command, or a
-    /// control write, whose batch the control rule makes whole or refuses
-    /// with nothing written. Unlike `ApplyEdits`, a control write needs no
-    /// ticket.
+    /// was. A control write's does, though unlike an
+    /// [all-or-nothing](Self::is_all_or_nothing) command it needs no ticket.
     fn refusal_changes_nothing(&self) -> bool {
         self.is_all_or_nothing()
             || matches!(self, Self::SetControl { .. } | Self::SetControls { .. })
@@ -304,15 +297,8 @@ impl RpcCommand {
     /// `committed` is whether the command made its change: it succeeded,
     /// or it reported an error after making some of it.
     ///
-    /// The single rule a host calls after dispatch, in place of calling
-    /// [`Self::advances_revision`] directly. An authoring command advances on
-    /// any attempt, since one that fails part-way keeps what it changed
-    /// first; a command whose refusal changes nothing (`ApplyEdits`, a
-    /// control write) advances only when it commits. A control write
-    /// authors when one of its writes does (see [`ControlWriteIntent`]), so
-    /// a call advances once however many writes it carries, and a
-    /// performed one never advances. Commands that never author never
-    /// advance.
+    /// The rule is the module docs' "When it advances". A command advances
+    /// the revision once, however many writes or edits it carries.
     pub fn advances_revision_after(&self, committed: bool) -> bool {
         self.advances_revision() && (committed || !self.refusal_changes_nothing())
     }
