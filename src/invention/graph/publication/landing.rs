@@ -169,17 +169,13 @@ impl SignalGraph {
         if self.link.is_none() {
             return self.take_offline_edit(publication, retirer);
         }
-        let fits = |link: &AudioLink| {
+        let link = self.link.as_mut().filter(|link| {
             link.landed.is_none()
                 && link.bridge.is_none()
                 && publication.generation == link.installed + 1
-        };
-        let lands = match self.link.as_mut() {
-            Some(link) if fits(link) => publication.fate.as_ref().is_some_and(|f| f.0.land()),
-            _ => false,
-        };
-        match self.link.as_mut() {
-            Some(link) if lands => {
+        });
+        match link {
+            Some(link) if publication.fate.as_ref().is_some_and(FateGuard::land) => {
                 link.landed = Some(publication);
                 Ok(())
             }
@@ -203,12 +199,7 @@ impl SignalGraph {
             let Some(publication) = link.landed.take() else {
                 return false;
             };
-            let publication = in_hand.insert(publication);
-            let previous = link.installed;
-            graph.install(publication);
-            link.installed = publication.generation;
-            link.applied.fetch_add(1, Ordering::Relaxed);
-            graph.remap_requests(link.installed, Some((previous, &**publication)));
+            graph.install_linked(link, in_hand.insert(publication));
             if graph.topo_dirty {
                 graph.recompile();
             }

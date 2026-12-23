@@ -184,13 +184,8 @@ impl SignalGraph {
                 break;
             };
             let publication = in_hand.insert(publication);
-            let previous = link.installed;
-            self.install(publication);
-            link.installed = publication.generation;
-            link.applied.fetch_add(1, Ordering::Relaxed);
-            let retired = Some((previous, &**publication));
-            self.remap_requests(link.installed, retired);
-            self.drain_inputs(link, retired);
+            let previous = self.install_linked(link, publication);
+            self.drain_inputs(link, Some((previous, publication)));
             if let Some(publication) = in_hand.take() {
                 link.retire(publication);
             }
@@ -203,6 +198,20 @@ impl SignalGraph {
             .map(|bridge| (bridge.generation - 1, bridge));
         self.drain_inputs(link, retired);
         link.bridge = in_hand.take();
+    }
+
+    /// Installs `publication`, counts it, and maps the requests waiting for
+    /// the generation it replaced, which it returns.
+    pub(super) fn install_linked(
+        &mut self,
+        link: &mut AudioLink,
+        publication: &mut Publication,
+    ) -> u64 {
+        self.install(publication);
+        let previous = std::mem::replace(&mut link.installed, publication.generation);
+        link.applied.fetch_add(1, Ordering::Relaxed);
+        self.remap_requests(link.installed, Some((previous, publication)));
+        previous
     }
 
     /// Applies queued input writes for the installed generation, maps those

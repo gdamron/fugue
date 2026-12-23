@@ -34,7 +34,7 @@ impl SignalGraph {
         // was prepared for the graph this replaces: it never lands.
         self.take_offline();
         self.cancel_offline_edit(|| CancelCause::Commit);
-        let installed = self.requests.as_ref().map_or(0, |drain| drain.installed);
+        let installed = self.request_generation();
         let mut publication = self.play_before_offline_install(publication, landing);
         // Between blocks, voices a take-over adds are admitted against what
         // resting instances owe, and owe from the next block; landing, they
@@ -44,13 +44,7 @@ impl SignalGraph {
         if let Some(warm_budget) = warm_budget {
             self.warm_owed = self.warm_owed.saturating_add(warm_budget.admitted());
         }
-        // The render's own generations: what was resolved against the
-        // order just retired maps through its remap.
-        self.remap_requests(installed + 1, Some((installed, &*publication)));
-        // No publisher keeps an ordering here: a recompile in place (an
-        // offline retarget, say) reads the modules' targets afresh.
-        self.published = false;
-        self.offline_edits += 1;
+        self.follow_offline_install(installed, &publication);
         if let Some(watch) = &mut self.end_watch {
             watch.refresh(&self.modules);
         }

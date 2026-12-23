@@ -53,10 +53,7 @@ impl SignalGraph {
         let installed = self.request_generation();
         let land = |graph: &mut Self, publication: &mut Box<Publication>| {
             graph.install(publication);
-            graph.remap_requests(installed + 1, Some((installed, &**publication)));
-            // No publisher keeps an ordering here (see `install_offline`).
-            graph.published = false;
-            graph.offline_edits += 1;
+            graph.follow_offline_install(installed, publication);
             if graph.topo_dirty {
                 graph.recompile();
             }
@@ -74,6 +71,17 @@ impl SignalGraph {
         };
         self.restoring(publication, land, keep);
         true
+    }
+
+    /// What follows `publication` installing in an offline render's graph
+    /// over the render's own generation `installed`: what was resolved
+    /// against the order it retired maps through its remap, and the edit
+    /// is counted. No publisher keeps an ordering here, so a recompile in
+    /// place (an offline retarget, say) reads the modules' targets afresh.
+    pub(super) fn follow_offline_install(&mut self, installed: u64, publication: &Publication) {
+        self.remap_requests(installed + 1, Some((installed, publication)));
+        self.published = false;
+        self.offline_edits += 1;
     }
 
     /// The timed edit an offline render took this segment start, until it

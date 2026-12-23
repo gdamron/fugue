@@ -17,13 +17,13 @@ use crate::invention::runtime::ModuleInstance;
 /// outputs (the feedback carry), so an edit that does not touch a feedback
 /// loop leaves the loop sample-identical while added and rebuilt modules
 /// start from zero, and to compare each survivor's input connectivity
-/// before and after, so its inputs that stay unconnected keep their values. (Sample-identical as long as the edit leaves the loop's
-/// per-sample order unchanged: which edge of a loop is delayed follows module
-/// order and the edges into the loop, so an edit that moves the loop's entry
-/// point changes which edge reads the carry.) It is general on purpose: any
-/// state the audio thread keeps by module index (queued input writes,
-/// re-binding surviving schedulers) can follow survivors through it rather
-/// than by id.
+/// before and after, so its inputs that stay unconnected keep their values.
+/// (Sample-identical as long as the edit leaves the loop's per-sample order
+/// unchanged: which edge of a loop is delayed follows module order and the
+/// edges into the loop, so an edit that moves the loop's entry point changes
+/// which edge reads the carry.) Any other state the audio thread keeps by
+/// module index (queued input writes, pending requests) follows survivors
+/// through it too.
 ///
 /// It maps one way only, old to new, and lives in the publication, so it
 /// describes the step at install and nothing else. Anything resolved against
