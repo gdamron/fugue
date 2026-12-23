@@ -111,6 +111,8 @@ impl NoteTap {
         self.last_beats
     }
 
+    /// The tap of the module at `module_idx`, which the feed calls `key`,
+    /// playing `voices` on `clock` (its index and key), if on any.
     pub(crate) fn new(
         module_idx: usize,
         key: u32,

@@ -74,7 +74,8 @@ impl SignalGraph {
     /// instance it replaces was playing (see [`crate::Module::take_over`]),
     /// and then keeps that instance's feedback carry as a survivor does. A
     /// loop is sample-identical across the install as long as the edit
-    /// leaves its per-sample order (and so its delayed edge) as it was.
+    /// leaves its per-sample order as it was: which of its edges is delayed
+    /// follows the module order and the edges into the loop.
     /// Last, each survivor takes the payloads the publication carries for
     /// it (see [`Handover`](super::Handover)), and the drain takes the room
     /// the publication carries for the tables' ramps.

@@ -274,6 +274,12 @@ pub(crate) fn settle_offline(
 }
 
 impl SignalGraph {
+    /// Whether the graph is an offline render's, or a bare one: no
+    /// publisher is linked to it.
+    pub(super) fn is_offline(&self) -> bool {
+        self.link.is_none()
+    }
+
     /// The generation an offline render's requests are tagged with: its
     /// own count of the edits it installed in place.
     pub(crate) fn request_generation(&self) -> u64 {
@@ -285,7 +291,7 @@ impl SignalGraph {
     /// budget, and installing no edit. Nothing on a live graph, or an
     /// offline one with no timed requests.
     pub(super) fn take_offline(&mut self) {
-        if self.link.is_some() || self.offline.is_none() {
+        if !self.is_offline() || self.offline.is_none() {
             return;
         }
         let Some(drain) = &self.requests else {

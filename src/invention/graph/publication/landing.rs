@@ -166,7 +166,7 @@ impl SignalGraph {
                 return Err(Outcome::Refused(Refusal::Unsupported));
             }
         };
-        if self.link.is_none() {
+        if self.is_offline() {
             return self.take_offline_edit(publication, retirer);
         }
         let link = self.link.as_mut().filter(|link| {
@@ -192,7 +192,7 @@ impl SignalGraph {
     /// Allocation-, free- and lock-free, but for the recompile an install
     /// may fall back to (as at a block start).
     pub(in crate::invention::graph) fn land_timed_edit(&mut self) -> bool {
-        if self.link.is_none() {
+        if self.is_offline() {
             return self.land_offline_edit();
         }
         self.with_link(|graph, link, in_hand| {
@@ -209,12 +209,11 @@ impl SignalGraph {
         .unwrap_or(false)
     }
 
-    /// Hands the bridge back once nothing can need it: the publisher has
-    /// adopted its edit (`adopted`, read before the queues were drained)
-    /// and neither the request queue nor the input ring holds anything
-    /// tagged with the generation it maps from. Drains the input ring
-    /// through it to find out. Waits while a retirement is held, so the
-    /// link never holds two. Returns whether it went. Holds the bridge
+    /// Hands the bridge back once nothing can need it (see the module
+    /// docs), draining the input ring through it to find out: `adopted`,
+    /// read before the queues were drained, says the publisher has adopted
+    /// its edit. Waits while a retirement is held, so the link never holds
+    /// two. Returns whether it went. Holds the bridge
     /// `in_hand` meanwhile, so a panic keeps it (see `graph::unwind`).
     pub(super) fn release_bridge(
         &mut self,
