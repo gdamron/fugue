@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// A single-producer, single-consumer ring of stereo frames, each packed into
 /// one atomic word. A full ring drops the newest frame and counts it, so the
-/// audio thread never waits. One slot stays empty, so a ring of `slots` slots
-/// holds `slots - 1` frames.
+/// audio thread never waits.
 pub(crate) struct StereoFrameRing {
+    /// One more than the ring holds: a full ring keeps one slot empty.
     slots: Box<[AtomicU64]>,
     /// Next slot to read. Written only by the consumer.
     read_index: AtomicUsize,
@@ -17,10 +17,10 @@ pub(crate) struct StereoFrameRing {
 }
 
 impl StereoFrameRing {
-    /// Control thread only: allocates. `slots` must not be zero.
-    pub(crate) fn new(slots: usize) -> Self {
+    /// A ring that holds `frames` frames. Control thread only: allocates.
+    pub(crate) fn new(frames: usize) -> Self {
         Self {
-            slots: (0..slots).map(|_| AtomicU64::new(0)).collect(),
+            slots: (0..=frames).map(|_| AtomicU64::new(0)).collect(),
             read_index: AtomicUsize::new(0),
             write_index: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn frames_come_out_in_order_across_the_wrap() {
-        let ring = StereoFrameRing::new(4);
+        let ring = StereoFrameRing::new(2);
         for i in 0..10 {
             let frame = (i as f32, -(i as f32));
             ring.push(frame.0, frame.1);
@@ -107,15 +107,18 @@ mod tests {
     }
 
     #[test]
-    fn a_full_ring_drops_the_newest_frames_and_counts_them() {
-        let ring = StereoFrameRing::new(4);
-        for i in 0..5 {
-            ring.push(i as f32, 0.0);
+    fn a_ring_holds_what_it_was_asked_to_and_drops_the_newest_frames_past_it() {
+        for holds in [1, 2, 3] {
+            let ring = StereoFrameRing::new(holds);
+            for i in 0..holds + 2 {
+                ring.push(i as f32, 0.0);
+            }
+            assert_eq!(ring.dropped(), 2);
+            let kept: Vec<_> = std::iter::from_fn(|| ring.pop()).map(|f| f.0).collect();
+            let oldest: Vec<_> = (0..holds).map(|i| i as f32).collect();
+            assert_eq!(kept, oldest);
+            ring.push(9.0, 0.0);
+            assert_eq!(ring.pop(), Some((9.0, 0.0)), "a drained ring takes more");
         }
-        assert_eq!(ring.dropped(), 2);
-        let kept: Vec<_> = std::iter::from_fn(|| ring.pop()).map(|f| f.0).collect();
-        assert_eq!(kept, [0.0, 1.0, 2.0]);
-        ring.push(9.0, 0.0);
-        assert_eq!(ring.pop(), Some((9.0, 0.0)), "a drained ring takes more");
     }
 }

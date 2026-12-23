@@ -90,8 +90,7 @@ fn finish_delivers_every_queued_frame_across_writes() {
 #[test]
 fn full_audio_ring_drops_newest_frames() {
     let fake = FakeEncoder::default();
-    // A ring of four slots holds three frames.
-    let backend = fake_stream(&fake, 4);
+    let backend = fake_stream(&fake, 3);
     for i in 0..5 {
         backend.push_audio(i as f32, 0.0);
     }
