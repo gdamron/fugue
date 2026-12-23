@@ -1,5 +1,6 @@
 //! The `graph` and `console` objects a script reaches the invention through.
 
+use boa_engine::error::RuntimeLimitError;
 use boa_engine::object::ObjectInitializer;
 use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, JsResult, JsString, JsValue};
@@ -41,8 +42,8 @@ const CONSOLE: [(&str, ConsoleSink); 5] = [
     ("debug", ConsoleSink::Stdout),
 ];
 
-/// Installs both objects as globals of `module_id`'s script, whose `fetch`
-/// fails once the script is `stopped`.
+/// Installs both objects as globals of `module_id`'s script, which a `fetch`
+/// ends once it is `stopped`.
 pub(super) fn install_api(
     module_id: &str,
     controller: &RuntimeController,
@@ -225,8 +226,9 @@ fn fetch(stopped: &Stopped, args: &[JsValue], context: &mut Context) -> JsResult
         let status = response.status().as_u16();
         crate::http::read_text(response.body_mut()).map(|text| (status, text))
     });
-    let (status, text) =
-        (answer.ok_or_else(|| js_err("the script was stopped"))?).map_err(js_err)?;
+    // Not to be caught, or a script that tries again would never end.
+    let answer = answer.ok_or(RuntimeLimitError::LoopIteration)?;
+    let (status, text) = answer.map_err(js_err)?;
     let reply = json!({ "ok": status < 400, "status": status, "text": text });
     json_to_js(&reply, context)
 }

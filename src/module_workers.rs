@@ -35,11 +35,15 @@ impl Stopped {
     }
 
     /// What `work` returns, or `None` as soon as the worker is stopped: `work`
-    /// is then left to end on its own thread, and its result dropped.
+    /// is then never started, or left to end on its own thread and its result
+    /// dropped.
     pub(crate) fn or_result<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
+        if self.is_set() {
+            return None;
+        }
         let (finished, result) = mpsc::channel();
         let thread = thread::spawn(move || finished.send(work()));
         while !self.is_set() {
