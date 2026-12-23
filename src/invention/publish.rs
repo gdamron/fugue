@@ -33,7 +33,9 @@ use super::orchestration::ModulePorts;
 use super::runtime::{ControlSurfaceInstance, GraphCommandError};
 use super::state::RuntimeState;
 use super::taps::{OutputTap, TapRegistry};
-use crate::control_request::{EventCounter, Outcome, RequestId, RequestSender};
+#[cfg(test)]
+use crate::control_request::Outcome;
+use crate::control_request::{EventCounter, RequestId, RequestSender};
 use crate::modules::dac::Settle;
 use crate::ModuleRegistry;
 
@@ -381,9 +383,7 @@ impl LiveGraph {
 
     /// What became of each request since the last call, oldest first, and
     /// how many outcomes were lost meanwhile.
-    // Only tests read outcomes in bulk; front doors ask for a request's
-    // (`Self::progress`) or for announcements.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn take_outcomes(&self) -> (Vec<(RequestId, Outcome)>, u64) {
         PendingLog::lock(&self.pending).take_outcomes()
     }

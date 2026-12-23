@@ -4,7 +4,7 @@
 //!
 //! The log is the outcome channel's one consumer: it settles its own
 //! writes, keeps every outcome it receives for whoever reports them (see
-//! [`PendingLog::take_outcomes`]), records each applied write in the
+//! [`PendingLog::outcome_of`]), records each applied write in the
 //! session's request log (see [`crate::invention::request_log`]), and
 //! lists each authored write that applied for the retained document to
 //! record, in the order the audio thread applied them (see
@@ -13,19 +13,17 @@
 //! [`PendingLog::take_announcements`]).
 
 use std::collections::VecDeque;
-
-use super::publisher::{OUTCOME_QUEUE_CAPACITY, QUEUE_SLOTS, WAITING_CAPACITY};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::publisher::{OUTCOME_QUEUE_CAPACITY, QUEUE_SLOTS, WAITING_CAPACITY};
 use crate::control_request::{
     EventCursor, Outcome, OutcomeReceiver, Refusal, RequestId, RtValue, Source, Transport, When,
 };
-use crate::invention::request_log::{
-    LoggedBeat, LoggedEdit, LoggedRequest, LoggedValue, LoggedWhen, Recorder, RequestLog,
-};
+use crate::invention::request_log::{LoggedBeat, LoggedEdit, Recorder, RequestLog};
 use crate::ControlValue;
 
 mod authored;
+mod recording;
 
 pub(crate) use authored::{Authoring, DocumentStep};
 
@@ -253,19 +251,7 @@ impl PendingLog {
         let Some((id, edit)) = self.timed.remove(at) else {
             return;
         };
-        match edit {
-            Some(edit) => {
-                // Refused on its beat, it latched its clock there.
-                if let (Some(at), LoggedWhen::Beat { beat }) = (latched, &edit.when) {
-                    self.log.latched(at, beat.clock());
-                }
-                self.log.timed_edit(edit.settled(outcome));
-            }
-            // One the log cannot replay counts as a commit, if it landed or
-            // latched a clock.
-            None if applied(outcome) || latched.is_some() => self.log.edited(),
-            None => {}
-        }
+        self.log.edit_settled(edit, outcome, latched);
         if self.timed_outcomes.len() == TIMED_CAPACITY {
             self.timed_outcomes.pop_front();
             self.timed_lost = true;
@@ -333,7 +319,7 @@ impl PendingLog {
             }
             self.announce(id, write, Some(outcome));
         }
-        self.record(write, outcome, latched);
+        self.log.write_settled(write, outcome, latched);
     }
 
     /// Keeps request `id`'s `outcome` for whoever reports it.
@@ -357,53 +343,6 @@ impl PendingLog {
         self.settle();
         let lost = std::mem::take(&mut self.timed_lost);
         (self.timed_outcomes.drain(..).collect(), lost)
-    }
-
-    /// Records `write` in the session log when `outcome` applied it, or
-    /// the clock it `latched` on its beat when it did not, or counts it
-    /// lost when the write is no longer remembered.
-    fn record(&mut self, write: Option<PendingWrite>, outcome: Outcome, latched: Option<u64>) {
-        let (sample, due) = match outcome {
-            Outcome::Applied { at } => (at, None),
-            Outcome::AppliedLate { at, due } => (at, Some(due)),
-            Outcome::Superseded | Outcome::Overridden | Outcome::Refused(_) => {
-                let Some(at) = latched else {
-                    return;
-                };
-                match write.as_ref().and_then(|write| write.beat.as_ref()) {
-                    // A repeat may have lost more beats than it reports:
-                    // the log cannot say where it latched.
-                    Some(LoggedBeat::Grid { repeat: true, .. }) => self.log.unlogged(),
-                    Some(beat) => self.log.latched(at, beat.clock()),
-                    None => self.log.lost(1),
-                }
-                return;
-            }
-        };
-        let Some(write) = write else {
-            self.log.lost(1);
-            return;
-        };
-        let value = match (write.raw, write.value) {
-            _ if write.source == Source::Automation => None,
-            (Some(raw), _) => Some(raw.into()),
-            // A payload, as its control reads it back: the text its codec
-            // made canonical, which a replay writes again.
-            (None, ControlValue::String(text)) => Some(LoggedValue::Text(text)),
-            (None, _) => None,
-        };
-        let Some(value) = value else {
-            self.log.unlogged();
-            return;
-        };
-        self.log.applied(LoggedRequest {
-            sample,
-            module_id: write.module_id,
-            key: write.key,
-            value,
-            due,
-            beat: write.beat,
-        });
     }
 
     /// Counts a change committed to the graph, which a replay of the log
@@ -503,10 +442,10 @@ impl PendingLog {
     /// once its outcome is lost or taken.
     pub(crate) fn outcome_of(&mut self, id: RequestId) -> Option<Outcome> {
         self.settle();
-        let held = self.held.iter().find(|(received, _)| *received == id);
-        (held.into_iter().chain(self.outcomes.iter().rev()))
-            .find(|(received, _)| *received == id)
-            .map(|(_, outcome)| *outcome)
+        let is = |received: &&(RequestId, Outcome)| received.0 == id;
+        let held = self.held.iter().find(is);
+        let received = held.or_else(|| self.outcomes.iter().rev().find(is));
+        received.map(|(_, outcome)| *outcome)
     }
 
     /// How many writes wait on a sample (see
@@ -569,8 +508,9 @@ impl PendingLog {
     }
 
     /// Every outcome received and not yet taken, oldest first, and how
-    /// many were lost since the last call (never silently): what the front
-    /// doors report.
+    /// many were lost since the last call. Front doors ask for a request's
+    /// ([`Self::outcome_of`]) or for announcements instead.
+    #[cfg(test)]
     pub(crate) fn take_outcomes(&mut self) -> (Vec<(RequestId, Outcome)>, u64) {
         self.settle();
         let lost = std::mem::take(&mut self.lost);

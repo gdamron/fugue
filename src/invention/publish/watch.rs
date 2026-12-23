@@ -61,7 +61,7 @@ impl LiveGraph {
     /// every one of `parts` (one to four) has happened, counted from when
     /// the audio thread takes the request, or refuses it `Expired` once
     /// `ttl` samples have passed since now. Returns the request's id, whose
-    /// outcome [`Self::take_outcomes`] reports.
+    /// outcome [`Self::progress`] reports.
     ///
     /// Refused with nothing submitted when the module, a port or a control
     /// is unknown, the value does not fit the control, a part can never be
