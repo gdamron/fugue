@@ -1,16 +1,14 @@
 //! The ledger of recent timed edits: what each reads as while its outcome
 //! is lost, late or forgotten.
 
-use crate::control_request::{Outcome, RequestId};
-use crate::invention::publish::timed_status::Ledger;
+use crate::control_request::{Outcome, Refusal, RequestId};
+use crate::invention::publish::timed_status::{Ledger, LEDGER_CAPACITY};
 use crate::invention::publish::{CancelCause, EditState};
 
 /// A cancel reaching an edit already known expired, its publication not
 /// yet freed, leaves it reported expired.
 #[test]
 fn an_expired_edit_is_never_reported_cancelled() {
-    use crate::control_request::{Outcome, Refusal};
-    use crate::invention::publish::timed_status::Ledger;
     let mut ledger = Ledger::default();
     let id = RequestId(7);
     ledger.queued(id, None, None);
@@ -39,4 +37,20 @@ fn a_lost_edit_is_corrected_once_its_outcome_turns_up() {
     assert_eq!(states(&mut ledger), [(first, EditState::Lost)]);
     ledger.outcome(first, Outcome::Applied { at: 64 });
     assert_eq!(states(&mut ledger), [(first, EditState::Landed)]);
+}
+
+#[test]
+fn a_full_ledger_forgets_its_oldest_edit() {
+    let mut ledger = Ledger::default();
+    let newest = RequestId(LEDGER_CAPACITY as u64);
+    for id in 0..=newest.0 {
+        ledger.queued(RequestId(id), None, None);
+    }
+    assert!(ledger.status(RequestId(0)).is_none());
+    assert!(ledger.status(RequestId(1)).is_some());
+    let changed: Vec<_> = ledger.take_changes().iter().map(|edit| edit.id).collect();
+    let kept: Vec<_> = (1..=newest.0).map(RequestId).collect();
+    assert_eq!(changed, kept, "nor reported as changed");
+    ledger.outcome(RequestId(0), Outcome::Applied { at: 64 });
+    assert!(ledger.take_changes().is_empty());
 }

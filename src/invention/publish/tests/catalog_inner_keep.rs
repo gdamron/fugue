@@ -85,9 +85,10 @@ pub(super) fn playing(module_type: &str, config: serde_json::Value) -> Rig {
 }
 
 /// Rebuilds `pad` as `module_type` from `config`, `edited` or as declared
-/// (see [`rig`]), keeping what the edit left of it, and installs it at once or `timed` two blocks on: clean,
-/// kept and not carried, its note playing on. Then the blocks after it, a
-/// write to the kept modules, a note off and a new note, all clean.
+/// (see [`rig`]), keeping what the edit left of it, and installs it at once
+/// or `timed` two blocks on: clean, kept and not carried, its note playing
+/// on. Then the blocks after it, a write to the kept modules, a note off
+/// and a new note, all clean.
 pub(super) fn keep(
     rig: &mut Rig,
     edited: bool,

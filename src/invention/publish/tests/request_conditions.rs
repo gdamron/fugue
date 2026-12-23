@@ -2,8 +2,8 @@
 //! sets a dial's level on that beat's exact sample when the clock computes
 //! before the dial, and before the dial's next segment when it computes
 //! after; a removed source refuses the request, unless its condition was
-//! already met; every block stays allocation- and free-free. The same graph rendered without the request
-//! is the oracle.
+//! already met; every block stays allocation- and free-free. The same graph
+//! rendered without the request is the oracle.
 
 use super::request_beats::{outcomes_of, render_counted};
 use super::*;

@@ -441,22 +441,15 @@ fn every_commit_counts_as_an_edit_even_one_publishing_nothing() {
 }
 
 #[test]
-fn code_and_agent_modules_make_the_log_inexact() {
+fn a_code_module_makes_the_log_inexact() {
     let (running, pump) = running_example();
     pump.render(1);
-    // Standing in for a code module's entry: building one needs its
-    // script runtime, and only its type is counted.
-    let module = crate::RuntimeModuleInfo {
-        id: "script".into(),
-        module_type: "code".into(),
-        config: serde_json::json!({}),
-        name: None,
-    };
-    let mut state = running.state.lock().unwrap();
-    state.modules.insert("script".into(), module);
-    drop(state);
+    running
+        .add_module("script", "code", &serde_json::json!({ "script": "1" }))
+        .unwrap();
     let log = running.request_log();
     assert_eq!(log.actors, 1);
-    assert!(!log.is_exact());
+    // The edit adding it aside.
+    assert!(!RequestLog { edits: 0, ..log }.is_exact());
     running.stop();
 }

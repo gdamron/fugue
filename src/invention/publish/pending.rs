@@ -34,7 +34,7 @@ const LOG_CAPACITY: usize = QUEUE_SLOTS + WAITING_CAPACITY;
 /// Timed edits whose outcomes the log awaits. One waits at a time, so a
 /// few more cover those adopted before reporting; past that, the oldest is
 /// forgotten and its outcome counted lost, conservatively.
-const TIMED_CAPACITY: usize = 8;
+pub(super) const TIMED_CAPACITY: usize = 8;
 
 /// A control write waiting to be applied.
 #[derive(Clone, Debug, PartialEq)]

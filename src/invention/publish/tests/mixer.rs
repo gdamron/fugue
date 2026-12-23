@@ -3,6 +3,7 @@
 //! allocating, and only the channels below its channel count exist.
 
 use super::held_locks::block_while_held;
+use super::module_writes::assert_ramps_linearly;
 use super::requests::counted_block;
 use super::*;
 use crate::ControlValue;
@@ -24,13 +25,6 @@ const MIXER: &str = r#"{
 fn refusal(rig: &Rig, key: &str, value: ControlValue) -> String {
     let surface = rig.live.control_surfaces.lock().unwrap()["mix"].clone();
     surface.set_control(key, value).unwrap_err()
-}
-
-fn number(value: ControlValue) -> f32 {
-    match value {
-        ControlValue::Number(number) => number,
-        other => panic!("a number, not {other:?}"),
-    }
 }
 
 #[test]
@@ -79,25 +73,13 @@ fn only_the_channels_below_the_channel_count_are_listed_and_writable() {
 }
 
 #[test]
-fn a_scheduler_ramps_a_mixer_without_allocating() {
-    let mut rig = Rig::new(MIXER);
-    schedule(
-        &mut rig,
-        serde_json::json!({ "schedule": [
-            { "at_step": 0, "module": "mix", "control": "level.0", "value": 1.0, "ramp_steps": 4 },
-            { "at_step": 0, "module": "mix", "control": "pan.1", "value": 1.0, "ramp_steps": 4 },
-            { "at_step": 1, "module": "mix", "control": "master", "value": 0.5 }
-        ]}),
-    );
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    let level = number(read(&rig, "mix", "level.0"));
-    assert!(level > 0.5 && level < 1.0, "{level}");
-    let pan = number(read(&rig, "mix", "pan.1"));
-    assert!(pan > 0.0 && pan < 1.0, "{pan}");
-    assert_eq!(read(&rig, "mix", "master"), 0.5.into());
+fn a_scheduler_ramps_a_mixer_linearly() {
+    let ramps = [
+        ("level.0", 0.5, 1.0),
+        ("pan.1", 0.0, 1.0),
+        ("master", 1.0, 0.5),
+    ];
+    assert_ramps_linearly(MIXER, "mix", &ramps);
 }
 
 #[test]

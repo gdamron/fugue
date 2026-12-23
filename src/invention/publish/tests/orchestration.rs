@@ -5,6 +5,7 @@
 //! sit behind.
 
 use super::held_locks::{add_locking, block_while_held, waits_for, LockingFactory};
+use super::module_writes::assert_ramps_linearly;
 use super::requests::counted_block;
 use super::*;
 use crate::modules::{AgentControls, CodeControls};
@@ -79,22 +80,16 @@ fn code_writes_apply_on_the_audio_thread_and_read_back() {
 }
 
 #[test]
-fn a_scheduler_ramps_code_controls_without_allocating() {
-    let mut rig = Rig::new(ORCHESTRATION);
-    schedule(
-        &mut rig,
-        serde_json::json!({ "schedule": [
-            { "at_step": 0, "module": "code", "control": "tick_rate", "value": 8.0, "ramp_steps": 4 },
-            { "at_step": 1, "module": "code", "control": "enabled", "value": false }
-        ]}),
-    );
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
+fn a_scheduler_ramps_and_switches_code_and_agent_controls() {
+    assert_ramps_linearly(ORCHESTRATION, "code", &[("tick_rate", 4.0, 8.0)]);
+    assert_ramps_linearly(ORCHESTRATION, "agent", &[("cooldown", 1.0, 5.0)]);
+    for id in ["code", "agent"] {
+        let mut rig = Rig::new(ORCHESTRATION);
+        assert!(schedules(&mut rig, id, "enabled", false.into()));
+        rig.live.write_input("sched", "clock", 1.0).unwrap();
         assert_eq!(counted_block(&mut rig), (0, 0));
+        assert_eq!(read(&rig, id, "enabled"), false.into(), "{id}");
     }
-    let tick_rate = number(&rig, "code", "tick_rate");
-    assert!(tick_rate > 4.0 && tick_rate < 8.0, "{tick_rate}");
-    assert_eq!(read(&rig, "code", "enabled"), false.into());
 }
 
 #[test]
@@ -190,25 +185,6 @@ fn agent_telemetry_and_strings_cannot_be_written_or_scheduled() {
         assert!(!schedules(&mut rig, "agent", key, value), "{key}");
     }
     assert!(schedules(&mut rig, "agent", "enabled", true.into()));
-}
-
-#[test]
-fn a_scheduler_ramps_agent_controls_without_allocating() {
-    let mut rig = Rig::new(ORCHESTRATION);
-    schedule(
-        &mut rig,
-        serde_json::json!({ "schedule": [
-            { "at_step": 0, "module": "agent", "control": "cooldown", "value": 5.0, "ramp_steps": 4 },
-            { "at_step": 1, "module": "agent", "control": "enabled", "value": false }
-        ]}),
-    );
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    let cooldown = number(&rig, "agent", "cooldown");
-    assert!(cooldown > 1.0 && cooldown < 5.0, "{cooldown}");
-    assert_eq!(read(&rig, "agent", "enabled"), false.into());
 }
 
 #[test]

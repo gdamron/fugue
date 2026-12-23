@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::control_request::{
     outcome_channel_reserving, Outcome, Refusal, RequestId, Source, Transport, When,
 };
+use crate::invention::publish::pending::TIMED_CAPACITY;
 use crate::invention::publish::{Authoring, DocumentStep, PendingLog, PendingWrite};
 use crate::ControlValue;
 
@@ -199,4 +200,24 @@ fn writes_and_edits_abandoned_settle_stopped() {
     assert_eq!(log.outcome_of(waiting), Some(stopped));
     assert_eq!(log.take_timed(), (vec![(edit, stopped)], false));
     assert_eq!(recorded(&mut log), 0, "neither applied");
+}
+
+/// The log holds the last few timed edits' outcomes for the publisher: one
+/// pushed out before the publisher took it is reported lost, so the ledger
+/// never leaves its edit reading as queued.
+#[test]
+fn a_timed_edit_s_outcome_pushed_out_untaken_is_reported_lost() {
+    let (mut sender, receiver) = outcome_channel_reserving(4, 4);
+    let mut log = PendingLog::new(receiver, Arc::default());
+    let landed = |id: u64| (RequestId(id), Outcome::Applied { at: id });
+    let newest = TIMED_CAPACITY as u64;
+    for id in 0..=newest {
+        let (request, outcome) = landed(id);
+        log.timed(request, None);
+        sender.send_timed(request, outcome, None);
+        log.settle();
+    }
+    let kept: Vec<_> = (1..=newest).map(landed).collect();
+    assert_eq!(log.take_timed(), (kept, true));
+    assert_eq!(log.take_timed(), (vec![], false), "reported once");
 }
