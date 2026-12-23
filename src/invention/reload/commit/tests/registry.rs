@@ -6,7 +6,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
 use super::*;
+use crate::control_request::RequestId;
 use crate::invention::orchestration::RuntimeController;
+use crate::invention::publish::{EditState, EditTime};
 
 /// A pause one live build of a [`Gate`] takes: it signals the build on the
 /// first end, then waits to be released on the second.
@@ -204,4 +206,56 @@ fn an_edit_reloads_keep_superseding_is_refused_after_three_builds() {
     assert_eq!(running.live.generation(), generation);
     assert!(!running.state.lock().unwrap().modules.contains_key("late"));
     pump.render(1);
+}
+
+/// Times a swap of `osc1` for a `voice`, built on its own thread.
+fn swap_for_voice(
+    running: &RunningInvention,
+) -> std::thread::JoinHandle<Result<RequestId, GraphCommandError>> {
+    let live = running.live.clone();
+    std::thread::spawn(move || {
+        let config = serde_json::json!({});
+        let time = EditTime::AtSample(64);
+        live.swap_module_at(SAMPLE_RATE, "osc1", "voice", &config, true, time, None)
+    })
+}
+
+#[test]
+fn a_timed_swap_built_before_a_reload_commits_lands_the_new_definition() {
+    let (mut running, pump, gate) = start_gated();
+    let (built, release) = gate.pause();
+    let swap = swap_for_voice(&running);
+
+    built.recv_timeout(WAIT).expect("the swap builds");
+    running.reload(document("v2")).expect("reload applies");
+    release.send(()).unwrap();
+    let id = swap.join().unwrap().expect("the swap is queued");
+    pump.render(4);
+
+    let status = running.live.timed_status(id).unwrap();
+    assert_eq!(status.state, EditState::Adopted);
+    assert_eq!(gate.built(), ["v1", "v2"]);
+    assert_eq!(outputs(&running, "osc1"), ["audio", "aux"]);
+}
+
+#[test]
+fn a_timed_swap_reloads_keep_superseding_is_refused_with_nothing_queued() {
+    let (mut running, pump, gate) = start_gated();
+    let pauses: Vec<_> = (0..3).map(|_| gate.pause()).collect();
+    let swap = swap_for_voice(&running);
+
+    for ((built, release), tag) in pauses.into_iter().zip(["v2", "v1", "v2"]) {
+        built.recv_timeout(WAIT).expect("the swap builds");
+        running.reload(document(tag)).expect("reload applies");
+        release.send(()).unwrap();
+    }
+    assert!(matches!(
+        swap.join().unwrap(),
+        Err(GraphCommandError::TopologyMoved)
+    ));
+    pump.render(4);
+
+    assert_eq!(gate.built(), ["v1", "v2", "v1"]);
+    assert!(running.live.take_timed_changes().is_empty());
+    assert_eq!(outputs(&running, "osc1"), ["audio"]);
 }
