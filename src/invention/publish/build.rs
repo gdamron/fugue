@@ -13,7 +13,7 @@ use crate::ModuleRegistry;
 
 /// How many times an edit that builds a module builds it when commits keep
 /// superseding what it was built under.
-const BUILD_ATTEMPTS: usize = 3;
+pub(super) const BUILD_ATTEMPTS: usize = 3;
 
 /// The module an edit builds: its id, type and config.
 type Spec<'a> = (&'a str, &'a str, &'a serde_json::Value);

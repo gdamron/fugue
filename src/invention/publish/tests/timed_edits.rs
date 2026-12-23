@@ -282,18 +282,25 @@ fn what_cannot_be_timed_is_refused_with_nothing_queued() {
         spec: BeatSpec::After(1.0),
     };
     assert!(remove_dial(&rig, unknown).is_err());
-    // Removing a module that runs a script, standing in: only its type is
-    // read.
-    let script = crate::RuntimeModuleInfo {
-        id: "dial".into(),
-        module_type: "code".into(),
-        config: serde_json::json!({}),
-        name: None,
-    };
-    let mut state = rig.live.state.lock().unwrap();
-    state.modules.insert("dial".into(), script);
-    drop(state);
-    let error = remove_dial(&rig, EditTime::AfterSamples(10)).unwrap_err();
+    assert!(!rig.live.publisher().lock().unwrap().timed_waiting());
+}
+
+#[test]
+fn an_edit_that_stops_a_script_cannot_be_timed() {
+    let mut rig = beat_rig(120.0);
+    let script = rig.build("script", "code", serde_json::json!({ "script": "1" }));
+    rig.live
+        .edit(|change| {
+            change.upsert("script", script);
+            Ok(())
+        })
+        .unwrap();
+    rig.render(1);
+    let mut change = rig.live.begin();
+    change.remove("script");
+    let time = EditTime::AfterSamples(10);
+    let refused = (rig.live).commit_when(change.prepare().unwrap(), time, None, |_| {});
+    let error = refused.unwrap_err();
     assert!(error.to_string().contains("code or agent"), "{error}");
     assert!(!rig.live.publisher().lock().unwrap().timed_waiting());
 }
