@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use super::migrated::{block_with_locks_held, read, write, SEQUENCER};
+use super::migrated::{block_while_held, read, write, SEQUENCER};
 use super::requests::counted_block;
 use super::*;
 use crate::music::Note;
@@ -99,7 +99,7 @@ fn clock_edges_render_while_a_control_thread_writes_patterns() {
             rig.live.reclaim();
         }
         rig.live.write_input("seq", "clock", 1.0).unwrap();
-        assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+        assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
         assert_eq!(events, (0, 0));
         stop.store(true, Ordering::Relaxed);
         writer.join().unwrap()
@@ -189,13 +189,13 @@ fn velocities_and_their_grace_notes_play_without_allocating_or_waiting() {
         for edge in 0..12 {
             rig.live.write_input("seq", "clock", 1.0).unwrap();
             assert_eq!(
-                block_with_locks_held(&mut rig, &[]),
+                block_while_held(&mut rig, || ()),
                 Ok((0, 0)),
                 "{placement} {edge}"
             );
             rig.live.write_input("seq", "clock", 0.0).unwrap();
             assert_eq!(
-                block_with_locks_held(&mut rig, &[]),
+                block_while_held(&mut rig, || ()),
                 Ok((0, 0)),
                 "{placement} {edge}"
             );

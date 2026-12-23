@@ -8,6 +8,7 @@ use std::thread;
 use serde_json::json;
 
 use super::declared::dial_rig;
+use super::migrated::{while_held, HELD};
 use super::requests::{outcomes, panicking};
 use super::*;
 use crate::control_request::{ControlIndex, Outcome, Request, RequestValue, RtValue, When};
@@ -84,19 +85,14 @@ fn a_zero_length_block_installs_a_publication_and_maps_requests_across_it() {
 }
 
 /// The drain takes no lock a control thread holds: a zero-length block
-/// finishes while another thread holds the publisher and the pending log.
+/// finishes while another thread holds every one.
 #[test]
 fn a_zero_length_block_never_waits_for_a_control_thread() {
     let mut rig = dial_rig();
     submit(&rig, 0.5, When::Now);
-    let live = rig.live.clone();
     let graph = &mut rig.graph;
-    let publisher = live.publisher().lock().unwrap();
-    let pending = live.pending.lock().unwrap();
-    thread::scope(|scope| {
-        scope.spawn(|| graph.process_block(&mut [], &mut []));
-    });
-    drop((pending, publisher));
+    let render = || graph.process_block(&mut [], &mut []);
+    while_held(&rig.live, HELD, || (), render).unwrap();
     assert_eq!(level(&rig), RtValue::F32(0.5));
 }
 
@@ -421,18 +417,15 @@ fn a_settle_whose_render_panics_unwinds_rather_than_hangs() {
         live.requests.submit(request).unwrap();
     }
 
-    std::thread::scope(|scope| {
-        let settling = scope.spawn(|| live.settle());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !settling.is_finished() {
-            assert!(std::time::Instant::now() < deadline, "the settle hung");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            settling.join().is_err(),
-            "the render's panic reaches the settle"
-        );
+    // On a thread nothing joins, so a settle that hangs fails the test.
+    let (settled, settling) = std::sync::mpsc::channel();
+    let settler = live.clone();
+    thread::spawn(move || {
+        let settle = std::panic::AssertUnwindSafe(|| settler.settle());
+        settled.send(std::panic::catch_unwind(settle)).unwrap();
     });
+    let outcome = settling.recv_timeout(HELD).expect("the settle hung");
+    assert!(outcome.is_err(), "the render's panic reaches the settle");
     assert!(!live.publisher().is_poisoned());
     assert!(matches!(
         live.write_input("osc", "frequency", 440.0),

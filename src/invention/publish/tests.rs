@@ -107,6 +107,24 @@ pub(super) fn after_commit() {
     }
 }
 
+thread_local! {
+    /// Run on a thread about to take its turn as an authored writer.
+    static AT_TURN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `hook` as this thread is next about to take its turn as an authored
+/// writer (see [`LiveGraph::authoring`]).
+fn on_turn(hook: impl FnOnce() + 'static) {
+    AT_TURN.set(Some(Box::new(hook)));
+}
+
+pub(super) fn at_turn() {
+    if let Some(hook) = AT_TURN.take() {
+        hook();
+    }
+}
+
 use probe::{DropProbeFactory, DROP_PROBE};
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -405,14 +423,13 @@ fn concurrent_writers_all_land() {
     }
     // Edits queue rather than fold, and a block installs a bounded number,
     // so the ones still queued take a few more blocks.
-    loop {
+    let (generation, _) = rig.generation_and_applied();
+    let caught_up = (0..generation).any(|_| {
         rig.live.reclaim();
         rig.render(1);
-        let (generation, applied) = rig.generation_and_applied();
-        if applied == generation {
-            break;
-        }
-    }
+        rig.generation_and_applied().1 == generation
+    });
+    assert!(caught_up, "each block installs an edit");
 
     assert_eq!(rig.graph.modules.len(), 23);
     let dac = rig.graph.modules.get_index_of("dac").unwrap();
@@ -460,6 +477,11 @@ fn failed_preparation_leaves_everything_unchanged() {
     ));
     let bad_port = rig.live.connect(edge("osc1", "nope", "dac", "audio"));
     assert!(matches!(bad_port, Err(GraphCommandError::InvalidPort(_))));
+    let no_module = rig.live.connect(edge("ghost", "audio", "dac", "audio"));
+    assert!(matches!(
+        no_module,
+        Err(GraphCommandError::UnknownModule(_))
+    ));
 
     rig.render(1);
     assert_eq!(snapshot(&rig), before);

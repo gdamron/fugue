@@ -48,28 +48,43 @@ pub(super) fn schedule(rig: &mut Rig, schedule: serde_json::Value) {
     rig.render(1);
 }
 
+/// How long control-side locks are held against a block expected to take
+/// none: longer than any scheduling delay, since it bounds only a failure.
+pub(super) const HELD: Duration = Duration::from_secs(30);
+
 /// One block, counted as [`counted_block`] does, rendered while another
 /// thread holds every lock a control thread takes on the live graph, and
-/// `also`. A block that waits for one of them finishes only once the holder
-/// gives up, seconds later, and is refused.
-pub(super) fn block_with_locks_held(
-    rig: &mut Rig,
-    also: &[&Mutex<()>],
-) -> Result<(usize, usize), &'static str> {
-    block_while_held(rig, || {
-        also.iter()
-            .map(|lock| lock.lock().unwrap())
-            .collect::<Vec<_>>()
-    })
-}
-
-/// [`block_with_locks_held`], with `hold` taking (and returning the guards
-/// of) the other locks to hold, such as a module's own control-side lock.
+/// the locks `hold` takes (and returns the guards of), such as a module's
+/// own control-side lock. A block that waits for one of them is refused.
 pub(super) fn block_while_held<G>(
     rig: &mut Rig,
     hold: impl FnOnce() -> G + Send,
 ) -> Result<(usize, usize), &'static str> {
-    let live = &rig.live;
+    let graph = &mut rig.graph;
+    let mut left = [0.0f32; 64];
+    let mut right = [0.0f32; 64];
+    let render = || allocator_events(|| graph.process_block(&mut left, &mut right));
+    let ((), allocs, frees) = while_held(&rig.live, HELD, hold, render)?;
+    Ok((allocs, frees))
+}
+
+/// Whether a block waits for a lock `hold` takes, or one of the live
+/// graph's. Such a block waits however briefly the locks are held.
+pub(super) fn waits_for<G>(rig: &mut Rig, hold: impl FnOnce() -> G + Send) -> bool {
+    let graph = &mut rig.graph;
+    let render = || graph.process_block(&mut [0.0; 64], &mut [0.0; 64]);
+    while_held(&rig.live, Duration::from_millis(50), hold, render).is_err()
+}
+
+/// What `render` returns, run while another thread holds every lock a
+/// control thread takes on `live`, and the locks `hold` takes, until it
+/// finishes or `bound` passes: refused then, as it waited for one of them.
+pub(super) fn while_held<G, T>(
+    live: &LiveGraph,
+    bound: Duration,
+    hold: impl FnOnce() -> G + Send,
+    render: impl FnOnce() -> T,
+) -> Result<T, &'static str> {
     let (publisher, pending, state) = (&live.publisher, &live.pending, &live.state);
     let (surfaces, ports, taps) = (&live.control_surfaces, &live.module_ports, &live.taps);
     let released = AtomicBool::new(false);
@@ -88,20 +103,17 @@ pub(super) fn block_while_held<G>(
             );
             let locks = hold();
             held.send(()).unwrap();
-            let _ = finished.recv_timeout(Duration::from_secs(2));
+            let _ = finished.recv_timeout(bound);
             released.store(true, Ordering::SeqCst);
             drop((graph_locks, locks));
         });
         holding.recv().unwrap();
-        let mut left = [0.0f32; 64];
-        let mut right = [0.0f32; 64];
-        let graph = &mut rig.graph;
-        let ((), allocs, frees) = allocator_events(|| graph.process_block(&mut left, &mut right));
+        let rendered = render();
         let waited = released.load(Ordering::SeqCst);
         let _ = done.send(());
         match waited {
             true => Err("the block waited for a lock"),
-            false => Ok((allocs, frees)),
+            false => Ok(rendered),
         }
     })
 }
@@ -194,8 +206,8 @@ fn a_block_that_takes_a_held_lock_is_caught() {
     let mut rig = Rig::new(REVERB);
     add_locking(&mut rig, LockingFactory::locking(lock.clone()));
 
-    assert!(block_with_locks_held(&mut rig, &[]).is_ok());
-    assert!(block_with_locks_held(&mut rig, &[&lock]).is_err());
+    assert!(block_while_held(&mut rig, || ()).is_ok());
+    assert!(waits_for(&mut rig, || lock.lock().unwrap()));
 }
 
 #[test]
@@ -256,7 +268,7 @@ fn a_reverb_block_renders_while_the_control_locks_are_held() {
     write(&rig, "verb", "damping", 0.9.into());
     rig.live.write_input("sched", "clock", 1.0).unwrap();
 
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(read(&rig, "verb", "damping"), 0.9.into());
     let ControlValue::Number(decay) = read(&rig, "verb", "decay") else {
         panic!("a number");
@@ -352,7 +364,7 @@ fn a_step_sequencer_block_renders_while_the_control_locks_are_held() {
     write(&rig, "seq", "root_note", 50.0.into());
     rig.live.write_input("sched", "clock", 1.0).unwrap();
 
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(read(&rig, "seq", "root_note"), 50.0.into());
 }
 

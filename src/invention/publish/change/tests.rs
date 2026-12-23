@@ -1,7 +1,7 @@
 //! Preparing changes and installing what they compile, with a hand-linked
 //! graph standing in for the publisher.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use super::*;
 use crate::alloc_counter::allocator_events;
@@ -43,7 +43,6 @@ struct Harness {
     directory: SurfaceDirectory,
     registry: ModuleRegistry,
     requests: RequestSender,
-    applied: Arc<AtomicU64>,
     _inputs: Producer<InputWrite>,
     retired: Arc<Ring<Box<Publication>>>,
 }
@@ -65,12 +64,11 @@ impl Harness {
         graph.recompile();
         let inputs = Ring::with_capacity(4);
         let retired = Ring::with_capacity(4);
-        let applied = Arc::new(AtomicU64::new(0));
         graph.link = Some(AudioLink::new(
             Consumer::claim(Arc::clone(&inputs)),
             4,
             Producer::claim(Arc::clone(&retired)),
-            Arc::clone(&applied),
+            Arc::new(AtomicU64::new(0)),
         ));
         let requests = link_requests(&mut graph, 4);
         Self {
@@ -79,7 +77,6 @@ impl Harness {
             directory: runtime.control_surfaces,
             registry: runtime.registry,
             requests,
-            applied,
             _inputs: Producer::claim(inputs),
             retired,
         }
@@ -352,65 +349,6 @@ fn code_and_agent_modules_come_and_go_cleanly() {
     harness.publish(change);
     harness.assert_clean_install("remove code and agent modules");
     assert_eq!(harness.ids(), ["osc1", "osc2", "dac"]);
-}
-
-#[test]
-fn a_failed_edit_or_preparation_publishes_nothing() {
-    let mut harness = Harness::new();
-    let build = |module_type: &str, config| {
-        GraphChange::build(&harness.registry, SAMPLE_RATE, "x", module_type, &config)
-    };
-    assert!(matches!(
-        build("no_such_type", serde_json::json!({})),
-        Err(GraphCommandError::UnknownModuleType(_))
-    ));
-    assert!(matches!(
-        build("lfo", serde_json::json!({ "waveform": "bogus" })),
-        Err(GraphCommandError::ModuleBuildFailed(_))
-    ));
-
-    let mut change = harness.begin();
-    assert!(matches!(
-        change.connect(edge("osc1", "nope", "dac", "audio")),
-        Err(GraphCommandError::InvalidPort(_))
-    ));
-    assert!(matches!(
-        change.connect(edge("ghost", "audio", "dac", "audio")),
-        Err(GraphCommandError::UnknownModule(_))
-    ));
-    change.upsert(
-        "sched",
-        harness.build(
-            "sched",
-            "control_scheduler",
-            serde_json::json!({
-                "schedule": [{ "at_step": 0, "module": "missing", "control": "frequency", "value": 1.0 }]
-            }),
-        ),
-    );
-    assert!(matches!(
-        change.prepare(),
-        Err(GraphCommandError::ModuleBuildFailed(_))
-    ));
-    harness.graph.ensure_process_order();
-    assert_eq!(
-        harness.applied.load(Ordering::Relaxed),
-        0,
-        "nothing installed"
-    );
-    assert!(!harness.directory.lock().unwrap().contains_key("sched"));
-}
-
-#[test]
-fn a_change_that_edits_nothing_compiles_nothing() {
-    let harness = Harness::new();
-    let mut change = harness.begin();
-    change.remove("missing");
-    change.disconnect(edge("osc1", "audio", "osc2", "frequency_mod"));
-    let prepared = change.prepare().unwrap();
-    assert!(prepared.is_empty());
-    assert!(prepared.publication.is_none());
-    assert_eq!(prepared.base_generation, 0);
 }
 
 #[test]

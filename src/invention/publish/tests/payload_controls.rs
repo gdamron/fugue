@@ -3,7 +3,7 @@
 //! back as written, and the value it replaces is freed by the reclaimer,
 //! never on the audio thread (debug builds panic if it is).
 
-use super::migrated::{block_with_locks_held, read, write};
+use super::migrated::{block_while_held, read, write};
 use super::requests::counted_block;
 use super::*;
 use crate::invention::declared::Route;
@@ -104,7 +104,7 @@ fn a_payload_that_does_not_parse_is_refused_and_changes_nothing() {
 fn a_payload_block_renders_while_the_control_locks_are_held() {
     let mut rig = rig();
     write(&rig, "tape", "notes", "[0.5]".into());
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(output(&rig), 0.5);
 }
 

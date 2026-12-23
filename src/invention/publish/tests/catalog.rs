@@ -12,22 +12,13 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 
 use super::migrated::{block_while_held, LockingFactory};
 use super::*;
 use crate::module_config::tests::registry::{base_config, eight_frame_wav};
 use crate::{ControlKind, ControlMeta, ControlSurface, ControlValue};
-
-/// Types this test cannot exercise: (type, why). Empty: a type that truly
-/// cannot be published here names itself with its reason, and an entry is
-/// a bug to fix rather than a place to rest.
-const NOT_COVERED: &[(&str, &str)] = &[];
-
-/// Types whose blocks may allocate and free, though never lock: (type,
-/// why). Empty: each entry would be a known bug, and must still allocate,
-/// so a fix removes it.
-const ALLOCATES: &[(&str, &str)] = &[];
 
 pub(super) const DAC_ONLY: &str = r#"{
     "version": "1.0.0",
@@ -40,12 +31,9 @@ pub(super) const SUBJECT: &str = "subject";
 /// Blocks rendered while other threads write and read the surface.
 const CONTENDED_BLOCKS: usize = 8;
 
-/// The rig under test, and whether its subject's blocks are allowed to
-/// allocate (see [`ALLOCATES`]) and have.
+/// The rig under test.
 pub(super) struct Subject {
     pub(super) rig: Rig,
-    may_allocate: bool,
-    allocated: bool,
 }
 
 impl Subject {
@@ -54,10 +42,6 @@ impl Subject {
     pub(super) fn clean_block(&mut self, step: &str) -> Result<(), String> {
         match block_while_held(&mut self.rig, || ()) {
             Ok((0, 0)) => Ok(()),
-            Ok(_) if self.may_allocate => {
-                self.allocated = true;
-                Ok(())
-            }
             Ok((allocs, frees)) => Err(format!("{step}: {allocs} allocations, {frees} frees")),
             Err(waited) => Err(format!("{step}: {waited}")),
         }
@@ -111,11 +95,20 @@ fn declared_writes(surface: &dyn ControlSurface) -> Vec<(String, ControlValue)> 
     let metas = surface.controls();
     let declared = metas.iter().filter(|meta| surface.declares(&meta.key));
     declared
-        .filter_map(|meta| {
-            let current = surface.get_control(&meta.key).ok()?;
-            Some((meta.key.clone(), another(meta, &current)))
+        .map(|meta| {
+            let current = surface.get_control(&meta.key);
+            let current = current.unwrap_or_else(|error| panic!("read '{}': {error}", meta.key));
+            (meta.key.clone(), another(meta, &current))
         })
         .collect()
+}
+
+/// Whether `surface` may refuse to write `value` to its control `key`: it
+/// is read-only, or the value is its own, for want of another easy to name
+/// (a file's path, say, which no file may answer to).
+fn refusable(surface: &dyn ControlSurface, key: &str, value: &ControlValue) -> bool {
+    let read_only = (surface.controls().iter()).any(|meta| meta.key == key && meta.read_only);
+    read_only || surface.get_control(key).as_ref() == Ok(value)
 }
 
 /// A scheduler writing every control of `surface` automation can write on
@@ -138,8 +131,9 @@ fn ramping_schedule(surface: &dyn ControlSurface) -> Option<serde_json::Value> {
     (!entries.is_empty()).then(|| serde_json::json!({ "schedule": entries }))
 }
 
-/// Renders `blocks` clean blocks while two threads write every declared
-/// control and read every control of `surface`, as front doors would.
+/// Renders [`CONTENDED_BLOCKS`] clean blocks while two threads write every
+/// declared control and read every control of `surface`, as front doors
+/// would, each having done so once before the first block.
 fn contended(
     subject: &mut Subject,
     surface: &ControlSurfaceInstance,
@@ -155,32 +149,38 @@ fn contended(
     }
     let stop = AtomicBool::new(false);
     let writes = declared_writes(surface.as_ref());
+    let (passed, passes) = mpsc::channel();
     thread::scope(|scope| {
         let _stop = StopOnDrop(&stop);
         for _ in 0..2 {
-            scope.spawn(|| {
+            let mut passed = Some(passed.clone());
+            let (stop, writes) = (&stop, &writes);
+            scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    for (key, value) in &writes {
+                    for (key, value) in writes {
                         let _ = surface.set_control(key, value.clone());
                     }
                     for meta in surface.controls() {
                         let _ = surface.get_control(&meta.key);
                     }
+                    if let Some(passed) = passed.take() {
+                        passed.send(()).unwrap();
+                    }
                 }
             });
         }
+        drop(passed);
+        assert_eq!(passes.iter().count(), 2, "a worker panicked");
         subject.clean_blocks(step, CONTENDED_BLOCKS)
     })
 }
 
 /// What one type's exercise reached: declared writes accepted as
-/// requests, controls a scheduler wrote, and whether a block allocated
-/// (only ever true of a type in [`ALLOCATES`]).
+/// requests, and controls a scheduler wrote.
 #[derive(Default)]
 pub(super) struct Reached {
     pub(super) writes: usize,
     pub(super) scheduled: usize,
-    pub(super) allocated: bool,
     /// Tails its development instances retired.
     pub(super) retired: u64,
 }
@@ -198,7 +198,6 @@ pub(super) fn exercise_in(
 ) -> Result<Reached, String> {
     let mut reached = Reached::default();
     rig.render(1);
-    let may_allocate = ALLOCATES.iter().any(|(id, _)| *id == type_id);
     let built = GraphChange::build(&rig.registry, SAMPLE_RATE, SUBJECT, type_id, config)
         .map_err(|error| format!("did not build: {error}"))?;
     rig.live
@@ -207,11 +206,7 @@ pub(super) fn exercise_in(
             Ok(())
         })
         .map_err(|error| format!("did not publish: {error}"))?;
-    let mut subject = Subject {
-        rig,
-        may_allocate,
-        allocated: false,
-    };
+    let mut subject = Subject { rig };
     subject.clean_install("install")?;
     // Views tap what it plays until its inputs are written; the subject may
     // have no output to tap.
@@ -262,11 +257,11 @@ pub(super) fn exercise_in(
     if let Some(surface) = &surface {
         let writes = declared_writes(surface.as_ref());
         for (key, value) in &writes {
-            // A refusal (a read-only control, say) is the control thread's.
-            reached.writes += usize::from(surface.set_control(key, value.clone()).is_ok());
-        }
-        if reached.writes == 0 && !writes.is_empty() {
-            return Err(format!("refused every declared write: {writes:?}"));
+            match surface.set_control(key, value.clone()) {
+                Ok(()) => reached.writes += 1,
+                Err(_) if refusable(surface.as_ref(), key, value) => {}
+                Err(error) => return Err(format!("refused {key} = {value:?}: {error}")),
+            }
         }
         subject.clean_blocks("writes", 2)?;
 
@@ -316,7 +311,6 @@ pub(super) fn exercise_in(
             super::catalog_voices::rest_and_wake(&mut subject)?;
         }
     }
-    reached.allocated = subject.allocated;
     reached.retired = subject.rig.graph.modules[SUBJECT].module().tails_retired();
     Ok(reached)
 }
@@ -330,9 +324,6 @@ fn module_cut(subject: &Subject) -> Option<crate::FeedbackCut> {
 fn configs(registry: &ModuleRegistry) -> Vec<(String, serde_json::Value)> {
     let mut configs = Vec::new();
     for type_id in registry.types() {
-        if NOT_COVERED.iter().any(|(id, _)| *id == type_id) {
-            continue;
-        }
         let config = match type_id {
             "wasm_module" => wasm_config(),
             // A live sink writes its file: keep it out of the source tree.
@@ -426,7 +417,7 @@ fn no_module_type_allocates_frees_or_locks_on_the_audio_thread() {
     let registry = ModuleRegistry::default();
     let configs = configs(&registry);
     let mut failures = Vec::new();
-    let (mut written, mut scheduled, mut allocated) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut written, mut scheduled) = (Vec::new(), Vec::new());
     for (type_id, config) in &configs {
         let outcome = catch_unwind(AssertUnwindSafe(|| exercise(type_id, config)));
         match outcome {
@@ -436,9 +427,6 @@ fn no_module_type_allocates_frees_or_locks_on_the_audio_thread() {
                 }
                 if reached.scheduled > 0 {
                     scheduled.push(type_id.as_str());
-                }
-                if reached.allocated {
-                    allocated.push(type_id.as_str());
                 }
             }
             Ok(Err(why)) => failures.push(format!("'{type_id}' {config}: {why}")),
@@ -481,19 +469,6 @@ fn no_module_type_allocates_frees_or_locks_on_the_audio_thread() {
     }
     #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
     assert!(covered.contains(&"wasm_module"), "{covered:?}");
-    for (type_id, why) in NOT_COVERED {
-        assert!(
-            registry.has_type(type_id),
-            "'{type_id}' ({why}) is not registered"
-        );
-    }
-    // An allowance outlives its bug only as long as the bug does.
-    for (type_id, why) in ALLOCATES {
-        assert!(
-            !registry.has_type(type_id) || allocated.contains(type_id),
-            "'{type_id}' no longer allocates ({why}): remove its entry"
-        );
-    }
 }
 
 /// Exercises a module running `each_block` in its `process()`.

@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use super::migrated::{block_with_locks_held, read, schedule, write};
+use super::migrated::{block_while_held, read, schedule, write};
 use super::request_beats::render_counted;
 use super::requests::counted_block;
 use super::*;
@@ -439,7 +439,7 @@ fn ramps_and_writes_land_while_every_control_lock_is_held() {
             write(&rig, "tune", "note_weights", "[1, 2, 3]".into());
         }
         rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+        assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     }
     // The whole weights rewrote the weight ramping, so they hold it.
     assert_eq!(number(&rig, "note_weight.0"), 1.0);

@@ -159,16 +159,21 @@ pub(crate) fn queue_offline_adopting(
     let queued = (prepared.as_ref().map_or(Ok(()), followed))
         .and_then(|()| edit_when(&running, time))
         .and_then(|resolved| Ok((resolved, resolve_offline_chain(&locked, surfaces, writes)?)))
-        .and_then(|(resolved, chain)| {
+        .and_then(|((when, beat), chain)| {
             refuse_timed(&locked, prepared.is_some())?;
-            let parts = (time, resolved, ttl);
-            submit(
-                &mut locked,
-                &mut prepared,
-                (parts, chain, retain),
-                targets,
-                &mut unsent,
-            )
+            let sample = match time {
+                EditTime::AtSample(sample) => Some(sample),
+                _ => None,
+            };
+            let timed = TimedEdit {
+                when,
+                sample,
+                beat,
+                ttl,
+                chain,
+                retain,
+            };
+            submit(&mut locked, &mut prepared, timed, targets, &mut unsent)
         });
     drop(locked);
     drop((prepared, unsent, discarded));
@@ -194,21 +199,27 @@ type Write = (String, String, ControlValue);
 /// steps.
 pub(crate) type OfflineRetain = Box<dyn FnOnce(&mut RuntimeState) + Send>;
 
-/// When a timed edit lands, how long it may wait, and what it resolved to.
-type TimedParts<'a> = (EditTime<'a>, (When, Option<LoggedBeat>), Option<u64>);
+/// How a prepared change is queued as a timed edit.
+struct TimedEdit {
+    when: When,
+    /// The sample it is timed on, or its beat, for its status.
+    sample: Option<u64>,
+    beat: Option<LoggedBeat>,
+    /// How many samples it may wait.
+    ttl: Option<u64>,
+    /// Its writes to modules it keeps.
+    chain: Vec<OfflineChained>,
+    retain: Option<OfflineRetain>,
+}
 
 /// Submits `prepared` as a timed edit request on `locked`'s queue, after
-/// its `chain` of writes waiting on it, and waits on it. Refused, it is
+/// the chain of writes waiting on it, and waits on it. Refused, it is
 /// left where it is, and a request the queue hands back in `unsent`, to
 /// drop off the lock.
 fn submit(
     locked: &mut SignalGraph,
     prepared: &mut Option<OfflinePrepared>,
-    ((time, (when, beat), ttl), chain, retain): (
-        TimedParts<'_>,
-        Vec<OfflineChained>,
-        Option<OfflineRetain>,
-    ),
+    timed: TimedEdit,
     (surfaces, ports, state, handles): OfflineTargets<'_>,
     unsent: &mut Option<(Request, PreparedChange, Packed)>,
 ) -> Result<RequestId, GraphCommandError> {
@@ -216,12 +227,12 @@ fn submit(
     let Some(offline) = locked.offline.as_mut() else {
         return Err(GraphCommandError::AudioThreadStopped);
     };
-    if !offline.sender.has_room_for(chain.len() as u64 + 1) {
+    if !offline.sender.has_room_for(timed.chain.len() as u64 + 1) {
         return Err(GraphCommandError::QueueFull);
     }
     let id = offline.sender.take_id();
     // Queued ahead of the edit, so the render has them waiting as it lands.
-    let chained = submit_offline_chain(locked, id, chain)?;
+    let chained = submit_offline_chain(locked, id, timed.chain)?;
     let offline = locked.offline.as_mut().expect("submitted to");
     let OfflinePrepared {
         mut publication,
@@ -238,8 +249,8 @@ fn submit(
     let gates = EndGates::of(outputs);
     let mut request = Request::edit(generation.0, Payload::owned(publication));
     request.target.module_idx = TIMED_EDIT_MODULE;
-    request.when = when;
-    request.ttl = ttl;
+    request.when = timed.when;
+    request.ttl = timed.ttl;
     // The queue had room under the graph's lock, which every submission
     // to it takes.
     if let Err(QueueFull(request)) = offline.sender.submit_as(id, request) {
@@ -255,11 +266,7 @@ fn submit(
         ports: Arc::downgrade(ports),
         state: Arc::downgrade(state),
         handles: Arc::downgrade(handles),
-        retain,
-    };
-    let sample = match time {
-        EditTime::AtSample(sample) => Some(sample),
-        _ => None,
+        retain: timed.retain,
     };
     let replaces = generation.0;
     let edit = WaitingEdit {
@@ -269,7 +276,9 @@ fn submit(
         replaces,
         chained,
     };
-    offline.edits.queued(edit, gates, (sample, beat));
+    offline
+        .edits
+        .queued(edit, gates, (timed.sample, timed.beat));
     offline.edits.ledger.carries(id, carried);
     Ok(id)
 }

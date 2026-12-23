@@ -265,6 +265,8 @@ impl LiveGraph {
     /// is what the document records. Taken before any other lock, never
     /// under one; control threads only.
     pub(crate) fn authoring(&self) -> std::sync::MutexGuard<'_, ()> {
+        #[cfg(test)]
+        tests::at_turn();
         let authoring = self.authoring.lock();
         authoring.unwrap_or_else(std::sync::PoisonError::into_inner)
     }

@@ -6,7 +6,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::migrated::block_with_locks_held;
+use super::migrated::block_while_held;
 use super::request_beats::{beat_rig, level_change, outcomes_of, render_counted};
 use super::requests::{panicking, submit};
 use super::Rig;
@@ -46,7 +46,7 @@ fn the_landing_block_neither_allocates_nor_waits() {
     let mut rig = beat_rig(97.0);
     let id = queue(&rig, &[]).unwrap();
     render_counted(&mut rig, 5);
-    let counts = block_with_locks_held(&mut rig, &[]);
+    let counts = block_while_held(&mut rig, || ());
     assert_eq!(counts, Ok((0, 0)), "the landing block");
     let after = render_counted(&mut rig, 2);
     let landed = Outcome::Applied { at: LANDING };

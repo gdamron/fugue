@@ -4,7 +4,9 @@
 //! (scheduler writes included) takes the lock their control-side strings
 //! sit behind.
 
-use super::migrated::{add_locking, block_while_held, read, schedule, write, LockingFactory};
+use super::migrated::{
+    add_locking, block_while_held, read, schedule, waits_for, write, LockingFactory,
+};
 use super::requests::counted_block;
 use super::*;
 use crate::modules::{AgentControls, CodeControls};
@@ -133,7 +135,7 @@ fn a_block_that_reads_the_code_strings_is_caught() {
     add_locking(&mut rig, LockingFactory(Arc::new(each_block)));
 
     assert!(block_while_held(&mut rig, || ()).is_ok());
-    assert!(block_while_held(&mut rig, || code.hold_state_lock()).is_err());
+    assert!(waits_for(&mut rig, || code.hold_state_lock()));
 }
 
 #[test]

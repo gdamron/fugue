@@ -6,7 +6,7 @@
 //! and a table moved onto another signal steps on its edges. No block
 //! allocates, frees or takes a lock.
 
-use super::migrated::block_with_locks_held;
+use super::migrated::block_while_held;
 use super::request_beats::{render_counted, Twin};
 use super::*;
 use crate::control_request::{
@@ -275,7 +275,7 @@ fn a_clock_replaced_by_another_signal_leaves_the_table_unclocked() {
 fn a_block_playing_a_table_takes_no_lock_a_control_thread_holds() {
     let mut rig = live("beat", plan);
     render_counted(&mut rig, 4);
-    block_with_locks_held(&mut rig, &[]).unwrap();
+    block_while_held(&mut rig, || ()).unwrap();
 }
 
 #[test]
