@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use super::batch_writes::CheckedBatch;
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::edits::refusals::{
     already_connected, duplicate_module, no_input_port, no_output_port, not_connected,
@@ -98,11 +99,13 @@ impl RenderEngine {
         let writes = (edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
         let checked = self.checked_batch(edits, planned)?;
         // Planned against the graph as it is, before the change.
-        let structure = match (&checked, planned) {
-            (Some(checked), true) => Some(self.plan(checked.whole(), edits.len())?),
+        let structure = match &checked {
+            Some(CheckedBatch::Whole(candidate)) if planned => {
+                Some(self.plan(candidate, edits.len())?)
+            }
             _ => None,
         };
-        let candidate = checked.as_ref().map(|checked| &checked.candidate);
+        let candidate = checked.as_ref().map(CheckedBatch::candidate);
         let built = self.build_added(edits, candidate.filter(|_| writes))?;
         let carries = self.carries(edits, &built);
         let mut run = BatchRun::new(edits, built, carries);
@@ -117,12 +120,12 @@ impl RenderEngine {
         let warnings = std::mem::take(&mut committed.warnings);
         self.follow_up(committed);
         let mut report = match checked {
-            Some(checked) if writes => self.commit_writes(edits, (checked, &carried), &contested),
-            Some(checked) => {
-                self.retain(checked.into_whole().document);
+            Some(checked) if writes => self.commit_writes(edits, checked, &carried, &contested),
+            Some(CheckedBatch::Whole(candidate)) => {
+                self.retain(candidate.document);
                 RenderEditsReport::default()
             }
-            None => RenderEditsReport::default(),
+            _ => RenderEditsReport::default(),
         };
         report.batch = ApplyEditsReport {
             edit_count: edits.len(),
