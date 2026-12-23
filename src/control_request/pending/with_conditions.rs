@@ -5,7 +5,7 @@
 
 use super::{expired, Pending, PendingStore};
 use crate::control_request::hold::Rank;
-use crate::control_request::request::{ControlTarget, Request, RequestId, RequestValue};
+use crate::control_request::request::{ControlTarget, Request, RequestId};
 
 /// How far [`PendingStore::apply_until`] applies what is due.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +51,8 @@ impl PendingStore {
         rivals
             .enumerate()
             .find_map(|(offset, Pending { request, .. })| {
-                let plain = !request.event && matches!(request.value, RequestValue::Value(_));
-                let live = request.target == *target && plain && !expired(request, now);
+                let live =
+                    request.target == *target && request.is_plain() && !expired(request, now);
                 let rank = Rank::of(request).filter(|_| live)?;
                 Some((first + offset, rank, request.id))
             })

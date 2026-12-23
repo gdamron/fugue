@@ -145,15 +145,6 @@ impl Transport {
         Some(sample.clamp(0, i128::from(u64::MAX)) as u64)
     }
 
-    /// `duration` in samples at the wall clock's rate, rounded: for a ttl
-    /// given in time. `None` without a wall clock.
-    #[cfg(test)]
-    pub(crate) fn samples_in(&self, duration: std::time::Duration) -> Option<u64> {
-        let rate = u128::from(self.clock.get()?.sample_rate);
-        let samples = (duration.as_nanos() * rate + 500_000_000) / 1_000_000_000;
-        Some(u64::try_from(samples).unwrap_or(u64::MAX))
-    }
-
     /// Publishes the count after a block. Audio thread only: wait-free,
     /// allocation- and lock-free. `Release`, so every outcome the block
     /// sent is received by a reader that saw the count first (see

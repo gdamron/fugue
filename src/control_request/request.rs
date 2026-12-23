@@ -250,6 +250,12 @@ impl Request {
         }
     }
 
+    /// Whether it writes a plain value: no event, payload or edit. One may
+    /// replace another to the same control due with it.
+    pub(crate) fn is_plain(&self) -> bool {
+        !self.event && matches!(self.value, RequestValue::Value(_))
+    }
+
     /// Whether it fires an event at its sample, applying after the values
     /// due there (see `PendingStore::apply_due`). An edit is ordered by
     /// receipt alone.
