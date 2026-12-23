@@ -28,11 +28,7 @@ fn error(code: &str, message: impl Into<String>) -> ContentError {
 
 /// Cut `text` to [`MAX_PACKAGE_SUMMARY_BYTES`] on a character boundary.
 fn truncate(text: &str) -> String {
-    let mut end = text.len().min(MAX_PACKAGE_SUMMARY_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_string()
+    text[..text.floor_char_boundary(MAX_PACKAGE_SUMMARY_BYTES)].to_string()
 }
 
 impl PackageList {
@@ -309,7 +305,5 @@ fn cursor_prefix(query: &PackageListQuery, matching: &[PackageInfo]) -> String {
 }
 
 fn encoded_len(value: &impl serde::Serialize) -> Result<usize> {
-    serde_json::to_vec(value)
-        .map(|bytes| bytes.len())
-        .map_err(|e| error("catalog_unavailable", e.to_string()))
+    crate::json_size::json_bytes(value).map_err(|e| error("catalog_unavailable", e.to_string()))
 }

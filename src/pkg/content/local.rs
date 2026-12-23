@@ -495,11 +495,7 @@ fn validate_reference(reference: &ContentRef) -> Result<()> {
     }
 }
 fn truncate(text: &str, bytes: usize) -> String {
-    let mut end = text.len().min(bytes);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].into()
+    text[..text.floor_char_boundary(bytes)].into()
 }
 /// Package kinds the catalog lists: musical content, not samples or modules.
 fn is_content(kind: pkg::PackageKind) -> bool {

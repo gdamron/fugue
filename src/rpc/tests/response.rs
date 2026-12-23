@@ -298,3 +298,25 @@ fn a_load_warning_rides_its_reply_and_an_older_reply_reads_as_none() {
         assert!(json.get("warnings").is_none(), "{json}");
     }
 }
+
+#[test]
+fn a_development_is_refused_one_byte_past_its_cap() {
+    let snapshot = |title: usize| {
+        let mut definition = test_invention();
+        definition.title = Some("t".repeat(title));
+        DevelopmentSnapshot::bounded(
+            revision("session", 1),
+            &["voice".to_string()],
+            DevelopmentDeclaration::Inline,
+            DevelopmentSavedIn::Piece,
+            &definition,
+            Default::default(),
+        )
+    };
+    let empty = serde_json::to_vec(&snapshot(0).unwrap()).unwrap().len();
+    let room = MAX_DEVELOPMENT_BYTES - empty;
+    assert!(snapshot(room).is_ok());
+    let error = snapshot(room + 1).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::ResponseTooLarge);
+    assert!(error.message.contains("'voice'"), "{}", error.message);
+}

@@ -82,9 +82,7 @@ impl ModuleTypeIndex {
 
 /// Refuses an oversized discovery payload without returning a truncated success.
 pub fn check_discovery_size(value: &impl Serialize) -> Result<(), RpcError> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|error| RpcError::new(RpcErrorCode::Internal, error.to_string()))?;
-    if bytes.len() > MAX_DISCOVERY_RESPONSE_BYTES {
+    if !fits(value, MAX_DISCOVERY_RESPONSE_BYTES)? {
         return Err(RpcError::new(
             RpcErrorCode::ResponseTooLarge,
             format!(
@@ -93,6 +91,12 @@ pub fn check_discovery_size(value: &impl Serialize) -> Result<(), RpcError> {
         ));
     }
     Ok(())
+}
+
+/// Whether `value` as JSON takes at most `limit` bytes.
+fn fits(value: &impl Serialize, limit: usize) -> Result<bool, RpcError> {
+    crate::json_size::fits(value, limit)
+        .map_err(|error| RpcError::new(RpcErrorCode::Internal, error.to_string()))
 }
 
 /// Requested catalog detail. Full details describe each type's default config.
@@ -155,11 +159,7 @@ impl DescribeModuleQuery {
                 .unwrap(),
         )?;
         if let Some(config) = &self.config {
-            if serde_json::to_vec(config)
-                .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?
-                .len()
-                > 16_384
-            {
+            if !fits(config, 16_384)? {
                 return Err(RpcError::new(
                     RpcErrorCode::InvalidRequest,
                     "config exceeds 16384 bytes",
@@ -338,7 +338,6 @@ impl ModuleTypeList {
                 check_discovery_size(&response)?;
             }
         }
-        check_discovery_size(&response)?;
         Ok(response)
     }
 }

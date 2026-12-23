@@ -539,12 +539,5 @@ pub(crate) const MODULE_ERROR_BYTES: usize = 256;
 
 /// Cuts `message` to at most `max_bytes`, on a UTF-8 character boundary.
 pub(crate) fn truncate_on_char_boundary(message: &mut String, max_bytes: usize) {
-    if message.len() <= max_bytes {
-        return;
-    }
-    let mut end = max_bytes;
-    while !message.is_char_boundary(end) {
-        end -= 1;
-    }
-    message.truncate(end);
+    message.truncate(message.floor_char_boundary(max_bytes));
 }
