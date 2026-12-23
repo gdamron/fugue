@@ -136,8 +136,8 @@ pub(crate) struct StepVoice {
     graces: GracePlayer,
     upcoming: Option<UpcomingChain>,
     /// The upcoming step's chain has started, so the step must not play it
-    /// again. An edge that comes before the chain starts leaves this false,
-    /// and the chain then plays on the beat.
+    /// again, whatever the placement is by then. An edge that comes before the
+    /// chain starts leaves this false, and the chain then plays on the beat.
     chain_started: bool,
     deferred: Option<Principal>,
 }
@@ -227,7 +227,7 @@ impl StepVoice {
         let still_high = (cue.counts_silenced_gate && self.gate_was_high)
             || self.gate.is_high()
             || (self.graces.is_active() && !released);
-        let chain_on_beat = !step.grace.is_empty() && (self.grace_on_beat || !self.chain_started);
+        let chain_on_beat = !step.grace.is_empty() && !self.chain_started;
         self.drop_graces();
 
         let gate = if cue.bridges {

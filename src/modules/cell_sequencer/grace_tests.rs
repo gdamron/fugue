@@ -170,6 +170,39 @@ fn a_chain_before_the_beat_hides_a_note_with_no_room() {
     }
 }
 
+/// The placement changes to `on_beat` while a chain is due or sounds before
+/// the beat: it is not played again on the beat, and the note is on time. One
+/// not yet scheduled plays on the beat.
+#[test]
+fn a_chain_played_before_the_beat_is_not_played_again_on_it() {
+    let pattern = vec![Step::note(0), Step::rest(), Step::note_with_grace(10, &[8])];
+    let before = vec![(340, freq_of(8)), (400, freq_of(10))];
+    let on_beat = vec![(400, freq_of(8)), (460, freq_of(10))];
+    for (changed_at, expected) in [(100, on_beat), (250, before.clone()), (370, before)] {
+        for mut seq in both(pattern.clone()) {
+            let mut heard = Vec::new();
+            for n in 0..600 {
+                if n == changed_at {
+                    seq.set_control("grace_placement", 1.0).unwrap();
+                }
+                let edge = [0, 200, 400].contains(&n);
+                seq.set_input("clock", f32::from(edge)).unwrap();
+                seq.process(1);
+                heard.push((
+                    seq.get_output("frequency").unwrap(),
+                    seq.get_output("gate").unwrap(),
+                    0.0,
+                ));
+            }
+            let attacks: Vec<_> = rising_edges(&heard, 300..600)
+                .into_iter()
+                .map(|n| (n, heard[n].0))
+                .collect();
+            assert_eq!(attacks, expected, "{} at {changed_at}", seq.name());
+        }
+    }
+}
+
 #[test]
 fn test_grace_on_beat_delays_principal() {
     let mut seq = CellSequencer::new(1000)
