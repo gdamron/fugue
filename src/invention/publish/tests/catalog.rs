@@ -413,21 +413,7 @@ fn fake_ffmpeg() -> &'static std::path::Path {
 
 #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
 fn wasm_config() -> serde_json::Value {
-    use std::sync::OnceLock;
-    // The fixture guest, built once and kept for the test process.
-    static MANIFEST: OnceLock<(tempfile::TempDir, std::path::PathBuf)> = OnceLock::new();
-    let (_, manifest) = MANIFEST.get_or_init(|| {
-        let (dir, _) = crate::plugins::wasm::alloc_tests::fixture_component();
-        let manifest = dir.path().join("fugue-module.json");
-        let text = serde_json::json!({
-            "id": "fugue.test.fixture", "version": "1.0.0", "kind": "module",
-            "license": "MIT", "authors": [{ "name": "Fugue Test" }],
-            "targets": ["in-graph-agent"], "entry": { "wasm": "fixture.fugue-module.wasm" }
-        });
-        std::fs::write(&manifest, text.to_string()).unwrap();
-        (dir, manifest)
-    });
-    serde_json::json!({ "manifest": manifest })
+    serde_json::json!({ "manifest": crate::plugins::wasm::fixture::manifest_path() })
 }
 
 #[cfg(not(all(feature = "plugins", not(target_arch = "wasm32"))))]
@@ -437,8 +423,6 @@ fn wasm_config() -> serde_json::Value {
 
 #[test]
 fn no_module_type_allocates_frees_or_locks_on_the_audio_thread() {
-    #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
-    let _cache = crate::plugins::wasm::alloc_tests::temp_cache();
     let registry = ModuleRegistry::default();
     let configs = configs(&registry);
     let mut failures = Vec::new();

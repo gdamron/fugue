@@ -2,12 +2,10 @@
 
 use std::any::Any;
 use std::error::Error;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-use wasmtime::component::{Component, ComponentExportIndex, Instance, Linker, TypedFunc};
+use wasmtime::component::{ComponentExportIndex, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
@@ -17,17 +15,13 @@ use crate::{Module, MAX_BLOCK};
 use failure::{FailureSignal, Reason};
 use host::{HostState, OutputBlocks};
 
+mod cache;
 mod failure;
 mod host;
 mod world;
 
+pub use cache::CACHE_DIR_ENV;
 pub use failure::WasmModuleHandle;
-
-const CACHE_VERSION: &str = "v1";
-
-/// Names the directory that holds compiled components, in place of
-/// `~/.fugue/cache/wasm`.
-pub const CACHE_DIR_ENV: &str = "FUGUE_WASM_CACHE_DIR";
 
 /// Registry factory for manifest-backed Wasm modules.
 pub struct WasmModuleFactory;
@@ -172,7 +166,7 @@ impl WasmModule {
         manifest: &PackageManifest,
     ) -> Result<Self, Box<dyn Error>> {
         let engine = component_engine()?;
-        let component = cached_component(&engine, wasm_path)?;
+        let component = cache::component(&engine, wasm_path, &cache::dir()?)?;
         let guest = world::check_world(&engine, &component)?;
         let export = |name: &str| {
             component
@@ -408,61 +402,6 @@ fn component_engine() -> Result<Engine, Box<dyn Error>> {
     Ok(Engine::new(&config)?)
 }
 
-fn cached_component(engine: &Engine, wasm_path: &Path) -> Result<Component, Box<dyn Error>> {
-    let bytes = fs::read(wasm_path)?;
-    let cache_path = cache_path_for(engine, wasm_path, &bytes)?;
-    if cache_path.exists() {
-        // The cache file is produced by this engine configuration and content
-        // hash; if it fails wasmtime's own compatibility check (e.g. after a
-        // dependency bump), fall through and recompile instead of erroring.
-        if let Ok(component) = unsafe { Component::deserialize_file(engine, &cache_path) } {
-            return Ok(component);
-        }
-    }
-
-    let compiled = engine.precompile_component(&bytes)?;
-    if let Some(parent) = cache_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&cache_path, compiled)?;
-    let component = unsafe { Component::deserialize_file(engine, &cache_path)? };
-    Ok(component)
-}
-
-fn cache_path_for(
-    engine: &Engine,
-    wasm_path: &Path,
-    wasm: &[u8],
-) -> Result<PathBuf, Box<dyn Error>> {
-    let mut hasher = Sha256::new();
-    hasher.update(CACHE_VERSION.as_bytes());
-    hasher.update(engine_compatibility_tag(engine).to_le_bytes());
-    hasher.update(wasm_path.to_string_lossy().as_bytes());
-    hasher.update(wasm);
-    let digest = hasher.finalize();
-    let file = format!("{}.cwasm", crate::hex::lower_hex(&digest));
-    Ok(fugue_cache_dir()?.join(file))
-}
-
-/// Hashes the engine's precompile compatibility state (wasmtime version,
-/// compiler config, target) so cache keys rotate automatically on dependency
-/// bumps instead of relying on a hardcoded version tag.
-fn engine_compatibility_tag(engine: &Engine) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    engine.precompile_compatibility_hash().hash(&mut hasher);
-    hasher.finish()
-}
-
-/// `$FUGUE_WASM_CACHE_DIR` when set, otherwise `~/.fugue/cache/wasm`.
-fn fugue_cache_dir() -> Result<PathBuf, Box<dyn Error>> {
-    if let Some(dir) = std::env::var_os(CACHE_DIR_ENV) {
-        return Ok(PathBuf::from(dir));
-    }
-    let home = std::env::var_os("HOME").ok_or_else(|| "HOME is not set".to_string())?;
-    Ok(PathBuf::from(home).join(".fugue/cache/wasm"))
-}
-
 /// Interns port names in a global set so repeated load/unload of the same
 /// module reuses one leaked allocation per distinct name instead of growing
 /// without bound. Called at module init only, never on the audio thread.
@@ -496,28 +435,16 @@ fn missing_export(name: &str) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod alloc_tests;
+mod alloc_tests;
 #[cfg(test)]
 pub(crate) mod failure_tests;
+#[cfg(test)]
+pub(crate) mod fixture;
 
 #[cfg(test)]
 impl WasmModule {
     /// Leaves the guest no fuel, so its next call traps.
     pub(crate) fn run_out_of_fuel(&mut self) {
         self.store.set_fuel(0).expect("fuel is enabled");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cache_path_changes_with_wasm_bytes() {
-        let engine = component_engine().expect("engine");
-        let path = Path::new("module.fugue-module.wasm");
-        let a = cache_path_for(&engine, path, b"a").expect("cache path");
-        let b = cache_path_for(&engine, path, b"b").expect("cache path");
-        assert_ne!(a, b);
     }
 }

@@ -1,8 +1,4 @@
-//! Module factory traits for self-contained module construction.
-//!
-//! This module provides the infrastructure for modules to own their build logic.
-//! Each module type provides a factory implementation that knows how to construct
-//! instances from configuration.
+//! How a module type is built from its config.
 
 use crate::module_config::ConfigKey;
 use crate::{ControlSurface, Module, SinkModule};
@@ -16,25 +12,34 @@ use std::sync::Arc;
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// pub struct MyModuleFactory;
+/// ```
+/// use fugue::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+/// use fugue::modules::Mixer;
 ///
-/// impl ModuleFactory for MyModuleFactory {
-///     fn type_id(&self) -> &'static str { "my_module" }
+/// struct PairMixerFactory;
+///
+/// impl ModuleFactory for PairMixerFactory {
+///     fn type_id(&self) -> &'static str {
+///         "pair_mixer"
+///     }
 ///
 ///     fn build(
 ///         &self,
-///         sample_rate: u32,
-///         config: &serde_json::Value,
+///         _sample_rate: u32,
+///         _config: &serde_json::Value,
 ///     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-///         let module = MyModule::new(sample_rate);
 ///         Ok(ModuleBuildResult {
-///             module: Arc::new(Mutex::new(module)),
+///             module: GraphModule::Module(Box::new(Mixer::new(2))),
 ///             handles: vec![],
+///             control_surface: None,
 ///             sink: None,
 ///         })
 ///     }
 /// }
+///
+/// let mut registry = fugue::ModuleRegistry::new();
+/// registry.register(PairMixerFactory);
+/// assert!(registry.build("pair_mixer", 48_000, &serde_json::json!({})).is_ok());
 /// ```
 pub trait ModuleFactory: Send + Sync + 'static {
     /// Returns the type identifier for this module type.
@@ -246,11 +251,14 @@ pub(crate) fn apply_control_keys(
 
 /// Owned module storage used by the signal graph.
 pub enum GraphModule {
+    /// A module whose outputs only other modules hear.
     Module(Box<dyn Module + Send>),
+    /// A module whose [`SinkModule::sink_block`] joins the master output.
     Sink(Box<dyn SinkModule + Send>),
 }
 
 impl GraphModule {
+    /// The module, whichever kind it is.
     pub fn module(&self) -> &dyn Module {
         match self {
             Self::Module(module) => module.as_ref(),
@@ -258,6 +266,7 @@ impl GraphModule {
         }
     }
 
+    /// The module, whichever kind it is, to change or run.
     pub fn module_mut(&mut self) -> &mut dyn Module {
         match self {
             Self::Module(module) => module.as_mut(),

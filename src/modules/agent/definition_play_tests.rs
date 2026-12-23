@@ -3,13 +3,13 @@
 //! refused change leaves playing.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::{install, install_pulse_agent, piece, start, text, with_pulse_agent};
 use super::{PERSONA, PULSE_AGENT, REFERENCE};
 use crate::pkg::audio_asset::with_packs_dir;
+use crate::test_support::wait_until;
 use crate::{ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention};
 
 /// Starts `invention` with no audio device.
@@ -25,18 +25,13 @@ fn request(running: &RunningInvention, module: &str) {
     let count = || running.get_control(module, "request_count").unwrap();
     let before = count().as_number().unwrap();
     (running.set_control(module, "trigger", ControlValue::Bool(true))).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while count().as_number().unwrap() <= before {
+    let completed = wait_until(|| {
         let status = text(running.get_control(module, "status").unwrap());
-        assert_ne!(
-            status,
-            "error",
-            "{:?}",
-            running.get_control(module, "last_error")
-        );
-        assert!(Instant::now() < deadline, "the agent made no request");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        let error = running.get_control(module, "last_error");
+        assert_ne!(status, "error", "{error:?}");
+        count().as_number().unwrap() > before
+    });
+    assert!(completed, "the agent made no request");
 }
 
 /// Triggers one request of `module` and returns the packet it sent, as

@@ -328,7 +328,7 @@ mod tests {
             module.module_mut().process(frames);
             done_tx.send(()).unwrap();
         });
-        let finished = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+        let finished = done_rx.recv_timeout(crate::test_support::WAIT_TIMEOUT);
         drop(held);
         audio.join().unwrap();
         assert!(finished.is_ok(), "process() waited on the state lock");

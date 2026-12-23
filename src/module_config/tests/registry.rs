@@ -7,12 +7,6 @@ use super::probe::{LegacyProbeFactory, ProbeFactory};
 use super::*;
 use crate::{ControlKind, ControlValue, GraphModule, ModuleRegistry, DEFAULT_BLOCK_SIZE};
 
-/// Types whose factories still read numbers their own way, exempt from the
-/// control-key and completeness checks. Every built-in factory reads through
-/// [`ConfigReader`], so it is empty: a new factory declares its keys in
-/// `config_keys()` rather than joining it.
-pub(super) const NOT_YET_MIGRATED: &[&str] = &[];
-
 /// Number controls a factory does not read from config, so a config value
 /// for them is ignored rather than refused: (type, key, why).
 const CONTROLS_NOT_READ_FROM_CONFIG: &[(&str, &str, &str)] = &[
@@ -245,9 +239,8 @@ fn check_control_keys(registry: &ModuleRegistry, type_id: &str, misses: &mut Vec
     }
 }
 
-/// Runs every check over `registry`, sparing `exempt` the control-key and
-/// completeness checks.
-fn check_registry(registry: &ModuleRegistry, exempt: &[&str]) -> Vec<String> {
+/// Runs every check over `registry`.
+fn check_registry(registry: &ModuleRegistry) -> Vec<String> {
     let mut misses = Vec::new();
     let mut types: Vec<&str> = registry.types().collect();
     types.sort_unstable();
@@ -256,20 +249,7 @@ fn check_registry(registry: &ModuleRegistry, exempt: &[&str]) -> Vec<String> {
             continue;
         }
         check_declared_keys(registry, type_id, &mut misses);
-        if exempt.contains(&type_id) {
-            if !registry.config_keys(type_id).is_empty() {
-                misses.push(format!(
-                    "{type_id} declares its config keys: take it off NOT_YET_MIGRATED"
-                ));
-            }
-            continue;
-        }
         check_control_keys(registry, type_id, &mut misses);
-    }
-    for type_id in exempt {
-        if !registry.has_type(type_id) {
-            misses.push(format!("{type_id} is not a registered type"));
-        }
     }
     misses
 }
@@ -277,7 +257,7 @@ fn check_registry(registry: &ModuleRegistry, exempt: &[&str]) -> Vec<String> {
 #[test]
 fn every_module_type_reads_its_config_numbers_by_the_reader() {
     let registry = ModuleRegistry::default();
-    let misses = check_registry(&registry, NOT_YET_MIGRATED);
+    let misses = check_registry(&registry);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
     assert!(!registry.config_keys("oscillator").is_empty());
 }
@@ -286,14 +266,14 @@ fn every_module_type_reads_its_config_numbers_by_the_reader() {
 fn the_harness_checks_integer_keys() {
     let mut registry = ModuleRegistry::new();
     registry.register(ProbeFactory);
-    assert_eq!(check_registry(&registry, &[]), Vec::<String>::new());
+    assert_eq!(check_registry(&registry), Vec::<String>::new());
 }
 
 #[test]
 fn the_harness_catches_a_factory_that_reads_numbers_its_own_way() {
     let mut registry = ModuleRegistry::new();
     registry.register(LegacyProbeFactory);
-    let misses = check_registry(&registry, &[]);
+    let misses = check_registry(&registry);
     assert!(
         misses
             .iter()
@@ -305,13 +285,5 @@ fn the_harness_catches_a_factory_that_reads_numbers_its_own_way() {
             .iter()
             .any(|miss| miss.starts_with("legacy_probe.hz: 3.5 gave Ok")),
         "{misses:#?}"
-    );
-    // A migrated type left on the list is flagged.
-    let mut registry = ModuleRegistry::new();
-    registry.register(ProbeFactory);
-    let misses = check_registry(&registry, &["probe"]);
-    assert_eq!(
-        misses,
-        vec!["probe declares its config keys: take it off NOT_YET_MIGRATED"]
     );
 }

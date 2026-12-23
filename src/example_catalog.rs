@@ -1,7 +1,12 @@
+//! The examples the example runner offers, and its command line. Built into
+//! the runner and the tests that play them.
+
 use std::path::{Path, PathBuf};
 
+/// Where the examples are, from the repository's root.
 pub const EXAMPLES_DIR: &str = "examples";
 
+/// One example as the runner lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExampleDefinition {
     pub file_name: &'static str,
@@ -10,12 +15,13 @@ pub struct ExampleDefinition {
 }
 
 impl ExampleDefinition {
+    /// Its file, from the repository's root.
     pub fn path(self) -> PathBuf {
         Path::new(EXAMPLES_DIR).join(self.file_name)
     }
 }
 
-const PLAYABLE_EXAMPLES: [ExampleDefinition; 34] = [
+const PLAYABLE_EXAMPLES: &[ExampleDefinition] = &[
     ExampleDefinition {
         file_name: "simple_tone.json",
         title: "Simple Tone",
@@ -189,6 +195,7 @@ const PLAYABLE_EXAMPLES: [ExampleDefinition; 34] = [
     },
 ];
 
+/// What the example runner was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExampleCommand {
     Interactive,
@@ -196,6 +203,7 @@ pub enum ExampleCommand {
     Help,
 }
 
+/// The catalogued examples whose files are present.
 pub fn playable_examples() -> Vec<ExampleDefinition> {
     PLAYABLE_EXAMPLES
         .iter()
@@ -204,6 +212,8 @@ pub fn playable_examples() -> Vec<ExampleDefinition> {
         .collect()
 }
 
+/// The example named by its file, its path within the examples, or its path
+/// from the repository's root.
 pub fn resolve_example(name: &str) -> Result<ExampleDefinition, String> {
     let full = Path::new(name)
         .strip_prefix(EXAMPLES_DIR)
@@ -228,8 +238,7 @@ pub fn resolve_example(name: &str) -> Result<ExampleDefinition, String> {
         .ok_or_else(|| format!("Unknown example '{name}'.\n\n{}", valid_examples_message()))
 }
 
-/// What the example runner was asked to do, and the invention seed it
-/// builds under (`--seed N`): with one, unseeded random sources play a
+/// The runner's [`ExampleCommand`], and the invention seed it builds under (`--seed N`): with one, unseeded random sources play a
 /// stream derived from `N`, so a run repeats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExampleArgs {
@@ -237,6 +246,7 @@ pub struct ExampleArgs {
     pub seed: Option<u64>,
 }
 
+/// Reads the runner's arguments, the program's name first.
 pub fn parse_example_command<I, S>(args: I) -> Result<ExampleArgs, String>
 where
     I: IntoIterator<Item = S>,
@@ -282,6 +292,7 @@ where
     Ok(ExampleArgs { command, seed })
 }
 
+/// The runner's help text.
 pub fn usage() -> String {
     String::from(
         "Usage:
@@ -295,6 +306,7 @@ pub fn usage() -> String {
     )
 }
 
+/// The examples' names, for a refusal to list.
 pub fn valid_examples_message() -> String {
     let mut message = String::from("Available examples:");
 
@@ -314,51 +326,10 @@ mod tests {
     };
 
     #[test]
-    fn playable_examples_match_curated_allowlist() {
-        let names: Vec<_> = playable_examples()
-            .into_iter()
-            .map(|example| example.file_name)
-            .collect();
-
-        assert_eq!(
-            names,
-            vec![
-                "simple_tone.json",
-                "modular_adsr_melody.json",
-                "filter_envelope.json",
-                "filter_lfo_wah.json",
-                "lfo_vibrato.json",
-                "lfo_tremolo_sync.json",
-                "mixer_voices.json",
-                "noise_surf_and_hats.json",
-                "delay_dotted_echo.json",
-                "phaser_sweeping_pad.json",
-                "granular_cloud.json",
-                "drive_bass_and_crushed_bells.json",
-                "limiter_hot_mix.json",
-                "macro_oscillator_pluck.json",
-                "macro_oscillator_folded_bass.json",
-                "macro_oscillator_fm_bells.json",
-                "macro_oscillator_formant_choir.json",
-                "macro_oscillator_additive_organ.json",
-                "macro_oscillator_chords_in_key.json",
-                "macro_oscillator_vowel_chant.json",
-                "macro_oscillator_wavetable_arpeggio.json",
-                "macro_oscillator_six_op_tine_keys.json",
-                "macro_oscillator_drum_groove.json",
-                "contour_rolling_filters.json",
-                "resonator_modal_bells.json",
-                "resonator_sympathetic_halo.json",
-                "resonator_string_pluck.json",
-                "step_sequencer.json",
-                "chance_groove.json",
-                "drum_map.json",
-                "control_scheduler.json",
-                "development_file_patch.json",
-                "development_inline_patch.json",
-                "developments/voice_library_trio.json",
-            ]
-        );
+    fn every_catalogued_example_is_a_file() {
+        for example in super::PLAYABLE_EXAMPLES {
+            assert!(example.path().is_file(), "{}", example.file_name);
+        }
     }
 
     #[test]

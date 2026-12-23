@@ -4,16 +4,11 @@
 //! outputs, declared controls, audio-thread control table and declared
 //! config keys.
 //!
-//! A broken rule fails the test unless [`CONVENTION_EXCEPTIONS`] excuses it,
-//! and an exception that excuses nothing fails it too, so the list only
-//! shrinks: each rename removes its rows.
-//!
 //! Not checked yet: whether an input sharing a control's name overrides it,
 //! and units and roles (seconds unsuffixed, `_beats`, verbs only for
 //! events), which wait for the typed control tables to carry them. Nested
 //! config fields (`zones[].root`) are not reached.
 
-use super::exceptions::{CONVENTION_EXCEPTIONS, EXCEPTION_CEILING};
 use crate::interface_naming::naming_problems;
 use crate::module_config::tests::probe::ProbeFactory;
 use crate::module_config::tests::registry::{eight_frame_wav, UNBUILDABLE};
@@ -228,49 +223,14 @@ fn check_registry(registry: &ModuleRegistry) -> Vec<Violation> {
         .collect()
 }
 
-fn excused(violation: &Violation) -> bool {
-    CONVENTION_EXCEPTIONS
-        .iter()
-        .any(|(type_id, name, _)| *type_id == violation.0 && *name == violation.1)
-}
-
 #[test]
 fn every_module_type_follows_the_interface_convention() {
-    let violations = check_registry(&ModuleRegistry::default());
-    let unexcused: Vec<String> = violations
+    let broken: Vec<String> = check_registry(&ModuleRegistry::default())
         .iter()
-        .filter(|violation| !excused(violation))
-        .map(|(type_id, name, why)| format!("(\"{type_id}\", \"{name}\"): {why}"))
+        .map(|(type_id, name, why)| format!("{type_id}'s {name}: {why}"))
         .collect();
-    let stale: Vec<String> = CONVENTION_EXCEPTIONS
-        .iter()
-        .filter(|(type_id, name, _)| !violations.iter().any(|v| v.0 == *type_id && v.1 == *name))
-        .map(|(type_id, name, _)| format!("(\"{type_id}\", \"{name}\")"))
-        .collect();
-    assert!(
-        unexcused.is_empty() && stale.is_empty(),
-        "Broken rules (rename to the convention; never add an exception):\n{}\n\n\
-         Exceptions that excuse nothing (delete these rows):\n{}",
-        unexcused.join("\n"),
-        stale.join("\n"),
-    );
-}
-
-#[test]
-fn the_exception_list_only_shrinks() {
-    assert!(
-        CONVENTION_EXCEPTIONS.len() <= EXCEPTION_CEILING,
-        "the exception list grew past its ceiling; rename instead"
-    );
-    let rows: BTreeSet<(&str, &str)> = CONVENTION_EXCEPTIONS
-        .iter()
-        .map(|(t, n, _)| (*t, *n))
-        .collect();
-    assert_eq!(
-        rows.len(),
-        CONVENTION_EXCEPTIONS.len(),
-        "an exception is listed twice"
-    );
+    let broken = broken.join("\n");
+    assert!(broken.is_empty(), "Rename to the convention:\n{broken}");
 }
 
 #[test]

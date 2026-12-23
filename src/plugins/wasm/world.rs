@@ -79,11 +79,10 @@ mod tests {
 
     #[test]
     fn loading_a_first_world_guest_is_refused_before_it_runs() {
-        let _cache = super::super::alloc_tests::temp_cache();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("old.fugue-module.wasm");
         std::fs::write(&path, FIRST_WORLD_GUEST).expect("write guest");
-        let manifest = super::super::alloc_tests::fixture_manifest();
+        let manifest = super::super::fixture::manifest();
         let error = match super::super::load_component_module(&path, 48_000, "{}", &manifest) {
             Ok(_) => panic!("a first-world guest loaded"),
             Err(error) => error.to_string(),

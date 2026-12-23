@@ -7,8 +7,8 @@
 use super::catalog::DAC_ONLY;
 use super::migrated::block_while_held;
 use super::*;
-use crate::plugins::wasm::alloc_tests::{fixture_component, temp_cache};
 use crate::plugins::wasm::failure_tests::failing_guest;
+use crate::plugins::wasm::fixture;
 use crate::{GraphModule, ModuleBuildResult, ModuleFactory, WasmModuleHandle};
 
 /// Builds fixture guests that trap on their first block, keeping each
@@ -41,12 +41,10 @@ impl ModuleFactory for FailingGuest {
 
 #[test]
 fn a_guest_that_fails_mid_block_is_signalled_without_waiting_for_a_lock() {
-    let _cache = temp_cache();
-    let (_dir, path) = fixture_component();
     let handles = Arc::new(Mutex::new(Vec::new()));
     let mut rig = Rig::new(DAC_ONLY);
     rig.registry.register(FailingGuest {
-        path,
+        path: fixture::component_path(),
         handles: Arc::clone(&handles),
     });
     rig.adopt_registry();
