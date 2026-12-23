@@ -1,3 +1,5 @@
+//! The agent manager where agents cannot run.
+
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
 
 /// The native manager's counterpart where agents cannot run: every method

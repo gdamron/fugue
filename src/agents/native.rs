@@ -1,3 +1,6 @@
+//! The workers that answer `agent` modules' requests: each builds a packet
+//! from the running invention, asks a backend, and applies what it answers.
+
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -155,8 +158,14 @@ fn run_host(
         last_request_at = Some(Instant::now());
 
         let config = with_definition_model(&config, &current);
-        if let Err(error) = service_request(&module_id, &config, &controller, &mut history, stubbed)
-        {
+        if let Err(error) = service_request(
+            &module_id,
+            &config,
+            &controller,
+            &mut history,
+            stubbed,
+            &stopped,
+        ) {
             eprintln!("[agent:{}] error: {}", module_id, error);
             set_string(&controller, &module_id, "status", "error");
             set_string(&controller, &module_id, "last_error", &error);
@@ -200,6 +209,7 @@ fn service_request(
     controller: &RuntimeController,
     history: &mut Vec<Value>,
     stubbed: bool,
+    stopped: &Receiver<Infallible>,
 ) -> Result<(), String> {
     set_string(controller, module_id, "status", "building_context");
     set_string(controller, module_id, "last_error", "");
@@ -215,7 +225,7 @@ fn service_request(
     eprintln!("[agent:{}] requesting via backend '{}'", module_id, backend);
     let result = match stubbed {
         true => stubbed_backend(&backend)?,
-        false => call_backend(&backend, config, &packet)?,
+        false => call_backend(&backend, config, &packet, stopped)?,
     };
 
     set_string(controller, module_id, "status", "parsing");
