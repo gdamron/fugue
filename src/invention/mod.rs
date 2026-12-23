@@ -7,7 +7,7 @@
 //!
 //! # Components
 //!
-//! - [`mod@format`] - the document; [`file`] and [`save`] read and write it
+//! - [`mod@format`] - the document; [`mod@file`] and [`save`] read and write it
 //! - [`builder`] - builds and checks a document's modules and connections
 //! - [`development`] - an invention used as a module inside another
 //! - [`graph`] - the signal processing graph, rendered a block at a time in
