@@ -130,6 +130,8 @@ fn run_host(
             set_string(controls, "status", "idle");
         }
 
+        // A trigger that lands while the agent is disabled is left unclaimed,
+        // so enabling the agent answers it.
         if !get_bool(controls, "enabled") {
             continue;
         }

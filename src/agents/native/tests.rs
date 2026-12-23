@@ -72,3 +72,31 @@ fn a_request_answered_after_its_module_is_replaced_is_the_old_modules() {
     }
     running.stop();
 }
+
+#[test]
+fn triggers_while_disabled_make_one_request_once_enabled() {
+    let (running, agent) = piece(json!({ "backend": "test:echo", "enabled": false }));
+    for _ in 0..2 {
+        agent.increment_trigger();
+    }
+    // A reset is served while disabled: once it is, the worker has passed the
+    // triggers by.
+    agent
+        .set_telemetry("last_error", "earlier".to_string().into())
+        .unwrap();
+    agent.increment_reset();
+    let cleared = || agent.get_control("last_error") == Ok(String::new().into());
+    assert!(wait_until(cleared), "the reset was never served");
+    assert_eq!(
+        agent.get_control("request_count"),
+        Ok(ControlValue::Number(0.0))
+    );
+
+    (running.set_control("agent", "enabled", ControlValue::Bool(true))).unwrap();
+    assert!(wait_until(|| answered(&agent)), "the trigger was lost");
+    running.stop();
+    assert_eq!(
+        agent.get_control("request_count"),
+        Ok(ControlValue::Number(1.0))
+    );
+}
