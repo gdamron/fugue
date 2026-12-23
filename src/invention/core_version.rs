@@ -185,9 +185,10 @@ impl Invention {
         self.minimum_core_version = self.minimum_core_version.max(self.features_minimum_core());
     }
 
-    /// A copy with no declared minimum, no layout, no main clock, no shown
-    /// controls, no keywords and no module names, here or in any inline definition: what
-    /// the document builds, for comparing two versions of it.
+    /// A copy without what only describes, finds or shows the document, here
+    /// or in any inline definition: what it builds, for comparing two
+    /// versions of it (a reload rebuilds the instances of a development
+    /// whose definition builds something else).
     pub(crate) fn as_built(&self) -> Invention {
         let mut document = self.clone();
         document.clear_unbuilt();
@@ -205,15 +206,37 @@ impl Invention {
     }
 
     fn clear_unbuilt(&mut self) {
-        self.minimum_core_version = None;
-        self.layout = Default::default();
-        self.main_clock = None;
-        self.shown_controls.clear();
-        self.keywords.clear();
-        for spec in &mut self.modules {
+        // Every field is named, so a new one must say which it is.
+        let Self {
+            minimum_core_version,
+            title,
+            description,
+            keywords,
+            layout,
+            main_clock,
+            shown_controls,
+            developments,
+            modules,
+            // What is built, or where its relative paths are found.
+            version: _,
+            assets: _,
+            connections: _,
+            inputs: _,
+            outputs: _,
+            controls: _,
+            source_path: _,
+        } = self;
+        *minimum_core_version = None;
+        *title = None;
+        *description = None;
+        keywords.clear();
+        *layout = Default::default();
+        *main_clock = None;
+        shown_controls.clear();
+        for spec in modules {
             spec.name = None;
         }
-        for spec in &mut self.developments {
+        for spec in developments {
             if let Some(definition) = spec.definition.as_deref_mut() {
                 definition.clear_unbuilt();
             }
