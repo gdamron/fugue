@@ -70,7 +70,9 @@ impl RenderEngine {
     /// a `set_control` must name an existing module, a control it has and
     /// a value it takes; a `move_modules` or `name_modules` must name
     /// existing modules. Such a refusal carries the edit's index, op and
-    /// reason. A batch too large, or one that mixes a move inside a
+    /// reason.
+    ///
+    /// A batch too large, or one that mixes a move inside a
     /// development with other edits, is refused whole, with no edit detail;
     /// so is one that leaves a schedule unable to resolve, with the scheduler
     /// and the reason.
@@ -78,15 +80,14 @@ impl RenderEngine {
     /// A `set_control` sets the control's starting value, as the daemon's
     /// does: a module the batch adds or rebuilds is built with it, a module
     /// that survives is written right after the change commits, and the
-    /// render's retained document holds it in the module's config. The
-    /// report names each control written and gives each written module's
-    /// config as that document now has it, for a host that keeps its own
-    /// copy of the document; a write that passed every check but failed
-    /// when made is listed in `controls_failed`, the batch committed.
+    /// render's retained document holds it in the module's config. A write
+    /// that passed every check but failed when made is listed in the
+    /// report's `controls_failed`, the batch committed.
     ///
-    /// It plans nothing beyond the change: the report's structural part
-    /// is left empty and the document's layout and names as they were (see
-    /// [`Self::apply_edits_planned`], which does both as the daemon does).
+    /// It plans nothing beyond the change, so it can run between renders:
+    /// the report's structural part (`added`, `removed`, `rebuilt` and the
+    /// counts) is left empty, and the document's layout and names as they
+    /// were. [`Self::apply_edits_planned`] does both, as the daemon does.
     pub fn apply_edits(&self, edits: &[StructuralEdit]) -> Result<RenderEditsReport, RpcError> {
         self.apply_batch(edits, false)
     }
