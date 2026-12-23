@@ -1,65 +1,42 @@
-//! The fingerprints a walk records.
+//! The fingerprints a walk records: workspace files by their bytes, packages
+//! by their integrity, and a source checkout by both.
 
 use super::super::cache;
 use super::*;
 
 impl ContentRoots {
-    /// Validate and fingerprint a local asset. JSON/text assets are documents
-    /// (read whole, 16 MiB); audio is stream-hashed under the audio cap, the
-    /// same rule `compute_integrity` applies to package files.
-    pub(super) fn local_asset(
+    /// Validates and fingerprints a JSON or text asset, read whole under the
+    /// document cap.
+    pub(super) fn document_asset(
         &self,
         relative: &str,
-        audio: bool,
-        parent: &Path,
-        root: &Path,
-        manifest: Option<&PackageManifest>,
+        source: Source,
         closure: &mut Closure,
     ) -> Result<()> {
-        let path = contained(root, &parent.join(relative))?;
-        if audio {
-            // Opening checks the cap. Inside a package the bytes are covered by
-            // its integrity hash, so only workspace audio is hashed here.
-            let file = open_audio_asset(&path)?;
-            let metadata = file.metadata().clone();
-            let hashing = closure.hashing;
-            let digest =
-                || cache::file_digest(&path, &metadata, hashing, || hash_audio_asset(file));
-            self.fingerprint_file(&path, root, digest, manifest, closure)?;
-        } else {
-            let bytes = read_file(&path)?;
-            self.fingerprint_file(&path, root, || Ok(hash(&bytes)), manifest, closure)?;
-            self.fingerprint_checkout_bytes(&path, root, &bytes, closure)?;
-        }
+        let path = contained(source.root, &source.parent().join(relative))?;
+        let bytes = read_file(&path)?;
+        file(source, &path, || Ok(hash(&bytes)), closure)?;
+        self.fingerprint_checkout_bytes(&path, source.root, &bytes, closure)?;
         push_unique(&mut closure.assets, relative.into());
         Ok(())
     }
 
-    pub(super) fn fingerprint_file(
+    /// Validates and fingerprints a local audio file, stream-hashed under the
+    /// audio cap, the same rule `compute_integrity` applies to package files.
+    pub(super) fn audio_asset(
         &self,
-        path: &Path,
-        root: &Path,
-        digest: impl FnOnce() -> Result<String>,
-        manifest: Option<&PackageManifest>,
-        closure: &mut Closure,
+        relative: &str,
+        source: Source,
+        walk: &mut Walk,
     ) -> Result<()> {
-        if manifest.is_none()
-            && path.starts_with(
-                canonical(&self.workspace, "content_not_found")
-                    .unwrap_or_else(|_| self.workspace.clone()),
-            )
-        {
-            let workspace = canonical(&self.workspace, "content_not_found")?;
-            let relative = path
-                .strip_prefix(workspace)
-                .map_err(|e| err("outside_root", e))?;
-            closure
-                .fingerprints
-                .insert(format!("file:{}", relative.to_string_lossy()), digest()?);
-        } else if manifest.is_none() {
-            // Local files in a package are covered by its complete integrity hash.
-            contained(root, path)?;
-        }
+        let path = contained(source.root, &source.parent().join(relative))?;
+        // Opening checks the cap, inside a package too.
+        let audio = open_audio_asset(&path)?;
+        let metadata = audio.metadata().clone();
+        let hashing = walk.hashing;
+        let digest = || cache::file_digest(&path, &metadata, hashing, || hash_audio_asset(audio));
+        file(source, &path, digest, &mut walk.closure)?;
+        push_unique(&mut walk.closure.assets, relative.into());
         Ok(())
     }
 
@@ -75,6 +52,8 @@ impl ContentRoots {
             .then(|| id.to_string())
     }
 
+    /// Fingerprints the bytes a document or asset of a source checkout was
+    /// parsed from (see [`Self::checkout_id`]).
     pub(super) fn fingerprint_checkout_bytes(
         &self,
         path: &Path,
@@ -87,22 +66,25 @@ impl ContentRoots {
                 .strip_prefix(canonical(root, "content_not_found")?)
                 .map_err(|e| err("outside_root", e))?;
             let key = format!("checkout:{id}:{}", relative.to_string_lossy());
-            record_checkout_read(closure, key, hash(bytes))?;
+            closure.record_checkout_read(key, hash(bytes))?;
         }
         Ok(())
     }
 
+    /// Fingerprints the package at `root` by its integrity, checked against
+    /// its receipt and the lockfiles that pin it.
     pub(super) fn package_integrity(
         &self,
         root: &Path,
         manifest: &PackageManifest,
+        hashing: Hashing,
         closure: &mut Closure,
     ) -> Result<()> {
         let checkout = self.checkout_id(root);
         if let Some(id) = &checkout {
             // The manifest as parsed, for the same reason as its documents.
             let parsed = serde_json::to_vec(manifest).map_err(|e| err("invalid_content", e))?;
-            record_checkout_read(closure, format!("checkout-manifest:{id}"), hash(&parsed))?;
+            closure.record_checkout_read(format!("checkout-manifest:{id}"), hash(&parsed))?;
         }
         let key = format!("package:{}@{}", manifest.id, manifest.version);
         // One hash per package per closure: a multi-zone sample instrument names
@@ -111,7 +93,7 @@ impl ContentRoots {
             return Ok(());
         }
         contained(&self.packages, root)?;
-        let integrity = cache::package_integrity(root, closure.hashing, || {
+        let integrity = cache::package_integrity(root, hashing, || {
             pkg::compute_integrity(root).map_err(|e| {
                 match pkg::read_limit::find_too_large(e.as_ref()) {
                     Some(too_large) => err("file_too_large", too_large),
@@ -155,4 +137,22 @@ impl ContentRoots {
         closure.fingerprints.insert(key, integrity);
         Ok(())
     }
+}
+
+/// Fingerprints a workspace file, by its path from the workspace. A package's
+/// files are covered by its integrity.
+pub(super) fn file(
+    source: Source,
+    path: &Path,
+    digest: impl FnOnce() -> Result<String>,
+    closure: &mut Closure,
+) -> Result<()> {
+    if source.manifest.is_none() {
+        let relative = path
+            .strip_prefix(source.root)
+            .map_err(|e| err("outside_root", e))?;
+        let key = format!("file:{}", relative.to_string_lossy());
+        closure.fingerprints.insert(key, digest()?);
+    }
+    Ok(())
 }

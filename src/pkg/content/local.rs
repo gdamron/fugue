@@ -14,6 +14,9 @@ type Result<T> = std::result::Result<T, ContentError>;
 const LIST_BYTES: usize = 65_536;
 const DETAIL_BYTES: usize = 262_144;
 const MAX_FILES: usize = 10_000;
+/// How deep developments, and workspace folders, may nest. The builder's own
+/// bound on developments is the same.
+const MAX_DEPTH: usize = 64;
 
 /// The existing daemon-owned roots. Clients never supply alternate search paths.
 #[derive(Debug, Clone)]
@@ -48,16 +51,7 @@ impl ContentRoots {
         }
         let mut document = resolved.document;
         self.prepare_definition(&mut document, 0)?;
-        if self
-            .inspect(reference, Hashing::Full, Purpose::Load)?
-            .fingerprints
-            != resolved.fingerprints
-        {
-            return Err(err(
-                "stale_reference",
-                "Content changed while importing; inspect and retry",
-            ));
-        }
+        self.check_unchanged(reference, &resolved.fingerprints, "importing")?;
         Ok(document)
     }
 
@@ -69,21 +63,31 @@ impl ContentRoots {
         if resolved.entry.kind != ContentKind::Invention {
             return Err(err("kind_mismatch", "Select an invention reference"));
         }
-        if self
-            .inspect(reference, Hashing::Full, Purpose::Load)?
-            .fingerprints
-            != resolved.fingerprints
-        {
-            return Err(err(
-                "stale_reference",
-                "Content changed while loading; inspect and retry",
-            ));
-        }
+        self.check_unchanged(reference, &resolved.fingerprints, "loading")?;
         Ok(resolved.document)
     }
 
+    /// Reads `reference` again, refusing it when anything it depends on is
+    /// not as `read` found it: a walk reads each document before it hashes
+    /// the package around it, so one walk can span an edit to a checkout.
+    fn check_unchanged(
+        &self,
+        reference: &ContentRef,
+        read: &BTreeMap<String, String>,
+        doing: &str,
+    ) -> Result<()> {
+        let again = self.inspect(reference, Hashing::Full, Purpose::Load)?;
+        if again.fingerprints != *read {
+            return Err(err(
+                "stale_reference",
+                format!("Content changed while {doing}; inspect and retry"),
+            ));
+        }
+        Ok(())
+    }
+
     fn prepare_definition(&self, document: &mut Invention, depth: usize) -> Result<()> {
-        if depth > 64 {
+        if depth > MAX_DEPTH {
             return Err(err(
                 "invalid_content",
                 "Development nesting exceeds 64 levels",
@@ -181,8 +185,8 @@ impl ContentRoots {
         purpose: Purpose,
     ) -> Result<Resolved> {
         match purpose {
-            Purpose::Load => self.inspect_as(reference, hashing, purpose, Default::default()),
-            Purpose::Browse => self.browse(reference, hashing, Default::default()),
+            Purpose::Load => self.inspect_as(reference, hashing, purpose, &OnDemand::new()),
+            Purpose::Browse => self.browse(reference, hashing, &OnDemand::new()),
         }
     }
 
@@ -192,7 +196,7 @@ impl ContentRoots {
         &self,
         reference: &ContentRef,
         hashing: Hashing,
-        on_demand: std::sync::Arc<closure::OnDemand>,
+        on_demand: &OnDemand,
     ) -> Result<Resolved> {
         pkg::lock::govern_here(None, || {
             self.inspect_as(reference, hashing, Purpose::Browse, on_demand)
@@ -204,16 +208,13 @@ impl ContentRoots {
         reference: &ContentRef,
         hashing: Hashing,
         purpose: Purpose,
-        on_demand: std::sync::Arc<closure::OnDemand>,
+        on_demand: &OnDemand,
     ) -> Result<Resolved> {
-        let mut closure = Closure {
-            hashing,
-            governed: matches!(purpose, Purpose::Load),
-            on_demand,
-            ..Default::default()
-        };
-        let (path, root, manifest) = self.reference_path(reference, purpose)?;
-        let document = self.walk_document(&path, &root, manifest.as_ref(), &mut closure, 0)?;
+        let located = self.locate(reference, purpose)?;
+        let mut walk = Walk::new(hashing, purpose == Purpose::Load, on_demand);
+        let document = self.walk_document(located.source(), &mut walk, 0)?;
+        let closure = walk.finish();
+        let manifest = located.manifest;
         let (id, version, source, summary) = match reference {
             ContentRef::Package { package, version } => (
                 package.clone(),
@@ -295,11 +296,8 @@ impl ContentRoots {
         })
     }
 
-    fn reference_path(
-        &self,
-        reference: &ContentRef,
-        purpose: Purpose,
-    ) -> Result<(PathBuf, PathBuf, Option<PackageManifest>)> {
+    /// The document `reference` names.
+    fn locate(&self, reference: &ContentRef, purpose: Purpose) -> Result<Located> {
         match reference {
             ContentRef::Package { package, version } => {
                 validate_package(package, version)?;
@@ -358,7 +356,11 @@ impl ContentRoots {
                     _ => return Err(err("kind_mismatch", "Package is not musical content")),
                 };
                 let path = contained(&root, &root.join(entry)).map_err(missing_entry)?;
-                Ok((path, root, Some(manifest)))
+                Ok(Located {
+                    path,
+                    root,
+                    manifest: Some(manifest),
+                })
             }
             ContentRef::Workspace {
                 workspace_path,
@@ -370,7 +372,11 @@ impl ContentRoots {
                 }
                 let path = contained(&self.workspace, &self.workspace.join(workspace_path))
                     .map_err(missing_entry)?;
-                Ok((path, canonical(&self.workspace, "content_not_found")?, None))
+                Ok(Located {
+                    path,
+                    root: canonical(&self.workspace, "content_not_found")?,
+                    manifest: None,
+                })
             }
         }
     }
@@ -383,6 +389,23 @@ impl ContentRoots {
 enum Purpose {
     Load,
     Browse,
+}
+
+/// The document a reference names (see [`Source`]).
+struct Located {
+    path: PathBuf,
+    root: PathBuf,
+    manifest: Option<PackageManifest>,
+}
+
+impl Located {
+    fn source(&self) -> Source<'_> {
+        Source {
+            path: &self.path,
+            root: &self.root,
+            manifest: self.manifest.as_ref(),
+        }
+    }
 }
 
 struct Resolved {
@@ -401,7 +424,7 @@ mod used;
 
 use cache::Hashing;
 pub use catalog::ContentCatalog;
-use closure::Closure;
+use closure::{OnDemand, Source, Walk};
 pub(crate) use storage::package_read_guard;
 use storage::{
     canonical, contained, directory, hash, hash_audio_asset, open_audio_asset, read_file,
@@ -478,6 +501,20 @@ fn truncate(text: &str, bytes: usize) -> String {
     }
     text[..end].into()
 }
+/// Package kinds the catalog lists: musical content, not samples or modules.
+fn is_content(kind: pkg::PackageKind) -> bool {
+    matches!(
+        kind,
+        pkg::PackageKind::Development | pkg::PackageKind::Invention
+    )
+}
+/// An entry a reference names is missing content, not a missing dependency.
+fn missing_entry(mut error: ContentError) -> ContentError {
+    if error.code == "dependency_not_found" {
+        error.code = "content_not_found".into();
+    }
+    error
+}
 fn push_unique<T: PartialEq>(values: &mut Vec<T>, value: T) {
     if !values.contains(&value) {
         values.push(value);
@@ -502,10 +539,3 @@ mod refresh_cost_tests;
 mod source_checkout_tests;
 #[cfg(test)]
 mod tests;
-
-fn missing_entry(mut error: ContentError) -> ContentError {
-    if error.code == "dependency_not_found" {
-        error.code = "content_not_found".into();
-    }
-    error
-}

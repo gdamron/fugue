@@ -5,9 +5,6 @@ use super::*;
 use crate::invention::builder::{resolve_development_path, resolve_json_assets};
 use std::collections::BTreeSet;
 
-/// Development nesting bound, matching the builder and the content walk.
-const MAX_DEPTH: usize = 64;
-
 /// A `code` module's script can set a module's `asset` control to any package
 /// ref at runtime (`setControl`), which no document walk can see.
 const SCRIPT_TYPE: &str = crate::modules::code::TYPE_ID;
@@ -79,7 +76,7 @@ impl ContentRoots {
                 if let ContentRef::Package { package, .. } = reference {
                     walk.used.insert(package.clone());
                 }
-                self.reference_path(reference, Purpose::Browse).ok()?.0
+                self.locate(reference, Purpose::Browse).ok()?.path
             } else if let Some(path) = &development.path {
                 resolve_development_path(document.source_path.as_deref(), path).ok()?
             } else {
