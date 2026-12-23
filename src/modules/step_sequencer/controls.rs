@@ -7,11 +7,14 @@ use crate::control_request::{
     RtValue,
 };
 use crate::payload::Payload;
-use crate::{ControlValue, StepFields, StoredNotes};
+use crate::{ControlValue, StoredNotes};
 
-use super::grace::{DEFAULT_GRACE_DURATION, MAX_GRACE_DURATION, MIN_GRACE_DURATION};
 use super::parse::written_pattern;
-use super::{Step, DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE, DEFAULT_STEPS};
+use super::voice_controls::{
+    grace_placement_decl, mode_decl, VoiceControls, GATE_LENGTH_DECL, GRACE_DURATION_DECL,
+    ROOT_NOTE_DECL, STEP_FIELDS,
+};
+use super::{Step, DEFAULT_STEPS};
 
 pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
 pub(super) const STEP_COUNT: ControlIndex = ControlIndex(1);
@@ -25,21 +28,17 @@ pub(super) const ENDED: ControlIndex = ControlIndex(7);
 /// The most steps a pattern holds, and so the most `step_count` takes.
 pub(super) const MAX_STEPS: i32 = 64;
 
-/// What `mode` chooses between.
-pub(super) const MODES: &[&str] = &["loop", "one_shot"];
-
-/// What `grace_placement` chooses between.
-pub(super) const GRACE_PLACEMENTS: &[&str] = &["before", "on_beat"];
+/// The controls shared with the cell sequencer.
+pub(super) const SHARED: VoiceControls = VoiceControls {
+    root_note: ROOT_NOTE,
+    gate_length: GATE_LENGTH,
+    mode: MODE,
+    grace_duration: GRACE_DURATION,
+    grace_placement: GRACE_PLACEMENT,
+};
 
 const DECLS: &[ControlDecl] = &[
-    ControlDecl::new(
-        "root_note",
-        DeclKind::Integer { min: 0, max: 127 },
-        RtValue::I32(DEFAULT_ROOT_NOTE as i32),
-        "Root MIDI note",
-    )
-    .clamped(0.0, 127.0)
-    .note(),
+    ROOT_NOTE_DECL,
     ControlDecl::new(
         "step_count",
         DeclKind::Integer {
@@ -50,35 +49,17 @@ const DECLS: &[ControlDecl] = &[
         "Number of steps in pattern",
     )
     .clamped(1.0, MAX_STEPS as f32),
-    ControlDecl::new(
-        "gate_length",
-        DeclKind::Number { min: 0.0, max: 1.0 },
-        RtValue::F32(DEFAULT_GATE_LENGTH),
-        "Default gate length ratio",
-    )
-    .clamped(0.0, 1.0),
-    ControlDecl::payload("pattern", PatternCodec::CODEC, PATTERN_DESCRIPTION),
-    ControlDecl::new(
-        "mode",
-        DeclKind::Choice(MODES),
-        RtValue::U32(0),
-        "Playback mode: loop repeats; one_shot plays once and fires the ended gate",
-    ),
-    ControlDecl::new(
-        "grace_duration",
-        DeclKind::Number {
-            min: MIN_GRACE_DURATION,
-            max: MAX_GRACE_DURATION,
+    GATE_LENGTH_DECL,
+    ControlDecl::payload(
+        "pattern",
+        PayloadCodec {
+            prepare: prepare_pattern,
         },
-        RtValue::F32(DEFAULT_GRACE_DURATION),
-        "Duration of a single grace note in seconds",
-    )
-    .unit("s")
-    .clamped(MIN_GRACE_DURATION, MAX_GRACE_DURATION),
-    ControlDecl::new(
-        "grace_placement",
-        DeclKind::Choice(GRACE_PLACEMENTS),
-        RtValue::U32(0),
+        PATTERN_DESCRIPTION,
+    ),
+    mode_decl("Playback mode: loop repeats; one_shot plays once and fires the ended gate"),
+    GRACE_DURATION_DECL,
+    grace_placement_decl(
         "Grace placement: before steals the previous step's tail; on_beat delays the principal",
     ),
     ControlDecl::new(
@@ -123,30 +104,16 @@ pub(super) fn stored_notes() -> StoredNotes {
         gate_length: Borrowed("gate_length"),
         offset_range: [i8::MIN.into(), i8::MAX.into()],
         pitch_range: [0, 127],
-        step: StepFields {
-            note: Borrowed("note"),
-            gate_length: Borrowed("gate_length"),
-            held: Borrowed("held"),
-            velocity: Borrowed("velocity"),
-            grace: Borrowed("grace"),
-        },
+        step: STEP_FIELDS,
         cells: None,
     }
 }
 
 /// Builds a written `pattern` into the payload the sequencer keeps.
-struct PatternCodec;
-
-impl PatternCodec {
-    const CODEC: PayloadCodec = PayloadCodec {
-        prepare: Self::prepare,
-    };
-
-    fn prepare(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
-        let pattern = written_pattern(value.as_string()?).map_err(|error| error.to_string())?;
-        let shown = pattern_json(&pattern).into();
-        Ok((Payload::new(pattern), shown))
-    }
+fn prepare_pattern(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
+    let pattern = written_pattern(value.as_string()?).map_err(|error| error.to_string())?;
+    let shown = pattern_json(&pattern).into();
+    Ok((Payload::new(pattern), shown))
 }
 
 /// `pattern` as the control reads back: JSON text.

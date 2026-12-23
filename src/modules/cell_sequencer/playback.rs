@@ -33,10 +33,10 @@ impl CellSequencer {
         let next = (next_index < self.step_count())
             .then(|| self.get_step(self.current_sequence, next_index));
         let gate_length = if !step.held {
-            step.gate_length.unwrap_or(self.gate_length)
+            step.gate_length.unwrap_or(self.voice.gate_length)
         } else if next.as_ref().is_some_and(|next| next.note.is_some()) {
             // Release in time for the new note to retrigger.
-            self.gate_length
+            self.voice.gate_length
         } else {
             1.0
         };
@@ -107,7 +107,7 @@ impl CellSequencer {
         }
 
         // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.one_shot {
+        if self.finished && !self.voice.one_shot {
             self.set_finished(false);
         }
 
@@ -150,7 +150,7 @@ impl CellSequencer {
             self.current_step = next_step;
         } else if let Some(cell) = self.pending_sequence.take() {
             self.switch_to_cell(cell);
-        } else if !self.one_shot {
+        } else if !self.voice.one_shot {
             self.set_loop_count(self.loop_count.saturating_add(1));
             self.current_step = 0;
         } else if self.current_sequence + 1 < self.sequences.len() {

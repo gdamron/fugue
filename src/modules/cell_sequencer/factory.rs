@@ -4,8 +4,9 @@ use super::*;
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
-use crate::modules::step_sequencer::factory::{
-    apply_choices, GRACE_PLACEMENT as GRACE_PLACEMENT_KEY, MODE as MODE_KEY,
+use crate::modules::step_sequencer::voice_controls::{
+    GATE_LENGTH_KEY, GRACE_DURATION_KEY, GRACE_PLACEMENT_KEY, MODE_KEY, ROOT_NOTE_KEY,
+    STEP_COUNT_KEY,
 };
 
 /// Factory for constructing cell sequencers from configuration. `cells` is an
@@ -14,15 +15,11 @@ use crate::modules::step_sequencer::factory::{
 pub struct CellSequencerFactory;
 
 const TYPE_ID: &str = "cell_sequencer";
-const ROOT_NOTE_KEY: ConfigKey = ConfigKey::int::<u8>("root_note");
-const STEP_COUNT_KEY: ConfigKey = ConfigKey::int::<usize>("step_count");
-const GATE_LENGTH_KEY: ConfigKey = ConfigKey::float("gate_length");
 // `start_cell` is the authored spelling of the initial cell. `select_cell` is
 // the control's key, which an authored selection records and which wins as
 // the later write: a saved document starts on the cell its author selected.
 const START_CELL_KEY: ConfigKey = ConfigKey::int::<usize>("start_cell");
 const SELECT_CELL_KEY: ConfigKey = ConfigKey::int::<usize>("select_cell");
-const GRACE_DURATION_KEY: ConfigKey = ConfigKey::float("grace_duration");
 const GRACE_VELOCITY_KEY: ConfigKey = ConfigKey::float("grace_velocity");
 const WAIT_FOR_CYCLE_END_KEY: ConfigKey = ConfigKey::boolean("wait_for_cycle_end");
 const FOLLOW_CELL_LENGTH_KEY: ConfigKey = ConfigKey::boolean("follow_cell_length");
@@ -82,15 +79,6 @@ impl ModuleFactory for CellSequencerFactory {
         config: &Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let root_note = reader
-            .int::<u8>(&ROOT_NOTE_KEY)?
-            .unwrap_or(DEFAULT_ROOT_NOTE);
-        let step_count = reader
-            .int::<usize>(&STEP_COUNT_KEY)?
-            .unwrap_or(DEFAULT_STEPS);
-        let gate_length = reader
-            .float(&GATE_LENGTH_KEY)?
-            .unwrap_or(DEFAULT_GATE_LENGTH);
         let start_cell = match reader.int::<usize>(&SELECT_CELL_KEY)? {
             Some(cell) => cell,
             None => reader.int::<usize>(&START_CELL_KEY)?.unwrap_or(0),
@@ -99,10 +87,10 @@ impl ModuleFactory for CellSequencerFactory {
             .map_err(|error| error.refused_by(&reader))?;
 
         let cells = Arc::new(ControlCells::new(table::defaults()));
-        cells.publish(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
-        let step_count = step_count.min(MAX_STEPS) as i32;
-        cells.publish(STEP_COUNT, RtValue::I32(step_count));
-        cells.publish(GATE_LENGTH, RtValue::F32(gate_length));
+        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        if let Some(count) = reader.int::<usize>(&STEP_COUNT_KEY)? {
+            cells.publish(STEP_COUNT, RtValue::I32(count.min(MAX_STEPS) as i32));
+        }
         for (key, control) in [
             (WAIT_FOR_CYCLE_END_KEY, WAIT_FOR_CYCLE_END),
             (FOLLOW_CELL_LENGTH_KEY, FOLLOW_CELL_LENGTH),
@@ -111,15 +99,11 @@ impl ModuleFactory for CellSequencerFactory {
                 cells.publish(control, RtValue::Bool(flag));
             }
         }
-        if let Some(seconds) = reader.float(&GRACE_DURATION_KEY)? {
-            cells.publish(GRACE_DURATION, RtValue::F32(seconds));
-        }
         if let Some(scale) = reader.float(&GRACE_VELOCITY_KEY)? {
             cells.publish(GRACE_VELOCITY, RtValue::F32(scale));
         }
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        SHARED.configure(&reader, &cells, &surface)?;
         surface.show_payload("cells", table::bank_json(&bank).into());
-        apply_choices(&reader, &surface)?;
         let seq = CellSequencer::with_parts(sample_rate, cells, Shared::new(bank), start_cell);
 
         Ok(ModuleBuildResult {

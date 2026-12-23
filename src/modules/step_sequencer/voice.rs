@@ -9,7 +9,7 @@
 use super::grace::{
     clamp_per_grace, release_gap, GracePlayer, DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY,
 };
-use super::{GraceChain, Step, DEFAULT_ROOT_NOTE};
+use super::{GraceChain, Step, DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE};
 use crate::music::Note;
 
 /// A step as a clock edge starts it.
@@ -101,6 +101,10 @@ pub(crate) struct StepVoice {
     sample_rate: f32,
     /// The MIDI note a step's offset counts from.
     pub root_note: u8,
+    /// The gate length of a step that sets none, as a share of the step.
+    pub gate_length: f32,
+    /// Whether the sequencer plays through once rather than looping.
+    pub one_shot: bool,
     /// A grace's velocity as a share of its principal's.
     pub grace_velocity: f32,
     /// Whether graces start on the beat, delaying the principal, rather
@@ -141,6 +145,8 @@ impl StepVoice {
         let mut voice = Self {
             sample_rate: sample_rate as f32,
             root_note: DEFAULT_ROOT_NOTE,
+            gate_length: DEFAULT_GATE_LENGTH,
+            one_shot: false,
             grace_velocity: DEFAULT_GRACE_VELOCITY,
             grace_on_beat: false,
             grace_samples: 0,

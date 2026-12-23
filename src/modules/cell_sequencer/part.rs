@@ -15,7 +15,8 @@ use super::parse::parse_sequence_bank_json;
 use super::parse_pattern as parse_cell;
 use super::table::bank_json;
 use super::{MAX_SEQUENCES, MAX_STEPS};
-use crate::{ControlValue, StepFields, StoredCells, StoredNotes};
+use crate::modules::step_sequencer::voice_controls::STEP_FIELDS;
+use crate::{ControlValue, StoredCells, StoredNotes};
 
 /// The notes the sequencer stores: its `cells` bank, each cell a pattern of
 /// steps that are note offsets from `root_note`, one cell playing at a time.
@@ -29,13 +30,7 @@ pub(super) fn stored_notes() -> StoredNotes {
         gate_length: Borrowed("gate_length"),
         offset_range: [i8::MIN.into(), i8::MAX.into()],
         pitch_range: [0, 127],
-        step: StepFields {
-            note: Borrowed("note"),
-            gate_length: Borrowed("gate_length"),
-            held: Borrowed("held"),
-            velocity: Borrowed("velocity"),
-            grace: Borrowed("grace"),
-        },
+        step: STEP_FIELDS,
         cells: Some(StoredCells {
             cell_key: Borrowed("cells"),
             max_cells: MAX_SEQUENCES as u32,

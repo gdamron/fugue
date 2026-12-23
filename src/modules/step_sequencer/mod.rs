@@ -68,20 +68,19 @@ use crate::Module;
 use super::ports::{rises, InputPorts, OutputPorts};
 
 use self::controls::{
-    ENDED, GATE_LENGTH, GRACE_DURATION, GRACE_PLACEMENT, MAX_STEPS, MODE, PATTERN, ROOT_NOTE,
-    STEP_COUNT, TABLE,
+    ENDED, GATE_LENGTH, MAX_STEPS, MODE, PATTERN, ROOT_NOTE, SHARED, STEP_COUNT, TABLE,
 };
 
 mod apply;
 mod controls;
-pub(crate) mod factory;
+mod factory;
 pub(crate) mod grace;
 mod parse;
 mod step;
 pub(crate) mod voice;
+pub(crate) mod voice_controls;
 
 pub use factory::StepSequencerFactory;
-use grace::{MAX_GRACE_DURATION, MIN_GRACE_DURATION};
 pub(crate) use parse::{is_asset_reference, parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
 use voice::{StepCue, StepVoice};
@@ -163,9 +162,6 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 pub struct StepSequencer {
     // Controls, applied on the thread running the sequencer.
     step_count: usize,
-    gate_length: f32,
-    /// One-shot playback (the `mode` control: loop | one_shot).
-    one_shot: bool,
     cells: Arc<ControlCells>,
     /// The pattern, kept whole: a written one arrives as a payload, and
     /// the one it replaces is retired off the audio thread.
@@ -208,8 +204,6 @@ impl StepSequencer {
     fn with_parts(sample_rate: u32, cells: Arc<ControlCells>, pattern: Shared<Vec<Step>>) -> Self {
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
-            gate_length: DEFAULT_GATE_LENGTH,
-            one_shot: false,
             cells,
             pattern,
             current_step: 0,
@@ -307,12 +301,12 @@ impl StepSequencer {
         // chain: a decorated step 0 plays its chain on the beat.
         let bridges = match &next {
             Some(next) => next.held,
-            None => !self.one_shot && self.get_step(0).held,
+            None => !self.voice.one_shot && self.get_step(0).held,
         };
         let gate_length = if step.held {
             1.0
         } else {
-            step.gate_length.unwrap_or(self.gate_length)
+            step.gate_length.unwrap_or(self.voice.gate_length)
         };
         self.voice.start_step(StepCue {
             step,
@@ -355,7 +349,7 @@ impl StepSequencer {
         }
 
         // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.one_shot {
+        if self.finished && !self.voice.one_shot {
             self.set_finished(false);
         }
 
@@ -396,7 +390,7 @@ impl StepSequencer {
     /// ends the pattern instead.
     fn play_edge(&mut self, advances: bool) {
         if advances {
-            if self.one_shot && self.current_step + 1 >= self.step_count {
+            if self.voice.one_shot && self.current_step + 1 >= self.step_count {
                 self.finish();
                 return;
             }

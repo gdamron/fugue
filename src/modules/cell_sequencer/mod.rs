@@ -62,18 +62,17 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::ports::{rises, InputPorts, OutputPorts};
-pub(crate) use super::step_sequencer::grace::{
-    DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY, MAX_GRACE_DURATION, MIN_GRACE_DURATION,
-};
+use super::step_sequencer::grace::DEFAULT_GRACE_VELOCITY;
 use super::step_sequencer::voice::{StepCue, StepVoice};
 use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
 pub use self::factory::CellSequencerFactory;
 use self::table::{
-    Bank, CELL, CELLS, CELL_COUNT, ENDED, FOLLOW_CELL_LENGTH, GATE_LENGTH, GRACE_DURATION,
-    GRACE_PLACEMENT, GRACE_VELOCITY, LOOP_COUNT, MODE, NEXT_CELL, ROOT_NOTE, SELECT_CELL,
-    STEP_COUNT, TABLE, WAIT_FOR_CYCLE_END,
+    Bank, CELL, CELLS, CELL_COUNT, ENDED, FOLLOW_CELL_LENGTH, GATE_LENGTH, GRACE_PLACEMENT,
+    GRACE_VELOCITY, LOOP_COUNT, MODE, NEXT_CELL, ROOT_NOTE, SELECT_CELL, SHARED, STEP_COUNT, TABLE,
+    WAIT_FOR_CYCLE_END,
 };
+pub use super::step_sequencer::{DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE, DEFAULT_STEPS};
 
 mod apply;
 mod factory;
@@ -102,12 +101,6 @@ const SELECT_CELL_IN: usize = 4;
 const WAIT_FOR_CYCLE_END_IN: usize = 5;
 const OUTPUTS: [&str; 6] = ["frequency", "gate", "velocity", "step", "cell", "ended"];
 
-/// Default number of steps in a cycle.
-pub const DEFAULT_STEPS: usize = 16;
-/// Default gate length as a ratio of step duration (0.0-1.0).
-pub const DEFAULT_GATE_LENGTH: f32 = 0.5;
-/// Default base MIDI note (C3).
-pub const DEFAULT_ROOT_NOTE: u8 = 48;
 /// The most cells a bank holds.
 pub const MAX_SEQUENCES: usize = 64;
 /// Upper bound on steps per cell. This sanity-bounds `cells` input (a bank
@@ -142,10 +135,7 @@ pub const MAX_STEPS: usize = 1024;
 pub struct CellSequencer {
     step_count: usize,
     follow_cell_length: bool,
-    gate_length: f32,
     wait_for_cycle_end: bool,
-    /// One-shot playback (the `mode` control: loop | one_shot).
-    one_shot: bool,
     loop_count: u32,
     cells: Arc<ControlCells>,
     /// The bank, kept whole: a written one arrives as a payload, and the one
@@ -195,9 +185,7 @@ impl CellSequencer {
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
             follow_cell_length: false,
-            gate_length: DEFAULT_GATE_LENGTH,
             wait_for_cycle_end: false,
-            one_shot: false,
             loop_count: 0,
             cells,
             sequences: bank,

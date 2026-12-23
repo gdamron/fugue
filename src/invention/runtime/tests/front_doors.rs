@@ -125,7 +125,7 @@ const WRITES_A_SURFACE: &[(&str, &str)] = &[
         "a replay rebuilding modules as the batch made them, offline",
     ),
     (
-        "modules/step_sequencer/factory.rs",
+        "modules/step_sequencer/voice_controls.rs",
         "configuring the module as it builds",
     ),
 ];

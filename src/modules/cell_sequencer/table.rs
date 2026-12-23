@@ -16,9 +16,11 @@ use crate::payload::Payload;
 use crate::ControlValue;
 
 use super::{
-    parse_sequence_bank_json, Step, DEFAULT_GATE_LENGTH, DEFAULT_GRACE_DURATION,
-    DEFAULT_GRACE_VELOCITY, DEFAULT_ROOT_NOTE, DEFAULT_STEPS, MAX_GRACE_DURATION, MAX_SEQUENCES,
-    MAX_STEPS, MIN_GRACE_DURATION,
+    parse_sequence_bank_json, Step, DEFAULT_GRACE_VELOCITY, DEFAULT_STEPS, MAX_SEQUENCES, MAX_STEPS,
+};
+use crate::modules::step_sequencer::voice_controls::{
+    grace_placement_decl, mode_decl, VoiceControls, GATE_LENGTH_DECL, GRACE_DURATION_DECL,
+    ROOT_NOTE_DECL,
 };
 
 pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
@@ -41,20 +43,22 @@ pub(super) const ENDED: ControlIndex = ControlIndex(15);
 #[cfg(test)]
 pub(super) const CELL_PARTS: ControlIndex = ControlIndex(16);
 
+/// The controls shared with the step sequencer.
+pub(super) const SHARED: VoiceControls = VoiceControls {
+    root_note: ROOT_NOTE,
+    gate_length: GATE_LENGTH,
+    mode: MODE,
+    grace_duration: GRACE_DURATION,
+    grace_placement: GRACE_PLACEMENT,
+};
+
 const LAST_CELL: i32 = MAX_SEQUENCES as i32 - 1;
 
 /// The most loops `loop_count` reports exactly through a client's `f32`.
 const MAX_LOOPS: i32 = 1 << 24;
 
 const DECLS: &[ControlDecl] = &[
-    ControlDecl::new(
-        "root_note",
-        DeclKind::Integer { min: 0, max: 127 },
-        RtValue::I32(DEFAULT_ROOT_NOTE as i32),
-        "Root MIDI note",
-    )
-    .clamped(0.0, 127.0)
-    .note(),
+    ROOT_NOTE_DECL,
     ControlDecl::new(
         "step_count",
         DeclKind::Integer {
@@ -71,13 +75,7 @@ const DECLS: &[ControlDecl] = &[
         RtValue::Bool(false),
         "Wrap each cycle at the selected cell's own length instead of step_count",
     ),
-    ControlDecl::new(
-        "gate_length",
-        DeclKind::Number { min: 0.0, max: 1.0 },
-        RtValue::F32(DEFAULT_GATE_LENGTH),
-        "Default gate length ratio",
-    )
-    .clamped(0.0, 1.0),
+    GATE_LENGTH_DECL,
     ControlDecl::new(
         "select_cell",
         DeclKind::Integer {
@@ -94,13 +92,14 @@ const DECLS: &[ControlDecl] = &[
         RtValue::Bool(false),
         "Defer cell changes until the current cycle ends",
     ),
-    ControlDecl::payload("cells", BankCodec::CODEC, "Cells as JSON"),
-    ControlDecl::new(
-        "mode",
-        DeclKind::Choice(&["loop", "one_shot"]),
-        RtValue::U32(0),
-        "Playback mode: loop repeats the active cell; one_shot plays the bank through once and fires the end gate",
+    ControlDecl::payload(
+        "cells",
+        PayloadCodec {
+            prepare: prepare_bank,
+        },
+        "Cells as JSON",
     ),
+    mode_decl("Playback mode: loop repeats the active cell; one_shot plays the bank through once and fires the end gate"),
     ControlDecl::new(
         "loop_count",
         DeclKind::Integer {
@@ -138,17 +137,7 @@ const DECLS: &[ControlDecl] = &[
         "Trigger: a write above 0.5 advances to the next cell",
     )
     .event(),
-    ControlDecl::new(
-        "grace_duration",
-        DeclKind::Number {
-            min: MIN_GRACE_DURATION,
-            max: MAX_GRACE_DURATION,
-        },
-        RtValue::F32(DEFAULT_GRACE_DURATION),
-        "Duration of a single grace note in seconds",
-    )
-    .unit("s")
-    .clamped(MIN_GRACE_DURATION, MAX_GRACE_DURATION),
+    GRACE_DURATION_DECL,
     ControlDecl::new(
         "grace_velocity",
         DeclKind::Number { min: 0.0, max: 1.0 },
@@ -156,12 +145,7 @@ const DECLS: &[ControlDecl] = &[
         "Velocity scale for grace notes relative to the decorated step",
     )
     .clamped(0.0, 1.0),
-    ControlDecl::new(
-        "grace_placement",
-        DeclKind::Choice(&["before", "on_beat"]),
-        RtValue::U32(0),
-        "Grace placement: before steals the previous step's tail (principal stays on the grid); on_beat starts the chain at the step edge and delays the principal",
-    ),
+    grace_placement_decl("Grace placement: before steals the previous step's tail (principal stays on the grid); on_beat starts the chain at the step edge and delays the principal"),
     ControlDecl::new(
         "ended",
         DeclKind::Bool,
@@ -193,18 +177,10 @@ pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
 pub(super) type Bank = Vec<Vec<Step>>;
 
 /// Builds a written `cells` bank into the payload the sequencer keeps.
-struct BankCodec;
-
-impl BankCodec {
-    const CODEC: PayloadCodec = PayloadCodec {
-        prepare: Self::prepare,
-    };
-
-    fn prepare(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
-        let bank = parse_sequence_bank_json(value.as_string()?)?;
-        let shown = bank_json(&bank).into();
-        Ok((Payload::new(bank), shown))
-    }
+fn prepare_bank(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
+    let bank = parse_sequence_bank_json(value.as_string()?)?;
+    let shown = bank_json(&bank).into();
+    Ok((Payload::new(bank), shown))
 }
 
 /// `cells` as the control reads back: JSON text.
