@@ -20,20 +20,21 @@ pub fn folder(variable: &str) -> PathBuf {
     std::env::var_os(variable).expect("a child has it").into()
 }
 
-/// Whether the test at the path `test` in this binary is already in a
-/// process of its own, where `variable` names a new empty folder. If not,
-/// runs it in one, and returns once it has passed.
-pub fn has_folder(variable: &str, test: &str) -> bool {
-    if std::env::var(CHILD).as_deref() == Ok(test) {
-        return true;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().canonicalize().unwrap().join("folder");
-    std::fs::create_dir(&folder).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+/// Whether this is the child process [`run`] started for the test at the
+/// path `test` in this binary.
+pub fn is_child(test: &str) -> bool {
+    std::env::var(CHILD).as_deref() == Ok(test)
+}
+
+/// Runs `test` in a process of its own, its environment set by `configure`.
+/// Panics unless it passes there.
+pub fn run(test: &str, configure: impl FnOnce(&mut Command)) {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
         .args([test, "--exact", "--include-ignored", "--nocapture"])
-        .env(CHILD, test)
-        .env(variable, &folder)
+        .env(CHILD, test);
+    configure(&mut child);
+    let child = child
         .output()
         .expect("the test runs in a process of its own");
     let out = String::from_utf8_lossy(&child.stdout);
@@ -43,5 +44,20 @@ pub fn has_folder(variable: &str, test: &str) -> bool {
         "{test}:\n{out}\n{err}"
     );
     eprint!("{err}");
+}
+
+/// Whether `test` is already in a process of its own, where `variable` names
+/// a new empty folder. If not, runs it in one, and returns once it has
+/// passed.
+pub fn has_folder(variable: &str, test: &str) -> bool {
+    if is_child(test) {
+        return true;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    run(test, |child| {
+        child.env(variable, &folder);
+    });
     false
 }
