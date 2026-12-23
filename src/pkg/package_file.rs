@@ -55,6 +55,18 @@ pub(crate) fn stays_inside(relative: &Path) -> bool {
         })
 }
 
+/// `relative` as manifests, lockfiles and references write it, `/` between
+/// its parts on every system. `None` when a part is not a plain UTF-8 name.
+pub(crate) fn slash_path(relative: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = (relative.components())
+        .map(|component| match component {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    Some(parts?.join("/"))
+}
+
 /// The regular file `relative` names under `package_root`, walked without
 /// following links.
 pub(crate) fn locate(package_root: &Path, relative: &Path) -> Result<PathBuf, PackageFileError> {

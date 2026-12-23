@@ -342,10 +342,7 @@ impl ContentRoots {
         }
         if source.manifest.is_none() {
             let reference = ContentRef::Workspace {
-                workspace_path: (path.strip_prefix(source.root))
-                    .map_err(|e| err("outside_root", e))?
-                    .to_string_lossy()
-                    .into_owned(),
+                workspace_path: path_under(source.root, &path)?,
                 revision: revision_of(&imported.fingerprints)?,
             };
             push_unique(&mut walk.closure.dependencies, reference);

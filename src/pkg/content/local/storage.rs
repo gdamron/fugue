@@ -26,6 +26,15 @@ pub(super) fn contained(root: &Path, path: &Path) -> Result<PathBuf> {
     }
     Ok(path)
 }
+/// `path` from `root`, as a reference names it (see
+/// [`slash_path`](pkg::package_file::slash_path)).
+pub(super) fn path_under(root: &Path, path: &Path) -> Result<String> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|e| err("outside_root", e))?;
+    pkg::package_file::slash_path(relative)
+        .ok_or_else(|| err("invalid_content", "Content paths must be UTF-8"))
+}
 /// Read a document (invention, development or JSON asset) for parsing.
 pub(super) fn read_file(path: &Path) -> Result<Vec<u8>> {
     read_limit::read_document(path).map_err(read_error)
@@ -102,12 +111,7 @@ pub(super) fn workspace_refs(
                 }
             }
             out.push(ContentRef::Workspace {
-                workspace_path: path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_str()
-                    .ok_or_else(|| err("invalid_content", "Workspace paths must be UTF-8"))?
-                    .into(),
+                workspace_path: path_under(root, &path)?,
                 revision: String::new(),
             });
         }

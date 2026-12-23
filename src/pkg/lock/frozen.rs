@@ -326,14 +326,8 @@ impl Verified {
     /// The verified digest of the file at `relative` inside the package,
     /// when it is one of the files the integrity hashed.
     fn digest_at(&self, relative: &Path) -> Option<&str> {
-        let mut parts = Vec::new();
-        for component in relative.components() {
-            match component {
-                Component::Normal(part) => parts.push(part.to_str()?),
-                _ => return None,
-            }
-        }
-        self.files.get(&parts.join("/")).map(String::as_str)
+        let name = crate::pkg::package_file::slash_path(relative)?;
+        self.files.get(&name).map(String::as_str)
     }
 }
 
