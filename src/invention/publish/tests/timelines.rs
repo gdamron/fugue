@@ -1,4 +1,4 @@
-//! Timeline context (B3): a request timed in beats that names no clock
+//! Timeline context: a request timed in beats that names no clock
 //! counts on the clock driving its module through its connections. The
 //! clock is resolved on the control thread before the request is submitted,
 //! so a request keeps it through later edits, and the audio thread does

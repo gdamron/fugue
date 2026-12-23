@@ -38,8 +38,8 @@ pub(crate) struct ControlTarget {
 /// [`Transport`](super::Transport)).
 ///
 /// This is the extension point for musical time: [`When::Beat`] places a
-/// request on a clock's beats (B2), [`When::Condition`] on what happens in
-/// the running invention (B4).
+/// request on a clock's beats, [`When::Condition`] on what happens in
+/// the running invention.
 ///
 /// A request whose sample has already passed when the audio thread takes
 /// it still applies, at the first segment start after it, and reports

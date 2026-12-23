@@ -100,6 +100,24 @@ pub(crate) use timed_write::WriteTime;
 
 /// A live graph's publisher together with the runtime mirrors it keeps in
 /// step. Cheap to clone; every clone publishes through the same publisher.
+///
+/// # Locks
+///
+/// All are control-thread locks, taken in this order, any left out:
+///
+/// 1. `authoring`, held across an authored write and its record.
+/// 2. `publisher`, which serializes every change and every submission.
+/// 3. One at a time under it: `pending`, `state`, `control_surfaces`,
+///    `module_ports`, the registry's, or a settle's render lock. Nothing
+///    holding one of these takes the publisher.
+///
+/// The publisher is taken through [`Self::lock`], which first records what
+/// the audio thread has applied and adopts an edit it has landed: resolved
+/// under anything less, a target may name the graph just replaced. The
+/// mutex is taken raw only where catching up would be wrong or idle: to
+/// read a counter, to settle, on the reclaimer's ticks (`try_lock`, never
+/// waiting), and by a declared surface, which checks its route instead (see
+/// `declared::Route`).
 #[derive(Clone)]
 pub(crate) struct LiveGraph {
     publisher: Arc<Mutex<Publisher>>,

@@ -110,6 +110,10 @@ pub(crate) struct GraphChange {
 }
 
 impl GraphChange {
+    /// A change of nothing yet to the topology `mirror` holds, published as
+    /// generation `base_generation` (unused offline, where nothing else
+    /// publishes), its new modules built against the surfaces in
+    /// `directory` and rendering blocks of `block_size`.
     pub(crate) fn new(
         base_generation: u64,
         mirror: TopologyMirror,

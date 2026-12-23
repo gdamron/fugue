@@ -60,7 +60,6 @@ use crate::payload::{Payload, Retirer};
 /// any lookup, and every other audio-side path reaches modules through
 /// `get_index`/`get_index_mut`, which find none. A table keyed by target
 /// (holds, ramps) must skip it.
-#[cfg_attr(not(test), allow(dead_code))] // until the runtime calls `commit_when`
 pub(crate) const TIMED_EDIT_MODULE: usize = usize::MAX;
 
 const WAITING: u8 = 0;
@@ -106,7 +105,6 @@ impl Fate {
     }
 
     /// The guard its publication carries.
-    #[cfg_attr(not(test), allow(dead_code))] // until the runtime calls `commit_when`
     pub(crate) fn guard(&self) -> FateGuard {
         FateGuard(self.clone())
     }
