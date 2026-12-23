@@ -29,31 +29,21 @@ fn reload_never_rebuilds_a_running_recorder_over_its_file() {
         .unwrap();
     let (mut running, pump) = crate::invention::manual_backend::start_manual(runtime);
     pump.render(2);
-    assert!(appears(&path));
+    // Its writer thread opens the file once audio reaches it.
+    assert!(crate::test_support::wait_until(|| path.exists()));
     // The recorder keeps writing through its open file; building it again
     // would create the file anew.
     std::fs::remove_file(&path).unwrap();
 
-    running
+    let report = running
         .reload(doc(&with_recorder("220.0")))
         .expect("diff applies");
+    assert!(report.swapped.is_empty(), "{:?}", report.swapped);
     pump.render(1);
     assert!(
         !path.exists(),
         "the reload rebuilt the recorder over its file"
     );
-}
-
-/// Waits, up to two seconds, for a recorder's writer thread to create
-/// `path`: it opens the file once the recorder first processes audio.
-fn appears(path: &std::path::Path) -> bool {
-    for _ in 0..200 {
-        if path.exists() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    false
 }
 
 /// Counts the live builds of an oscillator; validation builds are not live.

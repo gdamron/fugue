@@ -4,7 +4,6 @@
 use super::*;
 use crate::rpc::{RpcError, RpcErrorCode};
 use crate::{ControlWrite, ControlWriteIntent};
-use std::time::Instant;
 
 const OSC_AND_DAC: &str = r#"{
     "version": "1.0.0",
@@ -162,19 +161,13 @@ fn a_conducting_script_cannot_write_a_non_finite_number() {
     }"#;
     let running = start(invention);
 
-    // Poll against a generous deadline: the script runs on its own tick
-    // thread, which a loaded machine may start late.
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut report = String::new();
-    while Instant::now() < deadline {
+    crate::test_support::wait_until(|| {
         if let ControlValue::String(text) = running.get_control("code1", "last_error").unwrap() {
-            if !text.is_empty() {
-                report = text;
-                break;
-            }
+            report = text;
         }
-        thread::sleep(Duration::from_millis(10));
-    }
+        !report.is_empty()
+    });
     let frequency = running.get_control("osc", "frequency").unwrap();
     running.stop();
 

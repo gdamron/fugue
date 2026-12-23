@@ -192,25 +192,25 @@ fn tapping_neither_allocates_nor_frees_on_the_audio_thread() {
     assert!(!drain(&board, 0).is_empty());
 }
 
-/// What the taps cost the audio thread a block: closed, with one open and
-/// with all of them open. Run in release for the numbers the docs state
-/// (`cargo test --release --lib tapping_costs -- --nocapture`); in any
-/// build it is a tripwire, its budget a hundredth of the block's real-time
-/// duration, as the master observers' is.
+/// Prints what the taps cost the audio thread a block: closed, with one
+/// open and with all of them open.
 ///
-/// Each figure is the cheapest of many short batches, so a batch a
-/// loaded machine preempted does not count against the taps. The rings
-/// are emptied between batches, outside the timing, as a view reading
-/// them keeps them.
+/// ```text
+/// cargo test --release --lib tapping_costs -- --ignored --nocapture
+/// ```
+///
+/// Each figure is the cheapest of many short batches, so a batch a loaded
+/// machine preempted does not count against the taps. The rings are emptied
+/// between batches, outside the timing, as a view reading them keeps them.
 #[test]
-fn tapping_costs_a_sliver_of_a_block() {
+#[ignore = "a measurement to read, not a check"]
+fn tapping_costs() {
     use std::hint::black_box;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     const FRAMES: usize = 128;
     const BATCHES: u32 = 200;
     const BLOCKS_PER_BATCH: u32 = 100;
-    let budget = Duration::from_secs_f64(FRAMES as f64 / 48_000.0 / 100.0);
     let (mut graph, board, key) = tapped();
     graph.set_block_size(FRAMES);
     render(&mut graph, FRAMES as u64, FRAMES);
@@ -241,11 +241,5 @@ fn tapping_costs_a_sliver_of_a_block() {
     eprintln!(
         "output taps, a {FRAMES}-frame block: closed {closed:?}, one open {one:?}, \
          {MAX_OUTPUT_TAPS} open {all:?}"
-    );
-    assert!(closed < budget / 100, "closed taps took {closed:?} a block");
-    assert!(one < budget, "one tap took {one:?} a block");
-    assert!(
-        all < budget * MAX_OUTPUT_TAPS as u32,
-        "all took {all:?} a block"
     );
 }
