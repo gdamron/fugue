@@ -1,18 +1,20 @@
+//! Ordering a graph's modules: strongly-connected components, the order
+//! each sample visits them in, and which edges read the sample before.
+
 use super::ProcessGroup;
 
 /// Computes strongly-connected components of `adj` (downstream adjacency) via
 /// an iterative Tarjan's algorithm.
 ///
-/// Returns `(comp_id, comps)` where `comp_id[node]` is the node's component
-/// index and `comps` lists each component's members in **topological order**
+/// Returns each component's members, the components in **topological order**
 /// (sources before sinks).
-pub(crate) fn tarjan_scc(adj: &[Vec<usize>], n: usize) -> (Vec<usize>, Vec<Vec<usize>>) {
+fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
     const UNVISITED: usize = usize::MAX;
 
+    let n = adj.len();
     let mut index = vec![UNVISITED; n];
     let mut low = vec![0usize; n];
     let mut on_stack = vec![false; n];
-    let mut comp_id = vec![UNVISITED; n];
     let mut scc_stack: Vec<usize> = Vec::new();
     let mut comps: Vec<Vec<usize>> = Vec::new();
     let mut next_index = 0usize;
@@ -49,7 +51,6 @@ pub(crate) fn tarjan_scc(adj: &[Vec<usize>], n: usize) -> (Vec<usize>, Vec<Vec<u
                     loop {
                         let w = scc_stack.pop().unwrap();
                         on_stack[w] = false;
-                        comp_id[w] = comps.len();
                         comp.push(w);
                         if w == v {
                             break;
@@ -70,14 +71,7 @@ pub(crate) fn tarjan_scc(adj: &[Vec<usize>], n: usize) -> (Vec<usize>, Vec<Vec<u
 
     // Tarjan finalizes SCCs in reverse topological order; flip to topological.
     comps.reverse();
-    let total = comps.len();
-    for id in comp_id.iter_mut() {
-        if *id != UNVISITED {
-            *id = total - 1 - *id;
-        }
-    }
-
-    (comp_id, comps)
+    comps
 }
 
 /// Reverse post-order of a depth-first walk along `adj` (downstream
@@ -143,9 +137,7 @@ pub(crate) fn positions(order: &[usize]) -> Vec<usize> {
 /// than one member or a self-loop. Returns the groups and the group of
 /// each node.
 pub(crate) fn process_groups(adj: &[Vec<usize>], pos: &[usize]) -> (Vec<ProcessGroup>, Vec<usize>) {
-    let n = adj.len();
-    let (_, comps) = tarjan_scc(adj, n);
-    let groups: Vec<ProcessGroup> = comps
+    let groups: Vec<ProcessGroup> = tarjan_scc(adj)
         .into_iter()
         .map(|mut members| {
             members.sort_by_key(|&m| pos[m]);
@@ -157,7 +149,7 @@ pub(crate) fn process_groups(adj: &[Vec<usize>], pos: &[usize]) -> (Vec<ProcessG
             }
         })
         .collect();
-    let mut group_of = vec![0; n];
+    let mut group_of = vec![0; adj.len()];
     for (g, group) in groups.iter().enumerate() {
         for &m in &group.members {
             group_of[m] = g;
@@ -172,4 +164,68 @@ pub(crate) fn process_groups(adj: &[Vec<usize>], pos: &[usize]) -> (Vec<ProcessG
 /// sample.
 pub(crate) fn is_back_edge(group_of: &[usize], pos: &[usize], from: usize, to: usize) -> bool {
     group_of[from] == group_of[to] && pos[from] >= pos[to]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The groups of `adj`, each its members and whether it feeds back.
+    fn groups(adj: &[Vec<usize>]) -> Vec<(Vec<usize>, bool)> {
+        let pos = positions(&topological_order(adj));
+        let (groups, group_of) = process_groups(adj, &pos);
+        for (index, group) in groups.iter().enumerate() {
+            assert!(group
+                .members
+                .iter()
+                .all(|&member| group_of[member] == index));
+        }
+        (groups.into_iter())
+            .map(|group| (group.members, group.feedback))
+            .collect()
+    }
+
+    #[test]
+    fn no_modules_make_no_groups() {
+        assert!(groups(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_module_feeding_itself_is_a_feedback_group_of_one() {
+        assert_eq!(
+            groups(&[vec![0, 1], vec![]]),
+            [(vec![0], true), (vec![1], false)]
+        );
+    }
+
+    #[test]
+    fn two_loops_joined_by_a_chain_run_in_order() {
+        // 3 <-> 4 feeds 0, which feeds 1 <-> 2.
+        let adj = [vec![1], vec![2], vec![1], vec![4], vec![3, 0]];
+        assert_eq!(
+            groups(&adj),
+            [(vec![3, 4], true), (vec![0], false), (vec![1, 2], true)]
+        );
+    }
+
+    #[test]
+    fn a_loop_inside_a_loop_is_one_group() {
+        // 0 -> 1 -> 2 -> 0, with 1 <-> 2 inside.
+        assert_eq!(
+            groups(&[vec![1], vec![2], vec![0, 1]]),
+            [(vec![0, 1, 2], true)]
+        );
+    }
+
+    #[test]
+    fn where_a_loop_is_entered_decides_which_edge_is_delayed() {
+        let adj = [vec![1], vec![0]];
+        let delayed = |first: &[usize]| {
+            let pos = positions(&topological_order_from(&adj, first));
+            let (_, group_of) = process_groups(&adj, &pos);
+            [(0, 1), (1, 0)].map(|(from, to)| is_back_edge(&group_of, &pos, from, to))
+        };
+        assert_eq!(delayed(&[]), [false, true]);
+        assert_eq!(delayed(&[1]), [true, false]);
+    }
 }
