@@ -119,13 +119,16 @@ impl LiveGraph {
         prepared: PreparedChange,
         mut retain: Option<impl FnOnce(&mut RuntimeState)>,
     ) -> Result<Committed, GraphCommandError> {
-        let publishes = !prepared.is_empty();
+        let (publishes, waited) = (!prepared.is_empty(), publisher.timed_waiting());
         let result = self.commit_under(&mut publisher, prepared, &mut retain);
+        // The writes chained to a timed edit it cancelled are refused as the
+        // graph next renders.
+        let cancelled = waited && !publisher.timed_waiting();
         drop(publisher);
         let committed = result.map_err(|refused| refused.error)?;
         #[cfg(test)]
         tests::after_commit();
-        if publishes {
+        if publishes || cancelled {
             self.settle();
         }
         Ok(committed)
