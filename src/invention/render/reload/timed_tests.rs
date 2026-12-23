@@ -230,6 +230,32 @@ fn it_is_refused_with_nothing_queued_as_the_live_engine_refuses_it() {
 }
 
 #[test]
+fn a_change_of_a_developments_definition_is_refused_timed() {
+    let redefined = || {
+        edited(|document| {
+            document["developments"] = serde_json::json!([{ "name": "tone", "definition": {
+                "version": "1.0.0",
+                "modules": [{ "id": "osc", "type": "oscillator" }],
+                "connections": [],
+                "outputs": [{ "name": "audio", "from": "osc", "from_port": "audio" }]
+            } }]);
+            let tone = serde_json::json!({ "id": "tone", "type": "tone" });
+            document["modules"].as_array_mut().unwrap().push(tone);
+        })
+    };
+    let (engine, mut other) = (engine(), engine());
+    let planned = engine.plan_reload(redefined()).unwrap_err();
+    // Made untimed on another render, its change is refused timed here.
+    let change = other.reload(redefined()).unwrap().change;
+    let queued = engine.apply_reload_at(change, &next_bar(), None);
+    for error in [planned, queued.unwrap_err()] {
+        assert!(matches!(error, ReloadError::Invalid(_)), "{error:?}");
+        assert!(error.to_string().contains("development"), "{error}");
+    }
+    assert!(engine.take_request_changes().is_empty());
+}
+
+#[test]
 fn a_change_planned_against_another_graph_is_refused_with_nothing_queued() {
     let (mut engine, planner) = (engine(), engine());
     render(&mut engine, LEAD_IN);

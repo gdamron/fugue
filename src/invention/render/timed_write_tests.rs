@@ -239,6 +239,42 @@ fn an_authored_timed_write_to_an_event_control_is_timed_as_a_gesture() {
 }
 
 #[test]
+fn a_write_that_loses_its_control_is_overridden() {
+    let engine = engine();
+    let write = |priority, value| ControlWrite {
+        priority: Some(priority),
+        ..ControlWrite::new("osc", "frequency", ControlValue::Number(value))
+    };
+    let acks = engine
+        .write_controls(&[write(1, 330.0), write(0, 440.0)])
+        .unwrap();
+    let states: Vec<_> = acks.iter().map(|ack| ack.state).collect();
+    let (applied, lost) = (
+        ControlRequestState::Applied,
+        ControlRequestState::Overridden,
+    );
+    assert_eq!(states, [Some(applied), Some(lost)]);
+    let held = engine.get_control("osc", "frequency").unwrap();
+    assert_eq!(held, ControlValue::Number(330.0));
+}
+
+#[test]
+fn a_write_due_after_its_ttl_runs_out_expires() {
+    let mut engine = engine();
+    let due = ControlWhen::AfterSamples { samples: 1000 };
+    let mut write = timed(ControlWriteIntent::Perform, due);
+    write.timing.ttl_ms = Some(1);
+    engine.write_controls(&[write]).unwrap();
+    render(&mut engine, AFTER);
+    let [settled] = &engine.take_settled_writes()[..] else {
+        panic!("settled once");
+    };
+    assert_eq!(settled.state, ControlRequestState::Expired);
+    let kept = engine.get_control("osc", "frequency").unwrap();
+    assert_eq!(kept, ControlValue::Number(220.0));
+}
+
+#[test]
 fn a_write_waiting_as_the_piece_is_replaced_is_refused_and_never_plays() {
     let mut engine = engine();
     let at = ControlWhen::AtSample { sample: 10_000 };
