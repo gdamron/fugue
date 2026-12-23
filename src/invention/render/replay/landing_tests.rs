@@ -2,54 +2,32 @@
 //! scheduler it removes on that step, the values a batch set on a module
 //! it built, and the clock latch of an edit taken on its beat.
 
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
 use crate::invention::render::edit_tests::{document, step_sample};
-use crate::modules::dac::device_sample;
 use crate::rpc::{EditWhen, StructuralEdit};
-use crate::{ControlValue, Invention, InventionBuilder, LoggedSetting, RenderEngine, RequestLog};
+use crate::{ControlValue, LoggedSetting, RenderEngine, RequestLog};
 
-const BLOCK: usize = 64;
+use super::test_support::{first_difference, offline, Session, BLOCK};
 
 /// A live session of the scheduler document, `batch` queued `when` after
-/// `blocks.0`, for `blocks.1` more: the exported log, through JSON, and
-/// what played.
+/// `blocks.0`, for `blocks.1` more: the exported log and what played.
 fn session(
     batch: &[StructuralEdit],
     when: &EditWhen,
     blocks: (usize, usize),
 ) -> (RequestLog, Vec<f32>) {
-    let invention = Invention::from_json(&document(0)).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
-    let mut out = Vec::new();
-    let mut play = |blocks| {
-        let (left, right) = pump.render_stereo(blocks);
-        for (l, r) in left.into_iter().zip(right) {
-            out.extend([l, r]);
-        }
-    };
-    play(blocks.0);
-    running.apply_edits_at(batch, when, None).unwrap();
-    play(blocks.1);
-    let json = serde_json::to_string(&running.request_log()).unwrap();
-    running.stop();
-    (serde_json::from_str(&json).unwrap(), out)
+    let mut session = Session::start(&document(0));
+    session.play(blocks.0);
+    session.running.apply_edits_at(batch, when, None).unwrap();
+    session.play(blocks.1);
+    session.finish()
 }
 
 /// Replays `log` over the document as loaded, asserting it renders what
 /// `played` sent the device, bit for bit; returns the engine.
 fn replayed(log: &RequestLog, played: &[f32]) -> RenderEngine {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.load_json(&document(0)).unwrap();
-    engine.replay(log).unwrap();
-    let mut replayed = vec![0.0f32; played.len()];
-    for chunk in replayed.chunks_mut(BLOCK * 2) {
-        engine.render_interleaved(chunk).unwrap();
-    }
+    let (engine, replayed) = offline(&document(0), Some(log), played);
     assert_eq!(engine.replay_refused(), 0);
-    let same = |(a, b): (&f32, &f32)| device_sample(*a).to_bits() == b.to_bits();
-    let first = played.iter().zip(&replayed).position(|pair| !same(pair));
-    assert_eq!(first, None);
+    assert_eq!(first_difference(played, &replayed), None);
     engine
 }
 
