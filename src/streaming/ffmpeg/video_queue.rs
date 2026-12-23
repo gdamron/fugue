@@ -28,7 +28,7 @@ impl VideoFrameQueue {
     pub(super) fn push(&mut self, frame: &[u8]) -> Result<(), String> {
         if frame.len() != self.frame_bytes {
             return Err(format!(
-                "rtmp_sink expected RGBA frame with {} bytes, got {}",
+                "expected RGBA frame with {} bytes, got {}",
                 self.frame_bytes,
                 frame.len()
             ));

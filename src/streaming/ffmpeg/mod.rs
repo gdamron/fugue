@@ -155,7 +155,7 @@ impl FfmpegStreamBackend {
         {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(format!("ffmpeg probe failed with status: {status}").into()),
-            Err(err) => Err(format!("rtmp_sink requires ffmpeg in PATH: {err}").into()),
+            Err(err) => Err(format!("streaming requires ffmpeg in PATH: {err}").into()),
         }
     }
 

@@ -1,55 +1,16 @@
 //! Native adapter between [`RtmpSink`] and the shared ffmpeg backend.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::streaming::ffmpeg::{
-    FfmpegStreamBackend, FfmpegStreamConfig, FfmpegStreamHandle, FfmpegStreamStats,
-    DEFAULT_AUDIO_BUFFER_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES,
-};
+use crate::streaming::ffmpeg::{FfmpegStreamBackend, FfmpegStreamHandle, FfmpegStreamStats};
 use crate::streaming::video::{
     BlackVideoFallback, BlackVideoFallbackHandle, VideoFrameTarget, VideoPlayback,
-    VideoPlaybackConfig, VideoPlaybackHandle, VideoRuntime,
+    VideoPlaybackHandle, VideoRuntime,
 };
 
-use super::{RtmpSink, RtmpSinkHandle, RtmpSinkStats};
-use crate::module_config::{ConfigKey, ConfigReader};
+use super::{RtmpSink, RtmpSinkConfig, RtmpSinkHandle, RtmpSinkStats, TYPE_ID};
 
-const WIDTH: ConfigKey = ConfigKey::int::<u32>("width");
-const HEIGHT: ConfigKey = ConfigKey::int::<u32>("height");
-const FPS: ConfigKey = ConfigKey::int::<u32>("fps");
-const GOP_DURATION: ConfigKey = ConfigKey::int::<u32>("gop_duration");
-const BUFFER_FRAMES: ConfigKey = ConfigKey::int::<usize>("buffer_frames");
-const VIDEO_QUEUE_FRAMES: ConfigKey = ConfigKey::int::<usize>("video_queue_frames");
-// Whole kbps, or text such as "2500k".
-const VIDEO_BITRATE: ConfigKey = ConfigKey::int::<u64>("video_bitrate");
-const AUDIO_BITRATE: ConfigKey = ConfigKey::int::<u64>("audio_bitrate");
-
-/// The keys of `rtmp_sink` config, then `youtube_sink`'s own: `youtube_sink`
-/// takes all but `url` (the first), and `rtmp_sink` all but the last three.
-pub(crate) const CONFIG_KEYS: &[ConfigKey] = &[
-    ConfigKey::text("url"),
-    WIDTH,
-    HEIGHT,
-    FPS,
-    GOP_DURATION,
-    BUFFER_FRAMES,
-    VIDEO_QUEUE_FRAMES,
-    VIDEO_BITRATE,
-    AUDIO_BITRATE,
-    ConfigKey::text("resolution"),
-    ConfigKey::text("ffmpeg_path"),
-    ConfigKey::text("tee_to_disk"),
-    ConfigKey::text("video_encoder"),
-    ConfigKey::text("audio_encoder"),
-    ConfigKey::boolean("monitor"),
-    ConfigKey::boolean("soft_clip"),
-    ConfigKey::text("background_video"),
-    ConfigKey::text("stream_key"),
-    ConfigKey::text("stream_key_env"),
-    ConfigKey::text("server_url"),
-];
-
+/// The stream and its picture, shared by the module and its handle.
 #[derive(Clone)]
 pub(super) struct SharedHandle {
     stream: FfmpegStreamHandle,
@@ -57,141 +18,26 @@ pub(super) struct SharedHandle {
     black_video_fallback: Option<BlackVideoFallbackHandle>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RtmpSinkConfig {
-    pub ffmpeg_path: String,
-    pub url: String,
-    pub tee_to_disk: Option<String>,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub sample_rate: u32,
-    pub video_encoder: String,
-    pub audio_encoder: String,
-    pub video_bitrate: String,
-    pub audio_bitrate: String,
-    pub gop_duration: u32,
-    pub buffer_frames: usize,
-    pub video_queue_frames: usize,
-    pub monitor: bool,
-    pub soft_clip: bool,
-    pub background_video: Option<String>,
-}
-
 pub(super) fn build(
     config: &serde_json::Value,
     sample_rate: u32,
 ) -> Result<(RtmpSink, RtmpSinkHandle), Box<dyn std::error::Error>> {
-    let config = RtmpSinkConfig::from_json(config, sample_rate)?;
+    let config = RtmpSinkConfig::from_json(TYPE_ID, config, sample_rate)?;
     FfmpegStreamBackend::validate_ffmpeg(&config.ffmpeg_path)?;
     RtmpSink::new_native(config)
 }
 
-impl RtmpSinkConfig {
-    pub(crate) fn from_json(
-        config: &serde_json::Value,
-        sample_rate: u32,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::from_json_as("rtmp_sink", config, sample_rate)
-    }
-
-    /// Like [`Self::from_json`], naming `module_type` in number refusals.
-    pub(crate) fn from_json_as(
-        module_type: &str,
-        config: &serde_json::Value,
-        sample_rate: u32,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let config = &ConfigReader::new(module_type, config);
-        let url = required_string(config, "url")?;
-        let (width, height) = parse_dimensions(config)?;
-        if width == 0 || height == 0 {
-            return Err("rtmp_sink width and height must be greater than zero".into());
-        }
-
-        let fps = optional_u32(config, &FPS, 30)?;
-        if fps == 0 {
-            return Err("rtmp_sink fps must be greater than zero".into());
-        }
-
-        let gop_duration = optional_u32(config, &GOP_DURATION, 2)?;
-        if gop_duration == 0 {
-            return Err("rtmp_sink gop_duration must be greater than zero".into());
-        }
-
-        let buffer_frames = optional_usize(config, &BUFFER_FRAMES, DEFAULT_AUDIO_BUFFER_FRAMES)?;
-        if buffer_frames == 0 {
-            return Err("rtmp_sink buffer_frames must be greater than zero".into());
-        }
-
-        let video_queue_frames =
-            optional_usize(config, &VIDEO_QUEUE_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES)?;
-        if video_queue_frames == 0 {
-            return Err("rtmp_sink video_queue_frames must be greater than zero".into());
-        }
-
-        Ok(Self {
-            ffmpeg_path: optional_string(config, "ffmpeg_path", "ffmpeg"),
-            url,
-            tee_to_disk: optional_nonempty_string_value(config, "tee_to_disk")?,
-            width,
-            height,
-            fps,
-            sample_rate,
-            video_encoder: optional_string(config, "video_encoder", "libx264"),
-            audio_encoder: optional_string(config, "audio_encoder", "aac"),
-            video_bitrate: optional_bitrate(config, &VIDEO_BITRATE, "2500k")?,
-            audio_bitrate: optional_bitrate(config, &AUDIO_BITRATE, "128k")?,
-            gop_duration,
-            buffer_frames,
-            video_queue_frames,
-            monitor: optional_bool(config, "monitor", false),
-            soft_clip: optional_bool(config, "soft_clip", true),
-            background_video: optional_string_value(config, "background_video")?,
-        })
-    }
-
-    fn stream_config(&self, constant_video_bitrate: bool) -> FfmpegStreamConfig {
-        FfmpegStreamConfig {
-            ffmpeg_path: self.ffmpeg_path.clone(),
-            url: self.url.clone(),
-            tee_to_disk: self.tee_to_disk.clone(),
-            width: self.width,
-            height: self.height,
-            fps: self.fps,
-            sample_rate: self.sample_rate,
-            video_encoder: self.video_encoder.clone(),
-            audio_encoder: self.audio_encoder.clone(),
-            video_bitrate: self.video_bitrate.clone(),
-            audio_bitrate: self.audio_bitrate.clone(),
-            gop_duration: self.gop_duration,
-            constant_video_bitrate,
-            audio_buffer_frames: self.buffer_frames,
-            video_queue_frames: self.video_queue_frames,
-        }
-    }
-
-    fn video_playback_config(&self) -> Option<VideoPlaybackConfig> {
-        self.background_video
-            .as_ref()
-            .map(|path| VideoPlaybackConfig {
-                ffmpeg_path: self.ffmpeg_path.clone(),
-                path: PathBuf::from(path),
-                width: self.width,
-                height: self.height,
-                fps: self.fps,
-                autoplay: true,
-                loop_enabled: true,
-            })
-    }
-}
-
 impl RtmpSink {
+    /// Starts streaming as `config` says, returning the module and its
+    /// handle. Starts worker threads and an ffmpeg process: control thread.
     pub fn new_native(
         config: RtmpSinkConfig,
     ) -> Result<(Self, RtmpSinkHandle), Box<dyn std::error::Error>> {
         Self::new_native_with_options(config, false, false)
     }
 
+    /// Like [`Self::new_native`], holding the video bitrate constant or
+    /// sending black frames until other video arrives, when asked.
     pub(crate) fn new_native_with_options(
         config: RtmpSinkConfig,
         constant_video_bitrate: bool,
@@ -240,48 +86,25 @@ impl RtmpSink {
         black_video_fallback: bool,
         video: VideoRuntime,
     ) -> Result<(Self, RtmpSinkHandle), Box<dyn std::error::Error>> {
-        let soft_clip = config.soft_clip;
-        let monitor = config.monitor;
-        let background_video = if let Some(playback_config) = config.video_playback_config() {
-            let target_stream = stream.clone();
-            let target: VideoFrameTarget =
-                Arc::new(move |frame| target_stream.push_video_rgba(frame));
-            match VideoPlayback::start_with(playback_config, target, video.clone()) {
-                Ok(playback) => Some(playback),
-                Err(err) => {
-                    stream.finish();
-                    return Err(err);
-                }
-            }
-        } else {
-            None
-        };
-        let black_video_fallback = if black_video_fallback && background_video.is_none() {
-            let target_stream = stream.clone();
-            let target: VideoFrameTarget =
-                Arc::new(move |frame| target_stream.push_video_rgba(frame));
-            match BlackVideoFallback::start_with_clock(
-                config.width,
-                config.height,
-                config.fps,
-                target,
-                video.clock,
-            ) {
-                Ok(fallback) => Some(fallback),
-                Err(err) => {
-                    stream.finish();
-                    return Err(err);
-                }
-            }
-        } else {
-            None
-        };
+        let target_stream = stream.clone();
+        let target: VideoFrameTarget = Arc::new(move |frame| target_stream.push_video_rgba(frame));
+        let background_video = (config.video_playback_config())
+            .map(|playback| VideoPlayback::start_with(playback, target.clone(), video.clone()))
+            .transpose()
+            .inspect_err(|_| stream.finish())?;
+        let black_video_fallback = (black_video_fallback && background_video.is_none())
+            .then(|| {
+                let (width, height, fps) = (config.width, config.height, config.fps);
+                BlackVideoFallback::start_with_clock(width, height, fps, target, video.clock)
+            })
+            .transpose()
+            .inspect_err(|_| stream.finish())?;
         let shared = SharedHandle {
             stream,
             background_video,
             black_video_fallback,
         };
-        Ok(Self::from_shared(shared, soft_clip, monitor))
+        Ok(Self::from_shared(shared, config.soft_clip, config.monitor))
     }
 }
 
@@ -304,40 +127,8 @@ impl SharedHandle {
         Ok(())
     }
 
-    pub(super) fn has_background_video(&self) -> bool {
-        self.background_video.is_some()
-    }
-
-    pub(super) fn play_background_video(&self) -> Result<(), String> {
-        self.background_video
-            .as_ref()
-            .ok_or_else(|| "rtmp_sink has no background video".to_string())?
-            .play();
-        Ok(())
-    }
-
-    pub(super) fn pause_background_video(&self) -> Result<(), String> {
-        self.background_video
-            .as_ref()
-            .ok_or_else(|| "rtmp_sink has no background video".to_string())?
-            .pause();
-        Ok(())
-    }
-
-    pub(super) fn restart_background_video(&self) -> Result<(), String> {
-        self.background_video
-            .as_ref()
-            .ok_or_else(|| "rtmp_sink has no background video".to_string())?
-            .restart();
-        Ok(())
-    }
-
-    pub(super) fn set_background_video_loop(&self, enabled: bool) -> Result<(), String> {
-        self.background_video
-            .as_ref()
-            .ok_or_else(|| "rtmp_sink has no background video".to_string())?
-            .set_loop_enabled(enabled);
-        Ok(())
+    pub(super) fn background_video(&self) -> Option<&VideoPlaybackHandle> {
+        self.background_video.as_ref()
     }
 
     pub(super) fn stop(&self) {
@@ -388,277 +179,5 @@ impl From<FfmpegStreamStats> for RtmpSinkStats {
             restarts: stats.restarts,
             last_error: stats.last_error,
         }
-    }
-}
-
-fn required_string(config: &ConfigReader, key: &str) -> Result<String, Box<dyn std::error::Error>> {
-    config
-        .get(key)
-        .and_then(|value| value.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| format!("rtmp_sink requires config.{key}").into())
-}
-
-fn parse_dimensions(config: &ConfigReader) -> Result<(u32, u32), Box<dyn std::error::Error>> {
-    match (config.get("width"), config.get("height")) {
-        (Some(_), Some(_)) => Ok((
-            required_u32(config, &WIDTH)?,
-            required_u32(config, &HEIGHT)?,
-        )),
-        (None, None) => parse_resolution(config),
-        _ => Err(
-            "rtmp_sink requires both config.width and config.height, or config.resolution".into(),
-        ),
-    }
-}
-
-fn parse_resolution(config: &ConfigReader) -> Result<(u32, u32), Box<dyn std::error::Error>> {
-    let resolution = config
-        .get("resolution")
-        .and_then(|value| value.as_str())
-        .ok_or("rtmp_sink requires config.width/config.height or config.resolution")?;
-    let (width, height) = resolution
-        .split_once('x')
-        .or_else(|| resolution.split_once('X'))
-        .ok_or("rtmp_sink resolution must look like 1920x1080")?;
-    let width = width
-        .parse::<u32>()
-        .map_err(|_| "rtmp_sink resolution width must be a positive integer")?;
-    let height = height
-        .parse::<u32>()
-        .map_err(|_| "rtmp_sink resolution height must be a positive integer")?;
-    Ok((width, height))
-}
-
-fn optional_string(config: &ConfigReader, key: &str, default: &str) -> String {
-    config
-        .get(key)
-        .and_then(|value| value.as_str())
-        .unwrap_or(default)
-        .to_string()
-}
-
-fn optional_string_value(
-    config: &ConfigReader,
-    key: &str,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    match config.get(key) {
-        Some(value) if value.is_string() => Ok(value.as_str().map(str::to_string)),
-        Some(_) => Err(format!("rtmp_sink config.{key} must be a string").into()),
-        None => Ok(None),
-    }
-}
-
-fn optional_nonempty_string_value(
-    config: &ConfigReader,
-    key: &str,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    match optional_string_value(config, key)? {
-        Some(value) if value.trim().is_empty() => {
-            Err(format!("rtmp_sink config.{key} must not be empty").into())
-        }
-        value => Ok(value),
-    }
-}
-
-/// A bitrate as text (`"2500k"`) or as whole kbps.
-fn optional_bitrate(
-    config: &ConfigReader,
-    key: &ConfigKey,
-    default: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
-    match config.get(key.key) {
-        Some(serde_json::Value::String(text)) => Ok(text.clone()),
-        Some(serde_json::Value::Number(_)) | None => Ok(config
-            .int::<u64>(key)?
-            .map_or_else(|| default.to_string(), |kbps| format!("{kbps}k"))),
-        Some(_) => Err(format!(
-            "rtmp_sink config.{} must be a string or integer kbps",
-            key.key
-        )
-        .into()),
-    }
-}
-
-fn required_u32(config: &ConfigReader, key: &ConfigKey) -> Result<u32, Box<dyn std::error::Error>> {
-    let value = config.int::<u32>(key)?;
-    Ok(value.ok_or_else(|| format!("rtmp_sink requires numeric config.{}", key.key))?)
-}
-
-fn optional_u32(
-    config: &ConfigReader,
-    key: &ConfigKey,
-    default: u32,
-) -> Result<u32, Box<dyn std::error::Error>> {
-    Ok(config.int::<u32>(key)?.unwrap_or(default))
-}
-
-fn optional_usize(
-    config: &ConfigReader,
-    key: &ConfigKey,
-    default: usize,
-) -> Result<usize, Box<dyn std::error::Error>> {
-    Ok(config.int::<usize>(key)?.unwrap_or(default))
-}
-
-fn optional_bool(config: &ConfigReader, key: &str, default: bool) -> bool {
-    config
-        .get(key)
-        .and_then(|value| value.as_bool())
-        .unwrap_or(default)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn minimal_config() -> serde_json::Value {
-        json!({
-            "url": "rtmp://example.test/live/fugue",
-            "width": 640,
-            "height": 360
-        })
-    }
-
-    #[test]
-    fn parses_defaults() {
-        let config = RtmpSinkConfig::from_json(&minimal_config(), 48_000).unwrap();
-
-        assert_eq!(config.ffmpeg_path, "ffmpeg");
-        assert_eq!(config.url, "rtmp://example.test/live/fugue");
-        assert_eq!(config.tee_to_disk, None);
-        assert_eq!(config.width, 640);
-        assert_eq!(config.height, 360);
-        assert_eq!(config.fps, 30);
-        assert_eq!(config.sample_rate, 48_000);
-        assert_eq!(config.video_encoder, "libx264");
-        assert_eq!(config.audio_encoder, "aac");
-        assert_eq!(config.video_bitrate, "2500k");
-        assert_eq!(config.audio_bitrate, "128k");
-        assert_eq!(config.gop_duration, 2);
-        assert_eq!(config.buffer_frames, DEFAULT_AUDIO_BUFFER_FRAMES);
-        assert_eq!(config.video_queue_frames, DEFAULT_VIDEO_QUEUE_FRAMES);
-        assert!(!config.monitor);
-        assert!(config.soft_clip);
-        assert_eq!(config.background_video, None);
-    }
-
-    #[test]
-    fn parses_fug_137_config_aliases() {
-        let config = RtmpSinkConfig::from_json(
-            &json!({
-                "url": "rtmp://example.test/live/fugue",
-                "resolution": "1920x1080",
-                "video_bitrate": 4500,
-                "audio_bitrate": 128,
-                "fps": 60,
-                "background_video": "./loop.mp4",
-                "tee_to_disk": "./broadcast.mkv"
-            }),
-            48_000,
-        )
-        .unwrap();
-
-        assert_eq!(config.width, 1920);
-        assert_eq!(config.height, 1080);
-        assert_eq!(config.video_bitrate, "4500k");
-        assert_eq!(config.audio_bitrate, "128k");
-        assert_eq!(config.fps, 60);
-        assert_eq!(config.background_video.as_deref(), Some("./loop.mp4"));
-        assert_eq!(config.tee_to_disk.as_deref(), Some("./broadcast.mkv"));
-    }
-
-    #[test]
-    fn rejects_invalid_required_values() {
-        let missing_url = json!({ "width": 640, "height": 360 });
-        assert!(RtmpSinkConfig::from_json(&missing_url, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("config.url"));
-
-        let zero_width = json!({ "url": "rtmp://x", "width": 0, "height": 360 });
-        assert!(RtmpSinkConfig::from_json(&zero_width, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("width and height"));
-
-        let zero_fps = json!({ "url": "rtmp://x", "width": 640, "height": 360, "fps": 0 });
-        assert!(RtmpSinkConfig::from_json(&zero_fps, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("fps"));
-
-        let partial_dimensions = json!({ "url": "rtmp://x", "width": 640 });
-        assert!(RtmpSinkConfig::from_json(&partial_dimensions, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("width and config.height"));
-
-        let bad_resolution = json!({ "url": "rtmp://x", "resolution": "nope" });
-        assert!(RtmpSinkConfig::from_json(&bad_resolution, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("resolution"));
-
-        let bad_bitrate = json!({
-            "url": "rtmp://x",
-            "width": 640,
-            "height": 360,
-            "audio_bitrate": true
-        });
-        assert!(RtmpSinkConfig::from_json(&bad_bitrate, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("audio_bitrate"));
-
-        let bad_background_video = json!({
-            "url": "rtmp://x",
-            "width": 640,
-            "height": 360,
-            "background_video": true
-        });
-        assert!(RtmpSinkConfig::from_json(&bad_background_video, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("background_video"));
-
-        let empty_tee_path = json!({
-            "url": "rtmp://x",
-            "width": 640,
-            "height": 360,
-            "tee_to_disk": "  "
-        });
-        assert!(RtmpSinkConfig::from_json(&empty_tee_path, 48_000)
-            .unwrap_err()
-            .to_string()
-            .contains("tee_to_disk"));
-    }
-
-    #[test]
-    fn numbers_read_whole_floats_and_are_refused_by_name() {
-        let mut config = minimal_config();
-        config["fps"] = json!(60.0);
-        config["video_bitrate"] = json!(4500.0);
-        config["audio_bitrate"] = json!("96k");
-        let parsed = RtmpSinkConfig::from_json(&config, 48_000).unwrap();
-        assert_eq!(parsed.fps, 60);
-        assert_eq!(parsed.video_bitrate, "4500k");
-        assert_eq!(parsed.audio_bitrate, "96k");
-
-        for (key, value) in [("width", json!(640.5)), ("audio_bitrate", json!(128.5))] {
-            let mut config = minimal_config();
-            config[key] = value;
-            let error = RtmpSinkConfig::from_json(&config, 48_000).unwrap_err();
-            let expected = format!("rtmp_sink config '{key}' expects a whole number");
-            assert!(error.to_string().starts_with(&expected), "{error}");
-        }
-    }
-
-    #[test]
-    fn missing_ffmpeg_error_is_clear() {
-        let err =
-            FfmpegStreamBackend::validate_ffmpeg("fugue-definitely-missing-ffmpeg").unwrap_err();
-        assert!(err.to_string().contains("requires ffmpeg in PATH"));
     }
 }

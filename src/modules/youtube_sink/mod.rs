@@ -9,11 +9,19 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::module_config::ConfigKey;
 
-use super::rtmp_sink::{RtmpSink, RtmpSinkHandle, RtmpSinkStats};
+use super::rtmp_sink::{with_stream_keys, RtmpSink, RtmpSinkHandle, RtmpSinkStats};
 use super::stereo_sink_ports::PORTS;
 
 mod native;
+
+const TYPE_ID: &str = "youtube_sink";
+const CONFIG_KEYS: [ConfigKey; 19] = with_stream_keys(&[
+    ConfigKey::text("stream_key"),
+    ConfigKey::text("stream_key_env"),
+    ConfigKey::text("server_url"),
+]);
 
 /// Factory for the native `youtube_sink` module type.
 pub struct YoutubeSinkFactory;
@@ -29,11 +37,11 @@ impl ModuleFactory for YoutubeSinkFactory {
     }
 
     fn type_id(&self) -> &'static str {
-        "youtube_sink"
+        TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        &super::rtmp_sink::RTMP_CONFIG_KEYS[1..]
+    fn config_keys(&self) -> &'static [ConfigKey] {
+        &CONFIG_KEYS
     }
 
     fn build(

@@ -13,6 +13,7 @@ const RIGHT: usize = 2;
 
 fn sink(soft_clip: bool) -> (RtmpSink, RtmpSinkHandle, FfmpegStreamHandle, FakeEncoder) {
     let config = RtmpSinkConfig::from_json(
+        TYPE_ID,
         &json!({
             "url": "rtmp://example.test/live/fugue",
             "width": 2,
@@ -189,6 +190,7 @@ fn wrong_size_video_frame_names_the_expected_size() {
 #[test]
 fn configured_background_video_feeds_stream_backend() {
     let config = RtmpSinkConfig::from_json(
+        TYPE_ID,
         &json!({
             "url": "rtmp://example.test/live/fugue",
             "width": 2,
