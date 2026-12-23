@@ -2,6 +2,7 @@
 //! and each read covering only what was rendered since the last.
 
 use super::RenderEngine;
+use crate::modules::dac::MAX_BELOW_ONE;
 
 /// A sine at `decibels` into a dac without soft clip, on both channels.
 fn tone(decibels: f32) -> String {
@@ -39,6 +40,9 @@ fn a_hot_render_reads_its_peak_before_the_clamp_and_counts_what_it_cut() {
     let output = render(&mut engine, 4_800);
     let levels = engine.take_levels().unwrap();
 
+    let peak = output.iter().copied().fold(f32::MIN, f32::max);
+    let trough = output.iter().copied().fold(f32::MAX, f32::min);
+    assert_eq!((peak, trough), (MAX_BELOW_ONE, -1.0), "clamped");
     assert_eq!(levels.frames, 4_800);
     assert!(
         levels.left_peak > 3.9,
@@ -58,7 +62,7 @@ fn a_hot_render_reads_its_peak_before_the_clamp_and_counts_what_it_cut() {
             .iter()
             .skip(channel)
             .step_by(2)
-            .filter(|x| x.abs() >= crate::modules::dac::MAX_BELOW_ONE)
+            .filter(|x| x.abs() >= MAX_BELOW_ONE)
             .count() as u64
     };
     assert!(levels.left_overs > 0);

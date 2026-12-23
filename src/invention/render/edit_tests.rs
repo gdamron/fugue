@@ -3,43 +3,18 @@
 //! new instance, and removing one they still target is refused with
 //! nothing changed.
 
+use super::test_support::scheduled;
 use super::RenderEngine;
 use crate::control_request::CURSOR_CAPACITY;
 use crate::ControlValue;
 
 const RATE: u32 = 48_000;
 
-/// A clock at 120 bpm stepping `fillers` empty schedulers and then `sched`,
-/// which halves the mixer's level on step 4; the beat gate through the
-/// mixer is the only audio. Past the drain's room, `sched` plays its
-/// schedule itself.
+/// `fillers` empty schedulers and then `sched`, which halves the mixer's
+/// level on step 4.
 pub(in crate::invention::render) fn document(fillers: usize) -> String {
-    let mut modules = vec![
-        r#"{"id":"clock","type":"clock","config":{"bpm":120.0}}"#.to_string(),
-        r#"{"id":"mix","type":"mixer","config":{"channel_count":1}}"#.to_string(),
-    ];
-    let mut connections = vec![
-        r#"{"from":"clock","from_port":"beat","to":"mix","to_port":"audio.0"}"#.to_string(),
-        r#"{"from":"mix","from_port":"audio_left","to":"dac","to_port":"audio_left"}"#.to_string(),
-    ];
     let schedule = r#"[{"at_step":4,"module":"mix","control":"level.0","value":0.5}]"#;
-    let schedulers = (0..fillers)
-        .map(|i| (format!("f{i}"), "[]"))
-        .chain([("sched".into(), schedule)]);
-    for (id, schedule) in schedulers {
-        modules.push(format!(
-            r#"{{"id":"{id}","type":"control_scheduler","config":{{"schedule":{schedule}}}}}"#
-        ));
-        connections.push(format!(
-            r#"{{"from":"clock","from_port":"beat","to":"{id}","to_port":"clock"}}"#
-        ));
-    }
-    modules.push(r#"{"id":"dac","type":"dac","config":{"soft_clip":false}}"#.to_string());
-    format!(
-        r#"{{"version":"1.0.0","modules":[{}],"connections":[{}]}}"#,
-        modules.join(","),
-        connections.join(",")
-    )
+    scheduled(120.0, fillers, schedule)
 }
 
 fn level(engine: &RenderEngine) -> f32 {

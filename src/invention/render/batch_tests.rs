@@ -2,10 +2,9 @@
 //! restarting what survives, or is refused with nothing changed, naming the
 //! edit that failed.
 
+use super::test_support::{edits, loaded};
 use super::RenderEngine;
-use crate::rpc::{EditFailureReason, EditOp, StructuralEdit};
-
-const RATE: u32 = 48_000;
+use crate::rpc::{EditFailureReason, EditOp};
 
 /// A sine through a mixer to the dac.
 const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
@@ -15,16 +14,6 @@ const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
   "connections":[
     {"from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"},
     {"from":"mix","from_port":"audio_left","to":"dac","to_port":"audio"}]}"#;
-
-fn loaded() -> RenderEngine {
-    let mut engine = RenderEngine::new(RATE);
-    engine.load_json(DOCUMENT).unwrap();
-    engine
-}
-
-fn edits(json: &str) -> Vec<StructuralEdit> {
-    serde_json::from_str(json).unwrap()
-}
 
 fn shape(engine: &RenderEngine) -> (Vec<String>, Vec<String>) {
     let modules = engine.list_modules().into_iter().map(|m| m.id).collect();
@@ -50,7 +39,7 @@ const ADD_VOICE: &str = r#"[
 
 #[test]
 fn a_batch_adds_and_wires_a_module_in_order() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     engine.apply_edits(&edits(ADD_VOICE)).unwrap();
     let (modules, connections) = shape(&engine);
     assert!(modules.contains(&"osc2".to_string()));
@@ -66,8 +55,8 @@ fn survivors_keep_playing_through_an_edit() {
     // The same piece rendered straight through, and with a voice added
     // and removed again in between: osc never restarts, so what it plays
     // before and after the edits is the same, sample for sample.
-    let mut kept = loaded();
-    let mut edited = loaded();
+    let mut kept = loaded(DOCUMENT);
+    let mut edited = loaded(DOCUMENT);
     let before = render(&mut kept, FRAMES);
     assert_eq!(render(&mut edited, FRAMES), before);
     edited.apply_edits(&edits(ADD_VOICE)).unwrap();
@@ -78,8 +67,8 @@ fn survivors_keep_playing_through_an_edit() {
 
 #[test]
 fn survivors_keep_playing_through_one_batch_that_adds_and_removes() {
-    let mut kept = loaded();
-    let mut edited = loaded();
+    let mut kept = loaded(DOCUMENT);
+    let mut edited = loaded(DOCUMENT);
     render(&mut kept, FRAMES);
     render(&mut edited, FRAMES);
     let batch = r#"[
@@ -93,8 +82,8 @@ fn survivors_keep_playing_through_one_batch_that_adds_and_removes() {
 
 #[test]
 fn a_batch_whose_last_edit_fails_changes_nothing() {
-    let mut engine = loaded();
-    let mut reference = loaded();
+    let mut engine = loaded(DOCUMENT);
+    let mut reference = loaded(DOCUMENT);
     let before = shape(&engine);
     let batch = r#"[
         {"op":"add_module","id":"osc2","module_type":"oscillator"},
@@ -170,7 +159,7 @@ fn each_check_names_its_edit() {
         ),
     ];
     for (batch, expected) in cases {
-        let engine = loaded();
+        let engine = loaded(DOCUMENT);
         let before = shape(&engine);
         let error = engine.apply_edits(&edits(batch)).unwrap_err();
         let failure = error
@@ -189,13 +178,13 @@ fn each_check_names_its_edit() {
 
 #[test]
 fn a_module_removed_and_added_again_in_one_batch_is_replaced() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[
         {"op":"remove_module","id":"osc"},
         {"op":"add_module","id":"osc","module_type":"oscillator","config":{"frequency":440.0}},
         {"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#;
     engine.apply_edits(&edits(batch)).unwrap();
-    assert_eq!(shape(&engine), shape(&loaded()));
+    assert_eq!(shape(&engine), shape(&loaded(DOCUMENT)));
     let frequency = engine.get_control("osc", "frequency").unwrap();
     assert_eq!(frequency.as_number(), Ok(440.0));
 }
@@ -222,7 +211,7 @@ fn the_first_edit_that_cannot_apply_is_named_whatever_follows() {
         ),
     ];
     for (batch, expected) in cases {
-        let engine = loaded();
+        let engine = loaded(DOCUMENT);
         let before = shape(&engine);
         let error = engine.apply_edits(&edits(batch)).unwrap_err();
         let failure = error.edit.as_deref().expect("names the failing edit");
@@ -240,8 +229,8 @@ fn the_first_edit_that_cannot_apply_is_named_whatever_follows() {
 fn a_batch_refused_after_every_edit_applied_changes_nothing() {
     // Each edit applies in turn, but the change as a whole cannot be
     // prepared: the scheduler it adds targets the module it removes.
-    let mut engine = loaded();
-    let mut reference = loaded();
+    let mut engine = loaded(DOCUMENT);
+    let mut reference = loaded(DOCUMENT);
     let before = shape(&engine);
     let batch = r#"[
         {"op":"add_module","id":"sched","module_type":"control_scheduler",
@@ -265,13 +254,13 @@ fn an_oversized_batch_is_refused() {
         "[{}]",
         vec![one; crate::rpc::MAX_EDITS_PER_BATCH + 1].join(",")
     );
-    let error = loaded().apply_edits(&edits(&batch)).unwrap_err();
+    let error = loaded(DOCUMENT).apply_edits(&edits(&batch)).unwrap_err();
     assert!(error.edit.is_none(), "{error:?}");
 }
 
 #[test]
 fn a_presentation_edit_naming_a_module_not_there_refuses_the_batch() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let before = shape(&engine);
     let batch = r#"[
         {"op":"add_module","id":"osc2","module_type":"oscillator"},
@@ -286,7 +275,7 @@ fn a_presentation_edit_naming_a_module_not_there_refuses_the_batch() {
 
 #[test]
 fn presentation_edits_apply_with_a_structural_batch() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[
         {"op":"add_module","id":"osc2","module_type":"oscillator","name":"Pad"},
         {"op":"move_modules","positions":{"osc2":{"x":1,"y":2}}},
@@ -298,8 +287,8 @@ fn presentation_edits_apply_with_a_structural_batch() {
 
 #[test]
 fn an_empty_batch_and_an_unloaded_engine_are_refused() {
-    assert!(loaded().apply_edits(&[]).is_err());
-    let engine = RenderEngine::new(RATE);
+    assert!(loaded(DOCUMENT).apply_edits(&[]).is_err());
+    let engine = RenderEngine::new(48_000);
     let error = engine.apply_edits(&edits(ADD_VOICE)).unwrap_err();
     assert!(
         error.message.contains("no invention loaded"),

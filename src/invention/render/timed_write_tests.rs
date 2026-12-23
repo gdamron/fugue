@@ -8,6 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use super::test_support::{edits, recorded};
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::Timeline;
@@ -205,15 +206,14 @@ fn an_authored_timed_write_is_recorded_once_it_applies() {
     render(&mut engine, LEAD_IN);
     let write = timed(ControlWriteIntent::Author, next_bar);
     engine.write_controls(&[write]).unwrap();
-    let config = |engine: &RenderEngine| {
-        let document = engine.document().unwrap();
-        let osc = document.modules.iter().find(|m| m.id == "osc").unwrap();
-        osc.config["frequency"].as_f64()
-    };
     render(&mut engine, 100);
-    assert_eq!(config(&engine), Some(220.0), "not yet applied");
+    assert_eq!(
+        recorded(engine.document(), "osc"),
+        Some(220.0),
+        "not yet applied"
+    );
     render(&mut engine, AFTER);
-    assert_eq!(config(&engine), Some(330.0));
+    assert_eq!(recorded(engine.document(), "osc"), Some(330.0));
 }
 
 #[test]
@@ -331,16 +331,6 @@ fn rendering_takes_and_applies_timed_writes_without_allocating() {
         .all(|s| s.state == ControlRequestState::Applied));
 }
 
-fn edits(json: &str) -> Vec<crate::rpc::StructuralEdit> {
-    serde_json::from_str(json).unwrap()
-}
-
-fn recorded_frequency(engine: &RenderEngine) -> Option<f64> {
-    let document = engine.document().unwrap();
-    let osc = document.modules.iter().find(|m| m.id == "osc").unwrap();
-    osc.config["frequency"].as_f64()
-}
-
 #[test]
 fn an_authored_timed_write_is_recorded_before_one_made_after_it_applied() {
     let set_440 = r#"[{"op":"set_control","module_id":"osc","key":"frequency","value":440.0}]"#;
@@ -375,7 +365,7 @@ fn an_authored_timed_write_is_recorded_before_one_made_after_it_applied() {
             engine.get_control("osc", "frequency").unwrap(),
             440.0.into()
         );
-        assert_eq!(recorded_frequency(&engine), Some(440.0), "{n}");
+        assert_eq!(recorded(engine.document(), "osc"), Some(440.0), "{n}");
     }
 }
 
@@ -407,7 +397,7 @@ fn an_authored_timed_write_moves_the_epoch_once_it_applies() {
     // Read with its epoch, as a host keeping a revision reads it.
     let (_, applied) = engine.document_with_epoch();
     assert!(applied > before);
-    assert_eq!(recorded_frequency(&engine), Some(330.0));
+    assert_eq!(recorded(engine.document(), "osc"), Some(330.0));
 }
 
 #[test]

@@ -2,8 +2,8 @@
 //! the daemon does, and reports the configs a host copies into its own
 //! document.
 
+use super::test_support::{edits, loaded};
 use super::RenderEngine;
-use crate::rpc::StructuralEdit;
 use crate::ControlValue;
 
 const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
@@ -14,16 +14,6 @@ const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
     {"from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"},
     {"from":"mix","from_port":"audio_left","to":"dac","to_port":"audio"}]}"#;
 
-fn loaded() -> RenderEngine {
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(DOCUMENT).unwrap();
-    engine
-}
-
-fn edits(json: &str) -> Vec<StructuralEdit> {
-    serde_json::from_str(json).unwrap()
-}
-
 fn config(engine: &RenderEngine, id: &str) -> serde_json::Value {
     let document = engine.document().unwrap();
     let spec = document.modules.into_iter().find(|spec| spec.id == id);
@@ -32,7 +22,7 @@ fn config(engine: &RenderEngine, id: &str) -> serde_json::Value {
 
 #[test]
 fn a_reported_config_builds_the_value_again() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[{"op":"set_control","module_id":"mix","key":"level.1","value":0.25}]"#;
     let report = engine.apply_edits(&edits(batch)).unwrap();
     let live = engine.get_control("mix", "level.1").unwrap();
@@ -50,7 +40,7 @@ fn a_reported_config_builds_the_value_again() {
 
 #[test]
 fn a_module_removed_and_added_again_is_built_with_the_batch_value() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[
         {"op":"remove_module","id":"osc"},
         {"op":"add_module","id":"osc","module_type":"oscillator","config":{"frequency":220.0}},
@@ -65,7 +55,7 @@ fn a_module_removed_and_added_again_is_built_with_the_batch_value() {
 
 #[test]
 fn a_report_with_no_failure_leaves_the_field_out() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[{"op":"set_control","module_id":"osc","key":"frequency","value":330}]"#;
     let report = engine.apply_edits(&edits(batch)).unwrap();
     let json = serde_json::to_value(&report).unwrap();
@@ -75,7 +65,7 @@ fn a_report_with_no_failure_leaves_the_field_out() {
 
 #[test]
 fn an_edit_batch_holds_a_write_as_a_front_door_does() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let batch = r#"[
         {"op":"set_control","module_id":"mix","key":"level.1","value":7.0},
         {"op":"set_control","module_id":"mix","key":"level.0","value":"0.7"},

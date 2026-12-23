@@ -6,13 +6,14 @@
 //! and kept through a pause; only one waits at a time; and the render
 //! lands it without allocating.
 
+use super::test_support::edits;
 use super::timed_write_tests::{
     beat_sample, daemon_render, engine, render, AFTER, BLOCK, DOCUMENT, LEAD_IN, RATE,
 };
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
 use crate::invention::manual_backend::{start_manual, Pump};
-use crate::rpc::{EditWhen, RequestState, RequestStatus, StructuralEdit};
+use crate::rpc::{EditWhen, RequestState, RequestStatus};
 use crate::RunningInvention;
 use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder};
 
@@ -20,10 +21,6 @@ pub(super) fn daemon() -> (RunningInvention, Pump) {
     let invention = Invention::from_json(DOCUMENT).unwrap();
     let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
     start_manual(runtime)
-}
-
-pub(super) fn edits(json: &str) -> Vec<StructuralEdit> {
-    serde_json::from_str(json).unwrap()
 }
 
 /// Swaps the sine for a square at the same pitch.

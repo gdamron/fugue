@@ -3,6 +3,7 @@
 //! state; and a render told what another render's reload did makes the
 //! same change, or refuses with nothing changed when the two have drifted.
 
+use super::test_support::loaded;
 use std::sync::Arc;
 
 use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
@@ -50,12 +51,6 @@ fn rebuilt() -> Invention {
 
 fn doc(json: &str) -> Invention {
     Invention::from_json(json).unwrap()
-}
-
-fn loaded() -> RenderEngine {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.load_json(DOC).unwrap();
-    engine
 }
 
 /// `blocks` device-sized renders of `engine`, interleaved.
@@ -108,7 +103,7 @@ fn a_reload_plays_as_the_live_engines_reload_plays() {
     play(100);
     running.stop();
 
-    let mut engine = loaded();
+    let mut engine = loaded(DOC);
     let mut offline = render(&mut engine, 100);
     assert_eq!(engine.reload(retuned()).unwrap().report, live_retuned);
     offline.extend(render(&mut engine, 100));
@@ -126,7 +121,7 @@ fn a_reload_plays_as_the_live_engines_reload_plays() {
     );
     // And both play what the reloads made: each side sounds throughout, and
     // the rebuilt piece is not the piece first loaded.
-    let mut unchanged = loaded();
+    let mut unchanged = loaded(DOC);
     let first = render(&mut unchanged, 300);
     for right in [false, true] {
         let heard = side(&offline[offline.len() - 200 * BLOCK..], right);
@@ -152,8 +147,8 @@ fn settled(mut document: Invention) -> Invention {
 
 #[test]
 fn a_starting_value_reload_leaves_every_other_module_as_it_was() {
-    let mut kept = loaded();
-    let mut reloaded = loaded();
+    let mut kept = loaded(DOC);
+    let mut reloaded = loaded(DOC);
     let before = render(&mut kept, 200);
     assert!(same(&render(&mut reloaded, 200), &before));
 
@@ -181,7 +176,7 @@ fn a_starting_value_reload_leaves_every_other_module_as_it_was() {
 #[test]
 fn a_render_told_the_change_makes_it_as_the_render_that_checked_it() {
     for document in [retuned(), rebuilt()] {
-        let (mut checked, mut playing) = (loaded(), loaded());
+        let (mut checked, mut playing) = (loaded(DOC), loaded(DOC));
         assert!(same(&render(&mut checked, 50), &render(&mut playing, 50)));
         let Reloaded { report, change } = checked.reload(document).unwrap();
         assert_eq!(playing.apply_reload(carried(&change)).unwrap(), report);
@@ -192,7 +187,7 @@ fn a_render_told_the_change_makes_it_as_the_render_that_checked_it() {
 
 #[test]
 fn a_drifted_render_refuses_the_change_and_plays_on() {
-    let (mut checked, mut drifted, mut twin) = (loaded(), loaded(), loaded());
+    let (mut checked, mut drifted, mut twin) = (loaded(DOC), loaded(DOC), loaded(DOC));
     // A module only one of the two holds.
     let extra = r#"[{"op":"add_module","id":"extra","module_type":"oscillator"}]"#;
     for engine in [&drifted, &twin] {
@@ -216,7 +211,7 @@ fn a_drifted_render_refuses_the_change_and_plays_on() {
 
 #[test]
 fn a_document_that_does_not_build_changes_nothing() {
-    let (mut engine, mut twin) = (loaded(), loaded());
+    let (mut engine, mut twin) = (loaded(DOC), loaded(DOC));
     render(&mut engine, 20);
     render(&mut twin, 20);
     let mut document: serde_json::Value = serde_json::from_str(DOC).unwrap();
@@ -280,7 +275,7 @@ fn a_reload_cancels_a_timed_edit_waiting_as_the_live_engine_does() {
     let live_status = running.request_status(&live_queued.id).unwrap();
     running.stop();
 
-    let mut engine = loaded();
+    let mut engine = loaded(DOC);
     let mut offline = render(&mut engine, 10);
     let queued = engine.apply_edits_at(&swap, &when, None).unwrap();
     engine.reload(retuned()).unwrap();
@@ -345,7 +340,7 @@ fn a_render_told_the_change_keeps_or_loads_the_developments_as_the_document_says
 
 #[test]
 fn a_change_carries_only_what_changed_and_patches_the_document_in_place() {
-    let (mut checked, mut playing) = (loaded(), loaded());
+    let (mut checked, mut playing) = (loaded(DOC), loaded(DOC));
     render(&mut checked, 10);
     render(&mut playing, 10);
     // Nothing changed: the change names no module and no document field.
@@ -389,7 +384,7 @@ fn a_change_carries_only_what_changed_and_patches_the_document_in_place() {
 
 #[test]
 fn a_voice_added_and_wired_carries_its_wire_and_no_order() {
-    let (mut checked, mut playing) = (loaded(), loaded());
+    let (mut checked, mut playing) = (loaded(DOC), loaded(DOC));
     let mut document: serde_json::Value = serde_json::from_str(DOC).unwrap();
     let voice = r#"{ "id": "third", "type": "oscillator", "config": { "frequency": 330.0 } }"#;
     document["modules"]
