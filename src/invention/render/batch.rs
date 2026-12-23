@@ -10,6 +10,7 @@
 //! place or name modules.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use super::batch_writes::CheckedBatch;
 use super::{RenderEditsReport, RenderEngine};
@@ -20,6 +21,7 @@ use crate::invention::edits::refusals::{
 use crate::invention::edits::{
     build_failed, graph_refusal, only_presentation, refuse_mixed, write_built, EditedCandidate,
 };
+use crate::invention::graph::SignalGraph;
 use crate::invention::publish::{count_only_swap, edge, BuiltModule, CancelCause, GraphChange};
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
@@ -31,6 +33,15 @@ use crate::RuntimeConnectionInfo;
 /// kept until its edit's turn so a refusal names the first edit that
 /// cannot apply.
 pub(super) type Build = Option<Result<BuiltModule, Refusal>>;
+
+/// A batch checked and built, to make now or queue.
+pub(super) struct PreparedBatch<'a> {
+    pub(super) graph: &'a Arc<Mutex<SignalGraph>>,
+    pub(super) checked: CheckedBatch,
+    /// The structural part of its report; empty unless it is planned.
+    structure: ApplyEditsReport,
+    pub(super) run: BatchRun<'a>,
+}
 
 /// A batch being made in one change, and what came of it.
 pub(super) struct BatchRun<'a> {
@@ -92,23 +103,12 @@ impl RenderEngine {
         }
         refuse_mixed(edits, false)?;
         check_edit_batch(edits)?;
-        // Timed writes that applied are recorded before the batch's.
-        self.settle_timed_writes();
-        check_names(edits)?;
-        let graph = self.loaded().map_err(RpcError::from)?;
-        let writes = (edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
-        let checked = self.checked_batch(edits, planned)?;
-        // Planned against the graph as it is, before the change.
-        let structure = match &checked {
-            Some(CheckedBatch::Whole(candidate)) if planned => {
-                Some(self.plan(candidate, edits.len())?)
-            }
-            _ => None,
-        };
-        let candidate = checked.as_ref().map(CheckedBatch::candidate);
-        let built = self.build_added(edits, candidate.filter(|_| writes))?;
-        let carries = self.carries(edits, &built);
-        let mut run = BatchRun::new(edits, built, carries);
+        let PreparedBatch {
+            graph,
+            checked,
+            structure,
+            mut run,
+        } = self.prepare_batch(edits, planned)?;
         let committed = self.edit(graph, |change| run.apply(change));
         let (swapped, failure) = run.finish();
         let mut committed = committed.map_err(|error| batch_refusal(error, failure))?;
@@ -120,12 +120,12 @@ impl RenderEngine {
         let warnings = std::mem::take(&mut committed.warnings);
         self.follow_up(committed);
         let mut report = match checked {
-            Some(checked) if writes => self.commit_writes(edits, checked, &carried, &contested),
-            Some(CheckedBatch::Whole(candidate)) => {
+            CheckedBatch::Structure => RenderEditsReport::default(),
+            CheckedBatch::Document(candidate) => {
                 self.retain(candidate.document);
                 RenderEditsReport::default()
             }
-            _ => RenderEditsReport::default(),
+            CheckedBatch::Writes(writes) => self.commit_writes(edits, writes, &carried, &contested),
         };
         report.batch = ApplyEditsReport {
             edit_count: edits.len(),
@@ -134,9 +134,39 @@ impl RenderEngine {
             warnings,
             controls_written: report.batch.controls_written,
             controls_failed: report.batch.controls_failed,
-            ..structure.unwrap_or_default()
+            ..structure
         };
         Ok(report)
+    }
+
+    /// Checks `edits`, whose size and mix are already checked, and builds
+    /// their modules, changing nothing but to record what the last renders
+    /// applied, as the daemon records its own before a batch. Untimed and
+    /// timed batches alike, in one order, so each refuses the same edit
+    /// first: names, the loaded graph, the edits with their control writes,
+    /// the plan, then the builds, whose own refusals wait for their turn.
+    pub(super) fn prepare_batch<'a>(
+        &'a self,
+        edits: &'a [StructuralEdit],
+        planned: bool,
+    ) -> Result<PreparedBatch<'a>, RpcError> {
+        self.settle_timed_writes();
+        check_names(edits)?;
+        let graph = self.loaded().map_err(RpcError::from)?;
+        let checked = self.checked_batch(edits, planned)?;
+        // Planned against the graph as it is, before the change.
+        let structure = match checked.candidate() {
+            Some(candidate) if planned => self.plan(candidate, edits.len())?,
+            _ => ApplyEditsReport::default(),
+        };
+        let built = self.build_added(edits, checked.writes())?;
+        let carries = self.carries(edits, &built);
+        Ok(PreparedBatch {
+            graph,
+            checked,
+            structure,
+            run: BatchRun::new(edits, built, carries),
+        })
     }
 
     /// Builds each added or swapped-in module from its config, in batch
@@ -146,7 +176,7 @@ impl RenderEngine {
     /// each module the batch leaves is built from the candidate's config
     /// and given the batch's writes, as the daemon builds it; a write it
     /// refuses refuses the batch.
-    pub(super) fn build_added(
+    fn build_added(
         &self,
         edits: &[StructuralEdit],
         candidate: Option<&EditedCandidate>,
@@ -189,7 +219,7 @@ impl RenderEngine {
     /// finds them (see `crate::invention::reload::count_only`): those take
     /// over the instance they replace. Only a module's last build in the
     /// batch, of one running before it, can.
-    pub(super) fn carries(&self, edits: &[StructuralEdit], built: &[Build]) -> Vec<bool> {
+    fn carries(&self, edits: &[StructuralEdit], built: &[Build]) -> Vec<bool> {
         let state = self.state.lock().unwrap();
         let carries = |index: usize, edit: &StructuralEdit| {
             let StructuralEdit::SwapModule {
@@ -282,13 +312,23 @@ fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde_json::Valu
 }
 
 impl<'a> BatchRun<'a> {
-    pub(super) fn new(edits: &'a [StructuralEdit], built: Vec<Build>, carries: Vec<bool>) -> Self {
+    fn new(edits: &'a [StructuralEdit], built: Vec<Build>, carries: Vec<bool>) -> Self {
         Self {
             edits,
             built,
             carries,
             swapped: Vec::new(),
             failure: None,
+        }
+    }
+
+    /// Rebuilds afresh, taking over no running instance, each module swapped
+    /// in that `rebuilt` names.
+    pub(super) fn rebuild(&mut self, rebuilt: impl Fn(&str) -> bool) {
+        for (carry, edit) in self.carries.iter_mut().zip(self.edits) {
+            if let StructuralEdit::SwapModule { id, .. } = edit {
+                *carry &= !rebuilt(id);
+            }
         }
     }
 

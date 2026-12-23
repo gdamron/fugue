@@ -58,35 +58,53 @@ pub struct AuthoredConfig {
     pub config: serde_json::Value,
 }
 
-/// A batch checked as the daemon checks it, with its control writes.
+/// A batch checked, by what is left to do once its graph change commits.
 pub(super) enum CheckedBatch {
-    /// Checked on a copy of the whole retained document, now edited.
-    Whole(EditedCandidate),
-    /// A batch of `set_control` edits alone, unplanned, checked on a view of
-    /// the retained document (see [`writes_view`]).
-    Writes {
-        /// The view, edited: never to be retained or planned from.
-        candidate: EditedCandidate,
-        /// The view before the batch, which holds what a write that fails as
-        /// it is made takes back.
-        before: Box<Invention>,
-    },
+    /// No edit writes a control and nothing asked for its document: the
+    /// graph's change is all of it, and checks its edits as it is made.
+    Structure,
+    /// No edit writes a control: the edited document is to be retained.
+    Document(EditedCandidate),
+    /// Its `set_control` edits are to be made and recorded.
+    Writes(CheckedWrites),
+}
+
+/// The control writes of a checked batch.
+pub(super) struct CheckedWrites {
+    /// The retained document, or the view of it, edited.
+    pub(super) candidate: EditedCandidate,
+    /// For a batch checked on a view (see [`writes_view`]), that view before
+    /// it, which holds what a write that fails as it is made takes back.
+    /// Such a candidate is never to be retained or planned from.
+    view: Option<Box<Invention>>,
 }
 
 impl CheckedBatch {
-    pub(super) fn candidate(&self) -> &EditedCandidate {
+    /// The edited document, or the view of it, if the batch was checked on
+    /// one.
+    pub(super) fn candidate(&self) -> Option<&EditedCandidate> {
         match self {
-            Self::Whole(candidate) | Self::Writes { candidate, .. } => candidate,
+            Self::Structure => None,
+            Self::Document(candidate) => Some(candidate),
+            Self::Writes(writes) => Some(&writes.candidate),
+        }
+    }
+
+    /// [`Self::candidate`], when the batch writes a control.
+    pub(super) fn writes(&self) -> Option<&EditedCandidate> {
+        match self {
+            Self::Writes(writes) => Some(&writes.candidate),
+            _ => None,
         }
     }
 }
 
 impl RenderEngine {
     /// The batch checked as the daemon checks it, with its control writes,
-    /// when it has a `set_control` or `always`; `None`, checking nothing
-    /// more, otherwise. Changes nothing.
+    /// when it has a `set_control` or is `planned`; nothing more is checked
+    /// otherwise. Changes nothing.
     ///
-    /// A batch of `set_control` edits alone, unless `always`, is checked on
+    /// A batch of `set_control` edits alone, unless `planned`, is checked on
     /// a view of the retained document holding what its writes read (see
     /// [`writes_view`]) rather than on a copy of all of it: a long inlined
     /// score is neither copied nor freed, and every check and refusal is
@@ -94,18 +112,18 @@ impl RenderEngine {
     pub(super) fn checked_batch(
         &self,
         edits: &[StructuralEdit],
-        always: bool,
-    ) -> Result<Option<CheckedBatch>, RpcError> {
-        if !always && !(edits.iter()).any(|edit| matches!(edit, StructuralEdit::SetControl { .. }))
-        {
-            return Ok(None);
+        planned: bool,
+    ) -> Result<CheckedBatch, RpcError> {
+        let is_write = |edit: &StructuralEdit| matches!(edit, StructuralEdit::SetControl { .. });
+        let writes = edits.iter().any(is_write);
+        if !writes && !planned {
+            return Ok(CheckedBatch::Structure);
         }
-        let writes_only =
-            !always && (edits.iter()).all(|edit| matches!(edit, StructuralEdit::SetControl { .. }));
+        let on_view = !planned && edits.iter().all(is_write);
         // The document and the developments read together, under one lock.
         let (document, developments) = {
             let state = self.state.lock().unwrap();
-            let document = match writes_only {
+            let document = match on_view {
                 true => (state.document.as_ref()).map(|document| writes_view(document, edits)),
                 false => state.document(),
             };
@@ -113,13 +131,13 @@ impl RenderEngine {
         };
         let document = document.ok_or_else(no_document)?;
         let candidate = check_offline(&document, edits, self.facts_with(developments))?;
-        Ok(Some(match writes_only {
-            true => CheckedBatch::Writes {
+        Ok(match writes {
+            true => CheckedBatch::Writes(CheckedWrites {
                 candidate,
-                before: Box::new(document),
-            },
-            false => CheckedBatch::Whole(candidate),
-        }))
+                view: on_view.then(|| Box::new(document)),
+            }),
+            false => CheckedBatch::Document(candidate),
+        })
     }
 
     /// What a batch is checked against: the render's registry, modules,
@@ -140,7 +158,7 @@ impl RenderEngine {
         }
     }
 
-    /// Makes the checked batch's writes once its graph change committed, as
+    /// Makes a checked batch's `writes` once its graph change committed, as
     /// the daemon's commit does: the candidate becomes the retained
     /// document, and each module that survived the change is written, in
     /// batch order, unrecorded unless `contested` says a timed authored
@@ -152,13 +170,13 @@ impl RenderEngine {
     pub(super) fn commit_writes(
         &self,
         edits: &[StructuralEdit],
-        checked: CheckedBatch,
+        writes: CheckedWrites,
         carried: &[String],
         contested: &Contested,
     ) -> RenderEditsReport {
         let mut built = built_ids(edits);
         built.retain(|id| !carried.iter().any(|carried| carried == id));
-        let (candidate, previous) = self.record_batch(checked, &built);
+        let (candidate, previous) = self.record_batch(writes, &built);
         let failures = self.make_writes(&candidate, &built, contested);
         self.report_writes(&candidate, &failures, &previous)
     }
@@ -173,26 +191,23 @@ impl RenderEngine {
     /// after it, never part way.
     fn record_batch(
         &self,
-        checked: CheckedBatch,
+        CheckedWrites { candidate, view }: CheckedWrites,
         built: &HashSet<&str>,
     ) -> (EditedCandidate, Option<Invention>) {
         let mut state = self.state.lock().unwrap();
-        for write in checked.candidate().control_writes.iter().map(|c| &c.write) {
+        for write in candidate.control_writes.iter().map(|c| &c.write) {
             if !built.contains(write.module_id.as_str()) {
                 state.write_stored_control(&write.module_id, &write.key, &write.value);
             }
         }
-        let (candidate, previous) = match checked {
-            CheckedBatch::Writes { candidate, before } => {
+        let previous = match view {
+            Some(before) => {
                 if let Some(document) = state.document.as_mut() {
                     self.record_writes(document, &candidate);
                 }
-                (candidate, Some(*before))
+                Some(*before)
             }
-            CheckedBatch::Whole(candidate) => {
-                let previous = state.document.replace(candidate.document.clone());
-                (candidate, previous)
-            }
+            None => state.document.replace(candidate.document.clone()),
         };
         // A swapped module's document entry is the swap's config, which
         // lacks the batch's writes kept across the swap.

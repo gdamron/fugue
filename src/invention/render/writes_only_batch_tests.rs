@@ -5,8 +5,8 @@
 
 use serde_json::json;
 
-use super::batch_writes::CheckedBatch;
 use super::test_support::{edits, loaded};
+use crate::alloc_counter::allocator_events;
 use crate::ControlValue;
 
 const DOCUMENT: &str = r#"{"version":"1.0.0","title":"Writes","modules":[
@@ -115,35 +115,23 @@ fn a_write_that_fails_when_made_keeps_what_the_document_held() {
     assert_eq!(config("mix")["master"], json!(0.4));
 }
 
+/// What such a batch costs does not grow with the configs it leaves alone: a
+/// long inlined score is not copied to write a level.
 #[test]
-fn only_an_unplanned_batch_of_writes_alone_is_checked_on_a_view() {
-    let engine = loaded(DOCUMENT);
-    let writes = edits(r#"[{"op":"set_control","module_id":"mix","key":"master","value":0.5}]"#);
-    let checked = engine.checked_batch(&writes, false).unwrap().unwrap();
-    let CheckedBatch::Writes { before: view, .. } = checked else {
-        panic!("checked on the whole document");
+fn a_writes_only_batch_copies_no_config_it_does_not_write() {
+    let allocations = |notes: usize| {
+        let pattern = vec![json!({ "note": 1 }); notes];
+        let document = json!({"version":"1.0.0","modules":[
+            {"id":"seq","type":"step_sequencer","config":{"pattern":pattern}},
+            {"id":"mix","type":"mixer","config":{"channel_count":1,"master":0.8}},
+            {"id":"dac","type":"dac","config":{"soft_clip":false}}],
+          "connections":[]});
+        let engine = loaded(&document.to_string());
+        let batch = r#"[{"op":"set_control","module_id":"mix","key":"master","value":0.5}]"#;
+        let batch = edits(batch);
+        let (report, allocations, _) = allocator_events(|| engine.apply_edits(&batch).unwrap());
+        assert_eq!(report.batch.controls_written.len(), 1);
+        allocations
     };
-    let configs: Vec<_> = (view.modules.iter())
-        .map(|spec| (spec.id.as_str(), spec.config.is_null()))
-        .collect();
-    let unwritten = [
-        ("clock", true),
-        ("osc", true),
-        ("mix", false),
-        ("dac", true),
-    ];
-    assert_eq!(configs, unwritten);
-    assert!(view.connections.is_empty());
-    // Planned, or mixed with an edit that changes the graph: the whole document.
-    let planned = engine.checked_batch(&writes, true).unwrap().unwrap();
-    assert!(matches!(planned, CheckedBatch::Whole(_)));
-    let mixed = edits(
-        r#"[{"op":"set_control","module_id":"mix","key":"master","value":0.5},
-            {"op":"disconnect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#,
-    );
-    let mixed = engine.checked_batch(&mixed, false).unwrap().unwrap();
-    let CheckedBatch::Whole(candidate) = mixed else {
-        panic!("checked on a view");
-    };
-    assert_eq!(candidate.document.modules[1].config["frequency"], 220.0);
+    assert_eq!(allocations(4), allocations(400));
 }
