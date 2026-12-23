@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use super::config_diff;
 use super::{
-    changed_development_types, plan_reload, DevelopmentDefinitions, Implicit, ReloadError,
-    ReloadPlan,
+    changed_development_types, plan_reload, DevelopmentDefinitions, Implicit, ModuleFacts,
+    ReloadError, ReloadPlan,
 };
 use crate::control_request::Writer;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
@@ -186,18 +186,20 @@ pub(crate) fn plan(
         &current_connections,
         &validated.resolved,
         &changed_types,
-        |module_type| {
-            let registry = &validated.registry;
-            let keys = registry.config_keys(module_type);
-            (keys, registry.reload_keys(module_type))
+        &ModuleFacts {
+            config_keys: &|module_type| {
+                let registry = &validated.registry;
+                let keys = registry.config_keys(module_type);
+                (keys, registry.reload_keys(module_type))
+            },
+            control_kind: &|module_id, key| running.control_kind(module_id, key),
+            is_event: &|module_id, key| running.is_event_control(module_id, key),
+            has_control: &|module_id, key| running.reload_writes(module_id, key),
+            implicit: Some(Implicit {
+                written: &written,
+                fresh: &fresh,
+            }),
         },
-        |module_id, key| running.control_kind(module_id, key),
-        |module_id, key| running.is_event_control(module_id, key),
-        |module_id, key| running.reload_writes(module_id, key),
-        Some(Implicit {
-            written: &written,
-            fresh: &fresh,
-        }),
     )
     .map_err(ReloadError::Invalid)?;
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,6 +1,5 @@
 //! Reload tests.
 
-use super::plan::TypeKeys;
 use super::*;
 use crate::invention::builder::InventionBuilder;
 use crate::invention::format::ModuleSpec;
@@ -43,9 +42,16 @@ fn doc(json: &str) -> Invention {
     Invention::from_json(json).unwrap()
 }
 
-/// No declared numeric keys: every value compares as JSON.
-fn no_keys(_: &str) -> TypeKeys {
-    (&[], &[])
+/// Modules exposing the controls `has_control` says, of types declaring no
+/// key, so every value compares as JSON.
+fn facts(has_control: &dyn Fn(&str, &str) -> bool) -> ModuleFacts<'_> {
+    ModuleFacts {
+        config_keys: &|_| (&[], &[]),
+        control_kind: &|_, _| None,
+        is_event: &|_, _| false,
+        has_control,
+        implicit: None,
+    }
 }
 
 fn start(json: &str) -> Settled {
@@ -216,11 +222,7 @@ fn config_deltas_that_cannot_be_controls_force_a_swap() {
             &[],
             &new,
             &HashSet::new(),
-            no_keys,
-            |_, _| None,
-            |_, _| false,
-            |_, _| has_control,
-            None,
+            &facts(&|_, _| has_control),
         )
         .unwrap()
     };
@@ -278,18 +280,7 @@ fn null_and_empty_configs_are_equivalent() {
         ..doc(r#"{ "modules": [], "connections": [] }"#)
     };
 
-    let plan = plan_reload(
-        &current,
-        &[],
-        &new,
-        &HashSet::new(),
-        no_keys,
-        |_, _| None,
-        |_, _| false,
-        |_, _| false,
-        None,
-    )
-    .unwrap();
+    let plan = plan_reload(&current, &[], &new, &HashSet::new(), &facts(&|_, _| false)).unwrap();
     assert_eq!(plan.unchanged, vec!["dac"]);
     assert!(plan.swapped.is_empty());
 }
@@ -331,11 +322,7 @@ fn connection_diff_skips_endpoints_of_removed_modules() {
         &current_connections,
         &new,
         &HashSet::new(),
-        no_keys,
-        |_, _| None,
-        |_, _| false,
-        |_, _| false,
-        None,
+        &facts(&|_, _| false),
     )
     .unwrap();
 

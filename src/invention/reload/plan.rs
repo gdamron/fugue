@@ -48,6 +48,19 @@ pub(crate) struct ReloadPlan {
 /// ([`crate::ModuleFactory::reload_keys`]).
 pub(crate) type TypeKeys = (&'static [ConfigKey], &'static [&'static str]);
 
+/// What a plan asks about module types and the running modules, whose keys
+/// it names by module id.
+pub(crate) struct ModuleFacts<'a> {
+    pub(crate) config_keys: &'a dyn Fn(&str) -> TypeKeys,
+    /// The kind a running module declares a control key as.
+    pub(crate) control_kind: &'a dyn Fn(&str, &str) -> Option<ConfigKind>,
+    /// Whether a key names one of a running module's event controls.
+    pub(crate) is_event: &'a dyn Fn(&str, &str) -> bool,
+    /// Whether a running module exposes a control key the plan may write.
+    pub(crate) has_control: &'a dyn Fn(&str, &str) -> bool,
+    pub(crate) implicit: Option<Implicit<'a>>,
+}
+
 /// What a reload restores the controls a new config leaves implicit to.
 pub(crate) struct Implicit<'a> {
     /// The authored writes the stored configs do not record.
@@ -63,57 +76,40 @@ pub(crate) struct Implicit<'a> {
 /// when its id, type, and config are unchanged and its type's development
 /// definition did not change. A config-only change becomes `set_control`
 /// updates when every changed top-level key maps to a control the module
-/// exposes; otherwise the module is swapped. A number compares by value
-/// under the key type its module type declares (`config_keys`), so `440`
-/// and `440.0` are no change; see [`ConfigKind::same_value`](crate::module_config::ConfigKind::same_value).
-/// So does a key `control_kind` reports a running module declares as a
-/// control. A key only a reload reads (the second slice `config_keys`
-/// gives) never swaps the module: a change to it alone refreshes its
-/// config. So does a key `is_event` reports names one of a running
-/// module's event controls: an event holds no state for its config to
-/// set, so a key naming one never fires on reload (a clock's reset on
-/// reload is its own write, [`crate::ModuleFactory::writes_on_reload`]).
-/// `has_control` answers whether a module exposes a control key at
-/// runtime.
+/// exposes; otherwise the module is swapped. What counts as a change to a
+/// key:
+///
+/// - Values compare as the kind its module type declares for the key
+///   (`config_keys`), or else the running module's control does
+///   (`control_kind`), so `440` and `440.0` are no change (see
+///   [`ConfigKind::same_value`]).
+/// - A key only a reload reads (the second slice `config_keys` gives), or
+///   one naming an event control (`is_event`), holds no state in the
+///   module: a change to it alone refreshes the stored config, and neither
+///   swaps the module nor fires the event (a clock's reset on reload is its
+///   own write, [`crate::ModuleFactory::writes_on_reload`]).
 ///
 /// With `implicit`, a kept module's authored writes that its stored config
 /// does not record (to a default, an indexed key, a key stored as a null or
 /// array) and the new config does not state restore by control writes to
 /// the control's value in a fresh build of that config (see
-/// [`super::config_diff::implicit_restores`]), so the module sounds as the file
-/// does without a rebuild. A write `fresh` gives no value for keeps playing
+/// [`implicit_restores`]), so the module sounds as the file does without a
+/// rebuild. A write `fresh` gives no value for keeps playing
 /// (a development instance's, one no write restores). A key the new config
 /// removes returns the same way, to its fresh value, and rebuilds the
 /// module only when `fresh` gives none. An edit batch passes none: its
 /// document states every write it records, and removes no key from a
 /// module it keeps.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_reload(
     current_modules: &IndexMap<String, RuntimeModuleInfo>,
     current_connections: &[RuntimeConnectionInfo],
     new: &Invention,
     changed_types: &HashSet<String>,
-    config_keys: impl Fn(&str) -> TypeKeys,
-    control_kind: impl Fn(&str, &str) -> Option<ConfigKind>,
-    is_event: impl Fn(&str, &str) -> bool,
-    mut has_control: impl FnMut(&str, &str) -> bool,
-    implicit: Option<Implicit<'_>>,
+    facts: &ModuleFacts<'_>,
 ) -> Result<ReloadPlan, String> {
     let mut plan = ReloadPlan::default();
 
     for spec in &new.modules {
-        let (keys, reload_only) = config_keys(&spec.module_type);
-        let kind = |key: &str| {
-            let declared = keys.iter().find(|declared| declared.key == key);
-            declared
-                .map(|declared| declared.kind)
-                .or_else(|| control_kind(&spec.id, key))
-        };
-        let fresh = |key: &str| {
-            implicit
-                .as_ref()
-                .and_then(|implicit| (implicit.fresh)(&spec.id, key))
-        };
         match current_modules.get(&spec.id) {
             None => plan.added.push(spec.clone()),
             Some(info) if info.module_type != spec.module_type => {
@@ -123,82 +119,24 @@ pub(crate) fn plan_reload(
                 plan.kept.push(spec.id.clone());
                 plan.swapped.push(spec.clone());
             }
-            // Keys the running module holds no state for (those only a
-            // reload reads, and its events) never rebuild or write it:
-            // compared without them, and kept in its config when only
-            // they changed.
-            Some(info) => {
-                let stateless = stateless_keys(reload_only, [&info.config, &spec.config], |key| {
-                    is_event(&spec.id, key)
-                });
-                let previous = without(&info.config, &stateless);
-                let config = without(&spec.config, &stateless);
-                let wholes: Vec<&ConfigKey> = (keys.iter())
-                    .filter(|declared| !declared.replaces.is_empty())
-                    .filter(|declared| has_control(&spec.id, declared.key))
-                    .collect();
-                let restore = |key: &str| restore_write(&wholes, &config, key, &fresh);
-                let mut updates = if configs_equal(&previous, &config, &kind) {
-                    (!stateless.is_empty() && info.config != spec.config).then(Vec::new)
-                } else {
-                    let planned = control_updates_for(
-                        &previous,
-                        &config,
-                        &kind,
-                        |key| has_control(&spec.id, key),
-                        &restore,
-                    );
-                    if planned.is_none() {
-                        match count_only(&previous, &config, &kind) {
-                            true => plan.carried.push(spec.id.clone()),
-                            false => plan.kept.push(spec.id.clone()),
-                        }
-                        plan.swapped.push(spec.clone());
-                        continue;
-                    }
-                    planned
-                };
-                if let Some(implicit) = &implicit {
-                    let pending = updates.as_deref().unwrap_or_default();
-                    // A key the module plays from elsewhere (an agent's
-                    // prompt from its definition) is restored even where
-                    // the config states it.
-                    let unstated =
-                        crate::modules::agent::unstated_keys(&spec.module_type, &spec.config);
-                    let restores = implicit_restores(
-                        implicit.written.unrecorded(&spec.id),
-                        &without(&config, unstated),
-                        pending,
-                        |key| is_event(&spec.id, key),
-                        |key| has_control(&spec.id, key),
-                        &restore,
-                    );
-                    if !restores.is_empty() {
-                        updates.get_or_insert_with(Vec::new).extend(restores);
-                    }
+            Some(info) => match plan_running(&info.config, spec, facts) {
+                Running::Carried => {
+                    plan.carried.push(spec.id.clone());
+                    plan.swapped.push(spec.clone());
                 }
-                // As a cold build applies the config: a value replacing
-                // others (a melody's whole scale) first, then every key it
-                // replaces, changed or not (see `ConfigKey::replacing`).
-                if let Some(updates) = &mut updates {
-                    if !replay_replaced(keys, &config, updates, |key| has_control(&spec.id, key)) {
-                        plan.kept.push(spec.id.clone());
-                        plan.swapped.push(spec.clone());
-                        continue;
-                    }
-                    updates.sort_by_key(|(key, _)| replaced_by(keys, key).is_empty());
+                Running::Rebuilt => {
+                    plan.kept.push(spec.id.clone());
+                    plan.swapped.push(spec.clone());
                 }
-                plan.unchanged.push(spec.id.clone());
-                if let Some(updates) = updates {
+                Running::Plays => plan.unchanged.push(spec.id.clone()),
+                Running::Updated(updates) => {
+                    plan.unchanged.push(spec.id.clone());
                     plan.refreshed_configs
                         .push((spec.id.clone(), spec.config.clone()));
-                    plan.control_updates.extend(
-                        updates
-                            .into_iter()
-                            .map(|(key, value)| (spec.id.clone(), key, value)),
-                    );
+                    let named = |(key, value)| (spec.id.clone(), key, value);
+                    plan.control_updates.extend(updates.into_iter().map(named));
                 }
-            }
+            },
         }
     }
 
@@ -245,6 +183,84 @@ pub(crate) fn plan_reload(
         .collect();
 
     Ok(plan)
+}
+
+/// What a plan does with a running module of the same type and definition.
+enum Running {
+    /// It plays on: its config builds what is running.
+    Plays,
+    /// It plays on under its new config, with these control writes.
+    Updated(Vec<(String, ControlValue)>),
+    /// Rebuilt at another voice count (see [`count_only`]).
+    Carried,
+    /// Rebuilt by a change no control takes.
+    Rebuilt,
+}
+
+/// Plans the module running `spec`'s type and definition at the config
+/// `previous`.
+fn plan_running(
+    previous: &serde_json::Value,
+    spec: &ModuleSpec,
+    facts: &ModuleFacts<'_>,
+) -> Running {
+    let (keys, reload_only) = (facts.config_keys)(&spec.module_type);
+    let is_event = |key: &str| (facts.is_event)(&spec.id, key);
+    let has_control = |key: &str| (facts.has_control)(&spec.id, key);
+    let kind = |key: &str| {
+        let declared = keys.iter().find(|declared| declared.key == key);
+        declared
+            .map(|declared| declared.kind)
+            .or_else(|| (facts.control_kind)(&spec.id, key))
+    };
+    let fresh = |key: &str| (facts.implicit.as_ref()?.fresh)(&spec.id, key);
+    // Keys the running module holds no state for (those only a reload
+    // reads, and its events) never rebuild or write it: compared without
+    // them, and kept in its config when only they changed.
+    let stateless = stateless_keys(reload_only, [previous, &spec.config], is_event);
+    let changed = *previous != spec.config;
+    let previous = without(previous, &stateless);
+    let config = without(&spec.config, &stateless);
+    let wholes: Vec<&ConfigKey> = (keys.iter())
+        .filter(|declared| !declared.replaces.is_empty() && has_control(declared.key))
+        .collect();
+    let restore = |key: &str| restore_write(&wholes, &config, key, &fresh);
+    let mut updates = if configs_equal(&previous, &config, &kind) {
+        (!stateless.is_empty() && changed).then(Vec::new)
+    } else {
+        match control_updates_for(&previous, &config, &kind, has_control, &restore) {
+            Some(updates) => Some(updates),
+            None if count_only(&previous, &config, &kind) => return Running::Carried,
+            None => return Running::Rebuilt,
+        }
+    };
+    if let Some(implicit) = &facts.implicit {
+        // A key the module plays from elsewhere (an agent's prompt from its
+        // definition) is restored even where the config states it.
+        let unstated = crate::modules::agent::unstated_keys(&spec.module_type, &spec.config);
+        let restores = implicit_restores(
+            implicit.written.unrecorded(&spec.id),
+            &without(&config, unstated),
+            updates.as_deref().unwrap_or_default(),
+            is_event,
+            has_control,
+            &restore,
+        );
+        if !restores.is_empty() {
+            updates.get_or_insert_default().extend(restores);
+        }
+    }
+    let Some(mut updates) = updates else {
+        return Running::Plays;
+    };
+    // As a cold build applies the config: a value replacing others (a
+    // melody's whole scale) first, then every key it replaces, changed or
+    // not (see `ConfigKey::replacing`).
+    if !replay_replaced(keys, &config, &mut updates, has_control) {
+        return Running::Rebuilt;
+    }
+    updates.sort_by_key(|(key, _)| replaced_by(keys, key).is_empty());
+    Running::Updated(updates)
 }
 
 /// Whether `new`, a config of a module of the same type and definition as
