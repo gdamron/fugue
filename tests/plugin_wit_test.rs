@@ -1,14 +1,18 @@
 //! A plugin built against the WIT loads and processes audio.
 #![cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
 
+#[path = "support/child_process.rs"]
+mod child_process;
 #[path = "support/plugin_guest.rs"]
 mod plugin_guest;
 
 #[test]
 fn loads_fixture_component_and_processes_audio_block() {
-    // Compiled components go in a tempdir, not under `~/.fugue`.
-    let cache = tempfile::tempdir().expect("cache tempdir");
-    std::env::set_var(fugue::WASM_CACHE_DIR_ENV, cache.path());
+    // Compiled components go in a folder of their own, not under `~/.fugue`.
+    let test = "loads_fixture_component_and_processes_audio_block";
+    if !child_process::has_folder(fugue::WASM_CACHE_DIR_ENV, test) {
+        return;
+    }
 
     let temp = tempfile::tempdir().expect("tempdir");
     let (wasm_path, manifest) = plugin_guest::build(temp.path());
