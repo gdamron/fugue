@@ -1,7 +1,4 @@
-//! Module registry for factory lookup by type name.
-//!
-//! The registry provides a central place for mapping module type names
-//! (like "clock", "oscillator") to their factory implementations.
+//! Module types, looked up by name.
 
 use crate::control_request::Writer;
 use crate::factory::{ModuleBuildResult, ModuleFactory};
@@ -17,26 +14,15 @@ pub(crate) use replacing::ReplacingKeys;
 /// The registry maps type identifiers (strings like "clock", "oscillator")
 /// to factory implementations that can construct modules from configuration.
 ///
-/// # Default Registry
+/// [`ModuleRegistry::default`] holds every built-in type, and
+/// [`types`](Self::types) lists what one holds.
 ///
-/// The default registry includes all built-in module types:
-/// - `clock` - Timing and tempo control
-/// - `oscillator` - Waveform generation
-/// - `adsr` - Envelope generator
-/// - `vca` - Voltage controlled amplifier
-/// - `melody` - Algorithmic melody generation
-/// - `chance` - Random rhythms and melodies in key
+/// ```
+/// use fugue::ModuleRegistry;
 ///
-/// # Example
-///
-/// ```rust,ignore
-/// // Use the default registry
 /// let registry = ModuleRegistry::default();
-///
-/// // Or create a custom registry
-/// let mut registry = ModuleRegistry::new();
-/// registry.register(ClockFactory);
-/// registry.register(OscillatorFactory);
+/// assert!(registry.has_type("oscillator"));
+/// assert!(ModuleRegistry::new().types().next().is_none());
 /// ```
 #[derive(Clone)]
 pub struct ModuleRegistry {
