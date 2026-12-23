@@ -94,30 +94,6 @@ fn oscillator_writes_apply_on_the_audio_thread_and_read_back() {
 }
 
 #[test]
-fn a_scheduler_ramps_an_oscillator_without_allocating() {
-    let mut rig = Rig::new(PATCH);
-    let schedule = serde_json::json!({ "schedule": [
-        { "at_step": 0, "module": "osc", "control": "frequency", "value": 880.0, "ramp_steps": 4 }
-    ]});
-    let scheduler = rig.build("sched", "control_scheduler", schedule);
-    rig.live
-        .edit(|change| {
-            change.upsert("sched", scheduler);
-            Ok(())
-        })
-        .unwrap();
-    rig.render(1);
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    let ControlValue::Number(frequency) = read(&rig, "osc", "frequency") else {
-        panic!("a number");
-    };
-    assert!(frequency > 440.0 && frequency < 880.0, "{frequency}");
-}
-
-#[test]
 fn a_scheduled_oscillator_write_past_its_range_reads_as_it_will_hold_it() {
     let built = crate::ModuleRegistry::default()
         .build("oscillator", 48_000, &serde_json::json!({}))
@@ -206,52 +182,6 @@ fn adsr_writes_apply_on_the_audio_thread_and_read_back() {
     assert_eq!(read(&rig, "adsr", "release"), 0.75.into());
 }
 
-#[test]
-fn a_scheduler_ramps_every_adsr_control_without_allocating() {
-    let mut rig = Rig::new(ADSR_PATCH);
-    let ramps: Vec<_> = [
-        ("attack", 1.0),
-        ("decay", 0.5),
-        ("sustain", 0.8),
-        ("release", 1.0),
-    ]
-    .iter()
-    .map(|(control, to)| {
-        serde_json::json!({
-            "at_step": 0, "module": "adsr", "control": control, "value": to, "ramp_steps": 4
-        })
-    })
-    .collect();
-    let scheduler = rig.build(
-        "sched",
-        "control_scheduler",
-        serde_json::json!({ "schedule": ramps }),
-    );
-    rig.live
-        .edit(|change| {
-            change.upsert("sched", scheduler);
-            Ok(())
-        })
-        .unwrap();
-    rig.render(1);
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    for (control, was, to) in [
-        ("attack", 0.5, 1.0),
-        ("decay", 0.1, 0.5),
-        ("sustain", 0.4, 0.8),
-        ("release", 0.2, 1.0),
-    ] {
-        let ControlValue::Number(now) = read(&rig, "adsr", control) else {
-            panic!("a number");
-        };
-        assert_ne!(now, was, "{control} moved");
-        assert!(now >= was.min(to) && now <= was.max(to), "{control}: {now}");
-    }
-}
-
 const LFO_PATCH: &str = r#"{
     "version": "1.0.0",
     "modules": [
@@ -289,33 +219,6 @@ fn lfo_writes_apply_on_the_audio_thread_and_read_back() {
     assert_eq!(read(&rig, "lfo", "waveform"), "sawtooth".into());
 }
 
-#[test]
-fn a_scheduler_ramps_an_lfo_without_allocating() {
-    let mut rig = Rig::new(LFO_PATCH);
-    let schedule = serde_json::json!({ "schedule": [
-        { "at_step": 0, "module": "lfo", "control": "rate", "value": 8.0, "ramp_steps": 4 },
-        { "at_step": 0, "module": "lfo", "control": "rate_mod_depth", "value": 4.0, "ramp_steps": 4 }
-    ]});
-    let scheduler = rig.build("sched", "control_scheduler", schedule);
-    rig.live
-        .edit(|change| {
-            change.upsert("sched", scheduler);
-            Ok(())
-        })
-        .unwrap();
-    rig.render(1);
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    for (control, was, to) in [("rate", 2.0, 8.0), ("rate_mod_depth", 1.0, 4.0)] {
-        let ControlValue::Number(now) = read(&rig, "lfo", control) else {
-            panic!("a number");
-        };
-        assert!(now > was && now < to, "{control}: {now}");
-    }
-}
-
 const FILTER_PATCH: &str = r#"{
     "version": "1.0.0",
     "modules": [
@@ -350,33 +253,6 @@ fn filter_writes_apply_on_the_audio_thread_and_read_back() {
     assert_eq!(read(&rig, "filter", "filter_type"), "bandpass".into());
 }
 
-#[test]
-fn a_scheduler_sweeps_a_filter_without_allocating() {
-    let mut rig = Rig::new(FILTER_PATCH);
-    let schedule = serde_json::json!({ "schedule": [
-        { "at_step": 0, "module": "filter", "control": "cutoff", "value": 4000.0, "ramp_steps": 4 },
-        { "at_step": 0, "module": "filter", "control": "resonance", "value": 0.8, "ramp_steps": 4 }
-    ]});
-    let scheduler = rig.build("sched", "control_scheduler", schedule);
-    rig.live
-        .edit(|change| {
-            change.upsert("sched", scheduler);
-            Ok(())
-        })
-        .unwrap();
-    rig.render(1);
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    for (control, was, to) in [("cutoff", 600.0, 4000.0), ("resonance", 0.0, 0.8)] {
-        let ControlValue::Number(now) = read(&rig, "filter", control) else {
-            panic!("a number");
-        };
-        assert!(now > was && now < to, "{control}: {now}");
-    }
-}
-
 fn slicer_patch() -> String {
     let wav = crate::module_config::tests::registry::eight_frame_wav();
     serde_json::json!({
@@ -407,33 +283,6 @@ fn slicer_ratio_writes_apply_on_the_audio_thread_and_read_back() {
     assert_eq!(counted_block(&mut rig), (0, 0));
     assert_eq!(read(&rig, "slicer", "time_ratio"), 2.0.into());
     assert_eq!(read(&rig, "slicer", "pitch_ratio"), 1e-4.into(), "clamped");
-}
-
-#[test]
-fn a_scheduler_ramps_a_slicer_without_allocating() {
-    let mut rig = Rig::new(&slicer_patch());
-    let schedule = serde_json::json!({ "schedule": [
-        { "at_step": 0, "module": "slicer", "control": "time_ratio", "value": 2.0, "ramp_steps": 4 },
-        { "at_step": 0, "module": "slicer", "control": "pitch_ratio", "value": 3.0, "ramp_steps": 4 }
-    ]});
-    let scheduler = rig.build("sched", "control_scheduler", schedule);
-    rig.live
-        .edit(|change| {
-            change.upsert("sched", scheduler);
-            Ok(())
-        })
-        .unwrap();
-    rig.render(1);
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    for (control, to) in [("time_ratio", 2.0), ("pitch_ratio", 3.0)] {
-        let ControlValue::Number(now) = read(&rig, "slicer", control) else {
-            panic!("a number");
-        };
-        assert!(now > 1.0 && now < to, "{control}: {now}");
-    }
 }
 
 #[test]
@@ -517,26 +366,6 @@ fn write_refused(rig: &Rig, id: &str, key: &str, value: ControlValue) -> bool {
     surface.set_control(key, value).is_err()
 }
 
-#[test]
-fn a_scheduler_ramps_a_reverb_without_allocating() {
-    let mut rig = Rig::new(REVERB);
-    schedule(
-        &mut rig,
-        serde_json::json!({ "schedule": [
-            { "at_step": 0, "module": "verb", "control": "room_size", "value": 1.0, "ramp_steps": 4 },
-            { "at_step": 0, "module": "verb", "control": "wet", "value": 0.0, "ramp_steps": 4 }
-        ]}),
-    );
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    let ControlValue::Number(room) = read(&rig, "verb", "room_size") else {
-        panic!("a number");
-    };
-    assert!(room > 0.5 && room < 1.0, "{room}");
-}
-
 /// A step sequencer whose clock the test drives.
 pub(super) const SEQUENCER: &str = r#"{
     "version": "1.0.0",
@@ -590,25 +419,17 @@ fn a_one_shot_step_sequencer_reports_ended() {
 }
 
 #[test]
-fn a_scheduler_ramps_a_step_sequencer_without_allocating() {
+fn a_scheduler_writes_a_step_sequencer_s_whole_numbers() {
     let mut rig = Rig::new(SEQUENCER);
     schedule(
         &mut rig,
         serde_json::json!({ "schedule": [
-            { "at_step": 0, "module": "seq", "control": "gate_length", "value": 1.0, "ramp_steps": 4 },
-            { "at_step": 0, "module": "seq", "control": "grace_duration", "value": 0.01, "ramp_steps": 4 },
-            { "at_step": 1, "module": "seq", "control": "root_note", "value": 55 },
-            { "at_step": 1, "module": "seq", "control": "step_count", "value": 3 }
+            { "at_step": 0, "module": "seq", "control": "root_note", "value": 55 },
+            { "at_step": 0, "module": "seq", "control": "step_count", "value": 3 }
         ]}),
     );
-    for gate in [1.0, 0.0, 1.0, 0.0] {
-        rig.live.write_input("sched", "clock", gate).unwrap();
-        assert_eq!(counted_block(&mut rig), (0, 0));
-    }
-    let ControlValue::Number(gate_length) = read(&rig, "seq", "gate_length") else {
-        panic!("a number");
-    };
-    assert!(gate_length > 0.5 && gate_length < 1.0, "{gate_length}");
+    rig.live.write_input("sched", "clock", 1.0).unwrap();
+    assert_eq!(counted_block(&mut rig), (0, 0));
     assert_eq!(read(&rig, "seq", "root_note"), 55.0.into());
     assert_eq!(read(&rig, "seq", "step_count"), 3.0.into());
 }
@@ -632,4 +453,48 @@ fn a_development_takes_any_whole_number_its_step_sequencer_clamps() {
     rig.render(1);
     assert_eq!(both(&rig), (0.0.into(), 64.0.into()));
     assert!(write_refused(&rig, "p", "steps", 2.5.into()));
+}
+
+/// Schedules a ramp of four steps on each of `module`'s `(control, from,
+/// to)` and plays five blocks of it, a step every two: each control then
+/// stands where a line puts sample 319 of the ramp's 512.
+pub(super) fn assert_ramps_linearly(patch: &str, module: &str, ramps: &[(&str, f32, f32)]) {
+    let mut rig = Rig::new(patch);
+    let entries: Vec<_> = (ramps.iter())
+        .map(|(control, _, to)| {
+            serde_json::json!({ "at_step": 0, "module": module, "control": control, "value": to,
+                "ramp_steps": 4 })
+        })
+        .collect();
+    schedule(&mut rig, serde_json::json!({ "schedule": entries }));
+    for gate in [1.0, 0.0, 1.0, 0.0, 1.0] {
+        rig.live.write_input("sched", "clock", gate).unwrap();
+        assert_eq!(counted_block(&mut rig), (0, 0));
+    }
+    for (control, from, to) in ramps {
+        let (from, to) = (f64::from(*from), f64::from(*to));
+        let line = (from + (to - from) * 319.0 / 512.0) as f32;
+        assert_eq!(read(&rig, module, control), line.into(), "{control}");
+    }
+}
+
+#[test]
+fn a_scheduler_ramps_each_module_s_controls_linearly() {
+    assert_ramps_linearly(PATCH, "osc", &[("frequency", 440.0, 880.0)]);
+    let adsr = [
+        ("attack", 0.5, 1.0),
+        ("decay", 0.1, 0.5),
+        ("sustain", 0.4, 0.8),
+        ("release", 0.2, 1.0),
+    ];
+    assert_ramps_linearly(ADSR_PATCH, "adsr", &adsr);
+    let lfo = [("rate", 2.0, 8.0), ("rate_mod_depth", 1.0, 4.0)];
+    assert_ramps_linearly(LFO_PATCH, "lfo", &lfo);
+    let filter = [("cutoff", 600.0, 4000.0), ("resonance", 0.0, 0.8)];
+    assert_ramps_linearly(FILTER_PATCH, "filter", &filter);
+    let slicer = [("time_ratio", 1.0, 2.0), ("pitch_ratio", 1.0, 3.0)];
+    assert_ramps_linearly(&slicer_patch(), "slicer", &slicer);
+    let reverb = [("room_size", 0.5, 1.0), ("wet", 0.5, 0.0)];
+    assert_ramps_linearly(REVERB, "verb", &reverb);
+    assert_ramps_linearly(SEQUENCER, "seq", &[("gate_length", 0.5, 1.0)]);
 }

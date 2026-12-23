@@ -191,6 +191,7 @@ fn exercise(type_id: &str, config: &serde_json::Value) -> Result<Reached, String
     exercise_in(Rig::new(DAC_ONLY), type_id, config)
 }
 
+/// [`exercise`], in `rig`.
 pub(super) fn exercise_in(
     mut rig: Rig,
     type_id: &str,
@@ -214,98 +215,22 @@ pub(super) fn exercise_in(
     if taps[1].is_none() {
         return Err("the dac could not be tapped".to_string());
     }
+    wire_up(&mut subject)?;
 
-    let module = subject.rig.graph.modules[SUBJECT].module();
-    let outputs: Vec<String> = module
-        .outputs()
-        .iter()
-        .map(|port| port.to_string())
-        .collect();
-    let inputs: Vec<String> = module
-        .inputs()
-        .iter()
-        .map(|port| port.to_string())
-        .collect();
-    if let Some(output) = outputs.first() {
-        subject
-            .rig
-            .live
-            .connect(edge(SUBJECT, output, "dac", "audio"))
-            .map_err(|error| format!("did not connect: {error}"))?;
-        subject.clean_install("wiring to the dac")?;
-        // A module declaring a delay runs a loop through it in chunks.
-        let absorbed = module_cut(&subject).and_then(|cut| cut.absorbed.first().copied());
-        if let Some(port) = absorbed.and_then(|port| inputs.get(port)) {
-            subject
-                .rig
-                .live
-                .connect(edge(SUBJECT, output, SUBJECT, port))
-                .map_err(|error| format!("did not loop: {error}"))?;
-            subject.clean_install("looping through itself")?;
-            subject.clean_blocks("in a chunked loop", 2)?;
-        }
-    }
-
-    let surface = subject
-        .rig
-        .live
-        .control_surfaces
-        .lock()
-        .unwrap()
-        .get(SUBJECT)
-        .cloned();
+    let surfaces = &subject.rig.live.control_surfaces;
+    let surface = surfaces.lock().unwrap().get(SUBJECT).cloned();
     if let Some(surface) = &surface {
-        let writes = declared_writes(surface.as_ref());
-        for (key, value) in &writes {
-            match surface.set_control(key, value.clone()) {
-                Ok(()) => reached.writes += 1,
-                Err(_) if refusable(surface.as_ref(), key, value) => {}
-                Err(error) => return Err(format!("refused {key} = {value:?}: {error}")),
-            }
-        }
-        subject.clean_blocks("writes", 2)?;
-
-        if let Some(schedule) = ramping_schedule(surface.as_ref()) {
-            reached.scheduled = schedule["schedule"].as_array().map_or(0, Vec::len);
-            let scheduler = subject.rig.build("sched", "control_scheduler", schedule);
-            subject
-                .rig
-                .live
-                .edit(|change| {
-                    change.upsert("sched", scheduler);
-                    Ok(())
-                })
-                .map_err(|error| format!("its schedule was refused: {error}"))?;
-            subject.clean_install("adding a scheduler")?;
-            for gate in [1.0, 0.0, 1.0, 0.0, 1.0] {
-                subject
-                    .rig
-                    .live
-                    .write_input("sched", "clock", gate)
-                    .unwrap();
-                subject.clean_block(&format!("ramping, clock {gate}"))?;
-            }
-        }
+        write_controls(&mut subject, surface, &mut reached)?;
         contended(&mut subject, surface, "contended writes")?;
     }
 
     drop(taps);
-    for port in &inputs {
+    for port in &inputs(&subject) {
         subject.rig.live.write_input(SUBJECT, port, 0.5).unwrap();
     }
     subject.clean_blocks("input writes", 2)?;
     if type_id == "divisi" || super::catalog_voices::voiced(type_id) {
-        // Notes that reach the allocator: its gate must rise and fall, and
-        // a pitch repeat, for the voice a reused pitch returns to.
-        for (frequency, gate) in [(440.0, 1.0), (440.0, 0.0), (660.0, 1.0), (660.0, 0.0)]
-            .into_iter()
-            .chain([(440.0, 1.0), (440.0, 0.0)])
-        {
-            let live = &subject.rig.live;
-            live.write_input(SUBJECT, "frequency", frequency).unwrap();
-            live.write_input(SUBJECT, "gate", gate).unwrap();
-            subject.clean_block(&format!("note, gate {gate} at {frequency}"))?;
-        }
+        play_notes(&mut subject)?;
         let voiced = super::catalog_voices::voiced(type_id);
         if voiced && crate::invention::development::rest::resting_on() {
             super::catalog_voices::rest_and_wake(&mut subject)?;
@@ -313,6 +238,89 @@ pub(super) fn exercise_in(
     }
     reached.retired = subject.rig.graph.modules[SUBJECT].module().tails_retired();
     Ok(reached)
+}
+
+/// The subject's input ports.
+fn inputs(subject: &Subject) -> Vec<String> {
+    let module = subject.rig.graph.modules[SUBJECT].module();
+    module
+        .inputs()
+        .iter()
+        .map(|port| port.to_string())
+        .collect()
+}
+
+/// Cables the subject's first output to the dac, and to an input it
+/// absorbs a delay on, if it declares one.
+fn wire_up(subject: &mut Subject) -> Result<(), String> {
+    let module = subject.rig.graph.modules[SUBJECT].module();
+    let Some(output) = module.outputs().first().map(|port| port.to_string()) else {
+        return Ok(());
+    };
+    let live = &subject.rig.live;
+    live.connect(edge(SUBJECT, &output, "dac", "audio"))
+        .map_err(|error| format!("did not connect: {error}"))?;
+    subject.clean_install("wiring to the dac")?;
+    // A module declaring a delay runs a loop through it in chunks.
+    let absorbed = module_cut(subject).and_then(|cut| cut.absorbed.first().copied());
+    let inputs = inputs(subject);
+    if let Some(port) = absorbed.and_then(|port| inputs.get(port)) {
+        let live = &subject.rig.live;
+        live.connect(edge(SUBJECT, &output, SUBJECT, port))
+            .map_err(|error| format!("did not loop: {error}"))?;
+        subject.clean_install("looping through itself")?;
+        subject.clean_blocks("in a chunked loop", 2)?;
+    }
+    Ok(())
+}
+
+/// Writes every control `surface` declares, as a front door and then as a
+/// scheduler, counting both in `reached`.
+fn write_controls(
+    subject: &mut Subject,
+    surface: &ControlSurfaceInstance,
+    reached: &mut Reached,
+) -> Result<(), String> {
+    for (key, value) in declared_writes(surface.as_ref()) {
+        match surface.set_control(&key, value.clone()) {
+            Ok(()) => reached.writes += 1,
+            Err(_) if refusable(surface.as_ref(), &key, &value) => {}
+            Err(error) => return Err(format!("refused {key} = {value:?}: {error}")),
+        }
+    }
+    subject.clean_blocks("writes", 2)?;
+
+    let Some(schedule) = ramping_schedule(surface.as_ref()) else {
+        return Ok(());
+    };
+    reached.scheduled = schedule["schedule"].as_array().map_or(0, Vec::len);
+    let scheduler = subject.rig.build("sched", "control_scheduler", schedule);
+    let added = subject.rig.live.edit(|change| {
+        change.upsert("sched", scheduler);
+        Ok(())
+    });
+    added.map_err(|error| format!("its schedule was refused: {error}"))?;
+    subject.clean_install("adding a scheduler")?;
+    for gate in [1.0, 0.0, 1.0, 0.0, 1.0] {
+        let live = &subject.rig.live;
+        live.write_input("sched", "clock", gate).unwrap();
+        subject.clean_block(&format!("ramping, clock {gate}"))?;
+    }
+    Ok(())
+}
+
+/// Plays notes that reach the subject's voice allocator: its gate rises and
+/// falls, and a pitch repeats, for the voice a reused pitch returns to.
+fn play_notes(subject: &mut Subject) -> Result<(), String> {
+    for frequency in [440.0, 660.0, 440.0] {
+        for gate in [1.0, 0.0] {
+            let live = &subject.rig.live;
+            live.write_input(SUBJECT, "frequency", frequency).unwrap();
+            live.write_input(SUBJECT, "gate", gate).unwrap();
+            subject.clean_block(&format!("note, gate {gate} at {frequency}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The delay the subject declares, if any (see [`crate::FeedbackCut`]).
