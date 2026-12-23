@@ -123,18 +123,6 @@ impl RtmpSink {
         let handle = RtmpSinkHandle { shared };
         (sink, handle)
     }
-
-    /// The same sink, playing what it streams or not.
-    pub fn with_monitor(mut self, monitor: bool) -> Self {
-        self.tap.monitor = monitor;
-        self
-    }
-
-    /// The same sink, soft-clipping the streamed audio or not.
-    pub fn with_soft_clip(mut self, soft_clip: bool) -> Self {
-        self.soft_clip = soft_clip;
-        self
-    }
 }
 
 impl Drop for RtmpSink {
