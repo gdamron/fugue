@@ -8,7 +8,7 @@ use std::thread;
 use serde_json::json;
 
 use super::declared::dial_rig;
-use super::migrated::{while_held, HELD};
+use super::held_locks::{while_held, HELD};
 use super::requests::{outcomes, panicking};
 use super::*;
 use crate::control_request::{ControlIndex, Outcome, Request, RequestValue, RtValue, When};
@@ -464,15 +464,8 @@ fn a_clockless_graph_cancels_an_edit_rather_than_keep_a_write_over_it() {
         let pending = live.pending.lock().unwrap().pending();
         assert!(pending.is_empty(), "left pending: {pending:?}");
         assert_eq!(door.get_control("osc", "frequency").unwrap(), value);
-        let state = live.state.lock().unwrap();
-        let spec = state
-            .document
-            .as_ref()
-            .unwrap()
-            .modules
-            .iter()
-            .find(|spec| spec.id == "osc");
-        assert_eq!(spec.unwrap().config["frequency"], frequency);
+        let recorded = recorded_document(&live, "osc", "frequency");
+        assert_eq!(recorded, f64::from(frequency));
     }
     let status = live.timed_status(id).unwrap();
     assert!(status.kept.is_empty());

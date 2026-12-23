@@ -216,7 +216,7 @@ fn a_live_schedule_write_needing_more_room_takes_it_with_a_recompile() {
         let mut rig = linked(dials, Steps::Clock, still.clone());
         render_counted(&mut rig, 1);
         let published = rig.live.publisher().lock().unwrap().generation();
-        super::migrated::write(&rig, "sched", "schedule", written.to_string().into());
+        write(&rig, "sched", "schedule", written.to_string().into());
         let out = render_counted(&mut rig, BLOCKS);
         (rig, published, out)
     };
@@ -292,7 +292,7 @@ fn a_change_publishing_after_a_write_that_fit_takes_the_room_both_need() {
     let prepared = change.prepare().unwrap();
     // The same targets, all ramping: it fits the drain, so publishes nothing.
     let written = schedule(dials, 0..heard_dial);
-    super::migrated::write(&rig, "sched", "schedule", written.to_string().into());
+    write(&rig, "sched", "schedule", written.to_string().into());
     rig.live.commit(prepared).unwrap();
     // The new scheduler counts its steps from the edit on.
     glides(&render_counted(&mut rig, 2 * BLOCKS));

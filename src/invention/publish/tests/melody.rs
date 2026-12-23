@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use super::migrated::{block_while_held, read, schedule, write};
+use super::held_locks::block_while_held;
 use super::request_beats::render_counted;
 use super::requests::counted_block;
 use super::*;

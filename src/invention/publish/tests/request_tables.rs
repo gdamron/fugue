@@ -6,7 +6,7 @@
 //! and a table moved onto another signal steps on its edges. No block
 //! allocates, frees or takes a lock.
 
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::request_beats::{render_counted, Twin};
 use super::*;
 use crate::control_request::{

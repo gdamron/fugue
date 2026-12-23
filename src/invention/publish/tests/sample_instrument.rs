@@ -6,7 +6,7 @@
 
 use std::thread;
 
-use super::migrated::{block_while_held, read, schedule};
+use super::held_locks::block_while_held;
 use super::requests::{counted_block, outcomes};
 use super::*;
 use crate::alloc_counter::allocator_events;

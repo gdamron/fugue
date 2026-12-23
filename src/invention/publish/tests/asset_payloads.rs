@@ -6,7 +6,6 @@
 
 use std::thread;
 
-use super::migrated::{read, write};
 use super::requests::outcomes;
 use super::*;
 use crate::alloc_counter::allocator_events;

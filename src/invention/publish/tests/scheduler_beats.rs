@@ -7,7 +7,7 @@
 //! a timed edit, and no block allocates, frees or takes a lock a control
 //! thread holds.
 
-use super::migrated::{block_while_held, read, write};
+use super::held_locks::block_while_held;
 use super::request_beats::{outcomes_of, render_counted, Twin};
 use super::*;
 use crate::control_request::Outcome;

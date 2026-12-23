@@ -7,7 +7,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use super::migrated::{block_while_held, read, write, SEQUENCER};
+use super::held_locks::block_while_held;
+use super::module_writes::SEQUENCER;
 use super::requests::counted_block;
 use super::*;
 use crate::music::Note;

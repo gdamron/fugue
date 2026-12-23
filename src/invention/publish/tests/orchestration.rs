@@ -4,9 +4,7 @@
 //! (scheduler writes included) takes the lock their control-side strings
 //! sit behind.
 
-use super::migrated::{
-    add_locking, block_while_held, read, schedule, waits_for, write, LockingFactory,
-};
+use super::held_locks::{add_locking, block_while_held, waits_for, LockingFactory};
 use super::requests::counted_block;
 use super::*;
 use crate::modules::{AgentControls, CodeControls};

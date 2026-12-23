@@ -3,7 +3,7 @@
 //! outcomes the audio thread already sends.
 
 use super::declared::dial_rig;
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::request_beats::beat_rig;
 use super::requests::counted_block;
 use super::*;
@@ -300,7 +300,7 @@ fn blocks_applying_logged_requests_neither_allocate_nor_lock() {
     rig.render(1);
     assert_eq!(counted_block(&mut rig), (0, 0));
     // With the pending log's lock held too (the negative control, a block
-    // that does take a held lock, is `migrated`'s).
+    // that does take a held lock, is `held_locks`'s).
     assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(rig.live.request_log().requests.len(), 32);
 }

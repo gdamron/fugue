@@ -5,7 +5,7 @@
 //! it returns; what the module adds is checked in `plugins::wasm`.
 
 use super::catalog::DAC_ONLY;
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::*;
 use crate::plugins::wasm::failure_tests::failing_guest;
 use crate::plugins::wasm::fixture;

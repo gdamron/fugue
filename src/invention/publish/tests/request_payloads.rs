@@ -6,7 +6,6 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::migrated::write;
 use super::requests::{counted_block, outcomes, try_submit_value};
 use super::*;
 use crate::control_request::{

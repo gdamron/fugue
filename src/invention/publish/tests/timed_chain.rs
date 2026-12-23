@@ -6,7 +6,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::request_beats::{beat_rig, level_change, outcomes_of, render_counted};
 use super::requests::{panicking, submit};
 use super::Rig;

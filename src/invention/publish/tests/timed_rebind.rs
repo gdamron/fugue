@@ -6,7 +6,6 @@
 //! schedule write racing the edit while it waits cancels it, as a change
 //! publishing does.
 
-use super::migrated::{read, write};
 use super::request_beats::{outcomes_of, render_counted};
 use super::schedule_payload::scheduler;
 use super::scheduler_beats::{beat_samples, blocks, level, rig_on};

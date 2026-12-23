@@ -139,7 +139,7 @@ fn a_release_of_zero_sent_live_ends_the_note_over_the_steal_fade() {
     send(&rig, NOTE_OFF, 60.0, start + 8);
     let heard = rig.render(4);
     all_applied(&mut rig);
-    let held = super::migrated::read(&rig, "inst", "release");
+    let held = read(&rig, "inst", "release");
     assert_eq!(held, crate::ControlValue::Number(0.0));
     // The curve's middle: 1.5 times 0.5 over 144 frames at 48 kHz, with
     // slack for 16-bit quantization.

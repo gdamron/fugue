@@ -300,7 +300,7 @@ fn what_cannot_be_timed_is_refused_with_nothing_queued() {
 
 #[test]
 fn an_edit_sharing_a_segment_with_automation_ramps_moves_nothing_it_keeps() {
-    use super::migrated::block_while_held;
+    use super::held_locks::block_while_held;
     use super::request_tiers::{level, ramp_rig, step};
     use crate::control_request::{Request, RequestValue, Source, When};
     use crate::test_support::dial::LEVEL;
@@ -342,7 +342,7 @@ fn an_edit_sharing_a_segment_with_automation_ramps_moves_nothing_it_keeps() {
 
 #[test]
 fn a_landing_block_takes_no_lock() {
-    use super::migrated::block_while_held;
+    use super::held_locks::block_while_held;
 
     let mut rig = beat_rig(120.0);
     rig.render(1);
