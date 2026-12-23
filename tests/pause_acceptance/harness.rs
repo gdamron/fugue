@@ -7,6 +7,10 @@ use serde_json::{json, Value};
 
 #[path = "../support/either_way.rs"]
 mod either_way;
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::peak as max_abs;
 
 use either_way::parse;
 pub use either_way::{Mode, Rig, BLOCK, MODES, RATE};
@@ -105,13 +109,7 @@ pub fn document(hz: f64, wired: bool) -> Value {
 
 /// The largest |y[i] - y[i-1]| for i in `from..y.len()`.
 pub fn max_step(y: &[f32], from: usize) -> f32 {
-    (from.max(1)..y.len())
-        .map(|i| (y[i] - y[i - 1]).abs())
-        .fold(0.0, f32::max)
-}
-
-pub fn max_abs(y: &[f32]) -> f32 {
-    y.iter().fold(0.0, |m, v| m.max(v.abs()))
+    signal::max_step(&y[from.max(1) - 1..])
 }
 
 pub fn all_zero(y: &[f32]) -> bool {

@@ -2,12 +2,17 @@
 
 use super::*;
 
+#[path = "../support/document.rs"]
+mod document;
+#[path = "../support/offline.rs"]
+mod offline;
 #[path = "../support/signal.rs"]
 mod signal;
 
+use document::conn;
+pub use offline::{engine, render, RATE as SR};
 pub use signal::{max_step, noise, peak, sine};
 
-pub const SR: u32 = 48_000;
 pub const BLOCK: usize = 64;
 
 pub const GRANULAR: f32 = 0.0;
@@ -152,26 +157,6 @@ pub fn longest_quiet_run(x: &[f32], eps: f32) -> usize {
         best = best.max(run);
     }
     best
-}
-
-/// Loads an invention document into a fresh engine.
-pub fn engine(doc: Value) -> RenderEngine {
-    let mut engine = RenderEngine::new(SR);
-    (engine.load_json(&doc.to_string())).unwrap_or_else(|err| panic!("invention loads: {err}"));
-    engine
-}
-
-/// Renders `frames` (a multiple of 64) and returns the (left, right) outputs.
-pub fn render(engine: &mut RenderEngine, frames: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).expect("renders");
-    let left = out.iter().step_by(2).copied().collect();
-    let right = out.iter().skip(1).step_by(2).copied().collect();
-    (left, right)
-}
-
-pub fn conn(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
 }
 
 /// An oscillator (sine, 220 Hz) through `granular` (built from `config`) to

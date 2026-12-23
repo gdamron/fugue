@@ -8,6 +8,8 @@
 use fugue::{ControlValue, Invention, RenderEngine, RunningInvention};
 use serde_json::Value;
 
+#[path = "offline.rs"]
+mod offline;
 #[path = "pump.rs"]
 mod pump;
 
@@ -38,10 +40,7 @@ impl Rig {
     pub fn start(mode: Mode, doc: &Value) -> Rig {
         match mode {
             Mode::Offline => {
-                let mut engine = RenderEngine::new(RATE);
-                engine
-                    .load_json(&doc.to_string())
-                    .unwrap_or_else(|e| panic!("loads offline: {e}\n{doc:#}"));
+                let engine = offline::engine(doc);
                 engine.set_block_size(BLOCK);
                 Rig::Offline(engine)
             }
@@ -52,17 +51,18 @@ impl Rig {
         }
     }
 
-    /// The left channel of `frames` frames (whole blocks).
-    pub fn render(&mut self, frames: usize) -> Vec<f32> {
+    /// Both channels of `frames` frames (whole blocks), interleaved.
+    pub fn interleaved(&mut self, frames: usize) -> Vec<f32> {
         assert_eq!(frames % BLOCK, 0, "render whole blocks");
         match self {
-            Rig::Offline(engine) => {
-                let mut buffer = vec![0.0f32; frames * 2];
-                engine.render_interleaved(&mut buffer).expect("renders");
-                buffer.into_iter().step_by(2).collect()
-            }
-            Rig::Live(_, pump) => pump.left(frames / BLOCK),
+            Rig::Offline(engine) => offline::interleaved(engine, frames),
+            Rig::Live(_, pump) => pump.interleaved(frames / BLOCK),
         }
+    }
+
+    /// The left channel of `frames` frames (whole blocks).
+    pub fn render(&mut self, frames: usize) -> Vec<f32> {
+        self.interleaved(frames).into_iter().step_by(2).collect()
     }
 
     /// Writes a number, as performed, to a control.

@@ -6,25 +6,29 @@
 use fugue::{GraphModule, Invention, ModuleRegistry, RenderEngine, RunningInvention};
 use serde_json::{json, Value};
 
+#[path = "../support/document.rs"]
+mod document;
+#[path = "../support/offline.rs"]
+mod offline;
 #[path = "../support/pump.rs"]
 mod pump;
 #[path = "../support/signal.rs"]
 mod signal;
 
-// The kill-switch binary uses only the rate.
+// The kill-switch binary uses only some of these.
+#[allow(unused_imports)]
+pub use document::conn;
+#[allow(unused_imports)]
+pub use offline::render;
 #[allow(unused_imports)]
 pub use pump::{BLOCK, RATE as SR};
 #[allow(unused_imports)]
-pub use signal::{max_step, noise};
+pub use signal::{max_step, noise, rises_past};
 
 /// Level an echo's rising edge must cross to count as heard.
 pub const EDGE: f32 = 0.02;
 
 // -- documents ---------------------------------------------------------------
-
-pub fn conn(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
 
 pub fn module(id: &str, kind: &str, config: Value) -> Value {
     json!({ "id": id, "type": kind, "config": config })
@@ -178,20 +182,7 @@ pub fn loop_through(delay: Value) -> Doc {
 // -- rendering ---------------------------------------------------------------
 
 pub fn engine(doc: &Doc) -> RenderEngine {
-    let mut engine = RenderEngine::new(SR);
-    engine
-        .load_invention(doc.invention())
-        .expect("the document loads");
-    engine
-}
-
-/// Renders `frames` and returns the (left, right) outputs.
-pub fn render(engine: &mut RenderEngine, frames: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).expect("renders");
-    let left = out.iter().step_by(2).copied().collect();
-    let right = out.iter().skip(1).step_by(2).copied().collect();
-    (left, right)
+    offline::engine(&doc.json())
 }
 
 /// Loads `doc`, renders `frames` at `block`.
@@ -229,25 +220,12 @@ impl Live {
 
 // -- metrics -----------------------------------------------------------------
 
-/// Positions where `x` first reaches `level` after being below it.
-pub fn rising_edges(x: &[f32], level: f32) -> Vec<usize> {
-    let mut prev = 0.0;
-    let mut found = Vec::new();
-    for (n, &v) in x.iter().enumerate() {
-        if prev < level && v >= level {
-            found.push(n);
-        }
-        prev = v;
-    }
-    found
-}
-
 /// Echo positions relative to the first dry gate in `left[from..to]`: the
 /// rising edges of `right` after it, as offsets from that gate.
 pub fn echo_offsets(left: &[f32], right: &[f32], from: usize, to: usize) -> Vec<usize> {
-    let dry = rising_edges(&left[from..to], EDGE);
+    let dry = rises_past(&left[from..to], EDGE);
     let start = from + *dry.first().expect("a dry gate in the window");
-    rising_edges(&right[start..to], EDGE)
+    rises_past(&right[start..to], EDGE)
 }
 
 /// The first `n` repeats of a delay of `d` samples whose loop is exact.

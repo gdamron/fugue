@@ -5,11 +5,7 @@
 //! single source, drops that one cable at `BEFORE`, and compares the hash of
 //! every output sample's bits with the one recorded.
 
-#[path = "../support/signal.rs"]
-mod signal;
-
-use signal::hash as fnv;
-
+use super::signal::hash as fnv;
 use super::*;
 
 struct Case {

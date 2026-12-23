@@ -12,6 +12,10 @@ mod live;
 mod one_cell;
 #[path = "../support/pump.rs"]
 mod pump;
+#[path = "../support/document.rs"]
+mod wiring;
+
+pub use wiring::conn as wire;
 
 use std::path::Path;
 
@@ -130,10 +134,6 @@ pub fn differences(a: &[f32], b: &[f32]) -> Option<(usize, usize)> {
     let differs = |(x, y): (&f32, &f32)| x.to_bits() != y.to_bits();
     let first = a.iter().zip(b).position(differs)?;
     Some((first, a.iter().zip(b).rposition(differs).unwrap()))
-}
-
-pub fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
 }
 
 /// A clock (sixteenths at 240 bpm: 3000 frames a step) driving cell

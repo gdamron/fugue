@@ -13,7 +13,7 @@ fn every_control_starts_from_config_and_can_be_written_live() {
     let config = json!({ "mode": "stretch", "position": 0.25, "size": 0.75, "pitch": 7.0,
         "density": 0.3, "texture": 0.8, "freeze": true, "spread": 0.4, "feedback": 0.2,
         "sync": true });
-    let engine = engine(live_doc(config));
+    let engine = engine(&live_doc(config));
     let get = |key: &str| (engine.get_control("g", key)).unwrap_or_else(|e| panic!("{key}: {e}"));
     for (key, want) in [
         ("position", 0.25f32),
@@ -102,8 +102,8 @@ fn another_seed_gives_other_grains() {
 fn same_invention_renders_bit_identically_twice() {
     let doc = live_doc(json!({ "buffer_length": 1.0, "seed": 4, "density": 0.9, "spread": 1.0 }));
     let (a, b) = (
-        render(&mut engine(doc.clone()), s(2.0)),
-        render(&mut engine(doc), s(2.0)),
+        render(&mut engine(&doc.clone()), s(2.0)),
+        render(&mut engine(&doc), s(2.0)),
     );
     assert!(peak(&a.0) > 0.05, "output is silent");
     assert_eq!((bits(&a.0), bits(&a.1)), (bits(&b.0), bits(&b.1)));
@@ -186,7 +186,7 @@ fn freeze_holds_the_buffer_whatever_the_input_does() {
 /// +/-1 across live mode and freeze changes, and keeps the control values.
 #[test]
 fn live_invention_plays_and_follows_live_control_changes() {
-    let mut engine = engine(live_doc(json!({ "buffer_length": 2.0, "seed": 1 })));
+    let mut engine = engine(&live_doc(json!({ "buffer_length": 2.0, "seed": 1 })));
     let (l, r) = render(&mut engine, s(3.0));
     assert!(
         rms(&l[s(1.5)..]) > 0.01 && rms(&r[s(1.5)..]) > 0.01,

@@ -181,17 +181,9 @@ fn play(t: &Target, mode: Mode, edit: &Edit) -> Vec<f32> {
     out
 }
 
-/// Positions of the upward zero crossings in `from..to`, interpolated.
-fn upward_crossings(y: &[f32], from: usize, to: usize) -> Vec<f64> {
-    (from.max(1)..to.min(y.len()))
-        .filter(|&i| y[i - 1] < 0.0 && y[i] >= 0.0)
-        .map(|i| i as f64 - 1.0 + f64::from(-y[i - 1]) / f64::from(y[i] - y[i - 1]))
-        .collect()
-}
-
 /// Once 15 ms have passed the tone cycles at the control's frequency.
 fn rests_at_the_control_frequency(y: &[f32]) -> Result<(), String> {
-    let crossings = upward_crossings(y, BEFORE + 15 * MS, BEFORE + AFTER);
+    let crossings = upward_crossings(y, BEFORE + 15 * MS..BEFORE + AFTER);
     if crossings.len() < 4 {
         return Err(format!("only {} cycles to measure", crossings.len()));
     }

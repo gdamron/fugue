@@ -17,18 +17,22 @@
 //!
 //! Run with `cargo test --release --test filter_glide_acceptance`.
 
-use fugue::{ControlValue, RenderEngine};
 use serde_json::{json, Value};
 
+#[path = "support/document.rs"]
+mod document;
 #[path = "support/filter_rig.rs"]
 mod filter_rig;
+#[path = "support/offline.rs"]
+mod offline;
 #[path = "support/signal.rs"]
 mod signal;
 
+use document::conn;
 use filter_rig::*;
+use offline::{render, set, RATE as SR};
 use signal::*;
 
-const SR: u32 = 48_000;
 /// Samples in one millisecond.
 const MS: usize = SR as usize / 1000;
 /// A 1 kHz sine at 48 kHz peaks at sample 12 of every 48-sample period.
@@ -113,7 +117,7 @@ fn resonance_writes_do_not_click() {
 /// +/-0.87 of its peak (phase 16 and 32 of 48).
 #[test]
 fn engine_cutoff_write_does_not_click() {
-    let mut engine = engine(chain_doc(1000.0, 20.0));
+    let mut engine = offline::engine(&chain_doc(1000.0, 20.0));
     let (dry0, wet0) = render(&mut engine, SR as usize + 64);
     set(&engine, "f", "cutoff", 20000.0);
     let (dry1, wet1) = render(&mut engine, 24_064);
@@ -190,11 +194,11 @@ fn a_resonance_write_arrives_within_10_ms() {
 /// heard matches the steady level at the new cutoff.
 #[test]
 fn engine_cutoff_write_arrives_within_10_ms() {
-    let mut engine = engine(chain_doc(1000.0, 20.0));
+    let mut engine = offline::engine(&chain_doc(1000.0, 20.0));
     render(&mut engine, SR as usize / 2);
     set(&engine, "f", "cutoff", 5000.0);
     let (_, wet) = render(&mut engine, 30 * MS);
-    let mut steady = self::engine(chain_doc(1000.0, 5000.0));
+    let mut steady = offline::engine(&chain_doc(1000.0, 5000.0));
     let (_, want) = render(&mut steady, SR as usize / 2);
     let (got, want) = (peak(&wet[10 * MS..]), peak(&want[want.len() - 20 * MS..]));
     assert!(
@@ -219,10 +223,10 @@ fn writes_before_any_audio_land_at_once() {
 /// Same through the engine: a write before the first render.
 #[test]
 fn engine_write_before_first_render_lands_at_once() {
-    let mut written = engine(chain_doc(1000.0, 20.0));
+    let mut written = offline::engine(&chain_doc(1000.0, 20.0));
     set(&written, "f", "cutoff", 5000.0);
     let (_, got) = render(&mut written, SR as usize / 4);
-    let mut built = engine(chain_doc(1000.0, 5000.0));
+    let mut built = offline::engine(&chain_doc(1000.0, 5000.0));
     let (_, want) = render(&mut built, SR as usize / 4);
     assert!(peak(&want) > 0.1, "the reference is audible");
     assert!(
@@ -314,10 +318,6 @@ fn a_step_of_the_cutoff_input_is_not_smoothed() {
 
 // ---------------------------------------------------------------- engine rig
 
-fn conn(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
-
 /// A sine oscillator at `freq` dry to the left output and through lowpass
 /// `f` at `cutoff` to the right.
 fn chain_doc(freq: f64, cutoff: f64) -> Value {
@@ -334,25 +334,4 @@ fn chain_doc(freq: f64, cutoff: f64) -> Value {
             conn("f", "audio", "dac", "audio_right")
         ]
     })
-}
-
-fn engine(doc: Value) -> RenderEngine {
-    let mut engine = RenderEngine::new(SR);
-    (engine.load_json(&doc.to_string())).unwrap_or_else(|err| panic!("invention loads: {err}"));
-    engine
-}
-
-/// Renders `frames` (rounded down to the engine's 64-frame block).
-fn render(engine: &mut RenderEngine, frames: usize) -> (Vec<f32>, Vec<f32>) {
-    let frames = frames / 64 * 64;
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).expect("renders");
-    let left = out.iter().step_by(2).copied().collect();
-    let right = out.iter().skip(1).step_by(2).copied().collect();
-    (left, right)
-}
-
-fn set(engine: &RenderEngine, module: &str, key: &str, value: f32) {
-    (engine.set_control(module, key, ControlValue::from(value)))
-        .unwrap_or_else(|err| panic!("{module}.{key} accepts {value}: {err}"));
 }

@@ -6,9 +6,6 @@
 //! determinism, tape glide in the looping delay, and the declared control
 //! surface.
 //!
-//! The `granular` type is built by name, so this suite compiles before the
-//! module exists and fails at runtime until it does.
-//!
 //! Assumptions beyond the spec are marked "Assumption" on the test that makes
 //! them. The 60 s feedback renders are long by design (a stability claim).
 //! Run with `cargo test --release --test granular_acceptance`.
