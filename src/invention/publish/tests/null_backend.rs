@@ -8,7 +8,7 @@ use std::thread;
 use serde_json::json;
 
 use super::declared::dial_rig;
-use super::requests::outcomes;
+use super::requests::{outcomes, panicking};
 use super::*;
 use crate::control_request::{ControlIndex, Outcome, Request, RequestValue, RtValue, When};
 use crate::invention::publish::PendingWrite;
@@ -390,15 +390,6 @@ fn a_kept_snapshot_is_refused_once_a_null_backend_stops() {
 /// later submission is refused.
 #[test]
 fn a_settle_whose_render_panics_unwinds_rather_than_hangs() {
-    fn panics(
-        _: &mut SignalGraph,
-        _: usize,
-        _: crate::control_request::ControlIndex,
-        _: RequestValue,
-        _: &mut crate::payload::Retirer,
-    ) -> Result<(), crate::control_request::Refusal> {
-        panic!("a module panicked applying a request");
-    }
     let document = Invention::from_json(OSCILLATOR).unwrap();
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
     let ports = Arc::new(Mutex::new(module_ports(&runtime.modules)));
@@ -409,7 +400,7 @@ fn a_settle_whose_render_panics_unwinds_rather_than_hangs() {
         MasterObservers::default(),
     );
     graph.recompile();
-    graph.request_hook = Some(panics);
+    graph.request_hook = Some(panicking);
     let mut backend = NullBackend::new(SAMPLE_RATE);
     let live = LiveGraph::link(
         &mut graph,

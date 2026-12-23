@@ -191,15 +191,14 @@ impl LiveGraph {
         };
         let logged = logged_edit(&publisher, &prepared, time, beat.as_ref());
         let port = self.port();
-        // Recorded in the request log as it settles: registered under the
-        // log, locked before the submission, as a write is (see `watch`).
+        // The log is locked before the submission, as a write locks it, and
+        // until the edit is registered in it: no outcome is received first.
         let mut pending = self.pending.lock().unwrap();
         pending.settle();
         let mut submitted = (Vec::new(), false);
         // The writes are queued ahead of the edit, so the audio thread has
         // them waiting when it lands, however soon.
         let before = |id| {
-            pending.timed(id, logged);
             submitted = self.submit_chain(&mut pending, id, chain)?;
             Ok(())
         };
@@ -207,6 +206,7 @@ impl LiveGraph {
         let carried = prepared.carried();
         match publisher.publish_timed(prepared, when, ttl, parts, before) {
             Ok(id) => {
+                pending.timed(id, logged);
                 let (chained, short) = submitted;
                 publisher.chain_timed(chained);
                 authored.fold_into(&mut publisher);

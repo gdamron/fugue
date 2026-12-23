@@ -7,6 +7,7 @@ use super::*;
 use crate::control_request::{
     ControlIndex, Outcome, QueueFull, Refusal, Request, RequestId, RequestValue, RtValue, When,
 };
+use crate::payload::Retirer;
 use crate::{GraphModule, Module, ModuleBuildResult, ModuleFactory, MAX_BLOCK};
 
 /// Submits a request as a front door would: resolved and queued under the
@@ -56,6 +57,18 @@ pub(super) fn submit(
 /// Makes `rig`'s graph apply requests as input writes.
 pub(super) fn hook(rig: &mut Rig) {
     rig.graph.request_hook = Some(SignalGraph::request_as_input_write);
+}
+
+/// A request hook standing in for a module that panics applying a request,
+/// without running the panic hook.
+pub(super) fn panicking(
+    _: &mut SignalGraph,
+    _: usize,
+    _: ControlIndex,
+    _: RequestValue,
+    _: &mut Retirer,
+) -> Result<(), Refusal> {
+    std::panic::resume_unwind(Box::new("a module panicked applying a request"))
 }
 
 /// Receives the outcomes settled so far, as a front door would.

@@ -4,8 +4,11 @@
 //! undeclared control) refuses the edit with nothing queued, and every
 //! block stays allocation-, free- and lock-free.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 use super::migrated::block_with_locks_held;
 use super::request_beats::{beat_rig, level_change, outcomes_of, render_counted};
+use super::requests::{panicking, submit};
 use super::Rig;
 use crate::control_request::{Outcome, Refusal, Request, RequestId, RequestValue, RtValue, When};
 use crate::invention::publish::timed::EditTime;
@@ -142,6 +145,13 @@ fn an_edit_whose_writes_find_no_room_is_refused_with_nothing_queued() {
     let (outcomes, _) = rig.live.take_outcomes();
     let broken = Outcome::Refused(Refusal::ChainBroken);
     assert!(outcomes.iter().all(|(_, outcome)| *outcome != broken));
+
+    // Every edit still waiting as a render panics is logged refused: this
+    // one never waited.
+    rig.graph.request_hook = Some(panicking);
+    submit(&rig, "dial", LEVEL.0, 0.5, When::Now);
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.render(1))).is_err());
+    assert!(rig.live.request_log().timed_edits.is_empty());
 }
 
 #[test]
