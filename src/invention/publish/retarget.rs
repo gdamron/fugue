@@ -25,7 +25,7 @@
 
 use std::any::Any;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::change::SurfaceMap;
 use super::{PendingLog, PreparedChange, Publisher, Reclaimer, Refused};
@@ -77,7 +77,7 @@ impl Retarget {
         (targets, ramps): (Vec<String>, usize),
     ) -> Option<Recompile> {
         let directory = self.directory.upgrade()?;
-        if publisher.timed_waiting() || self.backlogged(publisher) {
+        if publisher.timed_waiting() || self.reclaimer.backlogged(publisher) {
             return None;
         }
         let mut change = super::change_against(publisher, directory, &self.requests);
@@ -120,7 +120,7 @@ impl Retarget {
         }
         // Under the publisher, as a commit records itself; the write
         // reaches the graph without a request.
-        let log = || pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let log = || PendingLog::lock(pending);
         log().edited();
         match publisher.publish(prepared) {
             Ok(published) => {
@@ -133,14 +133,6 @@ impl Retarget {
             }
             Err(Refused { error, change }) => Err((error.to_string(), Box::new(change))),
         }
-    }
-
-    /// Whether one more edit could stall with no reclaimer thread (see
-    /// `LiveGraph::backlogged`).
-    fn backlogged(&self, publisher: &Publisher) -> bool {
-        !self.reclaimer.threaded()
-            && publisher.audio_alive()
-            && super::backlogged(publisher, &self.reclaimer)
     }
 }
 

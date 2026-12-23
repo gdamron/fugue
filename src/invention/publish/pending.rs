@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use super::publisher::{OUTCOME_QUEUE_CAPACITY, QUEUE_SLOTS, WAITING_CAPACITY};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::control_request::{
     EventCursor, Outcome, OutcomeReceiver, Refusal, RequestId, RtValue, Source, Transport, When,
@@ -207,6 +207,12 @@ impl PendingLog {
             expired: VecDeque::new(),
             ended: false,
         }
+    }
+
+    /// Locks `log`, one a thread panicked holding included: the audio
+    /// thread's outcomes keep coming, and are to be settled.
+    pub(crate) fn lock(log: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        log.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Expects timed edit `id`'s outcome, never a lost write, and records

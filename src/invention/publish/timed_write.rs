@@ -207,7 +207,7 @@ impl super::LiveGraph {
     /// locks them, every outcome received first.
     pub(crate) fn check_write_times(&self, times: &[BatchTime<'_>]) -> Result<(), (usize, String)> {
         let mut publisher = self.publisher.lock().unwrap();
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = PendingLog::lock(&self.pending);
         pending.settle();
         check_times(times, (&mut publisher, &mut pending))
     }

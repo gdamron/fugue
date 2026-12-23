@@ -13,16 +13,17 @@
 //! the publication is installed at once, under the lock the render takes,
 //! rather than queued for an audio thread.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{BuiltModule, GraphChange, PreparedChange, TopologyMirror};
 use crate::invention::declared::offline_route;
 use crate::invention::graph::{Publication, SignalGraph};
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::publish::publisher::Published;
 use crate::invention::publish::rebind::{self, Packed};
 use crate::invention::publish::CancelCause;
-use crate::invention::publish::{connection_info, Committed};
+use crate::invention::publish::{Committed, Mirrors};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
 use crate::modules::control_scheduler::SurfaceDirectory;
@@ -70,7 +71,7 @@ pub(crate) fn edit_offline_adopting(
     edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
     adopt: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Result<Committed, GraphCommandError> {
-    let (directory, module_ports, state) = mirrors;
+    let (directory, _, state) = mirrors;
     let mut locked = lock_adopted(graph, settle)?;
     let (prepared, discarded) = prepare_offline(&mut locked, directory, edit);
     let prepared = match prepared {
@@ -98,11 +99,7 @@ pub(crate) fn edit_offline_adopting(
     for schedule in packed.written {
         schedule.record();
     }
-    let adopting = (&previous[..], adopt.is_some());
-    let committed = commit_mirrors(graph, adopting, prepared, (directory, module_ports, state));
-    if let Some(adopt) = adopt {
-        adopt(&mut state.lock().unwrap());
-    }
+    let committed = commit_offline(graph, previous, prepared, mirrors, adopt);
     drop(locked);
     // What the change displaced drops off the lock.
     drop(publication);
@@ -146,7 +143,7 @@ pub(crate) struct OfflinePrepared {
     /// committed.
     pub(crate) packed: Packed,
     /// The modules running as it was prepared, in order.
-    pub(crate) previous: Vec<String>,
+    pub(crate) previous: IndexSet<String>,
 }
 
 /// Prepares `edit` against `locked`, an offline render's graph, as
@@ -196,92 +193,34 @@ pub(crate) fn prepare_offline(
     (Ok(Some(prepared)), discarded)
 }
 
-/// Commits the runtime mirrors to `prepared`, now installed in `graph` in
-/// place of the modules `previous` lists, as `LiveGraph::commit_mirrors`
-/// does for a published change: surfaces of removed and replaced modules
-/// retire, built modules' surfaces route to the graph, and the module
-/// ports and runtime state follow the new topology, the retained document
-/// too unless `adopting` (the commit then adopts a document of its own).
-pub(in crate::invention::publish) fn commit_mirrors(
+/// Commits `mirrors` to `prepared`, now installed in `graph` in place of
+/// the modules `previous` lists, as a live commit does (see
+/// [`Mirrors::commit`]): built modules' surfaces route to the graph. With
+/// `retain`, it adopts that document in place of the change's own steps.
+pub(in crate::invention::publish) fn commit_offline(
     graph: &Arc<Mutex<SignalGraph>>,
-    (previous, adopting): (&[String], bool),
+    previous: IndexSet<String>,
     prepared: PreparedChange,
-    (directory, module_ports, state): OfflineMirrors<'_>,
+    (surfaces, ports, state): OfflineMirrors<'_>,
+    retain: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Committed {
     let PreparedChange { mirror, built, .. } = prepared;
-    let removed: Vec<String> = previous
-        .iter()
-        .filter(|id| !mirror.modules.contains_key(*id))
-        .cloned()
-        .collect();
-    {
-        let mut surfaces = directory.lock().unwrap();
-        for id in &removed {
-            if let Some(surface) = surfaces.shift_remove(id) {
-                surface.retire();
-            }
-        }
-        // A replaced module's surface keeps its place, as its module does.
-        for (id, module) in &built {
-            if let Some(surface) = surfaces.get(id) {
-                surface.retire();
-            }
-            match &module.surface {
-                Some(surface) => {
-                    surface.activate(offline_route(graph, id));
-                    surfaces.insert(id.clone(), surface.clone());
-                }
-                None => {
-                    surfaces.shift_remove(id);
-                }
-            }
-        }
-    }
-    *module_ports.lock().unwrap() = mirror
-        .modules
-        .iter()
-        .map(|(id, module)| (id.clone(), module.ports.clone()))
-        .collect();
-    {
-        let mut state = state.lock().unwrap();
-        for id in &removed {
-            state.modules.shift_remove(id);
-            state.written_since.forget(id);
-            state.performed.forget(id);
-            if !adopting {
-                state.document_remove_module(id);
-            }
-        }
-        for (id, module) in &built {
-            // A carried instance plays on with what was written to it.
-            if module.carried {
-                state.carry_module(id, &module.info, adopting);
-                continue;
-            }
-            state.modules.insert(id.clone(), module.info.clone());
-            state.written_since.forget(id);
-            state.performed.forget(id);
-            if !adopting {
-                state.document_upsert_module(id, &module.info, module.surface.as_ref());
-            }
-        }
-        state.connections = mirror.edges.iter().map(connection_info).collect();
-    }
-    let mut committed = Committed {
-        stopped: removed,
-        ..Committed::default()
+    let mirrors = Mirrors {
+        surfaces,
+        ports,
+        state,
     };
-    for (id, module) in built {
-        if previous.contains(&id) {
-            committed.stopped.push(id.clone());
-        }
-        if module.carried {
-            committed.carried.push(id.clone());
-        }
-        for (name, handle) in module.handles {
-            committed.handles.insert(format!("{id}.{name}"), handle);
-        }
-        committed.started.push(module.info);
-    }
-    committed
+    let route = |id: &str| offline_route(graph, id);
+    let adopting = retain.is_some();
+    mirrors.commit(
+        &mirror,
+        Published { previous, built },
+        route,
+        adopting,
+        |state| {
+            if let Some(retain) = retain {
+                retain(state);
+            }
+        },
+    )
 }

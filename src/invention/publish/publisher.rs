@@ -1,6 +1,6 @@
 //! The single control-thread publisher of a live graph's topology.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -365,6 +365,17 @@ impl Publisher {
         self.closed = true;
     }
 
+    /// Stamps `publication`, which leaves the topology as `next`, as the
+    /// one to install after the current generation. Edits install in queue
+    /// order, so the mirror is the order the audio thread will be running
+    /// when it installs this one.
+    fn stamp(&self, publication: &mut Publication, next: &TopologyMirror) {
+        publication.map_survivors(self.mirror.modules.keys().map(String::as_str));
+        publication.generation = self.generation + 1;
+        publication.note_taps = Some(self.note_keys.taps(next));
+        publication.tap_keys = Some(next.instance_keys());
+    }
+
     /// Publishes a prepared change and returns the mirror it replaced.
     ///
     /// The publication goes to the audio thread as an edit request
@@ -419,16 +430,11 @@ impl Publisher {
         let Some(mut publication) = prepared.publication.take() else {
             // An empty change publishes nothing.
             return Ok(Published {
-                previous: self.mirror.clone(),
+                previous: self.mirror.modules.keys().cloned().collect(),
                 built: prepared.built,
             });
         };
-        // Edits install in queue order, so the mirror is the order the
-        // audio thread will be running when it installs this one.
-        publication.map_survivors(self.mirror.modules.keys().map(String::as_str));
-        publication.generation = self.generation + 1;
-        publication.note_taps = Some(self.note_keys.taps(&prepared.mirror));
-        publication.tap_keys = Some(prepared.mirror.instance_keys());
+        self.stamp(&mut publication, &prepared.mirror);
         // Every request and input write tagged with the current generation
         // was queued under this lock, so before this push, whose release
         // the audio thread's pop acquires.
@@ -450,7 +456,7 @@ impl Publisher {
         let previous = std::mem::replace(&mut self.mirror, prepared.mirror);
         self.taps.close_gone(&self.mirror);
         Ok(Published {
-            previous,
+            previous: previous.modules.into_keys().collect(),
             built: prepared.built,
         })
     }
@@ -487,10 +493,11 @@ pub(crate) struct LinkEnds {
     pub(crate) taps: Arc<TapRegistry>,
 }
 
-/// What a publication replaced, for committing the runtime's other mirrors.
+/// What a publication replaced, for committing the runtime's mirrors (see
+/// `Mirrors::commit`).
 pub(crate) struct Published {
-    /// The mirror before this publication.
-    pub(crate) previous: TopologyMirror,
+    /// The modules running before it, in order.
+    pub(crate) previous: IndexSet<String>,
     /// The modules the change built (instances moved to the audio thread).
     pub(crate) built: IndexMap<String, BuiltModule>,
 }

@@ -114,10 +114,7 @@ impl Publisher {
             return refuse(error, prepared);
         }
         let mut publication = prepared.publication.take().expect("checked above");
-        publication.map_survivors(self.mirror.modules.keys().map(String::as_str));
-        publication.generation = self.generation + 1;
-        publication.note_taps = Some(self.note_keys.taps(&prepared.mirror));
-        publication.tap_keys = Some(prepared.mirror.instance_keys());
+        self.stamp(&mut publication, &prepared.mirror);
         let fate = Fate::default();
         publication.fate = Some(fate.guard());
         let mut edit = Request::edit(self.generation, Payload::owned(publication));
@@ -196,7 +193,7 @@ impl Publisher {
         Some(Adopted {
             id: waiting.id,
             published: Published {
-                previous,
+                previous: previous.modules.into_keys().collect(),
                 built: waiting.built,
             },
             retain: waiting.retain,

@@ -154,7 +154,7 @@ impl LiveGraph {
             }
             let prepared = change.prepare()?;
             // The swap's document change is the module's, which adopting
-            // it records (see `commit_mirrors`): nothing more to retain.
+            // it records (see `Mirrors::commit`): nothing more to retain.
             let committed =
                 self.commit_built_when(prepared, Some(&registry), time, ttl, |_| {}, &[]);
             match committed {
