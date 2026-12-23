@@ -10,6 +10,7 @@ use crate::control_request::{
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
+use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, ConfigKey, ConfigReader};
 use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
@@ -90,7 +91,6 @@ impl ModuleFactory for MelodyFactory {
         _sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        // A note or seed written as a fraction was held truncated.
         let reader = ConfigReader::new(TYPE_ID, config);
         let refused = |refusal: String| format!("{TYPE_ID} config {refusal}");
         let root_note = reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60);
@@ -124,15 +124,16 @@ impl ModuleFactory for MelodyFactory {
                 .parse::<usize>()
                 .map_err(|_| format!("config '{key}': invalid index"))?;
             let value = number(key, value)?;
-            match (position < MAX_DEGREES, is_weight) {
-                (false, _) => {}
+            if position >= MAX_DEGREES {
+                warn(Warning::new(format!(
+                    "{TYPE_ID} config '{key}' is past the last position, {}, so it is ignored",
+                    MAX_DEGREES - 1
+                )));
+            } else if is_weight {
+                table.set_weight(position, value);
+            } else {
                 // Through f32, as a control write takes it.
-                (true, false) => {
-                    table.set_degree(position, value as i32);
-                }
-                (true, true) => {
-                    table.set_weight(position, value);
-                }
+                table.set_degree(position, value as i32);
             }
         }
 

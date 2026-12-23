@@ -2,6 +2,7 @@
 //! does to it.
 
 use crate::control_request::{first_sample_reaching, Timeline, BEFORE_START};
+use crate::module_config::{ConfigError, ConfigReader};
 use crate::ControlValue;
 
 use super::{Clock, RESET_ON_RELOAD_KEY, TYPE_ID};
@@ -112,15 +113,9 @@ impl Timeline for Clock {
 /// Whether a reload resets a clock it keeps (config `reset_on_reload`,
 /// default false: a reload keeps the beat position, so an edit lands
 /// without a jump in the pulse).
-pub(super) fn reset_on_reload(config: &serde_json::Value) -> Result<bool, String> {
-    match config.get(RESET_ON_RELOAD_KEY.key) {
-        None | Some(serde_json::Value::Null) => Ok(false),
-        Some(serde_json::Value::Bool(reset)) => Ok(*reset),
-        Some(other) => Err(format!(
-            "{TYPE_ID} config '{}' must be true or false, not {other}",
-            RESET_ON_RELOAD_KEY.key
-        )),
-    }
+pub(super) fn reset_on_reload(config: &serde_json::Value) -> Result<bool, ConfigError> {
+    let reset = ConfigReader::new(TYPE_ID, config).boolean(&RESET_ON_RELOAD_KEY)?;
+    Ok(reset.unwrap_or(false))
 }
 
 /// The writes a reload makes to a clock it keeps: a reset when its config

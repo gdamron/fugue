@@ -1,4 +1,5 @@
 use super::*;
+use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, whole_number, ConfigReader, NumberRefusal};
 use serde_json::Value;
 use std::fmt;
@@ -46,37 +47,57 @@ impl From<String> for StepError {
 }
 
 /// The pattern a sequencer's `pattern` config holds: an array of steps, or
-/// that array as JSON text, the form a written `pattern` control records.
+/// that array as JSON text, the form a written `pattern` control records. A
+/// pattern too long for the sequencer plays its first steps, with a load
+/// warning, so that a piece saved with one still loads.
 pub(super) fn configured_pattern(value: Option<&Value>) -> Result<Vec<Step>, StepError> {
-    match value {
-        Some(Value::String(json)) => written_pattern(json),
-        other => within_limit(parse_pattern(other, "pattern")?),
+    let mut pattern = match value {
+        Some(Value::String(json)) => pattern_in(json)?,
+        other => parse_pattern(other, "pattern")?,
+    };
+    if pattern.len() > MAX_STEPS as usize {
+        warn(Warning::new(format!(
+            "step_sequencer config 'pattern' has {} steps, of which only the first {MAX_STEPS} \
+             can play; a cell of a cell_sequencer holds up to {}",
+            pattern.len(),
+            crate::modules::cell_sequencer::MAX_STEPS,
+        )));
+        pattern.truncate(MAX_STEPS as usize);
     }
+    Ok(pattern)
 }
 
 /// The pattern in the JSON text a `pattern` write carries.
 pub(super) fn written_pattern(json: &str) -> Result<Vec<Step>, StepError> {
-    let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    if !value.is_array() {
-        return Err("pattern must be an array of steps".into());
-    }
-    within_limit(parse_pattern(Some(&value), "pattern")?)
-}
-
-fn within_limit(pattern: Vec<Step>) -> Result<Vec<Step>, StepError> {
+    let pattern = pattern_in(json)?;
     if pattern.len() > MAX_STEPS as usize {
         return Err(format!("pattern may not contain more than {MAX_STEPS} steps").into());
     }
     Ok(pattern)
 }
 
+fn pattern_in(json: &str) -> Result<Vec<Step>, StepError> {
+    let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    if !value.is_array() {
+        return Err("pattern must be an array of steps".into());
+    }
+    parse_pattern(Some(&value), "pattern")
+}
+
+/// Whether `value` is an asset reference, as a config read before its assets
+/// are resolved holds.
+pub(crate) fn is_asset_reference(value: &Value) -> bool {
+    value.get("$asset").is_some()
+}
+
 /// Parses an array of steps; a refused number names its path from `name`
-/// (`pattern[3].note`). Absent, `null` or an object is no steps: an object is
-/// an asset reference in a config read before its assets are resolved.
+/// (`pattern[3].note`). Absent, `null` or an unresolved asset reference is no
+/// steps.
 pub(crate) fn parse_pattern(value: Option<&Value>, name: &str) -> Result<Vec<Step>, StepError> {
     let array = match value {
         Some(Value::Array(array)) => array,
-        None | Some(Value::Null | Value::Object(_)) => return Ok(Vec::new()),
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(value) if is_asset_reference(value) => return Ok(Vec::new()),
         Some(_) => return Err(format!("{name} must be an array of steps").into()),
     };
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::step_sequencer::factory::{
     apply_choices, GRACE_PLACEMENT as GRACE_PLACEMENT_KEY, MODE as MODE_KEY,
 };
@@ -107,7 +107,7 @@ impl ModuleFactory for CellSequencerFactory {
             (WAIT_FOR_CYCLE_END_KEY, WAIT_FOR_CYCLE_END),
             (FOLLOW_CELL_LENGTH_KEY, FOLLOW_CELL_LENGTH),
         ] {
-            if let Some(flag) = reader.boolean(&key)? {
+            if let Some(flag) = or_warn(reader.boolean(&key)) {
                 cells.publish(control, RtValue::Bool(flag));
             }
         }

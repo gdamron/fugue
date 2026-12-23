@@ -34,13 +34,13 @@ fn written_bank(json: &str) -> Result<Vec<Vec<Step>>, StepError> {
 }
 
 /// Parses an array of cells; a refused number names its path
-/// (`cells[1][3].note`). Absent, `null` or an object is an empty bank: an
-/// object is an asset reference in a config read before its assets are
-/// resolved.
+/// (`cells[1][3].note`). Absent, `null` or an unresolved asset reference is
+/// an empty bank.
 fn parse_sequence_bank(value: Option<&Value>) -> Result<Vec<Vec<Step>>, StepError> {
     let array = match value {
         Some(Value::Array(array)) => array,
-        None | Some(Value::Null | Value::Object(_)) => return Ok(Vec::new()),
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(value) if is_asset_reference(value) => return Ok(Vec::new()),
         Some(_) => return Err("cells must be an array of cells".into()),
     };
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::control_request::ControlContext;
+use crate::invention::load_warnings::collected;
 use crate::modules::seeded_stream::UNSEEDED;
 use crate::{ControlValue, ModuleBuildResult};
 
@@ -307,6 +308,20 @@ fn indexed_config_values_are_taken_as_writes_take_them() {
         serde_json::json!({ "degree.x": 3 }),
     ] {
         assert!(built(config.clone()).is_err(), "{config}");
+    }
+}
+
+#[test]
+fn a_position_past_the_last_is_ignored_with_a_warning_naming_the_limit() {
+    for key in ["degree.128", "note_weight.128"] {
+        let config = serde_json::json!({ "degrees": [0, 7], key: 5 });
+        let (built, warnings) = collected(|| built(config).unwrap());
+        assert_eq!(read(&built, "degrees"), "[0,7]".into());
+        let warning = warnings[0].to_string();
+        assert!(
+            warning.contains(key) && warning.contains("127"),
+            "{warning}"
+        );
     }
 }
 

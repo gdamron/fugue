@@ -82,7 +82,7 @@ pub(crate) mod voice;
 
 pub use factory::StepSequencerFactory;
 use grace::{MAX_GRACE_DURATION, MIN_GRACE_DURATION};
-pub(crate) use parse::{parse_pattern, parse_step, StepError};
+pub(crate) use parse::{is_asset_reference, parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
 use voice::{rises, StepCue, StepVoice};
 

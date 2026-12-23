@@ -25,6 +25,12 @@ pub(super) const ENDED: ControlIndex = ControlIndex(7);
 /// The most steps a pattern holds, and so the most `step_count` takes.
 pub(super) const MAX_STEPS: i32 = 64;
 
+/// What `mode` chooses between.
+pub(super) const MODES: &[&str] = &["loop", "one_shot"];
+
+/// What `grace_placement` chooses between.
+pub(super) const GRACE_PLACEMENTS: &[&str] = &["before", "on_beat"];
+
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(
         "root_note",
@@ -54,7 +60,7 @@ const DECLS: &[ControlDecl] = &[
     ControlDecl::payload("pattern", PatternCodec::CODEC, PATTERN_DESCRIPTION),
     ControlDecl::new(
         "mode",
-        DeclKind::Choice(&["loop", "one_shot"]),
+        DeclKind::Choice(MODES),
         RtValue::U32(0),
         "Playback mode: loop repeats; one_shot plays once and fires the ended gate",
     ),
@@ -71,7 +77,7 @@ const DECLS: &[ControlDecl] = &[
     .clamped(MIN_GRACE_DURATION, MAX_GRACE_DURATION),
     ControlDecl::new(
         "grace_placement",
-        DeclKind::Choice(&["before", "on_beat"]),
+        DeclKind::Choice(GRACE_PLACEMENTS),
         RtValue::U32(0),
         "Grace placement: before steals the previous step's tail; on_beat delays the principal",
     ),

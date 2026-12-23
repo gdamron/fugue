@@ -1,8 +1,9 @@
 //! Building a step sequencer from its config.
 
+use super::controls::{GRACE_PLACEMENTS, MODES};
 use super::*;
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::payload::Shared;
 use crate::ControlSurface;
 
@@ -57,13 +58,17 @@ pub(crate) const MODE: ConfigKey = ConfigKey::text("mode");
 pub(crate) const GRACE_PLACEMENT: ConfigKey = ConfigKey::text("grace_placement");
 
 /// Applies the choices both sequencers' configs name: `mode` and
-/// `grace_placement`.
+/// `grace_placement`. One that is not text is ignored, with a load warning.
 pub(crate) fn apply_choices(
     reader: &ConfigReader,
     surface: &DeclaredSurface,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    for key in [MODE, GRACE_PLACEMENT] {
-        if let Some(text) = reader.text(&key)? {
+    for (key, choices) in [(MODE, MODES), (GRACE_PLACEMENT, GRACE_PLACEMENTS)] {
+        let choice = reader.text(&key).map_err(|mut error| {
+            error.refusal.expected = format!("one of {}", choices.join(", "));
+            error
+        });
+        if let Some(text) = or_warn(choice) {
             surface.set_control(key.key, text.into())?;
         }
     }
