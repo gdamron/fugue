@@ -163,6 +163,70 @@ fn a_clock_sets_the_cycle_until_it_is_disconnected() {
     assert!(left <= 2, "{left} cycles at 1 Hz");
 }
 
+/// The raw envelope over `periods` periods of a 4,800-sample clock, with a
+/// trigger at each frame of `triggers` when there are any.
+fn clocked_envelope(mode: &str, periods: usize, triggers: &[usize]) -> Vec<f32> {
+    let config = serde_json::json!({ "mode": mode, "output_mode": "envelope" });
+    let mut m = contour(config);
+    m.set_input_connected(CLOCK_IN, true);
+    m.set_input_connected(TRIGGER_IN, !triggers.is_empty());
+    let mut out = Vec::new();
+    for frame in 0..periods * 4_800 {
+        m.input_block_mut(CLOCK_IN)[0] = f32::from(frame % 4_800 < 100);
+        m.input_block_mut(TRIGGER_IN)[0] = f32::from(triggers.contains(&frame));
+        m.process(1);
+        out.push(m.output_block(1)[0]);
+    }
+    out
+}
+
+#[test]
+fn a_clock_with_no_trigger_starts_an_envelope_on_each_edge() {
+    for mode in ["ad", "ar"] {
+        let out = clocked_envelope(mode, 6, &[]);
+        for edge in (2..6).map(|period| period * 4_800) {
+            assert!(out[edge] < 0.05, "{mode}: {} on the edge", out[edge]);
+            let middle = out[edge + 2_400];
+            assert!(middle > 0.95, "{mode}: {middle} in the middle");
+        }
+    }
+}
+
+#[test]
+fn a_clock_with_a_trigger_sets_only_the_envelope_s_length() {
+    let start = 3 * 4_800 + 1_000;
+    let out = clocked_envelope("ad", 7, &[start]);
+    assert!(out[..start].iter().all(|&v| v < 0.001), "it waits");
+    assert!(out[start + 2_400] > 0.95, "it peaks half a period in");
+    assert!(out[start + 4_700] > 0.01, "it lasts the period");
+    assert!(out[start + 4_810..].iter().all(|&v| v < 0.001), "it rests");
+}
+
+#[test]
+fn an_audio_range_loop_ends_its_attack_and_its_cycle_once_a_cycle() {
+    let mut m = contour(serde_json::json!({
+        "range": "audio", "output_mode": "envelope", "frequency": 480.0,
+    }));
+    let (mut last, mut rises) = ([1.0; 2], [const { Vec::new() }; 2]);
+    for frame in 0..SR as usize {
+        m.process(1);
+        for (k, last) in last.iter_mut().enumerate() {
+            let gate = m.output_block(2 + k)[0];
+            if gate > 0.5 && *last <= 0.5 {
+                rises[k].push(frame);
+            }
+            *last = gate;
+        }
+    }
+    for rises in &rises {
+        assert!((479..=480).contains(&rises.len()), "{} gates", rises.len());
+        let apart = rises.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(apart.clone().all(|n| (99..=101).contains(&n)));
+    }
+    let apart = rises[0][100].abs_diff(rises[1][100]);
+    assert!((45..=55).contains(&apart), "{apart} samples apart");
+}
+
 /// Each modulation input does what moving its control does, scaled by its
 /// depth; one that is not a number moves nothing.
 #[test]

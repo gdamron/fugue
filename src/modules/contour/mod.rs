@@ -23,16 +23,20 @@ use crate::{Module, MAX_BLOCK};
 
 use super::ports::{InputPorts, OutputPorts};
 
+use self::clock_follower::ClockFollower;
 use self::controls::{
     FREQUENCY, FREQUENCY_MOD_DEPTH, MODE, OUTPUT_MODE, RANGE, SHAPE, SHAPE_MOD_DEPTH, SHIFT, SLOPE,
     SLOPE_MOD_DEPTH, SMOOTHNESS, SMOOTHNESS_MOD_DEPTH, TABLE,
 };
 use self::generator::{Modes, Params};
-use self::ramp::{ClockFollower, CHANNELS};
+use self::modes::{OutputMode, RampMode, Range};
+use self::ramp::CHANNELS;
 use self::voice::{Sense, Voice};
 
+mod clock_follower;
 mod controls;
 mod generator;
+mod modes;
 mod ramp;
 mod ratios;
 mod shaper;
@@ -82,7 +86,7 @@ impl ModuleFactory for ContourFactory {
         crate::PortDescriptions {
             inputs: &[
                 ("trigger", "Gate: a rising edge starts an ad envelope or restarts a loop; an ar envelope rises while it is high"),
-                ("clock", "Gate: each rising edge restarts the cycle, which lasts as long as the time between the last two"),
+                ("clock", "Gate: the time between its last two rising edges is the cycle's length. Each edge restarts a loop, and starts an ad or ar envelope while no trigger is patched"),
                 ("frequency", "Cycles per second; while connected it replaces the control"),
                 ("frequency_mod", "Added to the frequency, frequency_mod_depth Hz per unit"),
                 ("shape_mod", "Added to shape, scaled by shape_mod_depth"),
@@ -130,10 +134,10 @@ impl ModuleFactory for ContourFactory {
 /// # Inputs
 /// - `trigger`: a rising edge starts an `ad` envelope or restarts a loop;
 ///   in `ar` it is the gate
-/// - `clock`: rising edges set the cycle: each restarts it, and the time
-///   between the last two is its length (until two have arrived,
-///   `frequency` rules). With `trigger` unpatched, each edge also starts
-///   an `ad` or `ar` envelope
+/// - `clock`: the time between its last two rising edges is the cycle's
+///   length (until two have arrived, `frequency` rules). Each edge
+///   restarts a loop, and starts an `ad` or `ar` envelope while `trigger`
+///   is unpatched
 /// - `frequency`: cycles per second; when patched it overrides the control
 /// - `frequency_mod`: added to the frequency, in units of
 ///   `frequency_mod_depth` Hz
@@ -387,30 +391,15 @@ impl Module for Contour {
             (SLOPE_MOD_DEPTH, RtValue::F32(v)) => self.slope_mod_depth = v,
             (SMOOTHNESS_MOD_DEPTH, RtValue::F32(v)) => self.smoothness_mod_depth = v,
             (MODE, RtValue::U32(position)) => {
-                modes.ramp = match position {
-                    0 => RampMode::Ad,
-                    1 => RampMode::Looping,
-                    2 => RampMode::Ar,
-                    _ => return Err(Refusal::Invalid),
-                };
+                modes.ramp = RampMode::from_position(position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             (RANGE, RtValue::U32(position)) => {
-                modes.range = match position {
-                    0 => Range::Control,
-                    1 => Range::Audio,
-                    _ => return Err(Refusal::Invalid),
-                };
+                modes.range = Range::from_position(position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             (OUTPUT_MODE, RtValue::U32(position)) => {
-                modes.output = match position {
-                    0 => OutputMode::Envelope,
-                    1 => OutputMode::Amplitude,
-                    2 => OutputMode::Phase,
-                    3 => OutputMode::Ratio,
-                    _ => return Err(Refusal::Invalid),
-                };
+                modes.output = OutputMode::from_position(position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             _ => return Err(Refusal::Unsupported),
@@ -429,38 +418,4 @@ impl Module for Contour {
     fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
         local_set(self, key, value)
     }
-}
-
-/// How the ramp runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RampMode {
-    /// Attack then decay, once per trigger.
-    Ad,
-    /// Cycles continuously.
-    Looping,
-    /// Attack while the gate is high, release when it falls.
-    Ar,
-}
-
-/// The speed the ramp is tuned for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Range {
-    /// Envelopes and LFOs: asymmetric attack-decay curves.
-    Control,
-    /// Oscillators: band-limited, with symmetric curves.
-    Audio,
-}
-
-/// What the four outputs carry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OutputMode {
-    /// The shaped ramp, the raw ramp, and end-of-attack and end-of-cycle
-    /// gates.
-    Envelope,
-    /// One ramp panned across the outputs.
-    Amplitude,
-    /// Copies offset in phase (or, for envelopes, in slope).
-    Phase,
-    /// Copies at related frequencies.
-    Ratio,
 }

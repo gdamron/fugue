@@ -75,6 +75,18 @@ mod tests {
     }
 
     #[test]
+    fn independent_tosses_a_coin_for_each_gate() {
+        for (coins, fired) in [
+            ([0.2, 0.2], [true, true]),
+            ([0.2, 0.8], [true, false]),
+            ([0.8, 0.2], [false, true]),
+            ([0.8, 0.8], [false, false]),
+        ] {
+            assert_eq!(fires(Mode::Independent, 0.5, coins, 0), fired);
+        }
+    }
+
+    #[test]
     fn divider_keeps_its_strong_beats_at_any_bias() {
         for bias in [0.0, 0.5, 0.9] {
             assert_eq!(fires(Mode::Divider, bias, [0.999, 0.999], 0), [true, false]);
