@@ -1,16 +1,23 @@
 //! Invention system for building and running modular synthesis setups.
 //!
-//! This module provides infrastructure for creating modular synthesis inventions
-//! from JSON definitions, building the signal processing graph, and managing
-//! runtime execution.
+//! An invention is a JSON document naming modules and the connections
+//! between them. A builder turns one into a graph, which plays live on an
+//! audio device or renders offline, and can be controlled and edited as it
+//! plays.
 //!
 //! # Components
 //!
-//! - [`mod@format`] - JSON invention format definitions
-//! - [`builder`] - Invention construction and validation
-//! - [`runtime`] - Invention execution and control
-//! - [`graph`] - Signal processing graph (pull-based)
-//! - [`handles`] - Runtime control handles
+//! - [`mod@format`] - the document; [`file`] and [`save`] read and write it
+//! - [`builder`] - builds and checks a document's modules and connections
+//! - [`development`] - an invention used as a module inside another
+//! - [`graph`] - the signal processing graph, rendered a block at a time in
+//!   an order compiled from its connections
+//! - [`runtime`] - live playback; [`render`] - offline rendering
+//! - [`orchestration`] - the calls both answer; [`state`] - what they report
+//! - [`reload`] - replacing the document under a playing graph
+//! - [`request_log`] - what a session played, for an exact replay
+//! - [`notes`], [`taps`], [`preview`] - what sounds, and what will
+//! - [`score`] - a piece's written notes, apart from how they are played
 
 pub(crate) mod audio_assets;
 pub(crate) mod authored_document;

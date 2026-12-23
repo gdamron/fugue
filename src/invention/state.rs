@@ -75,9 +75,14 @@ pub struct RuntimeStatus {
     /// resumed. Left out on the wire while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// Frames per second the graph renders at.
     pub sample_rate: u32,
+    /// Modules in the graph, a development instance counting as one.
     pub module_count: usize,
+    /// Connections between those modules.
     pub connection_count: usize,
+    /// What the audio device reports of its stream; `None` where no device
+    /// plays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<AudioDiagnosticsSnapshot>,
     /// Where saving the daemon session stands. Filled in by a daemon; `None`
@@ -104,9 +109,14 @@ impl RuntimeStatus {
 /// Authoritative runtime-owned snapshot of modules, connections, and status.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeState {
+    /// The graph's modules by id, in document order.
     pub modules: IndexMap<String, RuntimeModuleInfo>,
+    /// The connections between them.
     pub connections: Vec<RuntimeConnectionInfo>,
+    /// Frames per second the graph renders at.
     pub sample_rate: u32,
+    /// Whether the piece's stream has started (see
+    /// [`RuntimeStatus::running`]).
     pub running: bool,
     /// Whether the piece is paused, as last requested (see
     /// [`RuntimeStatus::paused`]).
@@ -236,6 +246,11 @@ impl AuthoredLog {
 }
 
 impl RuntimeState {
+    /// What the load reported without refusing, each naming its module.
+    pub(crate) fn warning_texts(&self) -> Vec<String> {
+        self.load_warnings.iter().map(ToString::to_string).collect()
+    }
+
     /// Builds a summary view suitable for tooling and scripting APIs.
     pub fn status(&self) -> RuntimeStatus {
         RuntimeStatus {

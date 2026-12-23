@@ -69,12 +69,7 @@ impl InventionRuntime {
     /// What building it set aside without refusing it, each naming the
     /// module it is in; empty when it set nothing aside.
     pub fn load_warnings(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
-        state
-            .load_warnings
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        self.state.lock().unwrap().warning_texts()
     }
 
     /// Starts audio playback using the default AudioDriver.

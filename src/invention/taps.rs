@@ -194,8 +194,7 @@ impl OutputTap {
     /// Moves every bin the audio thread sent since the last call onto the
     /// pending ones, oldest last, and returns whether the tap is still
     /// open: false once an edit removed or rebuilt its module, or the
-    /// invention stopped. Control
-    /// thread; never blocks the audio thread.
+    /// invention stopped. Control thread; never blocks the audio thread.
     fn take_bins(&mut self) -> bool {
         let registry = &*self.registry;
         let slots = registry.slots.lock().unwrap_or_else(|e| e.into_inner());

@@ -27,18 +27,8 @@ pub(crate) struct Warning {
 }
 
 impl Warning {
-    /// A warning about the document itself rather than a module in it.
-    pub(crate) fn of_document(message: String) -> Self {
-        Self {
-            modules: Vec::new(),
-            refused: None,
-            message,
-        }
-    }
-}
-
-impl Warning {
-    /// A warning about the module being built.
+    /// A warning about the document itself, or about the module being
+    /// built, which the build names as it collects it.
     pub(crate) fn new(message: String) -> Self {
         Self {
             modules: Vec::new(),

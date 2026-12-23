@@ -191,12 +191,7 @@ impl RenderEngine {
     /// it sets aside in its own [`ReloadReport::warnings`](crate::ReloadReport::warnings)
     /// and leaves this as the load left it.
     pub fn load_warnings(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
-        state
-            .load_warnings
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        self.state.lock().unwrap().warning_texts()
     }
 
     /// Loads an invention from JSON text.

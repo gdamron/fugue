@@ -304,9 +304,11 @@ pub struct DevelopmentControl {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ControlRange {
-    /// The lower limit, in the control's units.
+    /// The lower limit, in the control's units. In a `target_range`, where
+    /// the `range`'s `min` lands, which may be above `max`.
     pub min: f64,
-    /// The upper limit, in the control's units.
+    /// The upper limit, in the control's units, or where the `range`'s `max`
+    /// lands.
     pub max: f64,
 }
 

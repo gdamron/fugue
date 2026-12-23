@@ -1,3 +1,14 @@
+//! A development played as a module: an instance of an invention, its graph
+//! enclosed, with the ports and controls its definition exposes.
+//!
+//! Building an instance compiles the definition's modules and connections
+//! into a graph of its own. Each block, the instance copies its input ports
+//! into that graph, processes it, and reads its output ports back, so the
+//! graph around it sees one module. Its exposed controls reach the inner
+//! modules' (see `declared_controls`), and it may play several voices of one
+//! definition (see `voices`), rest while they are silent (see `rest`), and
+//! hand what is sounding to the instance that replaces it (see `carry`).
+
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::factory::GraphModule;
 use crate::invention::graph::RoutingConnection;

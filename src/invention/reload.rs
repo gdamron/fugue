@@ -49,7 +49,9 @@ pub struct ReloadReport {
     /// previous value, and the retained document records that value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls_failed: Vec<ControlFailure>,
+    /// Connections the document has that the graph did not.
     pub connections_added: usize,
+    /// Connections the graph had that the document does not.
     pub connections_removed: usize,
     /// Modules untouched by the diff; they keep their phase and state.
     pub unchanged: usize,
@@ -65,7 +67,9 @@ pub struct ReloadReport {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ControlFailure {
+    /// The module whose control it is.
     pub module_id: String,
+    /// The control's key.
     pub key: String,
     /// The module's reason, cut to at most 256 bytes on a UTF-8 character
     /// boundary.
@@ -116,8 +120,8 @@ impl RunningInvention {
     /// everything else keeps its state. A config change expressible as
     /// controls is validated with the rest and written to the surviving
     /// module right after publication (an undeclared control's value may be
-    /// heard up to one block before the new topology); one that still fails when written is listed
-    /// in [`ReloadReport::controls_failed`].
+    /// heard up to one block before the new topology); one that still fails
+    /// when written is listed in [`ReloadReport::controls_failed`].
     ///
     /// When another edit (a script's, say) changes the graph while the
     /// reload is planned or prepared, the reload is planned and prepared

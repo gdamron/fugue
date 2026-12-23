@@ -198,11 +198,7 @@ impl InventionBuilder {
         // The controls the piece asks to show are read against what was
         // built, so a development's exposed controls count as its own.
         invention.refuse_unreadable_shown(&control_surfaces)?;
-        warnings.extend(
-            unplaced
-                .into_iter()
-                .map(super::load_warnings::Warning::of_document),
-        );
+        warnings.extend(unplaced.into_iter().map(super::load_warnings::Warning::new));
         // A build nested in a development's reports through the module it
         // builds (see `load_warnings`); the outermost one says them.
         if !super::load_warnings::collecting() {
