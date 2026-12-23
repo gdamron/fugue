@@ -143,6 +143,13 @@ pub(super) fn add_to_linker(linker: &mut Linker<HostState>) -> wasmtime::Result<
 
 #[cfg(test)]
 mod tests {
+    use wasmtime::component::Resource;
+    use wasmtime_wasi::filesystem::WasiFilesystemView;
+    use wasmtime_wasi::p2::bindings::sync::filesystem::preopens::Host;
+    use wasmtime_wasi::p2::bindings::sync::filesystem::types::{
+        Descriptor, DescriptorFlags, HostDescriptor, OpenFlags, PathFlags,
+    };
+
     use super::*;
     use crate::pkg::{Author, EntrySpec, PackageKind, Requires, Target};
 
@@ -190,6 +197,62 @@ mod tests {
     fn host_state_accepts_random_and_time_without_extra_grants() {
         let manifest = manifest_with_caps(vec!["random".to_string(), "time".to_string()]);
         HostState::from_manifest(&manifest).expect("random/time capabilities are valid");
+    }
+
+    /// A module under `capability`, and the folders it was given.
+    fn given(capability: String) -> (HostState, Vec<Resource<Descriptor>>) {
+        let manifest = manifest_with_caps(vec![capability]);
+        let mut state = HostState::from_manifest(&manifest).unwrap();
+        let folders = state.filesystem().get_directories().unwrap();
+        (
+            state,
+            folders.into_iter().map(|(folder, _)| folder).collect(),
+        )
+    }
+
+    /// Whether the module can open `path`, under its one folder, to do what
+    /// `create` and `flags` ask.
+    fn opens(capability: &str, path: &str, create: OpenFlags, flags: DescriptorFlags) -> bool {
+        let (mut state, mut folders) = given(capability.to_string());
+        let folder = folders.pop().unwrap();
+        assert!(folders.is_empty(), "one capability gives one folder");
+        let follow = PathFlags::SYMLINK_FOLLOW;
+        (state.filesystem())
+            .open_at(folder, follow, path.to_string(), create, flags)
+            .is_ok()
+    }
+
+    #[test]
+    fn a_folder_is_read_under_both_file_capabilities_and_written_under_one() {
+        let files = tempfile::tempdir().unwrap();
+        let shared = files.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::write(shared.join("inside"), "in").unwrap();
+        std::fs::write(files.path().join("outside"), "out").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../outside", shared.join("link")).unwrap();
+        let outside = files.path().join("outside").display().to_string();
+
+        for (operation, writes) in [("read", false), ("write", true)] {
+            let capability = format!("fs:{operation}:{}", shared.display());
+            let opens = |path: &str, create, flags| opens(&capability, path, create, flags);
+            let (none, read) = (OpenFlags::empty(), DescriptorFlags::READ);
+            assert!(opens("inside", none, read), "{operation}");
+            assert_eq!(opens("inside", none, DescriptorFlags::WRITE), writes);
+            assert_eq!(
+                opens("made", OpenFlags::CREATE, DescriptorFlags::WRITE),
+                writes
+            );
+            assert_eq!(shared.join("made").exists(), writes);
+            for path in ["../outside", "link", outside.as_str()] {
+                assert!(!opens(path, none, read), "{operation} {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_module_without_a_file_capability_is_given_no_folder() {
+        assert!(given("time".to_string()).1.is_empty());
     }
 
     /// A guest whose `emit(index, len)` export calls `emit-output` with the
