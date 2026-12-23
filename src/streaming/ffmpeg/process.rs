@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -57,25 +57,8 @@ impl EncoderSession for FfmpegSession {
 }
 
 fn start_session(shared: Arc<FfmpegStreamBackend>) -> Result<FfmpegSession, String> {
-    let audio_listener =
-        TcpListener::bind(("127.0.0.1", 0)).map_err(|err| format!("audio bind failed: {err}"))?;
-    let video_listener =
-        TcpListener::bind(("127.0.0.1", 0)).map_err(|err| format!("video bind failed: {err}"))?;
-    audio_listener
-        .set_nonblocking(true)
-        .map_err(|err| format!("audio listener nonblocking failed: {err}"))?;
-    video_listener
-        .set_nonblocking(true)
-        .map_err(|err| format!("video listener nonblocking failed: {err}"))?;
-
-    let audio_port = audio_listener
-        .local_addr()
-        .map_err(|err| err.to_string())?
-        .port();
-    let video_port = video_listener
-        .local_addr()
-        .map_err(|err| err.to_string())?
-        .port();
+    let (audio_listener, audio_port) = listen("audio")?;
+    let (video_listener, video_port) = listen("video")?;
     let spec = FfmpegCommandSpec::for_ports(&shared.config, audio_port, video_port);
 
     let mut child = Command::new(&spec.program)
@@ -87,54 +70,71 @@ fn start_session(shared: Arc<FfmpegStreamBackend>) -> Result<FfmpegSession, Stri
         .map_err(|err| format!("failed to spawn ffmpeg '{}': {err}", spec.program))?;
 
     let stderr_reader = child.stderr.take().map(|stderr| {
-        let reader_shared = shared.clone();
-        thread::spawn(move || {
-            let mut stderr = BufReader::new(stderr);
-            let mut line = Vec::with_capacity(1024);
-            loop {
-                line.clear();
-                match stderr.read_until(b'\n', &mut line) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        reader_shared.append_stderr(&line);
-                        let line = String::from_utf8_lossy(&line);
-                        let line = redact_stream_url(line.into_owned(), &reader_shared.config.url);
-                        eprint!("ffmpeg stderr: {line}");
-                    }
-                    Err(_) => break,
-                }
-            }
-        })
+        let shared = shared.clone();
+        thread::spawn(move || keep_stderr(stderr, &shared))
     });
 
-    let (audio, video) = accept_input_streams(&mut child, &audio_listener, &video_listener)?;
-    audio
-        .set_nonblocking(false)
-        .map_err(|err| format!("audio stream blocking mode failed: {err}"))?;
-    video
-        .set_nonblocking(false)
-        .map_err(|err| format!("video stream blocking mode failed: {err}"))?;
-    let write_timeout = Some(Duration::from_secs(2));
-    audio
-        .set_write_timeout(write_timeout)
-        .map_err(|err| format!("audio stream write timeout failed: {err}"))?;
-    video
-        .set_write_timeout(write_timeout)
-        .map_err(|err| format!("video stream write timeout failed: {err}"))?;
-    audio
-        .set_nodelay(true)
-        .map_err(|err| format!("audio stream nodelay failed: {err}"))?;
-    video
-        .set_nodelay(true)
-        .map_err(|err| format!("video stream nodelay failed: {err}"))?;
+    match connect_inputs(&mut child, &audio_listener, &video_listener) {
+        Ok((audio, video)) => Ok(FfmpegSession {
+            shared,
+            child,
+            audio,
+            video,
+            stderr_reader,
+        }),
+        Err(err) => {
+            // Dropping a child leaves it running beside the next session's.
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(err)
+        }
+    }
+}
 
-    Ok(FfmpegSession {
-        shared,
-        child,
-        audio,
-        video,
-        stderr_reader,
-    })
+/// A local listener that accepts without waiting, and its port.
+fn listen(name: &str) -> Result<(TcpListener, u16), String> {
+    let bind = || {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        Ok((listener, port))
+    };
+    bind().map_err(|err: io::Error| format!("{name} listener failed: {err}"))
+}
+
+/// Waits for ffmpeg to open both inputs, then sets them up for writing.
+fn connect_inputs(
+    child: &mut Child,
+    audio_listener: &TcpListener,
+    video_listener: &TcpListener,
+) -> Result<(TcpStream, TcpStream), String> {
+    let (audio, video) = accept_input_streams(child, audio_listener, video_listener)?;
+    for (name, stream) in [("audio", &audio), ("video", &video)] {
+        stream
+            .set_nonblocking(false)
+            .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(2))))
+            .and_then(|()| stream.set_nodelay(true))
+            .map_err(|err| format!("{name} stream setup failed: {err}"))?;
+    }
+    Ok((audio, video))
+}
+
+/// Keeps what ffmpeg writes to stderr for diagnostics, and echoes it.
+fn keep_stderr(stderr: ChildStderr, shared: &FfmpegStreamBackend) {
+    let mut stderr = BufReader::new(stderr);
+    let mut line = Vec::with_capacity(1024);
+    while stderr
+        .read_until(b'\n', &mut line)
+        .is_ok_and(|read| read > 0)
+    {
+        shared.append_stderr(&line);
+        let text = String::from_utf8_lossy(&line).into_owned();
+        eprint!(
+            "ffmpeg stderr: {}",
+            redact_stream_url(text, &shared.config.url)
+        );
+        line.clear();
+    }
 }
 
 fn accept_input_streams(
@@ -148,21 +148,20 @@ fn accept_input_streams(
 
     while audio.is_none() || video.is_none() {
         if Instant::now() >= deadline {
-            let _ = child.kill();
             return Err("ffmpeg did not connect raw audio/video inputs in time".to_string());
         }
 
         if audio.is_none() {
             match audio_listener.accept() {
                 Ok((stream, _)) => audio = Some(stream),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
                 Err(err) => return Err(format!("audio accept failed: {err}")),
             }
         }
         if video.is_none() {
             match video_listener.accept() {
                 Ok((stream, _)) => video = Some(stream),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
                 Err(err) => return Err(format!("video accept failed: {err}")),
             }
         }

@@ -14,44 +14,42 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::module_config::ConfigKey;
 use crate::modules::dac::{finite_or_silence, soft_clip};
 use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
+use crate::streaming::video::VideoPlaybackHandle;
 use crate::{Module, SinkModule, MAX_BLOCK};
 
-#[cfg(not(target_arch = "wasm32"))]
+mod config;
 mod native;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod stream_tests;
 
-#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use config::with_stream_keys;
+pub use config::RtmpSinkConfig;
 use native::SharedHandle;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use native::RtmpSinkConfig;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::CONFIG_KEYS as RTMP_CONFIG_KEYS;
+const TYPE_ID: &str = "rtmp_sink";
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Factory for the `rtmp_sink` module type.
 pub struct RtmpSinkFactory;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ModuleFactory for RtmpSinkFactory {
     fn build_for_inspection(
         &self,
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        RtmpSinkConfig::from_json(config, sample_rate)?;
+        RtmpSinkConfig::from_json(TYPE_ID, config, sample_rate)?;
         Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
     fn type_id(&self) -> &'static str {
-        "rtmp_sink"
+        TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        let keys = native::CONFIG_KEYS;
-        &keys[..keys.len() - 3]
+    fn config_keys(&self) -> &'static [ConfigKey] {
+        config::RTMP_KEYS
     }
 
     fn build(
@@ -85,6 +83,7 @@ impl ModuleFactory for RtmpSinkFactory {
     }
 }
 
+/// A tap that passes its audio through and streams it with video over RTMP.
 pub struct RtmpSink {
     inputs: StereoSinkInputs,
     outputs: StereoSinkOutputs,
@@ -96,16 +95,24 @@ pub struct RtmpSink {
     non_finite_samples: u64,
 }
 
+/// What a stream has delivered so far.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RtmpSinkStats {
+    /// Audio frames handed to the encoder.
     pub audio_frames_sent: usize,
+    /// Audio frames dropped because the encoder fell behind.
     pub audio_frames_dropped: usize,
+    /// Video frames handed to the encoder.
     pub video_frames_sent: usize,
+    /// Video frames dropped because the encoder fell behind.
     pub video_frames_dropped: usize,
+    /// Times the encoder was started again after it failed.
     pub restarts: usize,
+    /// The latest failure, with the stream's address and key removed.
     pub last_error: Option<String>,
 }
 
+/// Control over a running stream from any thread but the audio thread.
 #[derive(Clone)]
 pub struct RtmpSinkHandle {
     shared: SharedHandle,
@@ -126,11 +133,13 @@ impl RtmpSink {
         (sink, handle)
     }
 
+    /// The same sink, playing what it streams or not.
     pub fn with_monitor(mut self, monitor: bool) -> Self {
         self.monitor = monitor;
         self
     }
 
+    /// The same sink, soft-clipping the streamed audio or not.
     pub fn with_soft_clip(mut self, soft_clip: bool) -> Self {
         self.soft_clip = soft_clip;
         self
@@ -216,27 +225,35 @@ impl RtmpSinkHandle {
 
     /// Returns whether this sink was configured with a background video.
     pub fn has_background_video(&self) -> bool {
-        self.shared.has_background_video()
+        self.shared.background_video().is_some()
     }
 
     /// Starts or resumes background video playback.
     pub fn play_background_video(&self) -> Result<(), String> {
-        self.shared.play_background_video()
+        self.background_video()?.play();
+        Ok(())
     }
 
     /// Pauses background video playback without affecting audio streaming.
     pub fn pause_background_video(&self) -> Result<(), String> {
-        self.shared.pause_background_video()
+        self.background_video()?.pause();
+        Ok(())
     }
 
     /// Rewinds the background video and resumes playback from its first frame.
     pub fn restart_background_video(&self) -> Result<(), String> {
-        self.shared.restart_background_video()
+        self.background_video()?.restart();
+        Ok(())
     }
 
     /// Enables or disables looping at the next end-of-file boundary.
     pub fn set_background_video_loop(&self, enabled: bool) -> Result<(), String> {
-        self.shared.set_background_video_loop(enabled)
+        self.background_video()?.set_loop_enabled(enabled);
+        Ok(())
+    }
+
+    fn background_video(&self) -> Result<&VideoPlaybackHandle, String> {
+        (self.shared.background_video()).ok_or_else(|| "this stream has no background video".into())
     }
 
     /// Stops workers, drains the streaming backend, and returns final statistics.

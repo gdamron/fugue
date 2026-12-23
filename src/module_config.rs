@@ -273,6 +273,11 @@ impl<'a> ConfigReader<'a> {
         }
     }
 
+    /// The module type the config is for.
+    pub fn module_type(&self) -> &'a str {
+        self.module_type
+    }
+
     /// The value at `key`, or `None` when it is absent or `null`.
     pub fn get(&self, key: &str) -> Option<&'a Value> {
         self.config.get(key).filter(|value| !value.is_null())

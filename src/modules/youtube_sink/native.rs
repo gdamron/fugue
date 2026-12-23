@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value};
 
+use super::TYPE_ID;
 use crate::modules::rtmp_sink::{RtmpSink, RtmpSinkConfig, RtmpSinkHandle};
 use crate::streaming::ffmpeg::FfmpegStreamBackend;
 
@@ -17,6 +18,8 @@ pub(super) fn build(
     RtmpSink::new_native_with_options(config, true, true)
 }
 
+/// The sink's config with YouTube's defaults and its stream key, which `env`
+/// looks up by variable name.
 pub(super) fn from_json_with_env(
     config: &Value,
     sample_rate: u32,
@@ -69,35 +72,25 @@ pub(super) fn from_json_with_env(
         "url".to_string(),
         Value::String(format!("{server_url}/{}", stream_key.trim())),
     );
-    if !mapped.contains_key("width")
-        && !mapped.contains_key("height")
-        && !mapped.contains_key("resolution")
+    if !["width", "height", "resolution"]
+        .iter()
+        .any(|key| mapped.contains_key(*key))
     {
-        mapped.insert(
-            "resolution".to_string(),
-            Value::String("1920x1080".to_string()),
-        );
+        mapped.insert("resolution".to_string(), "1920x1080".into());
     }
-    mapped
-        .entry("fps".to_string())
-        .or_insert_with(|| Value::from(30));
-    mapped
-        .entry("video_encoder".to_string())
-        .or_insert_with(|| Value::String("libx264".to_string()));
-    mapped
-        .entry("audio_encoder".to_string())
-        .or_insert_with(|| Value::String("aac".to_string()));
-    mapped
-        .entry("video_bitrate".to_string())
-        .or_insert_with(|| Value::from(10_000));
-    mapped
-        .entry("audio_bitrate".to_string())
-        .or_insert_with(|| Value::from(128));
-    mapped
-        .entry("gop_duration".to_string())
-        .or_insert_with(|| Value::from(2));
+    let defaults: [(&str, Value); 6] = [
+        ("fps", 30.into()),
+        ("video_encoder", "libx264".into()),
+        ("audio_encoder", "aac".into()),
+        ("video_bitrate", 10_000.into()),
+        ("audio_bitrate", 128.into()),
+        ("gop_duration", 2.into()),
+    ];
+    for (key, value) in defaults {
+        mapped.entry(key).or_insert(value);
+    }
 
-    RtmpSinkConfig::from_json_as("youtube_sink", &Value::Object(mapped), sample_rate)
+    RtmpSinkConfig::from_json(TYPE_ID, &Value::Object(mapped), sample_rate)
 }
 
 fn optional_nonempty_string(
