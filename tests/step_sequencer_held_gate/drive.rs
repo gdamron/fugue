@@ -1,57 +1,12 @@
-//! The `StepSequencer` module driven sample by sample through its public
-//! `Module` API, for clocks that change tempo or stop, resets and pattern
-//! writes landing at exact moments.
+//! The `StepSequencer` module when its clock changes tempo or stops, and
+//! when resets and pattern writes land at exact moments.
 
 use fugue::modules::{Step, StepSequencer};
-use fugue::Module;
 
-/// One step is 100 samples at 1 kHz.
-const RATE: u32 = 1_000;
-const D: usize = 100;
-/// The clock input stays high this long after each edge.
-const PULSE: usize = 10;
+#[path = "../support/held_gate.rs"]
+mod held_gate;
 
-/// What the sequencer put out on each sample.
-struct Trace {
-    gate: Vec<f32>,
-    frequency: Vec<f32>,
-    velocity: Vec<f32>,
-}
-
-/// Plays `seq` for `total` samples with clock edges at `edges`, calling
-/// `event(sample, seq)` before each sample is processed (to write a
-/// pattern, say), and raising `reset` at `reset_at`.
-fn drive(
-    seq: &mut StepSequencer,
-    edges: &[usize],
-    reset_at: Option<usize>,
-    total: usize,
-    mut event: impl FnMut(usize, &mut StepSequencer),
-) -> Trace {
-    let mut trace = Trace {
-        gate: Vec::with_capacity(total),
-        frequency: Vec::with_capacity(total),
-        velocity: Vec::with_capacity(total),
-    };
-    for t in 0..total {
-        event(t, seq);
-        let clock = edges.iter().any(|&e| t >= e && t < e + PULSE);
-        seq.set_input("clock", if clock { 1.0 } else { 0.0 })
-            .unwrap();
-        let reset = reset_at.is_some_and(|r| t >= r && t < r + PULSE);
-        seq.set_input("reset", if reset { 1.0 } else { 0.0 })
-            .unwrap();
-        seq.process(1);
-        trace.gate.push(seq.get_output("gate").unwrap());
-        trace.frequency.push(seq.get_output("frequency").unwrap());
-        trace.velocity.push(seq.get_output("velocity").unwrap());
-    }
-    trace
-}
-
-fn every(step: usize, count: usize) -> Vec<usize> {
-    (0..count).map(|k| k * step).collect()
-}
+use held_gate::{assert_level, drive, drive_with, steady, D, RATE};
 
 fn with_velocity(offset: i8, velocity: f32) -> Step {
     let mut step = Step::note(offset);
@@ -81,13 +36,6 @@ fn sequencer(pattern: Vec<Step>) -> StepSequencer {
         .with_pattern(pattern)
 }
 
-fn assert_level(gate: &[f32], range: std::ops::Range<usize>, high: bool, what: &str) {
-    if let Some(i) = range.clone().find(|&i| (gate[i] > 0.5) != high) {
-        let level = if high { "high" } else { "low" };
-        panic!("{what}: the gate should be {level} over {range:?} but is not at sample {i}");
-    }
-}
-
 /// Frequency and velocity hold, unchanged, from the note's
 /// attack through its held steps.
 #[test]
@@ -99,8 +47,8 @@ fn frequency_and_velocity_hold_through_held_steps() {
         Step::held(),
         Step::rest(),
     ]);
-    let edges = every(D, 12);
-    let trace = drive(&mut seq, &edges, None, 11 * D, |_, _| {});
+    let edges = steady(11 * D);
+    let trace = drive(&mut seq, &edges, 11 * D);
     for pass in 0..2 {
         let note = edges[5 * pass + 1];
         let end = edges[5 * pass + 4] - 1;
@@ -123,8 +71,8 @@ fn frequency_and_velocity_hold_through_held_steps() {
 fn reset_releases_a_bridged_gate() {
     for reset in [D + D / 2, 2 * D + D / 2] {
         let mut seq = sequencer(held_run_pattern());
-        let edges = every(D, 10);
-        let trace = drive(&mut seq, &edges, Some(reset), 6 * D, |_, _| {});
+        let edges = steady(9 * D);
+        let trace = drive_with(&mut seq, &edges, Some(reset), 6 * D, |_, _| {});
         let next_edge = edges.iter().copied().find(|&e| e > reset).unwrap();
         assert_level(
             &trace.gate,
@@ -145,8 +93,8 @@ fn the_end_of_a_one_shot_releases_a_held_run() {
         Step::held(),
     ])
     .with_one_shot(true);
-    let edges = every(D, 10);
-    let trace = drive(&mut seq, &edges, None, 9 * D, |_, _| {});
+    let edges = steady(9 * D);
+    let trace = drive(&mut seq, &edges, 9 * D);
     assert!(trace.gate[D + 1] > 0.5, "the note sounds");
     assert_level(&trace.gate, 4 * D..9 * D, false, "after the one-shot ends");
 }
@@ -158,8 +106,8 @@ fn the_end_of_a_one_shot_releases_a_held_run() {
 fn writing_a_rest_over_the_upcoming_held_step_releases_the_gate() {
     for (write_at, replaced) in [(D + D / 2, 2), (2 * D + D / 2, 3)] {
         let mut seq = sequencer(held_run_pattern());
-        let edges = every(D, 10);
-        let trace = drive(&mut seq, &edges, None, 8 * D, |t, seq| {
+        let edges = steady(9 * D);
+        let trace = drive_with(&mut seq, &edges, None, 8 * D, |t, seq| {
             if t == write_at {
                 let mut pattern = held_run_pattern();
                 for step in pattern.iter_mut().skip(replaced) {
@@ -186,8 +134,8 @@ fn writing_a_rest_over_the_upcoming_held_step_releases_the_gate() {
 fn writing_a_note_over_the_upcoming_held_step_re_attacks() {
     for (write_at, replaced) in [(D + D / 2, 2), (2 * D + D / 2, 3)] {
         let mut seq = sequencer(held_run_pattern());
-        let edges = every(D, 10);
-        let trace = drive(&mut seq, &edges, None, 6 * D, |t, seq| {
+        let edges = steady(9 * D);
+        let trace = drive_with(&mut seq, &edges, None, 6 * D, |t, seq| {
             if t == write_at {
                 let mut pattern = held_run_pattern();
                 pattern[replaced] = Step::note(7);
@@ -225,7 +173,7 @@ fn a_tempo_change_during_the_hold_still_releases_after_the_run() {
         }
         let mut seq = sequencer(held_run_pattern());
         let total = edges[8];
-        let trace = drive(&mut seq, &edges, None, total, |_, _| {});
+        let trace = drive(&mut seq, &edges, total);
         assert!(trace.gate[2 * D - 5] > 0.5, "the note sounds");
         // Steps 4..8 are rests.
         assert_level(
@@ -244,9 +192,9 @@ fn a_tempo_change_during_the_hold_still_releases_after_the_run() {
 #[test]
 fn a_stopped_clock_releases_a_bridged_gate_within_two_steps() {
     for last in [D, 2 * D] {
-        let edges: Vec<usize> = (0..=last / D).map(|k| k * D).collect();
+        let edges = steady(last);
         let mut seq = sequencer(held_run_pattern());
-        let trace = drive(&mut seq, &edges, None, last + 8 * D, |_, _| {});
+        let trace = drive(&mut seq, &edges, last + 8 * D);
         // The bridge waits two measured steps (plus up to two samples for
         // fractional step lengths) for the held edge, then releases.
         assert_level(

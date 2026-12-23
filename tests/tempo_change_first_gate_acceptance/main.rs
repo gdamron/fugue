@@ -88,8 +88,8 @@ fn check(case: &Case, module: Module, delivery: Delivery) -> Vec<String> {
 /// in (`mixed`), whose edge gap mixes both tempos, the step length at the
 /// tempo it was sized at (`unit`).
 fn gate_problem(case: &Case, step: &Step, k: usize, unit: f64, mixed: bool) -> Option<String> {
-    let high = match &step.high {
-        Ok(high) => *high as f64,
+    let high = match &step.gate {
+        Ok(gate) => gate.high as f64,
         Err(e) => return Some(format!("step {k}: {e}")),
     };
     let want = case.gate_length * unit;

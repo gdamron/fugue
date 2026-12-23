@@ -187,7 +187,7 @@ fn a_note_after_a_full_length_note_still_re_attacks() {
 }
 
 /// A note not followed by a held step keeps its own
-/// gate length: half its measured step here, as on the base commit (the
+/// gate length: half its measured step here (the
 /// edge sample counts toward it, so the gate falls a sample short).
 #[test]
 fn a_note_not_followed_by_a_held_step_keeps_its_gate_length() {

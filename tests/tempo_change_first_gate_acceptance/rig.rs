@@ -4,28 +4,24 @@
 //! control and nothing else.
 
 use fugue::rpc::{ControlTiming, ControlWhen};
-use fugue::{ControlValue, ControlWrite, ControlWriteIntent, Invention, RenderEngine};
+use fugue::{ControlValue, ControlWrite, ControlWriteIntent};
 use serde_json::{json, Value};
 
+#[path = "../support/first_gate.rs"]
+mod first_gate;
+#[path = "../support/offline.rs"]
+mod offline;
 #[path = "../support/pump.rs"]
 mod pump;
 
+use first_gate::{rises, Recording};
+pub use first_gate::{steps, Module, Step, RATE, TOLERANCE};
 use pump::BLOCK;
-pub use pump::RATE;
 
-/// Gate lengths are checked to this many samples: sequencers measure a step
-/// as the integer gap between clock edges.
-pub const TOLERANCE: i64 = 2;
 /// Steps in the pattern.
 pub const PATTERN: usize = 4;
 /// Steps recorded after the one the change lands in or on.
 pub const AFTER: usize = 10;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Module {
-    Step,
-    Cell,
-}
 
 /// How the `bpm` write reaches the clock.
 #[derive(Clone, Copy, Debug)]
@@ -76,13 +72,8 @@ impl Case {
                     ..*self
                 };
                 let frames = ((step + 2) as f64 * step_samples(self.from_bpm)) as usize;
-                let mut engine = RenderEngine::new(RATE);
-                engine
-                    .load_json(&probe.document(module).to_string())
-                    .expect("loads");
-                let mut out = vec![0.0f32; frames * 2];
-                engine.render_interleaved(&mut out).expect("renders");
-                let clock: Vec<f32> = out.iter().step_by(2).copied().collect();
+                let mut engine = offline::engine(&probe.document(module));
+                let (clock, _) = offline::render(&mut engine, frames);
                 let edges = rises(&clock);
                 *edges
                     .get(step)
@@ -115,35 +106,7 @@ impl Case {
         let steps: Vec<Value> = (0..PATTERN)
             .map(|i| json!({ "note": (i as i64) * 2 }))
             .collect();
-        let (kind, config) = match module {
-            Module::Step => (
-                "step_sequencer",
-                json!({
-                    "root_note": 60, "step_count": PATTERN,
-                    "gate_length": self.gate_length, "pattern": steps
-                }),
-            ),
-            Module::Cell => (
-                "cell_sequencer",
-                json!({
-                    "root_note": 60, "step_count": PATTERN,
-                    "gate_length": self.gate_length, "cells": [steps]
-                }),
-            ),
-        };
-        json!({
-            "version": "1.0.0",
-            "modules": [
-                { "id": "clock", "type": "clock", "config": { "bpm": self.from_bpm } },
-                { "id": "seq", "type": kind, "config": config },
-                { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
-            ],
-            "connections": [
-                { "from": "clock", "from_port": "beat", "to": "seq", "to_port": "clock" },
-                { "from": "clock", "from_port": "beat", "to": "dac", "to_port": "audio_left" },
-                { "from": "seq", "from_port": "gate", "to": "dac", "to_port": "audio_right" }
-            ]
-        })
+        first_gate::document(module, (self.from_bpm, "beat"), self.gate_length, steps)
     }
 
     /// Frames to record: up to the change, then enough new-tempo steps.
@@ -152,12 +115,6 @@ impl Case {
         let frames = before + (AFTER + 2) as f64 * step_samples(self.to_bpm);
         (frames as usize).div_ceil(BLOCK) * BLOCK
     }
-}
-
-/// What the dac sent: the clock's gate and the sequencer's gate.
-pub struct Recording {
-    pub clock: Vec<f32>,
-    pub gate: Vec<f32>,
 }
 
 fn bpm_write(case: &Case, timing: ControlTiming) -> ControlWrite {
@@ -174,23 +131,16 @@ pub fn record(case: &Case, module: Module, delivery: Delivery) -> Recording {
     let frames = case.frames(write_at);
     match delivery {
         Delivery::Offline => {
-            let mut engine = RenderEngine::new(RATE);
-            engine.load_json(&document.to_string()).expect("loads");
-            let mut out = vec![0.0f32; frames * 2];
-            let (head, tail) = out.split_at_mut(write_at * 2);
-            engine.render_interleaved(head).expect("renders");
-            engine
-                .set_control("clock", "bpm", ControlValue::Number(case.to_bpm as f32))
-                .expect("bpm write");
-            engine.render_interleaved(tail).expect("renders");
-            Recording {
-                clock: out.iter().step_by(2).copied().collect(),
-                gate: out.iter().skip(1).step_by(2).copied().collect(),
-            }
+            let mut engine = offline::engine(&document);
+            let (mut clock, mut gate) = offline::render(&mut engine, write_at);
+            offline::set(&engine, "clock", "bpm", case.to_bpm as f32);
+            let (rest_clock, rest_gate) = offline::render(&mut engine, frames - write_at);
+            clock.extend(rest_clock);
+            gate.extend(rest_gate);
+            Recording { clock, gate }
         }
         Delivery::LiveAtSample | Delivery::LiveNextBar => {
-            let invention: Invention = serde_json::from_value(document).unwrap();
-            let (running, pump) = pump::play(invention);
+            let (running, pump) = pump::play(serde_json::from_value(document).unwrap());
             let when = match delivery {
                 Delivery::LiveAtSample => ControlWhen::AtSample {
                     sample: write_at as u64,
@@ -225,58 +175,4 @@ pub fn record(case: &Case, module: Module, delivery: Delivery) -> Recording {
             Recording { clock, gate }
         }
     }
-}
-
-/// Samples where `signal` rises past 0.5 (the first counts when it starts
-/// high).
-pub fn rises(signal: &[f32]) -> Vec<usize> {
-    (0..signal.len())
-        .filter(|&i| signal[i] > 0.5 && (i == 0 || signal[i - 1] <= 0.5))
-        .collect()
-}
-
-/// One step as the recording shows it.
-#[derive(Debug)]
-pub struct Step {
-    /// The clock edge that starts the step, and the one that ends it.
-    pub edge: usize,
-    pub next_edge: usize,
-    /// How long the step's gate is high from its edge, or what is wrong
-    /// (no gate rise on the edge: a gate that ran into the next edge shows
-    /// here).
-    pub high: Result<usize, String>,
-}
-
-impl Step {
-    pub fn length(&self) -> usize {
-        self.next_edge - self.edge
-    }
-}
-
-/// Every step between the first and the last clock edge recorded.
-pub fn steps(rec: &Recording) -> Vec<Step> {
-    let edges = rises(&rec.clock);
-    let gates = rises(&rec.gate);
-    (0..edges.len().saturating_sub(1))
-        .map(|k| {
-            let (edge, next_edge) = (edges[k], edges[k + 1]);
-            let within: Vec<usize> = gates
-                .iter()
-                .copied()
-                .filter(|&g| g + TOLERANCE as usize >= edge && g < next_edge)
-                .collect();
-            let high = match within[..] {
-                [rise] => Ok(rec.gate[rise..].iter().take_while(|&&s| s > 0.5).count()),
-                _ => Err(format!(
-                    "expected one gate rise in {edge}..{next_edge}, found {within:?} \
-                     (a gate still high at the next edge hides that step's rise)"
-                )),
-            };
-            Step {
-                edge,
-                next_edge,
-                high,
-            }
-        })
-        .collect()
 }

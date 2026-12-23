@@ -5,6 +5,11 @@ use std::ops::Range;
 use fugue::RenderEngine;
 use serde_json::{json, Value};
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::rises;
+
 pub const RATE: u32 = 48_000;
 /// 240 BPM at 48 kHz: a step (one clock beat) is 12,000 samples.
 pub const BPM: f64 = 240.0;
@@ -48,14 +53,6 @@ pub fn clock() -> Value {
 
 pub fn dac() -> Value {
     json!({ "id": "dac", "type": "dac", "config": { "soft_clip": false } })
-}
-
-/// The samples where `gate` rises past 0.5 (the first sample counts when it
-/// starts high).
-pub fn rises(gate: &[f32]) -> Vec<usize> {
-    (0..gate.len())
-        .filter(|&i| gate[i] > 0.5 && (i == 0 || gate[i - 1] <= 0.5))
-        .collect()
 }
 
 /// The gate's high runs, as `start..end` (`end` is the first low sample).

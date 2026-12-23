@@ -37,13 +37,12 @@ fn first_gate_matches_later_passes(module: Module, surface: Surface, cases: &[Ca
                 continue;
             }
         };
-        let first = steps[0].high;
-        let later: Vec<usize> = (1..PASSES).map(|p| steps[p * STEPS].high).collect();
-        let expected = case.length_of(0) * steps[0].length() as f64;
+        let (first, length) = (steps[0].1.high, steps[0].0.length());
+        let later: Vec<usize> = (1..PASSES).map(|p| steps[p * STEPS].1.high).collect();
+        let expected = case.length_of(0) * length as f64;
         let report = format!(
             "{case:?}: first gate {first} samples, same step on later passes {later:?}, \
-             expected about {expected:.0} (step is {} samples)",
-            steps[0].length()
+             expected about {expected:.0} (step is {length} samples)"
         );
         let matches_later = later.iter().all(|&l| near(first as f64, l as f64));
         if !matches_later || !near(first as f64, expected) {
@@ -71,8 +70,8 @@ fn other_steps_keep_their_timing(module: Module, surface: Surface, cases: &[Case
                 continue;
             }
         };
-        for (k, step) in steps.iter().enumerate() {
-            let late = step.rise as i64 - step.edge as i64;
+        for (k, (step, gate)) in steps.iter().enumerate() {
+            let late = gate.rise as i64 - step.edge as i64;
             if late.abs() > TOLERANCE {
                 failures.push(format!(
                     "{case:?} step {k}: gate rose {late} samples off its edge"
@@ -82,10 +81,10 @@ fn other_steps_keep_their_timing(module: Module, surface: Surface, cases: &[Case
                 continue;
             }
             let expected = case.length_of(k) * step.length() as f64;
-            if !near(step.high as f64, expected) {
+            if !near(gate.high as f64, expected) {
                 failures.push(format!(
                     "{case:?} step {k}: gate {} samples, expected about {expected:.0}",
-                    step.high
+                    gate.high
                 ));
             }
         }
