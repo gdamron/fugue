@@ -305,8 +305,7 @@ impl SignalGraph {
             _ => match old_id.and_then(|id| self.modules.get_index_of(id.as_str())) {
                 Some(new)
                     if follows_carry
-                        && retired.carried.get(new) == Some(&true)
-                        && retired.inherited.get(new) == Some(&true) =>
+                        && (retired.arrivals.get(new)).is_some_and(|a| a.takes_requests()) =>
                 {
                     Disposition::Apply(new)
                 }

@@ -76,14 +76,17 @@ enum Next {
 /// dropped here, on the test thread, exactly as a publisher would.
 fn publication(next: Vec<(&str, Next)>, edges: Vec<RoutingConnection>) -> Box<Publication> {
     let mut facts = IndexMap::new();
-    let mut survivor = Vec::new();
+    let mut arrivals = Vec::new();
     for (id, module) in next {
-        let (instance, is_survivor) = match module {
-            Next::Survivor(module_type) => (build(module_type, serde_json::json!({})), true),
-            Next::Prepared(instance) => (instance, false),
+        let (instance, origin) = match module {
+            Next::Survivor(module_type) => {
+                let twin = build(module_type, serde_json::json!({}));
+                (twin, Origin::Survivor)
+            }
+            Next::Prepared(instance) => (instance, Origin::Built),
         };
         facts.insert(id.to_string(), instance);
-        survivor.push(is_survivor);
+        arrivals.push(Arrival::new(origin));
     }
     let sinks = sinks_of(&facts);
     let topology = compile_topology(
@@ -95,17 +98,21 @@ fn publication(next: Vec<(&str, Next)>, edges: Vec<RoutingConnection>) -> Box<Pu
     );
     let modules = facts
         .into_iter()
-        .zip(&survivor)
-        .map(|((id, instance), &is_survivor)| (id, if is_survivor { vacant() } else { instance }))
+        .zip(&arrivals)
+        .map(|((id, instance), arrival)| {
+            (
+                id,
+                if arrival.survives() {
+                    vacant()
+                } else {
+                    instance
+                },
+            )
+        })
         .collect();
-    let inherited = vec![false; survivor.len()];
-    let survivor_len = survivor.len();
     Box::new(Publication {
         modules,
-        survivor,
-        inherited,
-        carried: vec![false; survivor_len],
-        keeps_notes: vec![false; survivor_len],
+        arrivals,
         sinks,
         edges,
         topology,

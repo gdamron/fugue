@@ -10,6 +10,7 @@
 
 use indexmap::IndexMap;
 
+use super::publication::Arrival;
 use super::{CompiledRoute, CompiledTopology};
 use crate::invention::runtime::ModuleInstance;
 
@@ -154,27 +155,15 @@ pub(super) fn moved_to(
     modules.get_index_of(id)
 }
 
-/// Which modules of an installed map, by index, an install built afresh:
-/// neither moved in from the running map nor taking over the instance
-/// they replace (see [`crate::Module::take_over`]). A cable out of one
-/// keeps its source's id but not what it plays. Outside an install, none.
+/// Which modules of an installed map, by index, an install built afresh
+/// (see [`Arrival::is_fresh`]). A cable out of one keeps its source's id but
+/// not what it plays. Outside an install, none.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Fresh<'a> {
-    survivor: &'a [bool],
-    inherited: &'a [bool],
-}
+pub(crate) struct Fresh<'a>(pub(super) &'a [Arrival]);
 
-impl<'a> Fresh<'a> {
-    /// The modules neither `survivor` nor `inherited` marks.
-    pub(super) fn of(survivor: &'a [bool], inherited: &'a [bool]) -> Self {
-        Self {
-            survivor,
-            inherited,
-        }
-    }
-
+impl Fresh<'_> {
     /// Whether the module at `index` was built afresh.
     pub(super) fn is(&self, index: usize) -> bool {
-        self.survivor.get(index) == Some(&false) && self.inherited.get(index) == Some(&false)
+        self.0.get(index).is_some_and(|a| a.is_fresh())
     }
 }

@@ -59,8 +59,8 @@ pub(crate) use offline_timed::{
     OfflineWrite, SettledWrite,
 };
 pub(crate) use publication::{
-    vacant, AudioLink, Fate, Handover, InputWrite, Publication, SurvivorRemap, MAX_INPUT_PORT_NAME,
-    MAX_INSTALLS_PER_BLOCK, TIMED_EDIT_MODULE,
+    vacant, Arrival, AudioLink, Fate, Handover, InputWrite, Origin, Publication, SurvivorRemap,
+    MAX_INPUT_PORT_NAME, MAX_INSTALLS_PER_BLOCK, TIMED_EDIT_MODULE,
 };
 pub(crate) use requests::RequestDrain;
 #[cfg(test)]

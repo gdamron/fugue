@@ -89,9 +89,8 @@ impl SignalGraph {
         publication: &mut Publication,
     ) {
         for handover in &mut publication.handovers {
-            if !handover.with_requests
-                || publication.survivor.get(handover.module_idx) != Some(&true)
-            {
+            let arrival = publication.arrivals.get(handover.module_idx);
+            if !(handover.with_requests && arrival.is_some_and(|a| a.survives())) {
                 continue;
             }
             let id = publication.modules.get_index(handover.module_idx);
@@ -107,7 +106,8 @@ impl SignalGraph {
     /// as it is. Allocation-, free- and lock-free.
     pub(super) fn hand_over(&mut self, publication: &mut Publication) {
         for handover in &mut publication.handovers {
-            if publication.survivor.get(handover.module_idx) != Some(&true) {
+            let arrival = publication.arrivals.get(handover.module_idx);
+            if !arrival.is_some_and(|a| a.survives()) {
                 continue;
             }
             if let Some((_, instance)) = self.modules.get_index_mut(handover.module_idx) {

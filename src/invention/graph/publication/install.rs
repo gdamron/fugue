@@ -83,13 +83,14 @@ impl SignalGraph {
         let mut moved = 0;
         for (id, instance) in self.modules.iter_mut() {
             if let Some((idx, _, slot)) = publication.modules.get_full_mut(id.as_str()) {
-                if publication.survivor[idx] {
+                let arrival = &mut publication.arrivals[idx];
+                if arrival.survives() {
                     std::mem::swap(slot, instance);
                     moved += 1;
                 } else if slot.module_mut().take_over(instance.module_mut()) {
                     // Rebuilt in place, carrying on from what the running
                     // instance was playing: its feedback carry follows too.
-                    publication.inherited[idx] = true;
+                    arrival.inherit();
                 }
             }
         }
@@ -184,21 +185,20 @@ impl SignalGraph {
             // Their sources stay in the retired order until every input is
             // reset, so what each lost cable was heard at is found by it.
             self.onsets.remap_modules(kept);
-            let fresh = Fresh::of(&retired.survivor, &retired.inherited);
+            let fresh = Fresh(&retired.arrivals);
             self.settle_falling(&retired.topology.out_prev, Some(&retired.modules), fresh);
         } else {
             self.releases.clear();
             self.onsets.clear();
         }
         for mi in 0..self.modules.len() {
-            let survivor = retired.survivor.get(mi).copied().unwrap_or(false);
-            let kept = survivor || took_over(&self.modules, retired, mi).is_some();
+            let kept = retired.survives(mi) || took_over(&self.modules, retired, mi).is_some();
             if !(vouched && kept) {
                 self.reset_module_inputs(mi, None);
             }
         }
         if vouched {
-            let fresh = Fresh::of(&retired.survivor, &retired.inherited);
+            let fresh = Fresh(&retired.arrivals);
             let was = |old| Previous::of(&retired.topology, old, Some(&retired.modules), fresh);
             for (old, new) in remap.survivors() {
                 self.reset_module_inputs(new, was(old));
@@ -223,7 +223,8 @@ impl SignalGraph {
     /// free-free. An entry whose output port counts disagree is skipped
     /// (left at zero).
     fn carry_inherited(&mut self, retired: &Publication) {
-        for (new, _) in retired.inherited.iter().enumerate().filter(|(_, &i)| i) {
+        let inherited = |new: &usize| retired.arrivals[*new].inherited();
+        for new in (0..retired.arrivals.len()).filter(inherited) {
             let old = self
                 .modules
                 .get_index(new)
@@ -270,17 +271,14 @@ impl SignalGraph {
 
 /// The index in `retired`'s map of the running instance that the module at
 /// `new` in `modules` took over as it installed, carrying on with its
-/// inputs (see `GraphChange::upsert_carried` and
-/// `GraphChange::upsert_kept`): none for any other module.
+/// inputs: none for any other module.
 fn took_over(
     modules: &IndexMap<String, ModuleInstance>,
     retired: &Publication,
     new: usize,
 ) -> Option<usize> {
-    let carried =
-        retired.carried.get(new) == Some(&true) || retired.keeps_notes.get(new) == Some(&true);
-    let inherited = retired.inherited.get(new) == Some(&true);
-    (carried && inherited)
+    let arrival = retired.arrivals.get(new)?;
+    (arrival.keeps_inputs())
         .then(|| moved_to(modules, &retired.modules, new))
         .flatten()
 }

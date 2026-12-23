@@ -25,7 +25,7 @@
 //! Values follow the document: a kept module is given the values the one
 //! built in its place holds, those of the new config, and its holds are
 //! cleared, as a fresh build's are. So the instance plays on with its notes
-//! (the install keeps its inputs, see `Publication::keeps_notes`) but none
+//! (the install keeps its inputs, see `graph::Origin::Kept`) but none
 //! of the values written to it, and it is not reported carried.
 //!
 //! An instance playing voices keeps them so at the same count: each voice

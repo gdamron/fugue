@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::invention::declared::Route;
 use crate::invention::development::carry::{carry_over, keep_over};
-use crate::invention::graph::{Publication, RoutingConnection};
+use crate::invention::graph::{Origin, Publication, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::rebind::Packed;
@@ -71,6 +71,16 @@ pub(crate) struct BuiltModule {
 }
 
 impl BuiltModule {
+    /// How the module map of the publication that installs it says it is
+    /// filled.
+    fn origin(&self) -> Origin {
+        match (self.carried, self.kept) {
+            (true, _) => Origin::Carried,
+            (false, true) => Origin::Kept,
+            (false, false) => Origin::Built,
+        }
+    }
+
     /// Whether its control `key` is a payload (a sample a development's
     /// voices play), which an instance taking over seeds no voice it adds
     /// with: they keep the one they were built with.
@@ -430,22 +440,13 @@ impl GraphChange {
                 instance.module_mut().prepare_for_publication();
             }
         }
-        let mut instances: IndexMap<String, ModuleInstance> = self
-            .built
-            .iter_mut()
-            .filter_map(|(id, module)| Some((id.clone(), module.instance.take()?)))
-            .collect();
         // Read once: what the publication compiles with is what it holds.
         self.mirror.targets = self.targets_now();
         self.keep_orders_inaudible();
         self.mirror.settle_timelines();
         let ramp_room = self.grow_ramp_room();
-        let mut publication = build_publication(&self.mirror, &mut instances, self.block_size);
+        let mut publication = build_publication(&self.mirror, &mut self.built, self.block_size);
         publication.ramp_room = ramp_room;
-        let carried = |id: &String| self.built.get(id).is_some_and(|module| module.carried);
-        publication.carried = publication.modules.keys().map(carried).collect();
-        let kept = |id: &String| self.built.get(id).is_some_and(|module| module.kept);
-        publication.keeps_notes = publication.modules.keys().map(kept).collect();
         PreparedChange {
             base_generation: self.base_generation,
             mirror: self.mirror,
