@@ -266,6 +266,9 @@ mod tests {
                 late_renders: 0,
             };
             mixed += usize::from(report != whole);
+            if n == last {
+                std::thread::yield_now();
+            }
             read += usize::from(n != last);
             last = n;
         }

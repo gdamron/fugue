@@ -47,6 +47,8 @@ struct TapInner {
 }
 
 impl SpectrumTap {
+    /// A tap no reader reads yet, its ring allocated: made off the audio
+    /// thread.
     pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(TapInner {

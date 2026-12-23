@@ -1,6 +1,8 @@
 //! The 1 s windows a paced render's time is measured over, and whether it
 //! is short of time.
 
+/// A window's duration, in milliseconds.
+const WINDOW_MS: f64 = 1000.0;
 /// A window's share over which a render becomes short of time.
 const SHORT_OVER: f64 = 0.70;
 /// A window's share under which it counts as calm while short of time.
@@ -17,8 +19,6 @@ const CALM_WINDOWS: u8 = 5;
 pub(crate) struct TimeWindows {
     /// Frames in a window: the sample rate.
     window: u64,
-    /// A window's duration, in milliseconds.
-    window_ms: f64,
     /// Frames in the window filling now.
     frames: u64,
     /// Render milliseconds spent on them.
@@ -33,10 +33,8 @@ pub(crate) struct TimeWindows {
 impl TimeWindows {
     /// Windows of one second at `sample_rate`.
     pub(crate) fn new(sample_rate: u32) -> Self {
-        let window = u64::from(sample_rate.max(1));
         Self {
-            window,
-            window_ms: window as f64 * 1000.0 / f64::from(sample_rate.max(1)),
+            window: u64::from(sample_rate.max(1)),
             frames: 0,
             ms: 0.0,
             short: false,
@@ -85,7 +83,7 @@ impl TimeWindows {
     }
 
     fn close(&mut self) {
-        let share = self.ms / self.window_ms;
+        let share = self.ms / WINDOW_MS;
         self.share = Some(share);
         self.frames = 0;
         self.ms = 0.0;
