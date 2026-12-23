@@ -72,14 +72,14 @@ pub struct Step {
     pub gate_length: Option<f32>,
     /// Continue the previous active note without retriggering: the gate
     /// stays high from the note's attack through its held steps, and the
-    /// last held step sounds its whole step. When looping, a held step 0
-    /// continues the note that ends the pattern across the loop point (on
-    /// the first pass, with no note sounding, it is silent like a rest);
-    /// a one-shot pattern never wraps. If no clock edge comes (the clock
-    /// stopped), the gate into a held step releases two measured steps
-    /// after the last edge, plus up to two samples for fractional step
-    /// lengths, so a tempo halving still holds; a held edge later than
-    /// that (a slowdown past half) re-attacks the note.
+    /// last held step sounds its whole step. A held step 0 is silent like a
+    /// rest until a note has played. When a `step_sequencer` loops, it
+    /// continues the note that ends the pattern; in a cell, that note's gate
+    /// ends in its own time and the held step sounds it again. If no clock
+    /// edge comes (the clock stopped), the gate into a held step releases
+    /// two measured steps after the last edge, plus up to two samples for
+    /// fractional step lengths, so a tempo halving still holds; a held edge
+    /// later than that (a slowdown past half) re-attacks the note.
     pub held: bool,
     /// Optional velocity for this step (0.0-1.0), from the score's
     /// dynamics. The sequencer's `velocity` output carries it as the note

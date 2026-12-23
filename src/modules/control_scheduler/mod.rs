@@ -17,6 +17,14 @@
 //! `crate::control_request::BeatTable`) or on another signal's edges (see
 //! `crate::control_request::EdgeCursors`). On a clock, the clock's reset
 //! starts the schedule again; on another signal, the `reset` input does.
+//! There a target computed before the scheduler's inputs (a sink, or one in
+//! a feedback group with them) takes its entry as the segment holding the
+//! edge ends: a block, or part of one.
+//!
+//! Unplugging the clock leaves the schedule at the step it reached, a ramp
+//! under way stopping where it stands. Plugging a clock in, moving to another
+//! of its outputs or replacing it starts the schedule over on that clock's
+//! next gate; moving to another signal plays on from the step reached.
 //!
 //! Inside a development, or in a feedback group, the scheduler plays the
 //! schedule itself, counting edges of `clock`. Its writes reach a target as
@@ -28,7 +36,10 @@
 //! [`GAIN_RAMP_MS`](crate::modules::mixer::GAIN_RAMP_MS), so a cut is a fade
 //! rather than a click. Gating or panning that must be sample-exact goes
 //! through the mixer's level and pan inputs. When two schedulers write one
-//! control at one sample, the later module's write lands.
+//! control at one sample, the later module's write lands, with two
+//! exceptions. An entry brought due by the later one writing the clock's tempo
+//! at that sample lands after that write, and a scheduler playing its
+//! schedule itself writes after all the others.
 //!
 //! # Ramps
 //!
@@ -80,9 +91,10 @@
 //! # Tempo maps
 //!
 //! A scheduler can also compile a score's tempo map into tempo automation. Set
-//! `tempo_map` to a `[{ at_step, bpm }]` array (typically spliced from a
-//! `fugue.score.v1` asset) and the module appends one schedule entry per
-//! change, writing the target clock's tempo at each step boundary:
+//! `tempo_map` to a `[{ at_step, bpm, ramp_steps }]` array (typically spliced
+//! from a `fugue.score.v1` asset; `ramp_steps` is optional) and the module
+//! appends one schedule entry per change, writing the target clock's tempo at
+//! each step boundary:
 //!
 //! ```json
 //! {
