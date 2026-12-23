@@ -256,3 +256,31 @@ fn slot_keys_are_fixed_and_a_slot_past_the_count_is_no_control() {
         ["play", "asset.0", "asset.1", "level.0", "level.1", "key.0", "key.1"]
     );
 }
+
+/// A commit whose document gives a sample another asset, while an authored
+/// write to that sample waits to apply, replaces the write: a sample's
+/// asset is held in the entry it names, not under the control's key.
+#[test]
+fn a_commit_changing_an_asset_forgets_a_write_to_it_not_yet_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = kick_and_ride(dir.path());
+    let wav = |name| level_wav(dir.path(), name, 0.75, 64);
+    let (written, committed) = (wav("written.wav"), wav("committed.wav"));
+    let value = ControlValue::from(written.as_str());
+    let author = crate::ControlWriteIntent::Author;
+    (super::timed_status::front_door(&rig))
+        .set_control_with_intent("kit", "asset.0", value, author)
+        .unwrap();
+
+    let prepared = rig.live.begin().prepare().unwrap();
+    let retained = ControlValue::from(committed.as_str());
+    let retain = move |state: &mut RuntimeState| {
+        state.record_authored_control("kit", "asset.0", &retained);
+    };
+    rig.live.commit_with(prepared, retain).unwrap();
+    rig.render(1);
+    rig.live.adopt_landed();
+    let state = rig.live.state.lock().unwrap();
+    let kit = &state.document.as_ref().unwrap().modules[1];
+    assert_eq!(kit.config["samples"][0]["asset"], committed.as_str());
+}

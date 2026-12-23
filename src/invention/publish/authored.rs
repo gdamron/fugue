@@ -415,9 +415,7 @@ pub(super) fn overtaken(
 
 /// What the retained document holds for control `key` of `module_id`.
 fn held(state: &RuntimeState, (module_id, key): &(String, String)) -> Option<serde_json::Value> {
-    let document = state.document.as_ref()?;
-    let spec = document.modules.iter().find(|spec| spec.id == *module_id)?;
-    spec.config.get(key).cloned()
+    authored_document::held_control(state.document.as_ref()?, module_id, key)
 }
 
 /// Records an authored write that applied, under the publisher, in the
