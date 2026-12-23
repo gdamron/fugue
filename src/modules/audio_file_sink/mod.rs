@@ -4,8 +4,9 @@
 //! backend is platform-specific and lives in `native` (background writer
 //! thread + filesystem, WAV/FLAC) or `wasm` (synchronous in-memory WAV).
 //! Both expose the same small interface on their shared state — `activate`,
-//! `push`, `is_stopping`, `stop`, `finish`, `frames_written`,
-//! `frames_dropped` — so the code here never branches on the target.
+//! `push`, `is_stopping`, `stop`, `finish`, `error`, `frames_written`,
+//! `frames_dropped` — so the sink and its handle never branch on the target;
+//! only the factory does, for the config each backend reads.
 //!
 //! The native backend creates its file only once the sink first processes
 //! audio, so a sink built and dropped without playing (a document or edit
@@ -51,7 +52,7 @@ impl ModuleFactory for AudioFileSinkFactory {
         #[cfg(not(target_arch = "wasm32"))]
         native::FileSinkConfig::read(config)?;
         #[cfg(target_arch = "wasm32")]
-        wasm::MemorySinkConfig::read(config, _sample_rate)?;
+        memory::MemorySinkConfig::read(config, _sample_rate)?;
         Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
@@ -63,7 +64,7 @@ impl ModuleFactory for AudioFileSinkFactory {
         #[cfg(not(target_arch = "wasm32"))]
         return const { &[native::BUFFER_FRAMES, native::PATH, SOFT_CLIP, MONITOR] };
         #[cfg(target_arch = "wasm32")]
-        return const { &[wasm::MAX_FRAMES, wasm::MAX_DURATION, SOFT_CLIP, MONITOR] };
+        return const { &[memory::MAX_FRAMES, memory::MAX_DURATION, SOFT_CLIP, MONITOR] };
     }
 
     fn build(
@@ -141,18 +142,6 @@ impl AudioFileSink {
         };
         let handle = AudioFileSinkHandle { shared };
         (sink, handle)
-    }
-
-    /// The same sink, sending what it records on to the output if `monitor`.
-    pub fn with_monitor(mut self, monitor: bool) -> Self {
-        self.tap.monitor = monitor;
-        self
-    }
-
-    /// The same sink, soft-clipping what it records if `soft_clip`.
-    pub fn with_soft_clip(mut self, soft_clip: bool) -> Self {
-        self.soft_clip = soft_clip;
-        self
     }
 }
 
@@ -267,36 +256,27 @@ mod tests {
 
     #[test]
     fn monitor_controls_sink_output() {
-        let (mut sink, _kept) = sink(false, false);
-
-        sink.set_input("audio_left", 0.2).unwrap();
-        sink.set_input("audio_right", 0.4).unwrap();
-        sink.process(1);
-        // Monitoring disabled: sink contributes silence to the mix.
-        let (left, right) = sink.sink_block();
-        assert_eq!(left[0], 0.0);
-        assert_eq!(right[0], 0.0);
-
-        sink = sink.with_monitor(true);
-        let (left, right) = sink.sink_block();
-        assert_eq!(left[0], 0.2);
-        assert_eq!(right[0], 0.4);
+        for (monitor, heard) in [(false, (0.0, 0.0)), (true, (0.2, 0.4))] {
+            let (mut sink, _kept) = sink(false, monitor);
+            sink.set_input("audio_left", 0.2).unwrap();
+            sink.set_input("audio_right", 0.4).unwrap();
+            sink.process(1);
+            let (left, right) = sink.sink_block();
+            assert_eq!((left[0], right[0]), heard);
+        }
     }
 
     #[test]
     fn soft_clip_can_be_disabled() {
-        let (mut sink, _kept) = sink(true, true);
-
-        sink.set_input("audio", 3.0).unwrap();
-        sink.process(1);
-        assert!(sink.sink_block().0[0] < 1.0);
-
-        sink = sink.with_soft_clip(false);
-        sink.set_input("audio", 3.0).unwrap();
-        sink.process(1);
-        let (left, right) = sink.sink_block();
-        assert_eq!(left[0], 3.0);
-        assert_eq!(right[0], 3.0);
+        let heard = |soft_clip| {
+            let (mut sink, _kept) = sink(soft_clip, true);
+            sink.set_input("audio", 3.0).unwrap();
+            sink.process(1);
+            let (left, right) = sink.sink_block();
+            (left[0], right[0])
+        };
+        assert!(heard(true).0 < 1.0);
+        assert_eq!(heard(false), (3.0, 3.0));
     }
 
     #[test]

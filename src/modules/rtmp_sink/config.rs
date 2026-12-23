@@ -18,8 +18,8 @@ const GOP_DURATION: ConfigKey = ConfigKey::int::<u32>("gop_duration");
 const BUFFER_FRAMES: ConfigKey = ConfigKey::int::<usize>("buffer_frames");
 const VIDEO_QUEUE_FRAMES: ConfigKey = ConfigKey::int::<usize>("video_queue_frames");
 // Whole kbps, or text such as "2500k".
-const VIDEO_BITRATE: ConfigKey = ConfigKey::int::<u64>("video_bitrate");
-const AUDIO_BITRATE: ConfigKey = ConfigKey::int::<u64>("audio_bitrate");
+const VIDEO_BITRATE: ConfigKey = ConfigKey::json("video_bitrate");
+const AUDIO_BITRATE: ConfigKey = ConfigKey::json("audio_bitrate");
 const MONITOR: ConfigKey = ConfigKey::boolean("monitor");
 const SOFT_CLIP: ConfigKey = ConfigKey::boolean("soft_clip");
 const RESOLUTION: ConfigKey = ConfigKey::text("resolution");
@@ -224,7 +224,7 @@ fn bitrate(config: &ConfigReader, key: &ConfigKey, default: &str) -> Result<Stri
     match config.get(key.key) {
         Some(serde_json::Value::String(text)) => Ok(text.clone()),
         Some(serde_json::Value::Number(_)) | None => Ok(config
-            .int::<u64>(key)?
+            .int::<u64>(&ConfigKey::int::<u64>(key.key))?
             .map_or_else(|| default.to_string(), |kbps| format!("{kbps}k"))),
         Some(_) => {
             let reason = format!("config.{} must be a string or integer kbps", key.key);
@@ -236,6 +236,7 @@ fn bitrate(config: &ConfigReader, key: &ConfigKey, default: &str) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::module_config::ConfigKind;
     use serde_json::json;
 
     fn read(config: &serde_json::Value) -> Result<RtmpSinkConfig, Refused> {
@@ -293,6 +294,24 @@ mod tests {
         assert_eq!(config.fps, 60);
         assert_eq!(config.background_video.as_deref(), Some("./loop.mp4"));
         assert_eq!(config.tee_to_disk.as_deref(), Some("./broadcast.mkv"));
+    }
+
+    #[test]
+    fn a_bitrate_is_declared_as_the_choice_it_is() {
+        for key in [VIDEO_BITRATE, AUDIO_BITRATE] {
+            let declared = RTMP_KEYS.iter().find(|known| known.key == key.key);
+            assert_eq!(declared.unwrap().kind, ConfigKind::Json);
+            let mut config = minimal_config();
+            for taken in [json!("2500k"), json!(2500), json!(2500.0)] {
+                config[key.key] = taken;
+                assert!(read(&config).is_ok());
+            }
+            for refused in [json!(2500.5), json!(-1), json!(true)] {
+                config[key.key] = refused;
+                let error = read(&config).unwrap_err().to_string();
+                assert!(error.contains(key.key), "{error}");
+            }
+        }
     }
 
     #[test]

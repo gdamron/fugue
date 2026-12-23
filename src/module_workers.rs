@@ -157,7 +157,6 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
-    use std::time::Duration;
 
     use super::*;
     use crate::test_support::{wait_until, WAIT_TIMEOUT};
@@ -185,22 +184,27 @@ mod tests {
             ending.send(()).unwrap();
             let _ = released.recv();
         });
-        let (starting, started) = mpsc::channel();
-        let (overlapping, overlap) = mpsc::channel();
+        // Each says as it ends whether it was told to: one that another only
+        // took the place of was not, and may have run on beside it.
+        let (telling, told) = mpsc::channel();
+        let start = || {
+            let telling = telling.clone();
+            workers.start(id(), move |commands, stopped| {
+                let _ = commands.recv();
+                telling.send(stopped.is_set()).unwrap();
+            });
+        };
         thread::scope(|scope| {
             // Waits for the first worker to end.
-            scope.spawn(|| workers.start(id(), move |_, _| starting.send(()).unwrap()));
+            scope.spawn(start);
             ended.recv_timeout(WAIT_TIMEOUT).unwrap();
-            workers.start(id(), move |stopped, _| {
-                let _ = stopped.recv();
-                // Long enough for a worker running beside this one to say so.
-                let beside = started.recv_timeout(Duration::from_millis(200));
-                overlapping.send(beside.is_ok()).unwrap();
-            });
+            start();
             drop(release);
         });
-        assert_eq!(overlap.recv_timeout(WAIT_TIMEOUT), Ok(false));
         workers.stop_all();
         assert_eq!(workers.running(), 0);
+        for _ in 0..2 {
+            assert_eq!(told.recv_timeout(WAIT_TIMEOUT), Ok(true));
+        }
     }
 }
