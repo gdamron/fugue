@@ -3,13 +3,13 @@
 //! the pending listing say it lands, and what its settled event reports.
 
 use super::acks::state_of;
-use super::timed::{edit_time, parse_id};
+use super::timed::{after_beats, next_bar, next_beat, parse_id};
 use super::{GraphCommandError, RunningInvention};
 use crate::control_request::{Outcome, RequestId, When};
 use crate::invention::orchestration::ControlAck;
-use crate::invention::publish::{Announcement, EditTime, Progress, WriteTime};
+use crate::invention::publish::{Announcement, Progress, WriteTime};
 use crate::invention::request_log::LoggedBeat;
-use crate::rpc::{ControlRequestSettled, ControlTiming, ControlWhen, EditWhen, RequestLanding};
+use crate::rpc::{ControlRequestSettled, ControlTiming, ControlWhen, RequestLanding};
 
 /// The time `timing` names, if any. A ttl bounds only a write with a
 /// `when`: one without is refused with nothing sent, as every front door
@@ -25,12 +25,11 @@ pub(crate) fn timing_time(
     }
 }
 
-/// The time `when` names. A beat is checked as a timed edit's is (see
-/// [`edit_time`]), counting on the clock it names, otherwise on the written
-/// module's.
+/// The time `when` names. A beat is checked as a timed edit's is, and counts
+/// on the clock it names, otherwise on the written module's.
 fn write_time(when: &ControlWhen) -> Result<WriteTime<'_>, GraphCommandError> {
     let refuse = |message: String| GraphCommandError::ControlError(message);
-    let (clock, beat) = match when {
+    let (clock, spec) = match when {
         ControlWhen::AtSample { sample } => return Ok(WriteTime::AtSample(*sample)),
         ControlWhen::AfterSamples { samples } => return Ok(WriteTime::AfterSamples(*samples)),
         ControlWhen::AfterRequest {
@@ -47,43 +46,19 @@ fn write_time(when: &ControlWhen) -> Result<WriteTime<'_>, GraphCommandError> {
                 offset,
             });
         }
-        ControlWhen::AfterBeats { beats, clock } => (
-            clock,
-            EditWhen::AfterBeats {
-                beats: *beats,
-                clock: None,
-            },
-        ),
+        ControlWhen::AfterBeats { beats, clock } => (clock, after_beats(*beats)?),
         ControlWhen::NextBeat {
             every,
             offset,
             clock,
-        } => (
-            clock,
-            EditWhen::NextBeat {
-                every: *every,
-                offset: *offset,
-                clock: None,
-            },
-        ),
+        } => (clock, next_beat(*every, *offset)?),
         ControlWhen::NextBar {
             beats_per_bar,
             clock,
-        } => (
-            clock,
-            EditWhen::NextBar {
-                beats_per_bar: *beats_per_bar,
-                clock: None,
-            },
-        ),
+        } => (clock, next_bar(*beats_per_bar)?),
     };
-    match edit_time(&beat, None)? {
-        EditTime::FirstClock(spec) => Ok(WriteTime::Beat {
-            clock: clock.as_deref(),
-            spec,
-        }),
-        _ => Err(refuse("a beat time counts on a clock".into())),
-    }
+    let clock = clock.as_deref();
+    Ok(WriteTime::Beat { clock, spec })
 }
 
 /// Where a write timed `when` (with `beat`, timed in beats) lands, as far

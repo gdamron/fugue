@@ -329,14 +329,14 @@ impl LoadedDevelopments {
     }
 
     /// The names of the developments, in any scope, that may hold content
-    /// read through a package: their definitions instantiate one of
-    /// `loaders` or a development that does, expand a `$asset` (its config is
-    /// compared unexpanded, so new bytes behind one go unseen), or declare
+    /// read through a package: their definitions instantiate a type that
+    /// `loads` one or a development that does, expand a `$asset` (its config
+    /// is compared unexpanded, so new bytes behind one go unseen), or declare
     /// developments this tree never loaded (see [`Self::named`]). A name is
     /// matched wherever it is declared, so two declarations under one alias
     /// count as one: it errs toward including a name.
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    pub(crate) fn holding_packages(&self, loaders: &[&str]) -> HashSet<String> {
+    pub(crate) fn holding_packages(&self, loads: impl Fn(&str) -> bool) -> HashSet<String> {
         let mut declared = Vec::new();
         self.named(&mut Vec::new(), &HashSet::new(), &mut declared);
         let mut found: HashSet<String> = (declared.iter())
@@ -347,8 +347,7 @@ impl LoadedDevelopments {
             let before = found.len();
             for (name, entry, _) in &declared {
                 let uses = |module: &crate::invention::format::ModuleSpec| {
-                    loaders.contains(&module.module_type.as_str())
-                        || found.contains(&module.module_type)
+                    loads(&module.module_type) || found.contains(&module.module_type)
                 };
                 if !found.contains(*name) && entry.definition.modules.iter().any(uses) {
                     found.insert(name.to_string());

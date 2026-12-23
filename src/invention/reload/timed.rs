@@ -43,12 +43,12 @@ impl RunningInvention {
     /// play from the sample it lands on. A module it keeps whose change no
     /// condition can time (a payload, such as a melody's whole scale, or a
     /// key removed from an undeclared module) is rebuilt as it lands
-    /// instead. Its document is retained once it
-    /// is adopted, with any authored write made meanwhile to a module it
-    /// keeps and a control it does not change, and with the layout as it
-    /// then stands, the reload's own placements made on top. While it waits, any other
-    /// structural edit, reload or edit batch cancels it, as does an
-    /// authored write to a module it rebuilds or removes.
+    /// instead. Its document is retained once it is adopted, with any
+    /// authored write made meanwhile to a module it keeps and a control it
+    /// does not change, and with the layout as it then stands, the reload's
+    /// own placements made on top. While it waits, any other structural
+    /// edit, reload or edit batch cancels it, as does an authored write to a
+    /// module it rebuilds or removes.
     pub fn reload_at(
         &mut self,
         invention: Invention,
@@ -160,11 +160,7 @@ impl Unchained<'_> {
                 .collect()
         };
         for spec in rebuilt {
-            plan.control_updates.retain(|(id, _, _)| *id != spec.id);
-            plan.refreshed_configs.retain(|(id, _)| *id != spec.id);
-            plan.set_aside.retain(|(id, _)| *id != spec.id);
-            plan.unchanged.retain(|id| *id != spec.id);
-            plan.swapped.push(spec);
+            plan.rebuild(spec);
         }
     }
 }
