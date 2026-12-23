@@ -38,6 +38,16 @@ fn serializes_deterministically_with_trailing_newline() {
 }
 
 #[test]
+fn roots_are_written_sorted_and_once() {
+    let lock = Lockfile {
+        roots: ["b", "a", "b"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let written = Lockfile::from_slice(&lock.to_bytes().unwrap()).unwrap();
+    assert_eq!(written.roots, ["a", "b"]);
+}
+
+#[test]
 fn upgrades_v1_lockfile() {
     let v1 = br#"{
         "version": 1,

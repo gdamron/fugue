@@ -2,9 +2,9 @@
 //!
 //! The lockfile pins every installed (β) package to a concrete resolved
 //! version, the source it was fetched from, and an integrity hash over the
-//! installed directory contents. `fyug install` writes it (see the
-//! `fugue-cli` `lockwrite` module) and invention loaders [`verify`] it so a
-//! tampered or missing package is caught before audio starts.
+//! installed directory contents. `fyug install` writes it, and invention
+//! loaders [`verify`] it so a tampered or missing package is caught before
+//! audio starts.
 //!
 //! [`verify`]: Lockfile::verify
 //!
