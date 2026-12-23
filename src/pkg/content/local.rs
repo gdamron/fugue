@@ -538,4 +538,6 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod walk_limit_tests;
+#[cfg(test)]
 mod workspace_path_tests;
