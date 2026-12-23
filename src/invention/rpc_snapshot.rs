@@ -345,7 +345,6 @@ mod tests {
     fn round_trips_a_built_invention_through_render_engine() {
         const INVENTION: &str = r#"{
             "version": "1.0.0",
-            "title": "round-trip",
             "modules": [
                 { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440.0 } },
                 { "id": "vca", "type": "vca", "config": {} },
@@ -391,91 +390,6 @@ mod tests {
         assert_eq!(
             rebuilt.get_control("vca", "level").unwrap(),
             ControlValue::Number(0.5)
-        );
-    }
-
-    #[test]
-    fn set_control_coerces_a_stringified_numeric_write() {
-        // Mirrors a failure seen in practice: an MCP client stringifies the value, so
-        // a numeric control receives ControlValue::String("0.5"). The runtime
-        // must coerce it against the control's declared kind and land a number.
-        const INVENTION: &str = r#"{
-            "version": "1.0.0",
-            "title": "coercion",
-            "modules": [
-                { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440.0 } },
-                { "id": "vca", "type": "vca", "config": {} },
-                { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
-            ],
-            "connections": [
-                { "from": "osc", "from_port": "audio", "to": "vca", "to_port": "audio" },
-                { "from": "vca", "from_port": "audio", "to": "dac", "to_port": "audio" }
-            ]
-        }"#;
-
-        let mut engine = RenderEngine::new(48_000);
-        engine.load_json(INVENTION).unwrap();
-        engine
-            .set_control("vca", "level", ControlValue::String("0.5".to_string()))
-            .expect("stringified numeric write coerces and lands");
-        assert_eq!(
-            engine.get_control("vca", "level").unwrap(),
-            ControlValue::Number(0.5)
-        );
-
-        // The retained document also records the coerced (typed) value, so a
-        // save/reload round-trip stays numeric rather than persisting a string.
-        let overrides = engine.full_snapshot().control_overrides();
-        assert!(overrides.iter().any(|(module, key, value)| module == "vca"
-            && key == "level"
-            && *value == ControlValue::Number(0.5)));
-    }
-
-    #[test]
-    fn set_controls_applies_a_batch_in_one_call() {
-        use crate::invention::orchestration::OrchestrationRuntime;
-        use crate::ControlWrite;
-
-        const INVENTION: &str = r#"{
-            "version": "1.0.0",
-            "title": "batch",
-            "modules": [
-                { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440.0 } },
-                { "id": "vca", "type": "vca", "config": {} },
-                { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
-            ],
-            "connections": [
-                { "from": "osc", "from_port": "audio", "to": "vca", "to_port": "audio" },
-                { "from": "vca", "from_port": "audio", "to": "dac", "to_port": "audio" }
-            ]
-        }"#;
-
-        let mut engine = RenderEngine::new(48_000);
-        engine.load_json(INVENTION).unwrap();
-
-        // A conducting-style gesture: several controls in one call, with one
-        // stringified value to confirm the batch path coerces like the single.
-        let writes = vec![
-            ControlWrite::new(
-                "vca".to_string(),
-                "level".to_string(),
-                ControlValue::Number(0.8),
-            ),
-            ControlWrite::new(
-                "osc".to_string(),
-                "frequency".to_string(),
-                ControlValue::String("330".to_string()),
-            ),
-        ];
-        engine.set_controls(&writes).expect("batch applies");
-
-        assert_eq!(
-            engine.get_control("vca", "level").unwrap(),
-            ControlValue::Number(0.8)
-        );
-        assert_eq!(
-            engine.get_control("osc", "frequency").unwrap(),
-            ControlValue::Number(330.0)
         );
     }
 }

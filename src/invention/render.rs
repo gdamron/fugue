@@ -444,6 +444,8 @@ impl RenderEngine {
     /// [`RuntimeSnapshot::set_control_with_intent`]): a performed gesture,
     /// coerced to the control's declared kind, refused when it is a number
     /// that is not finite, announced, and never recorded in the document.
+    /// [`OrchestrationRuntime::set_control`], the trait's method of the same
+    /// name, records it.
     pub fn set_control(
         &self,
         module_id: &str,
@@ -564,6 +566,17 @@ impl OrchestrationRuntime for RenderEngine {
         value: ControlValue,
     ) -> Result<(), GraphCommandError> {
         self.snapshot().set_control(module_id, key, value)
+    }
+
+    fn set_control_with_intent(
+        &self,
+        module_id: &str,
+        key: &str,
+        value: ControlValue,
+        intent: crate::ControlWriteIntent,
+    ) -> Result<(), GraphCommandError> {
+        self.snapshot()
+            .set_control_with_intent(module_id, key, value, intent)
     }
 }
 
