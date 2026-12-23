@@ -93,7 +93,7 @@ struct NoteEvent {
 /// A step's grace chain as absolute MIDI pitches (each side's
 /// `root_note` already applied), so chains compare across scores with
 /// different hints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 struct GracePitches {
     len: u8,
     pitches: [i64; MAX_GRACE_NOTES],
@@ -109,6 +109,72 @@ impl GracePitches {
     }
 }
 
+/// The `(duration, grace chain)` of every note at each onset and pitch, in
+/// order (chords across cells can double a pitch), so what is paired never
+/// depends on which lane holds a note.
+type NotesByPosition = BTreeMap<(Rat, i64), Vec<(Rat, GracePitches)>>;
+
+fn by_position(events: &[NoteEvent]) -> NotesByPosition {
+    let mut positions = NotesByPosition::new();
+    for event in events {
+        let notes = positions.entry((event.onset, event.pitch)).or_default();
+        notes.push((event.duration, event.grace));
+    }
+    for notes in positions.values_mut() {
+        notes.sort();
+    }
+    positions
+}
+
+/// Tallies of the notes matched so far.
+#[derive(Default)]
+struct Pairs {
+    matched: usize,
+    duration_matches: usize,
+    grace_matches: usize,
+    grace_mismatches: usize,
+}
+
+impl Pairs {
+    /// Pairs off the notes at one onset and pitch, leaving what has no
+    /// counterpart: first those that agree in full, then in duration, then
+    /// in grace chain, then any.
+    fn take(
+        &mut self,
+        candidates: &mut Vec<(Rat, GracePitches)>,
+        references: &mut Vec<(Rat, GracePitches)>,
+    ) {
+        type Agrees = fn(&(Rat, GracePitches), &(Rat, GracePitches)) -> bool;
+        let closest_first: [Agrees; 4] = [
+            |a, b| a == b,
+            |a, b| a.0 == b.0,
+            |a, b| a.1 == b.1,
+            |_, _| true,
+        ];
+        for agrees in closest_first {
+            candidates.retain(|note| {
+                let Some(index) = references.iter().position(|other| agrees(note, other)) else {
+                    return true;
+                };
+                self.count(*note, references.remove(index));
+                false
+            });
+        }
+    }
+
+    fn count(&mut self, note: (Rat, GracePitches), other: (Rat, GracePitches)) {
+        self.matched += 1;
+        self.duration_matches += usize::from(note.0 == other.0);
+        if !(note.1.is_empty() && other.1.is_empty()) {
+            if note.1 == other.1 {
+                self.grace_matches += 1;
+            } else {
+                self.grace_mismatches += 1;
+            }
+        }
+    }
+}
+
 /// Compares `candidate` against `reference` at the note level.
 ///
 /// Fails only when a score carries an unparseable `rhythm_grid` (a missing
@@ -120,56 +186,21 @@ pub fn compare_scores(candidate: &Score, reference: &Score) -> Result<CompareRep
     let candidate_events = flatten(candidate, candidate_grid);
     let reference_events = flatten(reference, reference_grid);
 
-    // Index the reference by (onset, pitch); values are the (duration,
-    // grace chain) of every reference note at that position (chords across
-    // cells can double a pitch, so this is a multiset).
-    let mut unmatched_reference: BTreeMap<(Rat, i64), Vec<(Rat, GracePitches)>> = BTreeMap::new();
-    for event in &reference_events {
-        unmatched_reference
-            .entry((event.onset, event.pitch))
-            .or_default()
-            .push((event.duration, event.grace));
-    }
-
-    let mut matched = 0usize;
-    let mut duration_matches = 0usize;
-    let mut grace_matches = 0usize;
-    let mut grace_mismatches = 0usize;
-    let mut candidate_leftover: Vec<NoteEvent> = Vec::new();
-    for event in &candidate_events {
-        let Some(entries) = unmatched_reference.get_mut(&(event.onset, event.pitch)) else {
-            candidate_leftover.push(*event);
-            continue;
-        };
-        if entries.is_empty() {
-            candidate_leftover.push(*event);
-            continue;
+    let mut unmatched_reference = by_position(&reference_events);
+    let mut candidate_leftover: Vec<(Rat, i64)> = Vec::new();
+    let mut pairs = Pairs::default();
+    for (position, mut notes) in by_position(&candidate_events) {
+        if let Some(others) = unmatched_reference.get_mut(&position) {
+            pairs.take(&mut notes, others);
         }
-        matched += 1;
-        // Deterministic pairing preference within the bucket:
-        // duration+grace exact > duration exact > grace exact > any.
-        let (_, reference_grace) = if let Some(index) = entries
-            .iter()
-            .position(|(d, g)| *d == event.duration && *g == event.grace)
-        {
-            duration_matches += 1;
-            entries.swap_remove(index)
-        } else if let Some(index) = entries.iter().position(|(d, _)| *d == event.duration) {
-            duration_matches += 1;
-            entries.swap_remove(index)
-        } else if let Some(index) = entries.iter().position(|(_, g)| *g == event.grace) {
-            entries.swap_remove(index)
-        } else {
-            entries.pop().expect("bucket checked non-empty")
-        };
-        if !(event.grace.is_empty() && reference_grace.is_empty()) {
-            if event.grace == reference_grace {
-                grace_matches += 1;
-            } else {
-                grace_mismatches += 1;
-            }
-        }
+        candidate_leftover.extend(notes.iter().map(|_| position));
     }
+    let Pairs {
+        matched,
+        duration_matches,
+        grace_matches,
+        grace_mismatches,
+    } = pairs;
     let reference_leftover: Vec<(Rat, i64)> = unmatched_reference
         .iter()
         .flat_map(|(&key, entries)| entries.iter().map(move |_| key))
@@ -180,19 +211,18 @@ pub fn compare_scores(candidate: &Score, reference: &Score) -> Result<CompareRep
     let mut timing_near_misses = 0usize;
     let step = candidate_grid.max(reference_grid);
     let mut used = vec![false; reference_leftover.len()];
-    for event in &candidate_leftover {
-        if let Some(i) = reference_leftover.iter().enumerate().position(|(i, r)| {
-            !used[i] && r.0 == event.onset && r.1 != event.pitch && (r.1 - event.pitch) % 12 == 0
-        }) {
+    for &(onset, pitch) in &candidate_leftover {
+        if let Some(i) = reference_leftover
+            .iter()
+            .enumerate()
+            .position(|(i, r)| !used[i] && r.0 == onset && r.1 != pitch && (r.1 - pitch) % 12 == 0)
+        {
             used[i] = true;
             octave_errors += 1;
             continue;
         }
         if let Some(i) = reference_leftover.iter().enumerate().position(|(i, r)| {
-            !used[i]
-                && r.1 == event.pitch
-                && r.0 != event.onset
-                && within_one_step(r.0, event.onset, step)
+            !used[i] && r.1 == pitch && r.0 != onset && within_one_step(r.0, onset, step)
         }) {
             used[i] = true;
             timing_near_misses += 1;
