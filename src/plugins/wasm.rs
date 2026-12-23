@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::error::Error;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use wasmtime::component::{ComponentExportIndex, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};
@@ -180,6 +180,7 @@ impl WasmModule {
         host::add_to_linker(&mut linker)?;
 
         let mut store = Store::new(&engine, HostState::from_manifest(manifest)?);
+        #[cfg(test)]
         store.set_fuel(u64::MAX / 2)?;
         let instance = linker.instantiate(&mut store, &component)?;
 
@@ -407,16 +408,23 @@ impl Drop for WasmModule {
     }
 }
 
+/// The engine every module is compiled for and runs on.
 fn component_engine() -> Result<Engine, Box<dyn Error>> {
-    let mut config = Config::new();
-    config.wasm_component_model(true);
-    // The host makes only sync calls. With concurrency support on (the
-    // default when wasmtime's `component-model-async` feature is compiled
-    // in), every call books a guest task: boxed closures and a hash-set
-    // insert, allocated and freed on the audio thread.
-    config.concurrency_support(false);
-    config.consume_fuel(true);
-    Ok(Engine::new(&config)?)
+    static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+    let engine = ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        // The host makes only sync calls. With concurrency support on (the
+        // default when wasmtime's `component-model-async` feature is compiled
+        // in), every call books a guest task: boxed closures and a hash-set
+        // insert, allocated and freed on the audio thread.
+        config.concurrency_support(false);
+        // Counting fuel costs every guest instruction, so only the tests,
+        // which make a guest trap by running it out, count it.
+        config.consume_fuel(cfg!(test));
+        Engine::new(&config).map_err(|error| format!("{error:#}"))
+    });
+    Ok(engine.clone()?)
 }
 
 /// Interns port names in a global set so repeated load/unload of the same
@@ -424,7 +432,7 @@ fn component_engine() -> Result<Engine, Box<dyn Error>> {
 /// without bound. Called at module init only, never on the audio thread.
 fn leak_port_names(names: &[String]) -> Vec<&'static str> {
     use std::collections::HashSet;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::Mutex;
 
     static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut interned = INTERNED
