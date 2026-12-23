@@ -6,13 +6,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 use crate::rpc::StructuralEdit;
 use crate::ControlWriteIntent;
-
-fn number(value: f32) -> ControlValue {
-    ControlValue::Number(value)
-}
 
 fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
     StructuralEdit::SetControl {
@@ -24,17 +19,6 @@ fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
 
 fn stored_config(running: &RunningInvention, id: &str) -> serde_json::Value {
     running.state.lock().unwrap().modules[id].config.clone()
-}
-
-/// The retained document as saving writes it and loading reads it back.
-fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
-
-fn start_pumped(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
 }
 
 /// Asserts the reload changed no module structurally: nothing added,

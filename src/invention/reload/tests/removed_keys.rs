@@ -7,16 +7,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
-
-fn number(value: f32) -> ControlValue {
-    ControlValue::Number(value)
-}
-
-fn start_pumped(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
-}
 
 /// One module `m` of type `module_type` configured by `config`, into the dac
 /// from its `port`.

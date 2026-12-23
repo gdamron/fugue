@@ -7,23 +7,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 use crate::rpc::StructuralEdit;
 use crate::ControlWriteIntent;
-
-fn number(value: f32) -> ControlValue {
-    ControlValue::Number(value)
-}
-
-fn start_pumped(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
-}
-
-fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
 
 fn assert_nothing_rebuilt(report: &ReloadReport) {
     assert!(report.added.is_empty(), "{report:?}");

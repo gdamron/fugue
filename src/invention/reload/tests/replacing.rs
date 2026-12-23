@@ -42,12 +42,6 @@ fn carrying(gain: f32) -> String {
     format!(r#"{{"notes": [2], "gain": {gain}}}"#)
 }
 
-/// The retained document as saving writes it and loading reads it back.
-fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
-
 fn gain(running: &RunningInvention) -> ControlValue {
     running.get_control("tape", "gain").unwrap()
 }
