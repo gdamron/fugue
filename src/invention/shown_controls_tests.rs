@@ -338,3 +338,33 @@ fn a_built_piece_lists_its_controls_labeled_before_it_starts() {
         .unwrap();
     assert_eq!(before, running.list_all_controls());
 }
+
+/// Describing one module and listing the piece's controls read alike.
+#[test]
+fn a_module_described_reads_as_it_does_in_the_whole_piece() {
+    let mut document = piece(listed());
+    document["modules"][0]["name"] = json!("Lead");
+    let (runtime, _) = InventionBuilder::new(48_000)
+        .build(invention(&document))
+        .unwrap();
+    let running = runtime
+        .start_with_backend(NullBackend::new(48_000))
+        .unwrap();
+    let snapshot = running.full_snapshot();
+    let mut labeled = 0;
+    for module in snapshot.modules {
+        let query = crate::DescribeModuleQuery {
+            module_id: Some(module.info.id.clone()),
+            ..Default::default()
+        };
+        let described = running.describe_module(&query).unwrap();
+        assert_eq!(described.name, module.info.name);
+        assert_eq!(described.info.inputs, module.ports.inputs);
+        assert_eq!(described.info.outputs, module.ports.outputs);
+        let mut listed: Vec<_> = module.controls.into_iter().map(|c| c.meta).collect();
+        listed.sort_by(|a, b| a.key.cmp(&b.key));
+        assert_eq!(described.info.controls, listed, "{}", module.info.id);
+        labeled += listed.iter().filter(|meta| meta.label.is_some()).count();
+    }
+    assert!(labeled > 0, "the piece labels a control");
+}

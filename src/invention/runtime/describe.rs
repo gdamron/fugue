@@ -27,17 +27,10 @@ impl RunningInvention {
             // Read under the publisher before taking the port mirror, which
             // the publisher takes as it catches up.
             let timeline = self.live.timeline_of(id);
-            let name = self.live.module_name(id);
             let ports = self.module_ports.lock().unwrap();
             let mut snapshot = self.snapshot().module_snapshot_with_ports(id, &ports)?;
             snapshot.timeline = timeline;
-            let mut description = crate::ModuleDescription::from_snapshot(
-                snapshot,
-                self.sample_rate,
-                &self.registry(),
-            )?;
-            description.name = name;
-            Ok(description)
+            crate::ModuleDescription::from_snapshot(snapshot, self.sample_rate, &self.registry())
         } else {
             crate::ModuleDescription::from_registry(
                 &self.registry(),

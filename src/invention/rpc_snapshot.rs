@@ -3,11 +3,15 @@
 use crate::rpc::{
     RuntimeControlSnapshot, RuntimeFullSnapshot, RuntimeModuleSnapshot, RuntimePortInfo,
 };
-use crate::{ControlSurface, ControlValue, Invention, ModuleSpec, RuntimeSnapshot};
+use crate::{
+    ControlSurface, ControlValue, Invention, ModuleSpec, RuntimeModuleInfo, RuntimeSnapshot,
+};
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
 use super::orchestration::ModulePorts;
+use super::runtime::ControlSurfaceInstance;
+use super::shown_controls::{self, ShownControl};
 
 /// A single control value to re-apply after rebuilding an invention from a snapshot.
 ///
@@ -98,105 +102,99 @@ impl RuntimeSnapshot {
         id: &str,
         module_ports: &IndexMap<String, ModulePorts>,
     ) -> Result<RuntimeModuleSnapshot, crate::RpcError> {
-        let info = self
-            .state
-            .lock()
-            .unwrap()
-            .modules
-            .get(id)
-            .cloned()
-            .ok_or_else(|| {
-                crate::RpcError::new(
-                    crate::RpcErrorCode::UnknownModule,
-                    format!("unknown module: {id}"),
-                )
-            })?;
+        let state = self.state.lock().unwrap();
+        let info = state.modules.get(id).cloned().ok_or_else(|| {
+            crate::RpcError::new(
+                crate::RpcErrorCode::UnknownModule,
+                format!("unknown module: {id}"),
+            )
+        })?;
         let ports = module_ports.get(id).ok_or_else(|| {
             crate::RpcError::new(
                 crate::RpcErrorCode::Internal,
                 format!("missing instance ports for module: {id}"),
             )
         })?;
-        let controls = self
-            .control_surfaces
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|surface| snapshot_controls(surface.as_ref()))
-            .unwrap_or_default();
-        Ok(RuntimeModuleSnapshot {
-            info,
-            ports: RuntimePortInfo {
-                inputs: ports.inputs.clone(),
-                outputs: ports.outputs.clone(),
-            },
-            controls,
-            timeline: None,
-        })
+        let shown = Shown::of(state.document.as_ref());
+        drop(state);
+        let surfaces = self.control_surfaces.lock().unwrap();
+        Ok(shown.module(info, surfaces.get(id), Some(ports)))
     }
 
     /// Builds a serializable RPC snapshot of topology, controls, and status.
-    pub fn full_snapshot(&self) -> RuntimeFullSnapshot {
-        self.full_snapshot_with_ports(&IndexMap::new())
-    }
-
+    /// A module `module_ports` lacks is shown with no ports.
     pub(crate) fn full_snapshot_with_ports(
         &self,
         module_ports: &IndexMap<String, ModulePorts>,
     ) -> RuntimeFullSnapshot {
         let state = self.state.lock().unwrap();
         let status = state.status();
-        let mut module_infos: Vec<_> = state.modules.values().cloned().collect();
-        // What the piece lists to show, so each listed control reads by its
-        // label (see `Invention::label_controls`).
-        let shown = (state.document.as_ref())
-            .map(|document| document.shown_controls.clone())
-            .unwrap_or_default();
-        // Names live in the retained document, which a name-only edit changes
-        // without touching `modules`, so a read fills them in from there.
-        if let Some(document) = &state.document {
-            let names: HashMap<&str, &str> = (document.modules.iter())
-                .filter_map(|spec| Some((spec.id.as_str(), spec.name.as_deref()?)))
-                .collect();
-            for info in &mut module_infos {
-                info.name = names.get(info.id.as_str()).map(|name| name.to_string());
-            }
-        }
+        let infos: Vec<_> = state.modules.values().cloned().collect();
         let connections = state.connections.clone();
+        let shown = Shown::of(state.document.as_ref());
         drop(state);
 
-        let controls = self.control_surfaces.lock().unwrap();
-        let modules = module_infos
-            .into_iter()
+        let surfaces = self.control_surfaces.lock().unwrap();
+        let modules = (infos.into_iter())
             .map(|info| {
-                let mut control_snapshots = controls
-                    .get(&info.id)
-                    .map(|surface| snapshot_controls(surface.as_ref()))
-                    .unwrap_or_default();
-                for control in &mut control_snapshots {
-                    let meta = std::slice::from_mut(&mut control.meta);
-                    super::shown_controls::label(&shown, &info.id, meta);
-                }
-
-                RuntimeModuleSnapshot {
-                    ports: module_ports
-                        .get(&info.id)
-                        .map(|ports| RuntimePortInfo {
-                            inputs: ports.inputs.clone(),
-                            outputs: ports.outputs.clone(),
-                        })
-                        .unwrap_or_default(),
-                    info,
-                    controls: control_snapshots,
-                    timeline: None,
-                }
+                let (surface, ports) = (surfaces.get(&info.id), module_ports.get(&info.id));
+                shown.module(info, surface, ports)
             })
             .collect();
-
         RuntimeFullSnapshot {
             status,
             modules,
             connections,
+        }
+    }
+}
+
+/// What the piece's document calls its modules and controls. An edit of a
+/// name or a label alone changes the document and nothing else, so a
+/// snapshot reads them from there.
+#[derive(Default)]
+struct Shown {
+    names: HashMap<String, String>,
+    controls: Vec<ShownControl>,
+}
+
+impl Shown {
+    fn of(document: Option<&Invention>) -> Self {
+        let Some(document) = document else {
+            return Self::default();
+        };
+        Self {
+            names: (document.modules.iter())
+                .filter_map(|spec| Some((spec.id.clone(), spec.name.clone()?)))
+                .collect(),
+            controls: document.shown_controls.clone(),
+        }
+    }
+
+    /// The snapshot of the module `info` describes, its timeline left for
+    /// the caller, which knows the graph it plays in.
+    fn module(
+        &self,
+        mut info: RuntimeModuleInfo,
+        surface: Option<&ControlSurfaceInstance>,
+        ports: Option<&ModulePorts>,
+    ) -> RuntimeModuleSnapshot {
+        info.name = self.names.get(&info.id).cloned();
+        let mut controls =
+            surface.map_or_else(Vec::new, |surface| snapshot_controls(surface.as_ref()));
+        for control in &mut controls {
+            let meta = std::slice::from_mut(&mut control.meta);
+            shown_controls::label(&self.controls, &info.id, meta);
+        }
+        let ports = ports.map_or_else(RuntimePortInfo::default, |ports| RuntimePortInfo {
+            inputs: ports.inputs.clone(),
+            outputs: ports.outputs.clone(),
+        });
+        RuntimeModuleSnapshot {
+            info,
+            ports,
+            controls,
+            timeline: None,
         }
     }
 }
@@ -216,9 +214,7 @@ fn snapshot_controls(surface: &(dyn ControlSurface + Send + Sync)) -> Vec<Runtim
 mod tests {
     use super::*;
     use crate::rpc::{RuntimeModuleSnapshot, RuntimePortInfo};
-    use crate::{
-        ControlMeta, RenderEngine, RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeStatus,
-    };
+    use crate::{ControlMeta, RenderEngine, RuntimeConnectionInfo, RuntimeStatus};
 
     fn module(id: &str, module_type: &str, config: serde_json::Value) -> RuntimeModuleSnapshot {
         RuntimeModuleSnapshot {
