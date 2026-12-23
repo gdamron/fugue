@@ -59,11 +59,25 @@ fn refuses_a_range_past_the_frame_limit_before_running() {
 }
 
 #[test]
+fn refuses_a_sample_rate_of_zero() {
+    let error = NotePreview::run(&bass(120.0), r#"{"bars":1}"#, 0).unwrap_err();
+    assert!(error.contains("sample rate"), "{error}");
+}
+
+#[test]
 fn refuses_a_document_with_the_words_loading_it_gives() {
     let mut engine = crate::RenderEngine::new(44_100);
     let loaded = engine.load_json("{nope").unwrap_err().to_string();
     assert_eq!(
         NotePreview::run("{nope", r#"{"bars":1}"#, 44_100).unwrap_err(),
+        loaded
+    );
+    // Both name the field at fault.
+    let unnamed = r#"{"modules":[{"type":"vca"}],"connections":[]}"#;
+    let loaded = engine.load_json(unnamed).unwrap_err().to_string();
+    assert!(loaded.starts_with("modules[0]"), "{loaded}");
+    assert_eq!(
+        NotePreview::run(unnamed, r#"{"bars":1}"#, 44_100).unwrap_err(),
         loaded
     );
     let unknown = NotePreview::run(&bass(120.0), r#"{"bars":1,"module_id":"ghost"}"#, 44_100);
