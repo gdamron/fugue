@@ -50,6 +50,16 @@ fn development_fans_out_exposed_inputs_and_caches_outputs() {
 }
 
 #[test]
+fn a_development_giving_two_outputs_one_name_is_refused() {
+    let mut definition = voice();
+    let output = definition["outputs"][0].clone();
+    definition["outputs"].as_array_mut().unwrap().push(output);
+    let built = InventionBuilder::new(44_100).build(playing(definition));
+    let error = built.err().expect("refused").to_string();
+    assert!(error.contains("output 'audio' is given twice"), "{error}");
+}
+
+#[test]
 fn resolves_relative_development_paths() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("voice.json"), voice().to_string()).unwrap();
