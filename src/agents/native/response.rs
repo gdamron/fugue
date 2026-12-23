@@ -6,6 +6,7 @@ use super::controls::{get_path, set_string};
 use crate::control_request::Source;
 use crate::invention::declared::WriteOptions;
 use crate::invention::RuntimeController;
+use crate::module_config::whole_number;
 use crate::modules::AgentControls;
 use crate::{ControlValue, ControlWriteIntent};
 
@@ -68,13 +69,13 @@ fn validate_step_pattern(pattern: &Value) -> Result<(), String> {
         };
         match object.get("note") {
             Some(Value::Null) => {}
-            Some(Value::Number(number)) if number.as_i64().is_some() => {}
+            Some(note) if whole_number::<i64>(note).is_ok() => {}
             _ => return Err("step.note must be an integer or null".to_string()),
         }
-        if let Some(gate) = object.get("gate_length").and_then(Value::as_f64) {
-            if !(0.0..=1.0).contains(&gate) {
-                return Err("step.gate_length must be between 0 and 1".to_string());
-            }
+        match object.get("gate_length") {
+            None | Some(Value::Null) => {}
+            Some(gate) if (gate.as_f64()).is_some_and(|gate| (0.0..=1.0).contains(&gate)) => {}
+            _ => return Err("step.gate_length must be a number between 0 and 1".to_string()),
         }
     }
     Ok(())
@@ -132,12 +133,14 @@ fn planned_write<'a>(
     let value = get_path(response, path).ok_or_else(|| format!("apply path '{path}' not found"))?;
     let value = match text("type").unwrap_or("string") {
         "number" => {
-            let number = (value.as_f64())
-                .ok_or_else(|| format!("apply path '{path}' is not a number"))?
-                as f32;
+            let number =
+                (value.as_f64()).ok_or_else(|| format!("apply path '{path}' is not a number"))?;
             let bound = |key: &str| mapping.get(key).and_then(Value::as_f64);
-            let number = bound("min").map_or(number, |min| number.max(min as f32));
-            let number = bound("max").map_or(number, |max| number.min(max as f32));
+            let number = bound("min").map_or(number, |min| number.max(min));
+            let number = bound("max").map_or(number, |max| number.min(max)) as f32;
+            if !number.is_finite() {
+                return Err(format!("apply path '{path}' is too large a number"));
+            }
             ControlValue::Number(number)
         }
         "bool" => ControlValue::Bool(

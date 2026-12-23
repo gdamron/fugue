@@ -45,6 +45,8 @@ fn a_step_pattern_is_checked_step_by_step() {
     let step = json!({ "note": 3, "gate_length": 1.0 });
     assert_eq!(check(json!([step, { "note": null }])), Ok(()));
     assert_eq!(check(json!(vec![step.clone(); 64])), Ok(()));
+    let spelled = json!([{ "note": -3.0, "gate_length": 1 }, { "note": 0, "gate_length": null }]);
+    assert_eq!(check(spelled), Ok(()));
     for (pattern, expected) in [
         (json!("x"), "must be an array"),
         (json!([]), "1..=64"),
@@ -53,6 +55,7 @@ fn a_step_pattern_is_checked_step_by_step() {
         (json!([{}]), "step.note"),
         (json!([{ "note": 1.5 }]), "step.note"),
         (json!([{ "note": 1, "gate_length": 1.1 }]), "gate_length"),
+        (json!([{ "note": 1, "gate_length": "0.5" }]), "gate_length"),
     ] {
         let error = check(pattern).unwrap_err();
         assert!(error.contains(expected), "{expected}: {error}");
@@ -89,7 +92,12 @@ fn a_mapped_number_is_written_within_its_bounds() {
     let running = piece();
     let mapping = json!([{ "from": "$.payload.hz", "to": "osc", "control": "frequency",
                            "type": "number", "min": 100, "max": 400 }]);
-    for (answered, written) in [(300.0, 300.0), (9_000.0, 400.0), (1.0, 100.0)] {
+    for (answered, written) in [
+        (300.0, 300.0),
+        (9_000.0, 400.0),
+        (1.0, 100.0),
+        (1e39, 400.0),
+    ] {
         apply(
             &running,
             mapping.clone(),
@@ -114,6 +122,7 @@ fn a_mapping_that_cannot_be_read_writes_nothing() {
         ("control", Value::Null, "missing control"),
         ("from", json!("absent"), "'absent' not found"),
         ("from", json!("word"), "is not a number"),
+        ("from", json!("huge"), "is too large a number"),
         ("type", json!("bool"), "is not a bool"),
         ("type", json!("tuple"), "unknown apply type 'tuple'"),
         ("to", json!("absent"), "absent"),
@@ -125,7 +134,7 @@ fn a_mapping_that_cannot_be_read_writes_nothing() {
     ] {
         let mut bad = good.clone();
         bad[key] = value;
-        let response = json!({ "hz": 300, "word": "x" });
+        let response = json!({ "hz": 300, "word": "x", "huge": 1e39 });
         let error = apply(&running, json!([good, bad]), response).unwrap_err();
         assert!(error.contains(expected), "{expected}: {error}");
         assert_eq!(
