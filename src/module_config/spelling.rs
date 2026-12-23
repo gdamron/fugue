@@ -2,7 +2,7 @@
 //! number is spelled (`1.0` or `1`): a client that parses a document and
 //! writes it again respells them, and a reader reads both alike.
 
-use super::exact_whole;
+use super::numbers::exact_whole;
 use serde_json::Value;
 
 /// Whether `a` and `b` are one structure whose numbers are the same however

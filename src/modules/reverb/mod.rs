@@ -426,8 +426,8 @@ impl Module for Reverb {
 pub struct ReverbFactory;
 
 const TYPE_ID: &str = "reverb";
-/// The number controls' config keys, in control index order, then `freeze`.
 const FREEZE_KEY: ConfigKey = ConfigKey::boolean("freeze");
+/// The number controls' config keys, in control index order, then `freeze`.
 const CONFIG_KEYS: &[ConfigKey] = &[
     ConfigKey::float("room_size"),
     ConfigKey::float("decay"),
