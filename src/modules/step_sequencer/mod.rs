@@ -130,7 +130,7 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 /// release gap so downstream envelopes retrigger. `grace_duration`
 /// (seconds, default 0.06) sets each grace's length (the chain clamps to half the
 /// measured step duration); `grace_placement` selects `before` (default:
-/// steal the previous step's tail, principal on the grid) or `on_beat`
+/// steal the previous step's tail up to the beat, principal on the grid) or `on_beat`
 /// (chain starts at the edge and delays the principal). A decorated step
 /// with no previous step to steal from falls back to on-beat realization;
 /// a chain overrun by the next clock edge is truncated — the principal

@@ -17,7 +17,7 @@
 //! release before the next so that envelopes and voice allocators (`divisi`)
 //! see them all. A chain takes at most half a step, its graces shrinking to
 //! fit. With `grace_placement` at `before` it takes the end of the previous
-//! step and the note lands on the beat; at `on_beat` it starts on the beat
+//! step, up to the beat, and the note lands on the beat; at `on_beat` it starts on the beat
 //! and delays the note, as it also does where there is no previous step in
 //! the cell. A clock edge that comes early cuts the chain short.
 //!

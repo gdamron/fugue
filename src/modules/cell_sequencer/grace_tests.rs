@@ -83,6 +83,93 @@ fn test_grace_before_beat_two_attacks_principal_on_grid() {
     );
 }
 
+/// Runs one of the sequencers with a clock edge at each of `edges`, and
+/// returns (frequency, gate) per sample.
+fn run_edges(seq: &mut dyn Module, edges: &[usize], samples: usize) -> Vec<(f32, bool)> {
+    (0..samples)
+        .map(|n| {
+            seq.set_input("clock", f32::from(edges.contains(&n)))
+                .unwrap();
+            seq.process(1);
+            let frequency = seq.get_output("frequency").unwrap();
+            (frequency, seq.get_output("gate").unwrap() > 0.5)
+        })
+        .collect()
+}
+
+/// Both sequencers, playing `pattern`.
+fn both(pattern: Vec<Step>) -> [Box<dyn Module>; 2] {
+    let count = pattern.len();
+    let cell = CellSequencer::new(1000).with_step_count(count);
+    let step = crate::modules::StepSequencer::new(1000).with_step_count(count);
+    [
+        Box::new(cell.with_cells(vec![pattern.clone()])),
+        Box::new(step.with_pattern(pattern)),
+    ]
+}
+
+/// The voice shows the last grace's pitch from its onset to the beat, also
+/// when the beat comes later than measured, and never the note before. The
+/// note is struck on the beat, also when that is a sample early.
+#[test]
+fn a_chain_before_the_beat_lasts_until_the_beat() {
+    let pattern = vec![
+        Step::note(0),
+        Step::note(2),
+        Step::note_with_grace(10, &[8]),
+    ];
+    for beat in [399, 400, 401, 430] {
+        for mut seq in both(pattern.clone()) {
+            let heard = run_edges(&mut *seq, &[0, 200, beat], 500);
+            assert_eq!(heard[339].0, freq_of(2), "{}", seq.name());
+            for (n, &(frequency, _)) in heard.iter().enumerate().take(beat).skip(340) {
+                assert_eq!(frequency, freq_of(8), "{} at {n}", seq.name());
+            }
+            assert!(
+                heard[340].1 && !heard[beat - 1].1,
+                "a release before the beat"
+            );
+            assert_eq!(heard[beat], (freq_of(10), true), "{}", seq.name());
+        }
+    }
+}
+
+/// Chains long enough to fill a step between them, one on its beat and the
+/// next before the beat after, leave the note between them no room: it does
+/// not sound for a sample at the end of the second.
+#[test]
+fn a_chain_before_the_beat_hides_a_note_with_no_room() {
+    let pattern = vec![
+        Step::note_with_grace(0, &[4]),
+        Step::note_with_grace(10, &[8]),
+    ];
+    for beat in [600, 602] {
+        for mut seq in both(pattern.clone()) {
+            seq.set_control("grace_duration", 0.5).unwrap();
+            // The first edge measures nothing; from the reset on, step 0's
+            // chain fills the half of the step before the second chain.
+            let mut heard = Vec::new();
+            for n in 0..700 {
+                let edge = [0, 200, 400, beat].contains(&n);
+                seq.set_input("clock", f32::from(edge)).unwrap();
+                seq.set_input("reset", f32::from(n == 400)).unwrap();
+                seq.process(1);
+                heard.push((
+                    seq.get_output("frequency").unwrap(),
+                    seq.get_output("gate").unwrap(),
+                    0.0,
+                ));
+            }
+            let name = seq.name().to_string();
+            assert!(
+                heard[400..beat].iter().all(|&(f, _, _)| f != freq_of(0)),
+                "{name}"
+            );
+            assert_eq!(rising_edges(&heard, 401..700), [500, beat], "{name}");
+        }
+    }
+}
+
 #[test]
 fn test_grace_on_beat_delays_principal() {
     let mut seq = CellSequencer::new(1000)
@@ -189,7 +276,7 @@ fn test_grace_truncated_by_early_edge_principal_wins() {
         ]]);
 
     // Edge 0 at t = 0 (step 0), edge 1 at t = 200 (rest step; the chain is
-    // pre-scheduled to start at t ≈ 339 against the measured 200-sample
+    // pre-scheduled to start at t = 340 against the measured 200-sample
     // step), then the decorated step's edge arrives early at t = 350 —
     // mid-chain.
     fn drive(seq: &mut CellSequencer, samples: usize, stream: &mut Vec<(f32, f32, f32)>) {
