@@ -1,24 +1,11 @@
 //! Compressed (gzip) documents are listed, loaded, capped and
 //! verified like plain ones.
 
+use super::test_support::{roots, write_bytes as write};
 use super::*;
 use crate::pkg::read_limit::DOCUMENT_READ_LIMIT;
 use serde_json::json;
 use std::io::Write;
-
-fn roots() -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
-    (temp, roots)
-}
-
-fn write(path: &Path, bytes: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-}
 
 fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());

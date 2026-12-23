@@ -1,6 +1,7 @@
 //! Catalog refresh cost is bounded by file count, not library bytes.
 
 use super::cache::test_counter::hashes_during;
+use super::test_support::{roots, write_json};
 use super::*;
 use serde_json::json;
 use std::time::{Duration, Instant, SystemTime};
@@ -16,8 +17,7 @@ fn settle(path: &Path) {
 }
 
 fn write(path: &Path, value: &serde_json::Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+    write_json(path, value);
     settle(path);
 }
 
@@ -69,15 +69,6 @@ fn sample_heavy_library(roots: &ContentRoots, files: usize, file_size: u64) -> C
         package: "fugue.test.sampler".into(),
         version: "1.0.0".into(),
     }
-}
-
-fn roots() -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
-    (temp, roots)
 }
 
 fn list(catalog: &mut ContentCatalog) -> ContentPage {
@@ -140,18 +131,20 @@ fn import_rehashes_and_rejects_a_change_the_metadata_stamp_cannot_see() {
     assert_eq!(hashes_during(|| drop(list(&mut catalog))), 0);
     let warm_import = hashes_during(|| drop(roots.load_development(&reference).unwrap()));
     assert!(warm_import > 0, "imports never trust the cache");
-    // Same size, mtime restored: (size, mtime) alone cannot tell.
+    // Same size and mtime: (size, mtime) alone cannot tell.
     let modified = fs::metadata(&kick).unwrap().modified().unwrap();
-    fs::write(&kick, vec![1u8; 4096]).unwrap();
+    let replacement = roots.workspace.join("kick.new");
+    fs::write(&replacement, vec![1u8; 4096]).unwrap();
     fs::File::options()
         .write(true)
-        .open(&kick)
+        .open(&replacement)
         .unwrap()
         .set_modified(modified)
         .unwrap();
+    fs::rename(&replacement, &kick).unwrap();
     let error = roots.load_development(&reference).unwrap_err();
     assert_eq!(error.code, "stale_reference");
-    // Where the stamp includes ctime, listing notices the rewrite too.
+    // Where the stamp includes the inode, listing notices too.
     #[cfg(unix)]
     assert_ne!(list(&mut catalog).items[0].reference, reference);
 }

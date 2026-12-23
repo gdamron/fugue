@@ -538,4 +538,6 @@ mod refresh_cost_tests;
 #[cfg(test)]
 mod source_checkout_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;

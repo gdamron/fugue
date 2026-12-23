@@ -1,23 +1,10 @@
 //! Audio assets are stream-hashed under one cap on both the
 //! workspace (local path) and package (`pkg:`) paths.
 
+use super::test_support::{roots, write_bytes as write};
 use super::*;
 use crate::pkg::read_limit::{test_override::with_hashed_limit, DOCUMENT_READ_LIMIT};
 use serde_json::json;
-
-fn roots() -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
-    (temp, roots)
-}
-
-fn write(path: &Path, bytes: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-}
 
 fn uses_sample(asset: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -83,7 +70,7 @@ fn same_audio_bytes_are_accepted_or_refused_on_both_paths() {
 fn workspace_audio_over_the_document_limit_lists_and_imports() {
     let (_temp, roots) = roots();
     fs::create_dir_all(&roots.workspace).unwrap();
-    // Sparse, so it costs no disk; ~95 s of CD audio used to be the ceiling.
+    // Sparse, so it costs no disk;
     fs::File::create(roots.workspace.join("long.wav"))
         .unwrap()
         .set_len(DOCUMENT_READ_LIMIT + 1)

@@ -2,24 +2,11 @@
 //! only missing dependencies are among them is listed and described as if
 //! they were installed, while loading it still needs them installed.
 
+use super::test_support::{roots, write_json as write};
 use super::*;
 use serde_json::json;
 
 const GRAND: &str = "fugue.test.grand";
-
-fn roots() -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
-    (temp, roots)
-}
-
-fn write(path: &Path, value: serde_json::Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
-}
 
 /// `id`@1.0.0 of `kind`, its entry `document`, depending on `deps`.
 fn package(roots: &ContentRoots, id: &str, kind: &str, deps: &[&str], document: serde_json::Value) {
@@ -30,11 +17,11 @@ fn package(roots: &ContentRoots, id: &str, kind: &str, deps: &[&str], document: 
     };
     write(
         &root.join("fugue.pkg.json"),
-        json!({"id": id, "version": "1.0.0", "kind": kind, "license": "MIT",
+        &json!({"id": id, "version": "1.0.0", "kind": kind, "license": "MIT",
             "authors": [{"name": "Test"}], "targets": ["external-agent"], "deps": deps,
             "entry": {key: file}}),
     );
-    write(&root.join(file), document);
+    write(&root.join(file), &document);
 }
 
 /// A sampled instrument playing the grand's recording, and a piece playing
@@ -135,13 +122,13 @@ fn loading_still_needs_the_package_installed() {
     let grand = roots.packages.join(GRAND).join("1.0.0");
     write(
         &grand.join("fugue.pkg.json"),
-        json!({"id": GRAND, "version": "1.0.0", "kind": "sample-pack", "license": "MIT",
+        &json!({"id": GRAND, "version": "1.0.0", "kind": "sample-pack", "license": "MIT",
             "authors": [{"name": "Test"}], "targets": ["external-agent"],
             "entry": {"samples": "samples.json"}}),
     );
     write(
         &grand.join("samples.json"),
-        json!({"license": "MIT", "sample_rate": [48000], "files": [{"path": "samples/c4.wav"}]}),
+        &json!({"license": "MIT", "sample_rate": [48000], "files": [{"path": "samples/c4.wav"}]}),
     );
     fs::create_dir_all(grand.join("samples")).unwrap();
     fs::write(grand.join("samples/c4.wav"), b"RIFF").unwrap();
@@ -156,13 +143,13 @@ fn an_installed_package_missing_a_recording_keeps_its_diagnostic() {
     let grand = roots.packages.join(GRAND).join("1.0.0");
     write(
         &grand.join("fugue.pkg.json"),
-        json!({"id": GRAND, "version": "1.0.0", "kind": "sample-pack", "license": "MIT",
+        &json!({"id": GRAND, "version": "1.0.0", "kind": "sample-pack", "license": "MIT",
             "authors": [{"name": "Test"}], "targets": ["external-agent"],
             "entry": {"samples": "samples.json"}}),
     );
     write(
         &grand.join("samples.json"),
-        json!({"license": "MIT", "sample_rate": [48000], "files": []}),
+        &json!({"license": "MIT", "sample_rate": [48000], "files": []}),
     );
     let mut catalog = ContentCatalog::new(roots, "session");
     catalog.set_on_demand([(GRAND.to_string(), "1.0.0".to_string())]);
