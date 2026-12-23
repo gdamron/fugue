@@ -56,6 +56,13 @@ pub struct ApplyEditsReport {
     /// A control-only change counts as untouched: the value changes, the
     /// instance does not.
     pub untouched: usize,
+    /// What building the modules it added or rebuilt set aside so the rest
+    /// still plays, worded as [`MutationReceipt::warnings`] are. Omitted
+    /// when empty.
+    ///
+    /// [`MutationReceipt::warnings`]: crate::MutationReceipt::warnings
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// One control a committed batch wrote, named structurally because a module

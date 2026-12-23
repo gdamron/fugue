@@ -5,7 +5,10 @@
 
 use super::request_beats::{outcomes_of, render_counted};
 use super::*;
-use crate::control_request::{Outcome, Refusal, RequestId, When};
+use crate::control_request::{
+    Condition, ControlIndex, Outcome, Predicate, Refusal, Request, RequestId, RequestValue,
+    RtValue, When,
+};
 use crate::invention::publish::publisher::{EDIT_RESERVE, REQUEST_QUEUE_CAPACITY, RESERVED_ROOM};
 use crate::invention::publish::timed::EditTime;
 use crate::invention::publish::EditState;
@@ -13,12 +16,7 @@ use crate::invention::publish::EditState;
 /// Queues `prepared` to land `when`, refused once `ttl` samples pass.
 fn time(rig: &Rig, prepared: PreparedChange, when: When, ttl: Option<u64>) -> RequestId {
     let mut publisher = rig.live.publisher().lock().unwrap();
-    let retain = (
-        Box::new(|_: &mut RuntimeState| {}) as _,
-        rig.live.port(),
-        Default::default(),
-    );
-    let Ok(id) = publisher.publish_timed(prepared, when, ttl, retain, |_| Ok(())) else {
+    let Ok(id) = queue_retaining_nothing(&mut publisher, &rig.live, prepared, when, ttl) else {
         panic!("the timed edit was refused");
     };
     id
@@ -212,13 +210,8 @@ fn what_cannot_be_timed_is_refused_with_nothing_queued() {
     let rig = Rig::new(BASE);
     let mut publisher = rig.live.publisher().lock().unwrap();
     let refusal = |prepared, publisher: &mut Publisher| {
-        let retain = (
-            Box::new(|_: &mut RuntimeState| {}) as _,
-            rig.live.port(),
-            Default::default(),
-        );
-        let refused =
-            publisher.publish_timed(prepared, When::AfterSamples(10), None, retain, |_| Ok(()));
+        let when = When::AfterSamples(10);
+        let refused = queue_retaining_nothing(publisher, &rig.live, prepared, when, None);
         refused
             .map(|_| ())
             .map_err(|refused| refused.error.to_string())
@@ -247,11 +240,6 @@ fn what_is_submitted_before_an_edit_is_queued_is_taken_ahead_of_it() {
     let live = rig.live.clone();
     let graph = &mut rig.graph;
     let mut publisher = live.publisher().lock().unwrap();
-    let retain = (
-        Box::new(|_: &mut RuntimeState| {}) as _,
-        live.port(),
-        Default::default(),
-    );
     let mut reserved = None;
     let before = |id| {
         // Already due, yet not queued: a block rendered now leaves it be.
@@ -260,7 +248,9 @@ fn what_is_submitted_before_an_edit_is_queued_is_taken_ahead_of_it() {
         reserved = Some(id);
         Ok(())
     };
-    let queued = publisher.publish_timed(prepared, When::AtSample(0), None, retain, before);
+    let when = When::AtSample(0);
+    let queued =
+        publisher.publish_timed(prepared, when, None, Box::new(|_| {}), live.port(), before);
     let Ok(id) = queued else {
         panic!("the timed edit was refused");
     };
@@ -269,4 +259,49 @@ fn what_is_submitted_before_an_edit_is_queued_is_taken_ahead_of_it() {
     assert_eq!(rig.module_ids(), ["osc1", "osc2", "dac"]);
     rig.render(1);
     assert_eq!(rig.module_ids(), ["osc1", "dac"]);
+}
+
+/// Requests queued ahead of an edit that then finds the queue full are
+/// refused as the graph next renders, not left waiting on it for ever.
+#[test]
+fn what_waits_on_an_edit_never_queued_is_refused() {
+    let mut rig = Rig::new(BASE);
+    rig.render(1);
+    let prepared = removing(&rig, "osc2");
+    let live = rig.live.clone();
+    let mut publisher = live.publisher().lock().unwrap();
+    let target = publisher.control_target("osc1", ControlIndex(0)).unwrap();
+    let request = |when| {
+        let mut request = Request::new(target, RequestValue::Value(RtValue::F32(220.0)));
+        request.when = when;
+        request.reserved = true;
+        request
+    };
+    let mut chained = None;
+    let before = |edit| {
+        let landing = Condition::all(&[Predicate::Applied(edit)]).unwrap();
+        chained = live.requests.submit(request(When::Condition(landing))).ok();
+        // As many as leave an edit no slot.
+        for _ in 1..REQUEST_QUEUE_CAPACITY + EDIT_RESERVE - RESERVED_ROOM {
+            live.requests.submit(request(When::Now)).unwrap();
+        }
+        Ok(())
+    };
+    let retain = Box::new(|_: &mut RuntimeState| {});
+    let when = When::AfterSamples(10);
+    let queued = publisher.publish_timed(prepared, when, None, retain, live.port(), before);
+    assert!(matches!(
+        queued,
+        Err(Refused {
+            error: GraphCommandError::QueueFull,
+            ..
+        })
+    ));
+    drop((queued, publisher));
+
+    let chained = chained.expect("queued ahead of the edit");
+    let refused = Outcome::Refused(Refusal::ChainBroken);
+    render_counted(&mut rig, 8);
+    assert_eq!(outcomes_of(&mut rig, chained), [(chained, refused)]);
+    assert_eq!(rig.module_ids(), ["osc1", "osc2", "dac"]);
 }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 mod acks;
 mod batch_parity;
+mod build_warnings;
 mod cell_edit;
 mod editing;
 mod exact_integers;

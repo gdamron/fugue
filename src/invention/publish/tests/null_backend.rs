@@ -491,3 +491,24 @@ fn a_clockless_graph_cancels_an_edit_rather_than_keep_a_write_over_it() {
     };
     assert_eq!(status.state, EditState::Cancelled(cause));
 }
+
+/// A commit that only records a document cancels a timed edit waiting, and
+/// on a graph with no clock settles as one that publishes does: the write
+/// chained to the edit is refused with it, listed pending no longer.
+#[test]
+fn a_document_commit_on_a_clockless_graph_settles_the_edit_it_cancels() {
+    use crate::invention::publish::timed::EditTime;
+    let (live, _backend, _render) = null_linked(OSCILLATOR);
+    let mut change = live.begin();
+    change.disconnect(edge("osc", "audio", "dac", "audio"));
+    let prepared = change.prepare().unwrap();
+    let write = ("osc".into(), "frequency".into(), 220.0.into());
+    let time = EditTime::AtSample(1_000_000);
+    live.commit_built_when(prepared, None, time, None, |_| {}, &[write])
+        .unwrap();
+    assert_eq!(live.pending_writes().len(), 1, "chained to the edit");
+
+    let document = live.begin().prepare().unwrap();
+    live.commit_with(document, |_| {}).unwrap();
+    assert_eq!(live.pending_writes(), []);
+}

@@ -181,8 +181,8 @@ impl LiveGraph {
         let result = self
             .resolve_edit_time(&publisher, &prepared, time)
             .and_then(|when| Ok((when, self.resolve_chain(&publisher, writes)?)))
-            .and_then(|resolved| Ok((resolved, rebind::pack(&mut prepared)?)));
-        let (((when, beat), chain), packed) = match result {
+            .and_then(|resolved| rebind::pack(&mut prepared).map(|()| resolved));
+        let ((when, beat), chain) = match result {
             Ok(resolved) => resolved,
             Err(error) => {
                 drop(publisher);
@@ -203,9 +203,8 @@ impl LiveGraph {
             submitted = self.submit_chain(&mut pending, id, chain)?;
             Ok(())
         };
-        let parts = (Box::new(retain) as _, port, packed);
         let carried = prepared.carried();
-        match publisher.publish_timed(prepared, when, ttl, parts, before) {
+        match publisher.publish_timed(prepared, when, ttl, Box::new(retain), port, before) {
             Ok(id) => {
                 pending.timed(id, logged);
                 let (chained, short) = submitted;
@@ -327,10 +326,9 @@ pub(super) fn adopt_into(
 ) {
     let Some(publisher::Adopted {
         id,
-        published,
+        mut published,
         retain,
         port,
-        written,
         folded,
         chained,
     }) = publisher.adopt()
@@ -338,7 +336,7 @@ pub(super) fn adopt_into(
         return;
     };
     // Under the publisher, as a commit records them.
-    for schedule in written {
+    for schedule in published.written.drain(..) {
         schedule.record();
     }
     let retain = move |state: &mut RuntimeState| {

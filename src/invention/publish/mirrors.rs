@@ -34,6 +34,9 @@ pub(crate) struct Committed {
     /// Modules the change replaced with an instance taking over the one it
     /// replaced (see `GraphChange::upsert_carried`), in build order.
     pub(crate) carried: Vec<String>,
+    /// What building its modules set aside, each naming the module (see
+    /// `BuiltModule::warnings`).
+    pub(crate) warnings: Vec<String>,
     /// Its caller's writes to modules it kept that a timed authored write
     /// contests, recorded as they apply (see [`Contested`]).
     pub(crate) contested: Contested,
@@ -77,7 +80,9 @@ impl Mirrors<'_> {
     pub(super) fn commit(
         self,
         mirror: &TopologyMirror,
-        Published { previous, built }: Published,
+        Published {
+            previous, built, ..
+        }: Published,
         route: impl Fn(&str) -> Route,
         adopting: bool,
         retain: impl FnOnce(&mut RuntimeState),
@@ -159,6 +164,7 @@ impl Mirrors<'_> {
             if module.carried {
                 committed.carried.push(id.clone());
             }
+            committed.warnings.extend(module.warnings);
             for (name, handle) in module.handles {
                 committed.handles.insert(format!("{id}.{name}"), handle);
             }

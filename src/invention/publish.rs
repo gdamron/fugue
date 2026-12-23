@@ -92,7 +92,7 @@ pub(crate) use publisher::{
 };
 pub(crate) use reclaim::Reclaimer;
 use registry::LiveRegistry;
-pub(crate) use retarget::{Recompile, Retarget};
+pub(crate) use retarget::Retarget;
 pub(crate) use settle::Settler;
 pub(crate) use timed::EditTime;
 pub(crate) use timed_status::{

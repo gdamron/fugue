@@ -9,7 +9,7 @@ use super::{DeclaredSurface, RequestPort, Route};
 use crate::control_request::{ControlTarget, Request, RequestId, RequestValue, RtValue, When};
 use crate::invention::publish::timed_write::{self, WriteTime};
 use crate::invention::publish::{
-    kept_until, Authoring, CancelCause, PendingLog, PendingWrite, Publisher, Recompile,
+    kept_until, Authoring, CancelCause, PendingLog, PendingWrite, PreparedChange, Publisher,
 };
 use crate::payload::Payload;
 use crate::{ControlValue, LoggedBeat};
@@ -82,7 +82,7 @@ impl DeclaredSurface {
         &self,
         port: &RequestPort,
         mut publisher: MutexGuard<Publisher>,
-        recompile: Recompile,
+        recompile: PreparedChange,
         target: Target,
         (payload, shown, checked): (Payload, ControlValue, Checked),
     ) -> Result<Queued, String> {

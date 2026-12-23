@@ -126,6 +126,7 @@ impl RenderEngine {
                 (graph.lock().unwrap()).cancel_offline_edit(|| CancelCause::Commit);
                 let contested = std::mem::take(&mut committed.contested);
                 let carried = std::mem::take(&mut committed.carried);
+                let warnings = std::mem::take(&mut committed.warnings);
                 self.follow_up(committed);
                 let mut report = match checked {
                     Some(checked) if writes => {
@@ -147,6 +148,7 @@ impl RenderEngine {
                 report.batch.edit_count = edits.len();
                 report.batch.swapped = swapped;
                 report.batch.carried = carried;
+                report.batch.warnings = warnings;
                 Ok(report)
             }
             (Err(error), failure) => Err(batch_refusal(error, failure)),

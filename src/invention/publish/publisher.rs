@@ -18,6 +18,7 @@ use crate::invention::graph::{
 use crate::invention::notes::{NoteFeed, NoteKeys};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::taps::TapRegistry;
+use crate::modules::control_scheduler::Written;
 use crate::payload::{self, Payload, RetireQueue, Retirer, MAX_RETIRES_PER_REQUEST};
 use crate::spsc::{Consumer, Producer, Ring};
 
@@ -432,6 +433,7 @@ impl Publisher {
             return Ok(Published {
                 previous: self.mirror.modules.keys().cloned().collect(),
                 built: prepared.built,
+                written: prepared.packed.written,
             });
         };
         self.stamp(&mut publication, &prepared.mirror);
@@ -458,6 +460,7 @@ impl Publisher {
         Ok(Published {
             previous: previous.modules.into_keys().collect(),
             built: prepared.built,
+            written: prepared.packed.written,
         })
     }
 }
@@ -500,4 +503,6 @@ pub(crate) struct Published {
     pub(crate) previous: IndexSet<String>,
     /// The modules the change built (instances moved to the audio thread).
     pub(crate) built: IndexMap<String, BuiltModule>,
+    /// The schedules it handed surviving schedulers, to record now.
+    pub(crate) written: Vec<Written>,
 }

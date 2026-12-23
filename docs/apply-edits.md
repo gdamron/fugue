@@ -302,6 +302,7 @@ A committed batch answers with `kind: "edits_applied"`:
 | `swapped` | Present only when the batch swapped a module: `{ edit_index, module_id, connections_removed }` for each `swap_module` edit, in batch order, with `{ from, from_port, to, to_port }` for each connection that swap removed. |
 | `connections_added`, `connections_removed` | Connection counts, against the piece before the batch: a swap's removed connections are counted, a connection the batch both made and removed is not, and neither are connections that go with a removed module. |
 | `untouched` | Surviving modules that were not rebuilt. They keep their instance, phase and state. A module whose only change is a `set_control` counts here: its value changes, its instance does not. |
+| `warnings` | Present only when building a module the batch added or rebuilt set something aside so the rest still plays, such as a starting value a development's control refuses. Each names its module. |
 
 The report's size depends on the batch: each list holds at most one entry per
 edit, apart from a swap's `connections_removed`, which holds the connections

@@ -25,7 +25,6 @@ use crate::invention::publish::rebind::Packed;
 use crate::invention::publish::timed_status::{CancelCause, Ledger, Touched};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
-use crate::modules::control_scheduler::Written;
 use crate::payload::Payload;
 use crate::ControlValue;
 use indexmap::IndexMap;
@@ -62,8 +61,6 @@ pub(crate) struct Adopted {
     pub(crate) published: Published,
     pub(crate) retain: Retain,
     pub(crate) port: RequestPort,
-    /// The schedules it handed surviving schedulers, to record now.
-    pub(crate) written: Vec<Written>,
     /// Authored writes folded into it, to record after `retain`.
     pub(crate) folded: Vec<(String, String, ControlValue)>,
     /// The controls of modules it kept that it wrote as it landed.
@@ -73,22 +70,24 @@ pub(crate) struct Adopted {
 impl Publisher {
     /// Queues `prepared` to land on the audio thread `when` (any `when`
     /// but `Now`), refused after `ttl` samples, and returns the request's
-    /// id. `packed` is what `rebind::pack` packed into it, kept until it
-    /// is adopted. Refused with nothing queued as [`Self::publish`]
+    /// id. `retain` runs, and its built modules' surfaces submit to `port`,
+    /// once it is adopted. Refused with nothing queued as [`Self::publish`]
     /// refuses a change, when the change edits nothing, or while another
     /// timed edit waits (`ControlError`).
     ///
     /// `before` runs once every check has passed, with the id the edit is
     /// about to be queued with: requests submitted there that wait on it
     /// applying are queued ahead of it, so none can miss it. Refused, with
-    /// the edit not queued, when `before` refuses (having queued nothing).
+    /// the edit not queued, when `before` refuses (having queued nothing),
+    /// or leaves no room for the edit: what it queued is refused then.
     #[allow(clippy::result_large_err)]
     pub(crate) fn publish_timed(
         &mut self,
         mut prepared: PreparedChange,
         when: When,
         ttl: Option<u64>,
-        (retain, port, packed): (Retain, RequestPort, Packed),
+        retain: Retain,
+        port: RequestPort,
         before: impl FnOnce(RequestId) -> Result<(), GraphCommandError>,
     ) -> Result<RequestId, Refused> {
         let refuse = |error, change| Err(Refused { error, change });
@@ -126,6 +125,8 @@ impl Publisher {
         let id = match self.requests.submit_as(id, edit) {
             Ok(id) => id,
             Err(QueueFull(edit)) => {
+                // What `before` queued waits on an edit that never comes.
+                self.requests.cancelled(id);
                 let RequestValue::Edit(payload) = edit.value else {
                     unreachable!("the queue hands back the request it was given");
                 };
@@ -140,7 +141,7 @@ impl Publisher {
             built: prepared.built,
             retain,
             port,
-            packed,
+            packed: prepared.packed,
             folded: Vec::new(),
             chained: Vec::new(),
         }));
@@ -195,10 +196,10 @@ impl Publisher {
             published: Published {
                 previous: previous.modules.into_keys().collect(),
                 built: waiting.built,
+                written: waiting.packed.written,
             },
             retain: waiting.retain,
             port: waiting.port,
-            written: waiting.packed.written,
             folded: waiting.folded,
             chained: waiting.chained,
         })

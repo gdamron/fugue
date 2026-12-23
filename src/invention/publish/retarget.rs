@@ -31,16 +31,9 @@ use super::change::SurfaceMap;
 use super::{PendingLog, PreparedChange, Publisher, Reclaimer, Refused};
 use crate::control_request::{ControlIndex, RequestSender};
 use crate::invention::graph::Handover;
-use crate::modules::control_scheduler::{Rebind, Written};
+use crate::modules::control_scheduler::Rebind;
 use crate::modules::ControlSchedulerControls;
 use crate::payload::Payload;
-
-/// A recompile ready to publish (see [`Retarget::prepare`]).
-pub(crate) struct Recompile {
-    prepared: PreparedChange,
-    /// The schedules it hands other schedulers, to record once published.
-    written: Vec<Written>,
-}
 
 /// What a declared surface's live writes recompile the topology with.
 #[derive(Clone)]
@@ -75,7 +68,7 @@ impl Retarget {
         publisher: &Publisher,
         id: &str,
         (targets, ramps): (Vec<String>, usize),
-    ) -> Option<Recompile> {
+    ) -> Option<PreparedChange> {
         let directory = self.directory.upgrade()?;
         if publisher.timed_waiting() || self.reclaimer.backlogged(publisher) {
             return None;
@@ -87,11 +80,11 @@ impl Retarget {
             return None;
         }
         let mut prepared = change.compile();
-        let written = hand_unsettled(&mut prepared, id)?;
-        Some(Recompile { prepared, written })
+        hand_unsettled(&mut prepared, id)?;
+        Some(prepared)
     }
 
-    /// Publishes `recompile`, from [`Self::prepare`] for module `id`, under
+    /// Publishes `prepared`, from [`Self::prepare`] for module `id`, under
     /// `publisher`, handing `payload` to the module's `control` as it
     /// installs. Returns what is left to free once the guard is released,
     /// or the refusal, with nothing published.
@@ -99,13 +92,9 @@ impl Retarget {
         &self,
         publisher: &mut Publisher,
         pending: &Mutex<PendingLog>,
-        (recompile, id): (Recompile, &str),
+        (mut prepared, id): (PreparedChange, &str),
         (control, payload): (ControlIndex, Payload),
     ) -> Result<Box<dyn Any>, (String, Box<dyn Any>)> {
-        let Recompile {
-            mut prepared,
-            written,
-        } = recompile;
         // A survivor, so the mirror has it, in the publication's order.
         let module_idx = prepared.mirror.modules.get_index_of(id);
         match (prepared.publication.as_mut(), module_idx) {
@@ -123,10 +112,10 @@ impl Retarget {
         let log = || PendingLog::lock(pending);
         log().edited();
         match publisher.publish(prepared) {
-            Ok(published) => {
+            Ok(mut published) => {
                 debug_assert!(published.built.is_empty(), "a recompile builds nothing");
                 log().unlogged();
-                for schedule in written {
+                for schedule in published.written.drain(..) {
                     schedule.record();
                 }
                 Ok(Box::new(published))
@@ -138,11 +127,10 @@ impl Retarget {
 
 /// Hands every scheduler but `id` whose last schedule write it has not
 /// adopted that schedule as `prepared` installs, as a change rebinding it
-/// does (see `ControlSchedulerControls::rebind`). Returns the schedules to
-/// record, or `None` when one no longer resolves.
-fn hand_unsettled(prepared: &mut PreparedChange, id: &str) -> Option<Vec<Written>> {
+/// does (see `ControlSchedulerControls::rebind`). `None` when one no longer
+/// resolves.
+fn hand_unsettled(prepared: &mut PreparedChange, id: &str) -> Option<()> {
     let publication = prepared.publication.as_mut()?;
-    let mut written = Vec::new();
     for (other, surface) in &prepared.surfaces {
         let any = surface.as_any();
         let controls = any.and_then(|any| any.downcast_ref::<ControlSchedulerControls>());
@@ -158,7 +146,7 @@ fn hand_unsettled(prepared: &mut PreparedChange, id: &str) -> Option<Vec<Written
         let module_idx = prepared.mirror.modules.get_index_of(&rebind.id)?;
         let handover = Handover::with_requests(module_idx, Rebind::CONTROL, rebind.payload);
         publication.handovers.push(handover);
-        written.push(rebind.written);
+        prepared.packed.written.push(rebind.written);
     }
-    Some(written)
+    Some(())
 }

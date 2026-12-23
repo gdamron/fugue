@@ -71,15 +71,8 @@ fn change(rig: &mut Rig, count: usize, timed: bool) -> Result<(), String> {
         change.upsert_carried("pad", built);
         let prepared = change.prepare().map_err(|e| e.to_string())?;
         let at = rig.graph.current_sample + 64 * 2;
-        let retain = (
-            Box::new(|_: &mut RuntimeState| {}) as _,
-            rig.live.port(),
-            Default::default(),
-        );
-        if publisher
-            .publish_timed(prepared, When::AtSample(at), None, retain, |_| Ok(()))
-            .is_err()
-        {
+        let when = When::AtSample(at);
+        if queue_retaining_nothing(&mut publisher, &rig.live, prepared, when, None).is_err() {
             return Err(format!("{count} voices: the timed change was refused"));
         }
     } else {

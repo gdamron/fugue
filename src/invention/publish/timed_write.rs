@@ -201,10 +201,10 @@ fn checked_module<'a>(
 }
 
 impl super::LiveGraph {
-    /// [`check_times`] under the publisher and the log, locked as a write
-    /// locks them, every outcome received first.
+    /// [`check_times`] under the publisher, caught up with the graph
+    /// playing, and then the log, every outcome received first.
     pub(crate) fn check_write_times(&self, times: &[BatchTime<'_>]) -> Result<(), (usize, String)> {
-        let mut publisher = self.publisher.lock().unwrap();
+        let mut publisher = self.lock();
         let mut pending = PendingLog::lock(&self.pending);
         pending.settle();
         check_times(times, (&mut publisher, &mut pending))

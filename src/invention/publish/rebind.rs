@@ -14,8 +14,8 @@ use crate::modules::control_scheduler::{Rebind, Written};
 /// What [`pack`] handed surviving schedulers.
 #[derive(Default)]
 pub(crate) struct Packed {
-    /// The schedules the change writes them, to record once it is
-    /// adopted, and only then.
+    /// The schedules the change writes them, to record once it has
+    /// published (a timed one, once it is adopted), and only then.
     pub(super) written: Vec<Written>,
     /// The schedulers handed one, by id.
     pub(super) rebound: Vec<String>,
@@ -36,21 +36,17 @@ impl Packed {
 
 /// Under the publisher, before `prepared` publishes: re-resolves every
 /// surviving scheduler whose targets it touches and packs each schedule into
-/// its publication. Returns what it packed, the schedules the change writes
-/// to record once it has published. Refuses the change when one no longer
-/// resolves; nothing has changed then.
-pub(super) fn pack(prepared: &mut PreparedChange) -> Result<Packed, GraphCommandError> {
+/// its publication, noting what it packed in [`PreparedChange::packed`].
+/// Refuses the change when one no longer resolves; nothing has changed then.
+pub(super) fn pack(prepared: &mut PreparedChange) -> Result<(), GraphCommandError> {
     prepared.refit_ramp_room();
     let rescheduling = std::mem::take(&mut prepared.rescheduling);
     let Some(publication) = prepared.publication.as_mut() else {
-        return Ok(Packed::default());
+        return Ok(());
     };
     let rebinds = Rescheduling::rebinds(&rescheduling, &prepared.surfaces, &prepared.built)?;
-    let mut packed = Packed {
-        written: Vec::with_capacity(rebinds.len()),
-        rebound: Vec::with_capacity(rebinds.len()),
-        touched: rescheduling.into_touched(),
-    };
+    let packed = &mut prepared.packed;
+    packed.touched = rescheduling.into_touched();
     publication.handovers.reserve_exact(rebinds.len());
     for Rebind {
         id,
@@ -68,5 +64,5 @@ pub(super) fn pack(prepared: &mut PreparedChange) -> Result<Packed, GraphCommand
         packed.written.push(schedule);
         packed.rebound.push(id);
     }
-    Ok(packed)
+    Ok(())
 }
