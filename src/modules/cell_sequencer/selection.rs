@@ -24,16 +24,9 @@ impl CellSequencer {
         }
     }
 
-    fn apply_sequence_change(&mut self, sequence_index: usize) {
-        let sequence_index = normalize_sequence_index(sequence_index, self.sequences.len());
-        self.pending_sequence = None;
-        self.switch_to_cell(sequence_index);
-        self.transport.restart(&mut self.voice);
-    }
-
     /// Plays `cell` from its first step.
     pub(super) fn switch_to_cell(&mut self, cell: usize) {
-        self.current_sequence = cell;
+        self.current_cell = cell;
         self.selected = cell;
         self.current_step = 0;
         self.voice.forget_note();
@@ -41,29 +34,26 @@ impl CellSequencer {
         self.set_loop_count(0);
     }
 
-    pub(super) fn request_sequence_change(&mut self, i: usize, sequence_index: usize) {
-        if self.sequences.is_empty() {
+    /// Selects `cell` of the bank: plays it from the next clock edge, or once
+    /// the cycle ends.
+    pub(super) fn request_cell(&mut self, i: usize, cell: usize) {
+        if self.bank.is_empty() {
             self.current_step = 0;
             return;
         }
-
-        let sequence_index = normalize_sequence_index(sequence_index, self.sequences.len());
-        self.selected = sequence_index;
-
+        self.selected = cell;
         if self.effective_wait_for_cycle_end(i) && !self.transport.finished() {
-            self.pending_sequence = Some(sequence_index);
+            self.pending_cell = Some(cell);
         } else {
-            self.apply_sequence_change(sequence_index);
+            self.pending_cell = None;
+            self.switch_to_cell(cell);
+            self.transport.restart(&mut self.voice);
         }
     }
 
-    pub(super) fn advance_sequence_offset(&self, offset: isize) -> usize {
-        if self.sequences.is_empty() {
-            return 0;
-        }
-
-        let len = self.sequences.len() as isize;
-        let base = self.selected as isize;
-        (base + offset).rem_euclid(len) as usize
+    /// The cell `offset` from the one selected, wrapping around the bank.
+    pub(super) fn cell_at_offset(&self, offset: isize) -> usize {
+        let len = self.bank.len().max(1) as isize;
+        (self.selected as isize + offset).rem_euclid(len) as usize
     }
 }

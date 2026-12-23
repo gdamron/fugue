@@ -6,31 +6,30 @@ use super::*;
 impl CellSequencer {
     /// Publishes the cell playing (telemetry).
     pub(super) fn set_cell(&self, cell: usize) {
-        self.cells.publish(CELL, RtValue::I32(cell as i32));
+        self.controls.publish(CELL, RtValue::I32(cell as i32));
     }
 
     /// Sets and publishes the completed loops of the playing cell.
     pub(super) fn set_loop_count(&mut self, loops: u32) {
         self.loop_count = loops;
         let shown = loops.min(i32::MAX as u32) as i32;
-        self.cells.publish(LOOP_COUNT, RtValue::I32(shown));
+        self.controls.publish(LOOP_COUNT, RtValue::I32(shown));
     }
 
-    pub(super) fn get_step(&self, sequence_index: usize, step_index: usize) -> Step {
-        self.sequences
-            .get(sequence_index)
-            .and_then(|sequence| sequence.get(step_index))
+    /// Step `step` of the cell playing, a rest past its end.
+    fn step_at(&self, step: usize) -> Step {
+        let cell = self.bank.get(self.current_cell);
+        cell.and_then(|cell| cell.get(step))
             .cloned()
             .unwrap_or_default()
     }
 
     pub(super) fn start_step(&mut self) {
-        let step = self.get_step(self.current_sequence, self.current_step);
+        let step = self.step_at(self.current_step);
         // The look-ahead stays within the cell: no gate holds into a held
         // first step, and a decorated one plays its chain on the beat.
         let next_index = self.current_step + 1;
-        let next = (next_index < self.step_count())
-            .then(|| self.get_step(self.current_sequence, next_index));
+        let next = (next_index < self.step_count()).then(|| self.step_at(next_index));
         let gate_length = if !step.held {
             step.gate_length.unwrap_or(self.voice.gate_length)
         } else if next.as_ref().is_some_and(|next| next.note.is_some()) {
@@ -52,7 +51,7 @@ impl CellSequencer {
     /// or the `step_count` control, also for an empty cell, so never 0.
     pub(super) fn step_count(&self) -> usize {
         if self.follow_cell_length {
-            match self.sequences.get(self.current_sequence) {
+            match self.bank.get(self.current_cell) {
                 Some(cell) if !cell.is_empty() => return cell.len().min(MAX_STEPS),
                 _ => {}
             }
@@ -67,9 +66,9 @@ impl CellSequencer {
         let previous_cell = self.inputs.at(PREVIOUS_CELL_IN, i);
 
         if let Some(cell) = self.selection_at(i) {
-            let cell = normalize_sequence_index(cell, self.sequences.len());
+            let cell = clamp_cell(cell, self.bank.len());
             if cell != self.selected {
-                self.request_sequence_change(i, cell);
+                self.request_cell(i, cell);
             }
         }
 
@@ -80,13 +79,13 @@ impl CellSequencer {
         let advances = std::mem::take(&mut self.next_requested)
             .saturating_add(u32::from(rises(next_cell, self.last_next_cell_in)));
         if advances > 0 {
-            let target = self.advance_sequence_offset(advances as isize);
-            self.request_sequence_change(i, target);
+            let target = self.cell_at_offset(advances as isize);
+            self.request_cell(i, target);
         }
 
         if rises(previous_cell, self.last_previous_cell_in) {
-            let target = self.advance_sequence_offset(-1);
-            self.request_sequence_change(i, target);
+            let target = self.cell_at_offset(-1);
+            self.request_cell(i, target);
         }
 
         if let Some(edge) = self.transport.clock(clock, &mut self.voice) {
@@ -101,7 +100,7 @@ impl CellSequencer {
                 f32::from(sounding.gate),
                 sounding.velocity,
                 self.current_step as f32,
-                self.current_sequence as f32,
+                self.current_cell as f32,
                 f32::from(self.transport.finished()),
             ],
         );
@@ -127,13 +126,13 @@ impl CellSequencer {
         let next_step = self.current_step + 1;
         if next_step < self.step_count() {
             self.current_step = next_step;
-        } else if let Some(cell) = self.pending_sequence.take() {
+        } else if let Some(cell) = self.pending_cell.take() {
             self.switch_to_cell(cell);
         } else if !self.voice.one_shot {
             self.set_loop_count(self.loop_count.saturating_add(1));
             self.current_step = 0;
-        } else if self.current_sequence + 1 < self.sequences.len() {
-            self.switch_to_cell(self.current_sequence + 1);
+        } else if self.current_cell + 1 < self.bank.len() {
+            self.switch_to_cell(self.current_cell + 1);
         } else {
             self.transport.finish(&mut self.voice);
         }

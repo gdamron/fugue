@@ -23,7 +23,7 @@
 //! - A held step before a note releases at the sequencer's `gate_length`, so
 //!   that the note is struck.
 //! - `loop` repeats the cell playing. `one_shot` plays the bank through once
-//!   as a single long sequence, and only the last cell's end is its end. A
+//!   as if one long cell, and only the last cell's end is its end. A
 //!   selection takes priority over the next cell in the bank, and selecting
 //!   another cell plays on after the end, as a reset does.
 //!
@@ -75,8 +75,8 @@ mod playback;
 mod selection;
 mod table;
 
-use parse::normalize_sequence_index;
-pub(crate) use parse::parse_sequence_bank_json;
+use parse::clamp_cell;
+pub(crate) use parse::parse_bank_json;
 
 const INPUTS: [&str; 6] = [
     "clock",
@@ -95,7 +95,7 @@ const WAIT_FOR_CYCLE_END_IN: usize = 5;
 const OUTPUTS: [&str; 6] = ["frequency", "gate", "velocity", "step", "cell", "ended"];
 
 /// The most cells a bank holds.
-pub const MAX_SEQUENCES: usize = 64;
+pub const MAX_CELLS: usize = 64;
 /// Upper bound on steps per cell. This sanity-bounds `cells` input (a bank
 /// is built on a control thread and handed over whole), not playback cost —
 /// playback is O(1) per sample regardless of length. 1024 lets a full
@@ -130,10 +130,10 @@ pub struct CellSequencer {
     follow_cell_length: bool,
     wait_for_cycle_end: bool,
     loop_count: u32,
-    cells: Arc<ControlCells>,
+    controls: Arc<ControlCells>,
     /// The bank, kept whole: a written one arrives as a payload, and the one
     /// it replaces is retired off the audio thread.
-    sequences: Shared<Bank>,
+    bank: Shared<Bank>,
     /// The cell the sequencer is headed for: the deferred one while a
     /// selection waits for the cycle end, otherwise the one playing. Cell
     /// commands move relative to it, and a selection of it is already met.
@@ -144,8 +144,8 @@ pub struct CellSequencer {
     /// The `next_cell` triggers applied since the last sample: each is an
     /// event of its own, so two at one sample advance two cells.
     next_requested: u32,
-    current_sequence: usize,
-    pending_sequence: Option<usize>,
+    current_cell: usize,
+    pending_cell: Option<usize>,
     current_step: usize,
     transport: Transport,
     voice: StepVoice,
@@ -158,32 +158,32 @@ pub struct CellSequencer {
 impl CellSequencer {
     /// Creates a sequencer with default settings and no cells.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        Self::with_parts(sample_rate, cells, Shared::new(Vec::new()), 0)
+        let controls = Arc::new(ControlCells::new(TABLE.defaults()));
+        Self::with_parts(sample_rate, controls, Shared::new(Vec::new()), 0)
     }
 
-    /// A cell sequencer holding what `cells` hold, applied (so clamped),
+    /// A cell sequencer holding what `controls` hold, applied (so clamped),
     /// playing `bank` from cell `start_cell`.
     fn with_parts(
         sample_rate: u32,
-        cells: Arc<ControlCells>,
+        controls: Arc<ControlCells>,
         bank: Shared<Bank>,
         start_cell: usize,
     ) -> Self {
-        let current_sequence = normalize_sequence_index(start_cell, bank.len());
+        let current_cell = clamp_cell(start_cell, bank.len());
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
             follow_cell_length: false,
             wait_for_cycle_end: false,
             loop_count: 0,
-            transport: Transport::new(cells.clone(), ENDED),
-            cells,
-            sequences: bank,
-            selected: current_sequence,
+            transport: Transport::new(controls.clone(), ENDED),
+            controls,
+            bank,
+            selected: current_cell,
             requested: None,
             next_requested: 0,
-            current_sequence,
-            pending_sequence: None,
+            current_cell,
+            pending_cell: None,
             current_step: 0,
             voice: StepVoice::new(sample_rate),
             last_next_cell_in: 0.0,
@@ -194,11 +194,11 @@ impl CellSequencer {
         // The selection is the start cell, not a request.
         apply_held(&mut seq, &[SELECT_CELL]);
         // The start cell reads back as asked for, as a request does.
-        let start = RtValue::I32(start_cell.min(MAX_SEQUENCES - 1) as i32);
-        seq.cells.publish(SELECT_CELL, start);
-        seq.set_cell(current_sequence);
-        seq.cells
-            .publish(CELL_COUNT, RtValue::I32(seq.sequences.len() as i32));
+        let start = RtValue::I32(start_cell.min(MAX_CELLS - 1) as i32);
+        seq.controls.publish(SELECT_CELL, start);
+        seq.set_cell(current_cell);
+        seq.controls
+            .publish(CELL_COUNT, RtValue::I32(seq.bank.len() as i32));
         seq
     }
 
@@ -263,7 +263,7 @@ impl CellSequencer {
 
     /// Returns the index of the cell playing.
     pub fn current_cell(&self) -> usize {
-        self.current_sequence
+        self.current_cell
     }
 }
 
@@ -322,7 +322,7 @@ impl Module for CellSequencer {
 
     #[allow(private_interfaces)]
     fn declared(&self) -> Option<(&ControlTable, &ControlCells)> {
-        Some((&TABLE, &self.cells))
+        Some((&TABLE, &self.controls))
     }
 
     #[allow(private_interfaces)]

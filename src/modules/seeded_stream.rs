@@ -14,15 +14,15 @@ pub(crate) const UNSEEDED: f32 = -1.0;
 /// to 2^24.
 const SEED_LIMIT: f32 = 16_777_216.0;
 
-/// The `seed` control. It clamps only from below: the stream restarts from
-/// any number written.
+/// The `seed` control. It takes any seed a config does, past the highest it
+/// shows.
 pub(crate) const fn seed_decl(description: &'static str) -> ControlDecl {
     let kind = DeclKind::Number {
         min: UNSEEDED,
         max: SEED_LIMIT,
     };
     ControlDecl::new("seed", kind, RtValue::F32(UNSEEDED), description)
-        .clamped(UNSEEDED, f32::MAX)
+        .clamped(UNSEEDED, u64::MAX as f32)
         .whole()
 }
 

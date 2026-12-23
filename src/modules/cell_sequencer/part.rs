@@ -11,10 +11,10 @@
 //! `cells.N` reads as cell N of the bank the sequencer reads back now, so
 //! a reader can take one cell of a bank too large to read whole.
 
-use super::parse::parse_sequence_bank_json;
+use super::parse::parse_bank_json;
 use super::parse_pattern as parse_cell;
 use super::table::bank_json;
-use super::{MAX_SEQUENCES, MAX_STEPS};
+use super::{MAX_CELLS, MAX_STEPS};
 use crate::modules::step_sequencer::voice_controls::STEP_FIELDS;
 use crate::{ControlValue, StoredCells, StoredNotes};
 
@@ -33,7 +33,7 @@ pub(super) fn stored_notes() -> StoredNotes {
         step: STEP_FIELDS,
         cells: Some(StoredCells {
             cell_key: Borrowed("cells"),
-            max_cells: MAX_SEQUENCES as u32,
+            max_cells: MAX_CELLS as u32,
             playing: Borrowed("cell"),
             select: Borrowed("select_cell"),
             start: Borrowed("start_cell"),
@@ -51,7 +51,7 @@ pub(super) fn assemble_cell(
     cell: &ControlValue,
 ) -> Result<ControlValue, String> {
     let index = usize::from(position);
-    let mut bank = parse_sequence_bank_json(whole.as_string()?)?;
+    let mut bank = parse_bank_json(whole.as_string()?)?;
     let Some(current) = bank.get(index) else {
         return Err(past_bank(index, bank.len()));
     };
@@ -76,7 +76,7 @@ pub(super) fn assemble_cell(
 /// as a write to it would be, refused when the bank holds no such cell.
 pub(super) fn read_cell(whole: &ControlValue, position: u16) -> Result<ControlValue, String> {
     let index = usize::from(position);
-    let bank = parse_sequence_bank_json(whole.as_string()?)?;
+    let bank = parse_bank_json(whole.as_string()?)?;
     let cell = bank
         .get(index)
         .ok_or_else(|| past_bank(index, bank.len()))?;
@@ -114,7 +114,7 @@ mod tests {
     fn a_cell_replaces_its_place_and_keeps_its_trailing_rests() {
         let written =
             assemble_cell(&text(BANK), 0, &text(r#"[{"note":2},null,null,null]"#)).unwrap();
-        let expected = parse_sequence_bank_json(r#"[[{"note":2},null,null,null],[{"note":7}]]"#);
+        let expected = parse_bank_json(r#"[[{"note":2},null,null,null],[{"note":7}]]"#);
         assert_eq!(bank(&written), bank(&text(&bank_json(&expected.unwrap()))));
         assert_eq!(bank(&written)[0].as_array().unwrap().len(), 4);
     }
@@ -137,7 +137,7 @@ mod tests {
         let cell: serde_json::Value = serde_json::from_str(read.as_string().unwrap()).unwrap();
         assert_eq!(
             cell,
-            bank(&text(&bank_json(&parse_sequence_bank_json(BANK).unwrap())))[0]
+            bank(&text(&bank_json(&parse_bank_json(BANK).unwrap())))[0]
         );
         let past = read_cell(&text(BANK), 2).unwrap_err();
         let written = assemble_cell(&text(BANK), 2, &text("[null]")).unwrap_err();

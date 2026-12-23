@@ -78,7 +78,10 @@ impl ControlSurface for ControlSchedulerControls {
                 .resolve_attached(&spec)?
                 .ok_or("control_scheduler is not attached")?;
             let schedule = ResolvedSchedule::new(resolved);
-            self.shared.state.lock().unwrap().built(&spec, schedule.id);
+            let mut state = self.shared.state.lock().unwrap();
+            if state.current.spec == spec {
+                state.handed(schedule.id);
+            }
             let payload = Payload::owned(Box::new(schedule));
             Ok((payload, spec_json(&spec).into()))
         };
@@ -93,7 +96,7 @@ impl ControlSurface for ControlSchedulerControls {
         match key {
             "schedule" => {
                 let spec = parse_schedule_json(value.as_string()?)?;
-                self.shared.state.lock().unwrap().record_ahead(spec);
+                self.shared.state.lock().unwrap().record(spec);
                 Ok(())
             }
             _ => self.set_control(key, value),

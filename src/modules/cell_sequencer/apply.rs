@@ -22,7 +22,7 @@ impl CellSequencer {
             // bank then (a bank written with it may land after it); it reads
             // back as the cell asked for.
             (SELECT_CELL, RtValue::I32(cell)) => {
-                let cell = cell.clamp(0, MAX_SEQUENCES as i32 - 1);
+                let cell = cell.clamp(0, MAX_CELLS as i32 - 1);
                 self.requested = Some(cell as usize);
                 RtValue::I32(cell)
             }
@@ -65,23 +65,21 @@ impl CellSequencer {
     /// replaces for retiring. The playing and waiting cells, and the
     /// selection, are clamped into it. Allocation-, free- and lock-free.
     pub(super) fn adopt_bank(&mut self, bank: Shared<Bank>) -> Shared<Bank> {
-        let replaced = std::mem::replace(&mut self.sequences, bank);
-        let len = self.sequences.len();
-        self.cells.publish(CELL_COUNT, RtValue::I32(len as i32));
+        let replaced = std::mem::replace(&mut self.bank, bank);
+        let len = self.bank.len();
+        self.controls.publish(CELL_COUNT, RtValue::I32(len as i32));
 
         if len == 0 {
-            self.pending_sequence = None;
+            self.pending_cell = None;
             self.current_step = 0;
             self.voice.silence();
             self.set_loop_count(0);
         }
 
-        self.current_sequence = normalize_sequence_index(self.current_sequence, len);
-        self.pending_sequence = self
-            .pending_sequence
-            .map(|index| normalize_sequence_index(index, len));
-        self.selected = normalize_sequence_index(self.selected, len);
-        self.set_cell(self.current_sequence);
+        self.current_cell = clamp_cell(self.current_cell, len);
+        self.pending_cell = self.pending_cell.map(|index| clamp_cell(index, len));
+        self.selected = clamp_cell(self.selected, len);
+        self.set_cell(self.current_cell);
         replaced
     }
 }

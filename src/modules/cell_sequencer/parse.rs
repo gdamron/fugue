@@ -1,11 +1,10 @@
+//! Reads a bank of cells, from config or from the text of a `cells` write.
+
 use super::*;
 
-pub(super) fn normalize_sequence_index(index: usize, len: usize) -> usize {
-    if len == 0 {
-        0
-    } else {
-        index.min(len - 1)
-    }
+/// `index` within a bank of `len` cells, 0 for an empty one.
+pub(super) fn clamp_cell(index: usize, len: usize) -> usize {
+    index.min(len.saturating_sub(1))
 }
 
 /// The bank a sequencer's `cells` config holds: an array of cells, or that
@@ -13,12 +12,12 @@ pub(super) fn normalize_sequence_index(index: usize, len: usize) -> usize {
 pub(super) fn configured_bank(value: Option<&Value>) -> Result<Vec<Vec<Step>>, StepError> {
     match value {
         Some(Value::String(json)) => written_bank(json),
-        other => parse_sequence_bank(other),
+        other => parse_bank(other),
     }
 }
 
 /// The bank in the JSON text a `cells` write carries.
-pub(crate) fn parse_sequence_bank_json(json: &str) -> Result<Vec<Vec<Step>>, String> {
+pub(crate) fn parse_bank_json(json: &str) -> Result<Vec<Vec<Step>>, String> {
     written_bank(json).map_err(|error| error.to_string())
 }
 
@@ -30,13 +29,13 @@ fn written_bank(json: &str) -> Result<Vec<Vec<Step>>, StepError> {
     if let Some(index) = cells.iter().position(Value::is_object) {
         return Err(format!("cells[{index}] must be an array of steps").into());
     }
-    parse_sequence_bank(Some(&value))
+    parse_bank(Some(&value))
 }
 
 /// Parses an array of cells; a refused number names its path
 /// (`cells[1][3].note`). Absent, `null` or an unresolved asset reference is
 /// an empty bank.
-fn parse_sequence_bank(value: Option<&Value>) -> Result<Vec<Vec<Step>>, StepError> {
+fn parse_bank(value: Option<&Value>) -> Result<Vec<Vec<Step>>, StepError> {
     let array = match value {
         Some(Value::Array(array)) => array,
         None | Some(Value::Null) => return Ok(Vec::new()),
@@ -44,8 +43,8 @@ fn parse_sequence_bank(value: Option<&Value>) -> Result<Vec<Vec<Step>>, StepErro
         Some(_) => return Err("cells must be an array of cells".into()),
     };
 
-    if array.len() > MAX_SEQUENCES {
-        return Err(format!("cells may not contain more than {MAX_SEQUENCES} cells").into());
+    if array.len() > MAX_CELLS {
+        return Err(format!("cells may not contain more than {MAX_CELLS} cells").into());
     }
 
     let mut bank = Vec::with_capacity(array.len());

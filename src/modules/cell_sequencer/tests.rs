@@ -213,7 +213,7 @@ fn test_cell_sequencer_contextless_held_step_is_rest() {
 }
 
 #[test]
-fn test_cell_sequencer_sequence_change_clears_held_state() {
+fn test_cell_sequencer_cell_change_clears_held_state() {
     let mut seq = CellSequencer::new(44_100)
         .with_step_count(2)
         .with_cells(vec![
