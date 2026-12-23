@@ -2,6 +2,7 @@
 
 use super::tests::surface_of;
 use super::*;
+use crate::invention::load_warnings::collected;
 
 #[test]
 fn test_parse_step_formats() {
@@ -82,7 +83,7 @@ fn pattern_of(config: serde_json::Value) -> Result<Vec<Step>, String> {
         .build(44_100, &config)
         .map_err(|error| error.to_string())?;
     let pattern = built.control_surface.unwrap().get_control("pattern")?;
-    controls::parse_pattern_json(pattern.as_string()?)
+    parse::written_pattern(pattern.as_string()?).map_err(|error| error.to_string())
 }
 
 #[test]
@@ -91,7 +92,6 @@ fn pattern_numbers_read_whole_floats_as_written() {
         "pattern": [{ "note": 2.0, "grace": [-1.0] }, 4.0, { "note": -3, "gate_length": 2 }]
     }))
     .unwrap();
-    // `{"note": 2.0}` was a rest, and a bare `4.0` was refused.
     assert_eq!(pattern[0].note, Some(2));
     assert_eq!(pattern[0].grace.iter().collect::<Vec<_>>(), vec![-1]);
     assert_eq!(pattern[1].note, Some(4));
@@ -112,9 +112,7 @@ fn pattern_numbers_are_refused_with_their_path() {
         refused(serde_json::json!([0, { "note": 2.5 }])),
         format!("step_sequencer config 'pattern[1].note' {note}, got 2.5")
     );
-    // `as i8` used to wrap 300 to 44.
     assert!(refused(serde_json::json!([{ "note": 300 }])).contains("'pattern[0].note'"));
-    // A note of another type was a rest.
     assert!(refused(serde_json::json!([{ "note": "C4" }])).contains("'pattern[0].note'"));
     assert_eq!(
         refused(serde_json::json!([7.5])),
@@ -152,11 +150,14 @@ fn the_pattern_control_reads_step_numbers_by_the_same_rules() {
     let write = |json: &str| surface.set_control("pattern", json.into());
     write(r#"[{"note": 2.0}, 3.0]"#).unwrap();
     let pattern = surface.get_control("pattern").unwrap();
-    let pattern = controls::parse_pattern_json(pattern.as_string().unwrap()).unwrap();
+    let pattern = parse::written_pattern(pattern.as_string().unwrap()).unwrap();
     let notes: Vec<_> = pattern.iter().map(|step| step.note).collect();
     assert_eq!(notes, vec![Some(2), Some(3)]);
     let error = write(r#"[{"note": 2.5}]"#).unwrap_err();
-    assert!(error.contains("'note' expects a whole number"), "{error}");
+    assert!(
+        error.contains("'pattern[0].note' expects a whole number"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -169,4 +170,76 @@ fn steps_refuse_unknown_fields() {
     );
     let step = parse_step(&serde_json::json!({"note": 0, "velocity": 0.5})).unwrap();
     assert_eq!(step.velocity, Some(0.5));
+}
+
+/// A document saved with a pattern too long to play still loads.
+#[test]
+fn a_long_pattern_is_cut_with_a_warning_in_a_config_and_refused_in_a_write() {
+    let surface = surface_of(serde_json::json!({}));
+    for (steps, fits) in [(64, true), (65, false)] {
+        let pattern = serde_json::json!((0..steps).collect::<Vec<_>>());
+        let text = pattern.to_string();
+        let written = surface.set_control("pattern", text.clone().into());
+        assert_eq!(written.is_ok(), fits, "{steps} steps written");
+        for configured in [pattern, text.into()] {
+            let config = serde_json::json!({ "pattern": configured });
+            let (pattern, warnings) = collected(|| pattern_of(config).unwrap());
+            let notes: Vec<_> = pattern.iter().filter_map(|step| step.note).collect();
+            assert_eq!(notes, (0..64).collect::<Vec<i8>>());
+            assert_eq!(warnings.is_empty(), fits, "{steps} steps configured");
+            for warning in warnings {
+                let warning = warning.to_string();
+                for part in ["65 steps", "first 64", "1024"] {
+                    assert!(warning.contains(part), "{warning}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pattern_that_is_not_an_array_is_refused() {
+    let surface = surface_of(serde_json::json!({}));
+    assert!(surface.set_control("pattern", "{}".into()).is_err());
+    for pattern in [
+        serde_json::json!(5),
+        serde_json::json!({}),
+        serde_json::json!({ "steps": [0] }),
+        serde_json::json!("{}"),
+    ] {
+        let refusal = pattern_of(serde_json::json!({ "pattern": pattern })).unwrap_err();
+        assert_eq!(refusal, "pattern must be an array of steps");
+    }
+}
+
+/// A config is also read before its assets are resolved, to learn a
+/// module's controls: a pattern still in its asset builds, with no steps.
+#[test]
+fn an_unresolved_asset_reference_is_an_empty_pattern() {
+    let reference = serde_json::json!({ "$asset": "score", "path": "/pattern" });
+    assert!(pattern_of(serde_json::json!({ "pattern": reference }))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_choice_names_its_options_whether_refused_or_ignored() {
+    for (key, options) in [
+        ("mode", ["loop", "one_shot"]),
+        ("grace_placement", ["before", "on_beat"]),
+    ] {
+        let load = |value: serde_json::Value| {
+            collected(|| pattern_of(serde_json::json!({ key: value })).err())
+        };
+        assert_eq!(load(serde_json::Value::Null), (None, vec![]));
+        let (refusal, _) = load("bounce".into());
+        let refusal = refusal.unwrap();
+        let (accepted, warnings) = load(1.into());
+        assert_eq!(accepted, None);
+        let ignored = warnings[0].to_string();
+        for option in options {
+            assert!(refusal.contains(option), "{refusal}");
+            assert!(ignored.contains(option), "{ignored}");
+        }
+    }
 }

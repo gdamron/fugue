@@ -125,10 +125,6 @@ const WRITES_A_SURFACE: &[(&str, &str)] = &[
         "a replay rebuilding modules as the batch made them, offline",
     ),
     (
-        "modules/cell_sequencer/factory.rs",
-        "configuring the module as it builds",
-    ),
-    (
         "modules/step_sequencer/factory.rs",
         "configuring the module as it builds",
     ),

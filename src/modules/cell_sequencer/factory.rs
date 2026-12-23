@@ -3,8 +3,10 @@
 use super::*;
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::{ConfigKey, ConfigReader};
-use crate::ControlSurface;
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
+use crate::modules::step_sequencer::factory::{
+    apply_choices, GRACE_PLACEMENT as GRACE_PLACEMENT_KEY, MODE as MODE_KEY,
+};
 
 /// Factory for constructing cell sequencers from configuration. `cells` is an
 /// array of cells, each an array of steps as a step sequencer's `pattern` is;
@@ -22,6 +24,8 @@ const START_CELL_KEY: ConfigKey = ConfigKey::int::<usize>("start_cell");
 const SELECT_CELL_KEY: ConfigKey = ConfigKey::int::<usize>("select_cell");
 const GRACE_DURATION_KEY: ConfigKey = ConfigKey::float("grace_duration");
 const GRACE_VELOCITY_KEY: ConfigKey = ConfigKey::float("grace_velocity");
+const WAIT_FOR_CYCLE_END_KEY: ConfigKey = ConfigKey::boolean("wait_for_cycle_end");
+const FOLLOW_CELL_LENGTH_KEY: ConfigKey = ConfigKey::boolean("follow_cell_length");
 
 impl ModuleFactory for CellSequencerFactory {
     fn type_id(&self) -> &'static str {
@@ -59,11 +63,11 @@ impl ModuleFactory for CellSequencerFactory {
                 SELECT_CELL_KEY,
                 GRACE_DURATION_KEY,
                 GRACE_VELOCITY_KEY,
-                ConfigKey::boolean("wait_for_cycle_end"),
+                WAIT_FOR_CYCLE_END_KEY,
                 ConfigKey::json("cells"),
-                ConfigKey::boolean("follow_cell_length"),
-                ConfigKey::text("mode"),
-                ConfigKey::text("grace_placement"),
+                FOLLOW_CELL_LENGTH_KEY,
+                MODE_KEY,
+                GRACE_PLACEMENT_KEY,
             ]
         }
     }
@@ -91,13 +95,8 @@ impl ModuleFactory for CellSequencerFactory {
             Some(cell) => cell,
             None => reader.int::<usize>(&START_CELL_KEY)?.unwrap_or(0),
         };
-        // `cells` is also the cells control's key, which an authored write
-        // records as JSON text; the array form is the one people write.
-        let bank = match config.get("cells").and_then(|value| value.as_str()) {
-            Some(json) => parse_sequence_bank(Some(&serde_json::from_str(json)?), "cells"),
-            None => parse_sequence_bank(config.get("cells"), "cells"),
-        }
-        .map_err(|error| error.refused_by(&reader))?;
+        let bank = parse::configured_bank(config.get("cells"))
+            .map_err(|error| error.refused_by(&reader))?;
 
         let cells = Arc::new(ControlCells::new(table::defaults()));
         cells.publish(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
@@ -105,10 +104,10 @@ impl ModuleFactory for CellSequencerFactory {
         cells.publish(STEP_COUNT, RtValue::I32(step_count));
         cells.publish(GATE_LENGTH, RtValue::F32(gate_length));
         for (key, control) in [
-            ("wait_for_cycle_end", WAIT_FOR_CYCLE_END),
-            ("follow_cell_length", FOLLOW_CELL_LENGTH),
+            (WAIT_FOR_CYCLE_END_KEY, WAIT_FOR_CYCLE_END),
+            (FOLLOW_CELL_LENGTH_KEY, FOLLOW_CELL_LENGTH),
         ] {
-            if let Some(flag) = config.get(key).and_then(|value| value.as_bool()) {
+            if let Some(flag) = or_warn(reader.boolean(&key)) {
                 cells.publish(control, RtValue::Bool(flag));
             }
         }
@@ -120,11 +119,7 @@ impl ModuleFactory for CellSequencerFactory {
         }
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         surface.show_payload("cells", table::bank_json(&bank).into());
-        for key in ["mode", "grace_placement"] {
-            if let Some(text) = config.get(key).and_then(|value| value.as_str()) {
-                surface.set_control(key, text.into())?;
-            }
-        }
+        apply_choices(&reader, &surface)?;
         let seq = CellSequencer::with_parts(sample_rate, cells, Shared::new(bank), start_cell);
 
         Ok(ModuleBuildResult {

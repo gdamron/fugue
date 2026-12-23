@@ -66,7 +66,7 @@ pub(crate) use super::step_sequencer::grace::{
     DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY, MAX_GRACE_DURATION, MIN_GRACE_DURATION,
 };
 use super::step_sequencer::voice::{rises, StepCue, StepVoice};
-use super::step_sequencer::{parse_pattern, Step, StepError};
+use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
 pub use self::factory::CellSequencerFactory;
 use self::table::{
@@ -83,8 +83,8 @@ mod playback;
 mod selection;
 mod table;
 
+use parse::normalize_sequence_index;
 pub(crate) use parse::parse_sequence_bank_json;
-use parse::{normalize_sequence_index, parse_sequence_bank};
 
 const INPUTS: [&str; 6] = [
     "clock",

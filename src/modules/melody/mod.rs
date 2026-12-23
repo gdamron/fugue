@@ -10,6 +10,7 @@ use crate::control_request::{
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
+use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, ConfigKey, ConfigReader};
 use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
@@ -90,7 +91,6 @@ impl ModuleFactory for MelodyFactory {
         _sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        // A note or seed written as a fraction was held truncated.
         let reader = ConfigReader::new(TYPE_ID, config);
         let refused = |refusal: String| format!("{TYPE_ID} config {refusal}");
         let root_note = reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60);
@@ -103,9 +103,8 @@ impl ModuleFactory for MelodyFactory {
         };
         let mut table = Degrees::new(&scale);
         let weights = reader.get("note_weights");
-        let weights =
-            weights.map(|value| declared::list("note_weights", value, declared::weight_of));
-        let weights = weights.transpose().map_err(refused)?;
+        let weights = weights.map(configured_weights).transpose();
+        let weights = weights.map_err(refused)?;
         if let Some(weights) = &weights {
             table.set_weights(weights);
         }
@@ -124,15 +123,19 @@ impl ModuleFactory for MelodyFactory {
                 .parse::<usize>()
                 .map_err(|_| format!("config '{key}': invalid index"))?;
             let value = number(key, value)?;
-            match (position < MAX_DEGREES, is_weight) {
-                (false, _) => {}
+            if position >= MAX_DEGREES {
+                warn(Warning::new(format!(
+                    "{TYPE_ID} config '{key}' is past the last position, {}, so it is ignored",
+                    MAX_DEGREES - 1
+                )));
+            } else if is_weight {
+                if value < 0.0 {
+                    warn_raised(key);
+                }
+                table.set_weight(position, value);
+            } else {
                 // Through f32, as a control write takes it.
-                (true, false) => {
-                    table.set_degree(position, value as i32);
-                }
-                (true, true) => {
-                    table.set_weight(position, value);
-                }
+                table.set_degree(position, value as i32);
             }
         }
 
@@ -151,6 +154,26 @@ impl ModuleFactory for MelodyFactory {
             sink: None,
         })
     }
+}
+
+/// The whole weights `value` lists. Those below 0 play as 0, with one load
+/// warning.
+fn configured_weights(value: &serde_json::Value) -> Result<Vec<f32>, String> {
+    let mut negative = false;
+    let weights = declared::list("note_weights", value, |weight| {
+        negative |= finite_f32(weight).is_ok_and(|weight| weight < 0.0);
+        declared::weight_of(weight)
+    })?;
+    if negative {
+        warn_raised("note_weights");
+    }
+    Ok(weights)
+}
+
+fn warn_raised(key: &str) {
+    warn(Warning::new(format!(
+        "{TYPE_ID} config '{key}' has a weight below 0, which plays as 0"
+    )));
 }
 
 /// A config number written to a control: a number, or a number as text.

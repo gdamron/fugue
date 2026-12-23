@@ -6,12 +6,14 @@ use std::sync::Arc;
 use super::CONTROL_SCHEDULER_TYPE_ID;
 use super::{schedule, ControlScheduler, ControlSchedulerControls, SurfaceDirectory};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 
 /// Factory for constructing ControlScheduler modules from configuration.
 pub struct ControlSchedulerFactory;
 
 const TEMPO_SCALE: ConfigKey = ConfigKey::float("tempo_scale");
+const TEMPO_MODULE: ConfigKey = ConfigKey::text("tempo_module");
+const TEMPO_CONTROL: ConfigKey = ConfigKey::text("tempo_control");
 
 impl ModuleFactory for ControlSchedulerFactory {
     fn type_id(&self) -> &'static str {
@@ -34,8 +36,8 @@ impl ModuleFactory for ControlSchedulerFactory {
                 TEMPO_SCALE,
                 ConfigKey::json("schedule"),
                 ConfigKey::json("tempo_map"),
-                ConfigKey::text("tempo_module"),
-                ConfigKey::text("tempo_control"),
+                TEMPO_MODULE,
+                TEMPO_CONTROL,
             ]
         }
     }
@@ -45,27 +47,20 @@ impl ModuleFactory for ControlSchedulerFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        // Read even without a tempo map, so a bad value is refused as written.
-        let tempo_scale = ConfigReader::new(CONTROL_SCHEDULER_TYPE_ID, config)
-            .float(&TEMPO_SCALE)?
-            .unwrap_or(1.0);
+        // Read even without a tempo map, so a bad value is reported as written.
+        let reader = ConfigReader::new(CONTROL_SCHEDULER_TYPE_ID, config);
+        let tempo_scale = reader.float(&TEMPO_SCALE)?.unwrap_or(1.0);
+        let tempo_module = or_warn(reader.text(&TEMPO_MODULE)).unwrap_or("clock");
+        let tempo_control = or_warn(reader.text(&TEMPO_CONTROL)).unwrap_or("bpm");
         let mut spec =
             schedule::parse_schedule(config.get("schedule").unwrap_or(&serde_json::Value::Null))?;
         // A score tempo map (spliced in via `$asset`) compiles into schedule
         // entries that write a clock's tempo at each change's step boundary.
-        if let Some(tempo_map) = config.get("tempo_map").filter(|value| !value.is_null()) {
-            let module = config
-                .get("tempo_module")
-                .and_then(|value| value.as_str())
-                .unwrap_or("clock");
-            let control = config
-                .get("tempo_control")
-                .and_then(|value| value.as_str())
-                .unwrap_or("bpm");
+        if let Some(tempo_map) = reader.get("tempo_map") {
             spec.extend(schedule::compile_tempo_map(
                 tempo_map,
-                module,
-                control,
+                tempo_module,
+                tempo_control,
                 tempo_scale,
             )?);
         }

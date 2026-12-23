@@ -89,6 +89,8 @@ mod retarget;
 mod retire_tests;
 #[cfg(test)]
 mod sample_player_tests;
+#[cfg(test)]
+mod sequencer_tests;
 mod starting_values;
 #[cfg(test)]
 mod starting_values_tests;

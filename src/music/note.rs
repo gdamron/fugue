@@ -62,11 +62,11 @@ impl Note {
 
     /// Creates a note from a frequency in Hz.
     ///
-    /// The frequency is rounded to the nearest MIDI note.
+    /// The frequency is rounded to the nearest MIDI note, from 0 to 127.
     pub fn from_frequency(freq: f32) -> Self {
         let midi = 69.0 + 12.0 * (freq / 440.0).log2();
         Self {
-            midi_note: midi.round() as u8,
+            midi_note: midi.round().clamp(0.0, 127.0) as u8,
         }
     }
 
@@ -102,6 +102,25 @@ pub fn step_semitone(step: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_and_its_frequency_convert_both_ways() {
+        assert_eq!(Note::new(69).frequency(), 440.0);
+        for midi in 0..=127 {
+            let note = Note::from_frequency(Note::new(midi).frequency());
+            assert_eq!(note.midi_note, midi);
+        }
+        // Rounded to the nearest note: 450 Hz is 39 cents over A4.
+        assert_eq!(Note::from_frequency(450.0).midi_note, 69);
+    }
+
+    #[test]
+    fn a_frequency_past_the_midi_range_is_its_first_or_last_note() {
+        assert_eq!(Note::from_frequency(20_000.0).midi_note, 127);
+        assert_eq!(Note::from_frequency(1.0).midi_note, 0);
+        assert_eq!(Note::from_frequency(0.0).midi_note, 0);
+        assert_eq!(Note::new(200).frequency(), Note::new(127).frequency());
+    }
 
     #[test]
     fn spells_pitches_to_midi() {

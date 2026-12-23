@@ -1,5 +1,6 @@
 use super::*;
 use crate::control_request::ControlContext;
+use crate::invention::load_warnings::collected;
 use crate::modules::seeded_stream::UNSEEDED;
 use crate::{ControlValue, ModuleBuildResult};
 
@@ -308,6 +309,55 @@ fn indexed_config_values_are_taken_as_writes_take_them() {
     ] {
         assert!(built(config.clone()).is_err(), "{config}");
     }
+}
+
+#[test]
+fn a_position_past_the_last_is_ignored_with_a_warning_naming_the_limit() {
+    for key in ["degree.128", "note_weight.128"] {
+        let config = serde_json::json!({ "degrees": [0, 7], key: 5 });
+        let (built, warnings) = collected(|| built(config).unwrap());
+        assert_eq!(read(&built, "degrees"), "[0,7]".into());
+        let warning = warnings[0].to_string();
+        assert!(
+            warning.contains(key) && warning.contains("127"),
+            "{warning}"
+        );
+    }
+}
+
+#[test]
+fn whole_lists_keep_degrees_and_weights_in_range() {
+    let config = serde_json::json!({ "degrees": [300, -300, 5], "note_weights": [-1, 12.5, 0.5] });
+    let built = built(config).unwrap();
+    assert_eq!(read(&built, "degrees"), "[127,-127,5]".into());
+    assert_eq!(read(&built, "degree.0"), ControlValue::Number(127.0));
+    // Over the 10 a single weight stops at, a listed weight stays.
+    assert_eq!(read(&built, "note_weights"), "[0.0,12.5,0.5]".into());
+
+    let mut melody = make_melody();
+    write_list(&mut melody, "degrees", "[300, 0]");
+    write_list(&mut melody, "note_weights", "[-2, 1]");
+    assert_eq!(melody.get_control("degree.0"), Ok(127.0));
+    assert_eq!(melody.get_control("note_weight.0"), Ok(0.0));
+}
+
+#[test]
+fn a_configured_weight_below_zero_plays_as_zero_with_one_warning() {
+    for (key, value) in [
+        ("note_weights", serde_json::json!([-1, 1, -2])),
+        ("note_weights", "[-1, 1, -2]".into()),
+        ("note_weight.0", serde_json::json!(-1)),
+    ] {
+        let (built, warnings) = collected(|| built(serde_json::json!({ key: value })).unwrap());
+        assert_eq!(read(&built, "note_weight.0"), ControlValue::Number(0.0));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = warnings[0].to_string();
+        let named = format!("'{key}' has a weight below 0");
+        assert!(warning.contains(&named), "{warning}");
+    }
+    let config = serde_json::json!({ "note_weights": [0, 1], "note_weight.1": 0 });
+    let (_, warnings) = collected(|| built(config).unwrap());
+    assert_eq!(warnings, []);
 }
 
 #[test]

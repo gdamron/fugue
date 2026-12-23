@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::factory::ModuleFactory;
+use crate::invention::load_warnings::collected;
 use crate::{ControlValue, ModuleRegistry};
 
 #[test]
@@ -123,4 +124,59 @@ fn bank_numbers_read_whole_floats_and_are_refused_with_their_path() {
         error.contains("'cells[0][0]' expects a whole number"),
         "{error}"
     );
+}
+
+#[test]
+fn cells_that_are_not_arrays_are_refused() {
+    let build = |config: serde_json::Value| CellSequencerFactory.build(44_100, &config);
+    for config in [
+        serde_json::json!({ "cells": 5 }),
+        serde_json::json!({ "cells": [[0], 5] }),
+        serde_json::json!({ "cells": "{}" }),
+        serde_json::json!({ "cells": {} }),
+        serde_json::json!({ "cells": [[0], { "steps": [0] }] }),
+    ] {
+        assert!(build(config.clone()).is_err(), "{config}");
+    }
+    let nulls = serde_json::json!({ "cells": null, "mode": null, "wait_for_cycle_end": null });
+    let built = build(nulls).unwrap();
+    let surface = built.control_surface.unwrap();
+    for bank in ["{}", "[[0], {}]", "[[0], 5]"] {
+        assert!(surface.set_control("cells", bank.into()).is_err(), "{bank}");
+    }
+}
+
+#[test]
+fn settings_of_the_wrong_kind_are_ignored_with_a_warning() {
+    let config = serde_json::json!({
+        "cells": [[0]], "mode": 1, "wait_for_cycle_end": "true", "follow_cell_length": 1
+    });
+    let (built, warnings) = collected(|| CellSequencerFactory.build(44_100, &config).unwrap());
+    let surface = built.control_surface.unwrap();
+    assert_eq!(surface.get_control("mode").unwrap(), "loop".into());
+    for key in ["wait_for_cycle_end", "follow_cell_length"] {
+        assert_eq!(surface.get_control(key).unwrap(), ControlValue::Bool(false));
+    }
+    let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+    for key in ["mode", "wait_for_cycle_end", "follow_cell_length"] {
+        let named = format!("config '{key}' expects");
+        assert!(warnings.iter().any(|w| w.contains(&named)), "{warnings:?}");
+    }
+}
+
+/// A config is also read before its assets are resolved, to learn a
+/// module's controls: cells still in their asset build, empty.
+#[test]
+fn unresolved_asset_references_are_empty_cells() {
+    let reference = serde_json::json!({ "$asset": "score", "path": "/cells" });
+    for (cells, count) in [
+        (reference.clone(), 0.0),
+        (serde_json::json!([reference]), 1.0),
+    ] {
+        let config = serde_json::json!({ "cells": cells });
+        let built = CellSequencerFactory.build(44_100, &config).unwrap();
+        let surface = built.control_surface.unwrap();
+        let shown = surface.get_control("cell_count").unwrap();
+        assert_eq!(shown.as_number().unwrap(), count);
+    }
 }

@@ -10,6 +10,7 @@ use crate::payload::Payload;
 use crate::{ControlValue, StepFields, StoredNotes};
 
 use super::grace::{DEFAULT_GRACE_DURATION, MAX_GRACE_DURATION, MIN_GRACE_DURATION};
+use super::parse::written_pattern;
 use super::{Step, DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE, DEFAULT_STEPS};
 
 pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
@@ -23,6 +24,12 @@ pub(super) const ENDED: ControlIndex = ControlIndex(7);
 
 /// The most steps a pattern holds, and so the most `step_count` takes.
 pub(super) const MAX_STEPS: i32 = 64;
+
+/// What `mode` chooses between.
+pub(super) const MODES: &[&str] = &["loop", "one_shot"];
+
+/// What `grace_placement` chooses between.
+pub(super) const GRACE_PLACEMENTS: &[&str] = &["before", "on_beat"];
 
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(
@@ -53,7 +60,7 @@ const DECLS: &[ControlDecl] = &[
     ControlDecl::payload("pattern", PatternCodec::CODEC, PATTERN_DESCRIPTION),
     ControlDecl::new(
         "mode",
-        DeclKind::Choice(&["loop", "one_shot"]),
+        DeclKind::Choice(MODES),
         RtValue::U32(0),
         "Playback mode: loop repeats; one_shot plays once and fires the ended gate",
     ),
@@ -70,7 +77,7 @@ const DECLS: &[ControlDecl] = &[
     .clamped(MIN_GRACE_DURATION, MAX_GRACE_DURATION),
     ControlDecl::new(
         "grace_placement",
-        DeclKind::Choice(&["before", "on_beat"]),
+        DeclKind::Choice(GRACE_PLACEMENTS),
         RtValue::U32(0),
         "Grace placement: before steals the previous step's tail; on_beat delays the principal",
     ),
@@ -136,7 +143,7 @@ impl PatternCodec {
     };
 
     fn prepare(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
-        let pattern = parse_pattern_json(value.as_string()?)?;
+        let pattern = written_pattern(value.as_string()?).map_err(|error| error.to_string())?;
         let shown = pattern_json(&pattern).into();
         Ok((Payload::new(pattern), shown))
     }
@@ -145,12 +152,4 @@ impl PatternCodec {
 /// `pattern` as the control reads back: JSON text.
 pub(super) fn pattern_json(pattern: &[Step]) -> String {
     serde_json::to_string(pattern).unwrap_or_else(|_| "[]".to_string())
-}
-
-pub(super) fn parse_pattern_json(value: &str) -> Result<Vec<Step>, String> {
-    let pattern: Vec<Step> = serde_json::from_str(value).map_err(|err| err.to_string())?;
-    if pattern.len() > MAX_STEPS as usize {
-        return Err("pattern may not contain more than 64 steps".to_string());
-    }
-    Ok(pattern)
 }
