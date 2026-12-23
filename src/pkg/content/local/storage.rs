@@ -57,7 +57,8 @@ pub(super) fn read_lock(path: &Path) -> Result<Option<Lockfile>> {
         Err(e) => Err(io_error(e)),
     }
 }
-pub(super) fn directory(path: &Path) -> Result<Vec<fs::DirEntry>> {
+/// The entries of `path` by name; none when it does not exist.
+pub(crate) fn directory(path: &Path) -> Result<Vec<fs::DirEntry>> {
     match fs::read_dir(path) {
         Ok(entries) => {
             let mut entries = entries
@@ -136,7 +137,8 @@ pub fn receipt_path(packages: &Path, id: &str, version: &str) -> PathBuf {
         .join(id)
         .join(format!("{version}.json"))
 }
-pub(super) fn read_receipt(
+/// The receipt an install left, or `None` for a package without one.
+pub(crate) fn read_receipt(
     packages: &Path,
     id: &str,
     version: &str,

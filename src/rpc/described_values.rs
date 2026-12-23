@@ -31,23 +31,9 @@ pub struct OmittedValue {
     pub cell_lengths: Option<Vec<u32>>,
 }
 
-/// Counts the bytes written to it.
-struct Counter(usize);
-
-impl std::io::Write for Counter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 += bytes.len();
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The size of `value` as JSON, in bytes.
 fn json_bytes(value: &impl Serialize) -> usize {
-    let mut counter = Counter(0);
-    serde_json::to_writer(&mut counter, value).map_or(usize::MAX, |()| counter.0)
+    crate::json_size::json_bytes(value).unwrap_or(usize::MAX)
 }
 
 /// Each cell's length in steps, when `value` is a bank of cells as text.

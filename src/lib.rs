@@ -36,6 +36,7 @@ mod http;
 )]
 pub(crate) mod interface_naming;
 pub mod invention;
+mod json_size;
 pub mod lookup_tables;
 pub mod module_config;
 #[cfg(not(target_arch = "wasm32"))]

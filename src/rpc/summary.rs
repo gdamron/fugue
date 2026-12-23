@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{FocusBars, RuntimeRevision, SessionDurability};
+use super::{truncate_on_char_boundary, FocusBars, RuntimeRevision, SessionDurability};
 use crate::ControlValue;
 
 /// The summary shape this build writes.
@@ -229,7 +229,7 @@ impl StatusSummary {
             }
         }
         if let Some(error) = self.session.as_mut().and_then(|s| s.error.as_mut()) {
-            cut_to(error, MAX_SUMMARY_ERROR_BYTES);
+            truncate_on_char_boundary(error, MAX_SUMMARY_ERROR_BYTES);
         }
         if let Some(focus) = self.focus.as_mut() {
             cut(&mut focus.view);
@@ -256,27 +256,16 @@ impl StatusSummary {
 
     /// Its size as JSON, in bytes.
     pub fn serialized_len(&self) -> usize {
-        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
+        crate::json_size::json_bytes(self).unwrap_or(usize::MAX)
     }
 }
 
 fn cut(text: &mut String) {
-    cut_to(text, MAX_SUMMARY_TEXT_BYTES);
+    truncate_on_char_boundary(text, MAX_SUMMARY_TEXT_BYTES);
 }
 
 fn cut_opt(text: &mut Option<String>) {
     if let Some(text) = text.as_mut() {
         cut(text);
     }
-}
-
-fn cut_to(text: &mut String, max: usize) {
-    if text.len() <= max {
-        return;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
 }

@@ -175,7 +175,7 @@ impl GraphChange {
             too_large: false,
         };
         let too_large = change_count > MAX_GRAPH_CHANGE_ITEMS
-            || serde_json::to_vec(&change).map_or(true, |json| json.len() > MAX_GRAPH_CHANGE_BYTES);
+            || !crate::json_size::fits(&change, MAX_GRAPH_CHANGE_BYTES).unwrap_or(false);
         if too_large {
             change.added.clear();
             change.removed.clear();

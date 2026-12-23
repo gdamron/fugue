@@ -34,10 +34,7 @@ pub(super) fn select(
                     let mut start = 0;
                     while start < text.len() {
                         // Even six-byte JSON escapes fit the individual value budget.
-                        let mut end = (start + 512).min(text.len());
-                        while !text.is_char_boundary(end) {
-                            end -= 1;
-                        }
+                        let end = text.floor_char_boundary(start + 512);
                         out.push(InspectionEntry {
                             pointer: pointer.clone(),
                             coverage: Coverage::Fragment,

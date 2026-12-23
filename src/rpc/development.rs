@@ -3,6 +3,7 @@
 
 use super::{RpcError, RpcErrorCode, RuntimeRevision, MAX_INLINE_SNAPSHOT_BYTES};
 use crate::invention::layout::Position;
+use crate::json_size;
 use crate::Invention;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -113,48 +114,34 @@ impl DevelopmentSnapshot {
             overrides: &overrides.positions,
             overrides_dropped: &overrides.dropped,
         };
-        let mut counted = Counted(0);
-        match serde_json::to_writer(&mut counted, &borrowed) {
-            Ok(()) => Ok(Self {
-                revision,
-                path: path.to_vec(),
-                declared,
-                saved_in,
-                definition: definition.clone(),
-                overrides: overrides.positions,
-                overrides_dropped: overrides.dropped,
-            }),
-            Err(error) if error.is_io() => Err(RpcError::new(
+        let fits = json_size::fits(&borrowed, MAX_DEVELOPMENT_BYTES)
+            .map_err(|error| RpcError::new(RpcErrorCode::Internal, error.to_string()))?;
+        if !fits {
+            let instead = match declared {
+                DevelopmentDeclaration::Inline => {
+                    "read its definition in parts by inspecting the document"
+                }
+                DevelopmentDeclaration::Path => {
+                    "read the file its declaration names on the daemon host"
+                }
+                DevelopmentDeclaration::Ref => "read it from its package's source",
+            };
+            return Err(RpcError::new(
                 RpcErrorCode::ResponseTooLarge,
                 format!(
-                    "development '{}' exceeds {MAX_DEVELOPMENT_BYTES} bytes; {}",
+                    "development '{}' exceeds {MAX_DEVELOPMENT_BYTES} bytes; {instead}",
                     path.join("/"),
-                    match declared {
-                        DevelopmentDeclaration::Inline =>
-                            "read its definition in parts by inspecting the document",
-                        DevelopmentDeclaration::Path =>
-                            "read the file its declaration names on the daemon host",
-                        DevelopmentDeclaration::Ref => "read it from its package's source",
-                    }
                 ),
-            )),
-            Err(error) => Err(RpcError::new(RpcErrorCode::Internal, error.to_string())),
+            ));
         }
-    }
-}
-
-/// Counts the bytes written, failing past the bound.
-struct Counted(usize);
-
-impl std::io::Write for Counted {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if bytes.len() > MAX_DEVELOPMENT_BYTES.saturating_sub(self.0) {
-            return Err(std::io::Error::other("development size limit exceeded"));
-        }
-        self.0 += bytes.len();
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        Ok(Self {
+            revision,
+            path: path.to_vec(),
+            declared,
+            saved_in,
+            definition: definition.clone(),
+            overrides: overrides.positions,
+            overrides_dropped: overrides.dropped,
+        })
     }
 }
