@@ -5,40 +5,15 @@
 //! one player sends another on a block's last frame is not held through a
 //! rest.
 
-use std::path::PathBuf;
+#[path = "support/resting.rs"]
+mod resting;
+
 use std::sync::OnceLock;
 
 use fugue::{ControlValue, Invention, RenderEngine};
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
-
-/// A 0.3 s decaying tone, written once for the test process: the only
-/// sample these tests play.
-fn sample() -> &'static str {
-    static PATH: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    let (_, path) = PATH.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tone.wav");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: RATE,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        let frames = RATE as usize * 3 / 10;
-        for n in 0..frames {
-            let t = n as f32 / RATE as f32;
-            let value = (t * 330.0 * std::f32::consts::TAU).sin() * (-t * 12.0).exp();
-            writer.write_sample((value * 20_000.0) as i16).unwrap();
-        }
-        writer.finalize().unwrap();
-        (dir, path)
-    });
-    path.to_str().unwrap()
-}
+use resting::{assert_same, blocks_rested, render, tone, wav, BLOCK, RATE};
 
 /// A voice whose gate plays `source` (its trigger port `trigger`), under an
 /// envelope when `enveloped`.
@@ -95,36 +70,15 @@ fn piece(voice: Value) -> Invention {
     Invention::from_json(&piece.to_string()).unwrap()
 }
 
-/// Twelve seconds of `piece`, and the blocks some voice rested through.
-fn render(piece: &Invention, resting: bool) -> (Vec<f32>, usize) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(7));
-    engine.set_resting(resting);
-    engine.load_invention(piece.clone()).unwrap();
-    engine.set_block_size(BLOCK);
-    let (mut out, mut rested) = (Vec::new(), 0);
-    let mut block = [0.0f32; BLOCK * 2];
-    for _ in 0..12 * RATE as usize / BLOCK {
-        engine.render_interleaved(&mut block).unwrap();
-        out.extend_from_slice(&block);
-        rested += usize::from(engine.resting_instances() > 0);
-    }
-    (out, rested)
-}
-
 /// Renders `voice` with resting on and off: they must match bit for bit.
 /// Returns the blocks some voice rested through.
 fn identical(name: &str, voice: Value) -> usize {
     let piece = piece(voice);
-    let (off, _) = render(&piece, false);
-    let (on, rested) = render(&piece, true);
+    let (off, _) = render(&piece, false, 12.0);
+    let (on, rested) = render(&piece, true, 12.0);
     assert!(off.iter().any(|&x| x.abs() > 0.01), "{name} sounds");
-    let first = on
-        .iter()
-        .zip(&off)
-        .position(|(a, b)| a.to_bits() != b.to_bits());
-    assert_eq!(first, None, "{name} differs resting");
-    rested
+    assert_same(name, &on, &off);
+    blocks_rested(&rested)
 }
 
 fn one_shot(config: Value) -> Value {
@@ -133,7 +87,7 @@ fn one_shot(config: Value) -> Value {
 
 fn instrument() -> Value {
     json!({ "id": "src", "type": "sample_instrument", "config": { "release": 0.05,
-        "zones": [{ "root_note": 60, "key_range": [0, 127], "asset": sample(),
+        "zones": [{ "root_note": 60, "key_range": [0, 127], "asset": tone(),
             "loop": { "start_frames": 2_400, "end_frames": 7_200 } }] } })
 }
 
@@ -142,20 +96,20 @@ fn a_voice_playing_samples_rests_between_notes_and_sounds_the_same() {
     let sources = [
         (
             "sample_player",
-            one_shot(json!({ "asset": sample() })),
+            one_shot(json!({ "asset": tone() })),
             "play",
         ),
         ("sample_instrument", instrument(), "gate"),
         (
             "sample_kit",
             json!({ "id": "src", "type": "sample_kit", "config": {
-            "samples": [{ "key": 1, "asset": sample() }] } }),
+            "samples": [{ "key": 1, "asset": tone() }] } }),
             "play",
         ),
         (
             "sample_slicer",
             json!({ "id": "src", "type": "sample_slicer", "config": {
-            "asset": { "path": sample() },
+            "asset": { "path": tone() },
             "slices": [{ "start_frames": 0, "end_frames": 9_600 }] } }),
             "play",
         ),
@@ -174,7 +128,7 @@ fn a_voice_playing_samples_rests_between_notes_and_sounds_the_same() {
 
 #[test]
 fn a_looping_sample_keeps_its_voice_awake() {
-    let looping = one_shot(json!({ "asset": sample(), "loop": true, "autoplay": true }));
+    let looping = one_shot(json!({ "asset": tone(), "loop": true, "autoplay": true }));
     let rested = identical("a looping sample_player", voice(looping, "play", true));
     assert_eq!(rested, 0, "a looping sample never rests");
 }
@@ -186,17 +140,7 @@ fn flat(name: &str, frames: usize, level: f32) -> String {
         .get_or_init(|| tempfile::tempdir().unwrap())
         .path()
         .join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: RATE,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer.write_sample(level).unwrap();
-    }
-    writer.finalize().unwrap();
+    wav::write(&path, std::iter::repeat_n(level, frames));
     path.to_str().unwrap().to_string()
 }
 

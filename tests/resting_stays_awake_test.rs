@@ -4,21 +4,18 @@
 //! never told about it, for sample voices as for others, and a type that
 //! says nothing about resting keeps its voice awake.
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+#[path = "support/resting.rs"]
+mod resting;
 
-use fugue::{InputBounds, Invention, ModuleRegistry, RenderEngine, Skip, Unbounded};
+use fugue::{InputBounds, Invention, ModuleRegistry, Skip, Unbounded};
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
+use resting::{
+    assert_same, block_at, blocks_rested, engine, render, render_with, tone, wire, BLOCK, RATE,
+};
 
-/// A connection written `module.port` to `module.port`.
-fn wire(from: &str, to: &str) -> Value {
-    let (from, from_port) = from.split_once('.').unwrap();
-    let (to, to_port) = to.split_once('.').unwrap();
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
+/// How long each piece renders.
+const SECONDS: f64 = 8.0;
 
 /// A voice: its gate held by `sus` into an envelope on `vca`, its output,
 /// a sawtooth `osc` pitched by the note unless `wires` pitch it, and
@@ -92,39 +89,15 @@ fn piece(voice: Value) -> Invention {
     Invention::from_json(&piece.to_string()).unwrap()
 }
 
-/// Eight seconds of `piece`, resting as `resting` says or as the engine
-/// does untold; the blocks some voice rested through; and how many
-/// instances rested at seven seconds, a second after the last note.
-fn render(piece: &Invention, resting: Option<bool>) -> (Vec<f32>, usize, usize) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(7));
-    if let Some(resting) = resting {
-        engine.set_resting(resting);
-    }
-    engine.load_invention(piece.clone()).unwrap();
-    engine.set_block_size(BLOCK);
-    let (mut out, mut rested, mut after) = (Vec::new(), 0, 0);
-    let mut block = [0.0f32; BLOCK * 2];
-    for b in 0..8 * RATE as usize / BLOCK {
-        engine.render_interleaved(&mut block).unwrap();
-        out.extend_from_slice(&block);
-        rested += usize::from(engine.resting_instances() > 0);
-        if b == 7 * RATE as usize / BLOCK {
-            after = engine.resting_instances();
-        }
-    }
-    (out, rested, after)
-}
-
 /// `voice` sounds above `floor`, never rests, and renders the same
 /// resting on and off.
 fn stays_awake(name: &str, voice: Value, floor: f32) {
     let piece = piece(voice);
-    let (off, ..) = render(&piece, Some(false));
-    let (on, rested, _) = render(&piece, Some(true));
+    let (off, _) = render(&piece, false, SECONDS);
+    let (on, rested) = render(&piece, true, SECONDS);
     assert!(off.iter().any(|&x| x.abs() > floor), "{name} sounds");
-    assert_eq!(rested, 0, "{name} keeps its voice awake");
-    assert!(on == off, "{name} differs resting");
+    assert_eq!(blocks_rested(&rested), 0, "{name} keeps its voice awake");
+    assert_same(name, &on, &off);
 }
 
 #[test]
@@ -212,30 +185,6 @@ fn modules_that_make_events_keep_their_voice_awake() {
     stays_awake("code", beside(vec![code], &[]), 0.01);
 }
 
-/// A 0.2 s decaying tone, written once for the test process.
-fn tone() -> &'static str {
-    static PATH: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    let (_, path) = PATH.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tone.wav");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: RATE,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for n in 0..RATE as usize / 5 {
-            let t = n as f32 / RATE as f32;
-            let value = (t * 330.0 * std::f32::consts::TAU).sin() * (-t * 15.0).exp();
-            writer.write_sample(value * 0.5).unwrap();
-        }
-        writer.finalize().unwrap();
-        (dir, path)
-    });
-    path.to_str().unwrap()
-}
-
 #[test]
 fn an_engine_never_told_rests_sample_and_oscillator_voices() {
     let player = json!({ "id": "src", "type": "sample_player", "config": { "asset": tone() } });
@@ -246,17 +195,24 @@ fn an_engine_never_told_rests_sample_and_oscillator_voices() {
     let sine = beside(vec![], &[]);
     for (name, voice) in [("sample", sampled), ("oscillator", sine)] {
         let piece = piece(voice);
-        let (untold, rested, after) = render(&piece, None);
-        let (off, ..) = render(&piece, Some(false));
+        let (untold, rested) = render_with(engine(), &piece, SECONDS);
+        let (off, _) = render(&piece, false, SECONDS);
         assert!(
             off.iter().any(|&x| x.abs() > 0.01),
             "the {name} voice sounds"
         );
-        assert!(rested > 0, "the {name} voice rests by default");
+        assert!(
+            blocks_rested(&rested) > 0,
+            "the {name} voice rests by default"
+        );
         // A second after the last note, every voice that played rests
         // again: the four, and the instance holding them.
-        assert_eq!(after, 5, "every {name} voice rests after the last note");
-        assert!(untold == off, "the {name} voice differs resting");
+        assert_eq!(
+            rested[block_at(7.0)],
+            5,
+            "every {name} voice rests after the last note"
+        );
+        assert_same(name, &untold, &off);
     }
 }
 
@@ -284,8 +240,7 @@ impl InputBounds for Silent {
 
 /// Each says of itself that skipping it would change what is heard, built
 /// and run idle for a second, whatever its inputs are known to carry or
-/// not: what keeps its voice awake is its own
-/// answer, not another rule that happens to hold today (a module writing
+/// not: what keeps its voice awake is its own answer, not another rule that happens to hold today (a module writing
 /// controls, or an unproven pitch, also keeps a voice awake).
 #[test]
 fn each_says_it_cannot_be_skipped() {
