@@ -13,7 +13,6 @@
 //! [`PendingLog::take_announcements`]).
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
 
 use super::publisher::{OUTCOME_QUEUE_CAPACITY, QUEUE_SLOTS, WAITING_CAPACITY};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,6 +26,8 @@ use crate::invention::request_log::{
 use crate::ControlValue;
 
 mod authored;
+
+pub(crate) use authored::{Authoring, DocumentStep};
 
 /// The most writes the log remembers: every request the queue, the
 /// pending store and the watches can hold at once, reserved ones included.
@@ -102,85 +103,6 @@ fn applied(outcome: Outcome) -> bool {
         outcome,
         Outcome::Applied { .. } | Outcome::AppliedLate { .. }
     )
-}
-
-/// An authored write as the retained document records it once it applies:
-/// the value as written (coerced to its control's kind, an asset path as
-/// written) and the invention file a relative asset path was resolved
-/// against, which the document may no longer be by then.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Authoring {
-    pub(crate) value: ControlValue,
-    pub(crate) origin: Option<PathBuf>,
-    /// The timed edit the write is safe from (see `declared::Queued`),
-    /// whose document does not replace it.
-    pub(crate) safe: Option<RequestId>,
-    /// Controls of its module a commit wrote while it waited, one of the
-    /// two replacing the other, with the values the commit recorded: they
-    /// applied after it, so they are recorded again after it is.
-    pub(crate) then: Vec<(String, ControlValue)>,
-    /// A timed write: ordered against a commit by when it applies, not by
-    /// a fence (see `publish::timed_write`).
-    pub(crate) timed: bool,
-    /// A timed edit's own write, which its document holds already: recorded
-    /// again only once a write since has changed what the document holds
-    /// (see `publish::timed_chain`).
-    pub(crate) chained: bool,
-}
-
-impl Authoring {
-    /// Whether timed edit `edit`, being adopted, leaves the write alone: it
-    /// was kept over the edit's own, or made once the edit had landed.
-    pub(super) fn safe_from(&self, edit: Option<RequestId>) -> bool {
-        edit.is_some() && self.safe == edit
-    }
-
-    /// Whether a commit, `adopting` that timed edit if any, orders the
-    /// write against its own by a fence (see `authored::Fence`).
-    pub(super) fn fenced(&self, adopting: Option<RequestId>) -> bool {
-        !self.timed && !self.safe_from(adopting)
-    }
-}
-
-/// What the retained document takes from the outcomes, in the order the
-/// audio thread reported them (see `LiveGraph::catch_up`).
-#[derive(Debug)]
-pub(crate) enum DocumentStep {
-    /// An authored write applied, to be recorded.
-    Authored {
-        module_id: String,
-        key: String,
-        authoring: Authoring,
-    },
-    /// A timed edit settled, to be adopted first if it landed: an
-    /// authored write applied after it applied to the graph it built.
-    Timed,
-}
-
-impl DocumentStep {
-    /// The authored write to record: its module, control and value.
-    pub(super) fn authored(&self) -> Option<(&str, &str, &Authoring)> {
-        match self {
-            Self::Authored {
-                module_id,
-                key,
-                authoring,
-            } => Some((module_id, key, authoring)),
-            Self::Timed => None,
-        }
-    }
-
-    /// [`Self::authored`], to change what is recorded.
-    pub(super) fn authored_mut(&mut self) -> Option<(&str, &str, &mut Authoring)> {
-        match self {
-            Self::Authored {
-                module_id,
-                key,
-                authoring,
-            } => Some((module_id, key, authoring)),
-            Self::Timed => None,
-        }
-    }
 }
 
 /// Submitted writes, oldest first, until their outcome arrives, and the
