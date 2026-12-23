@@ -7,7 +7,6 @@ use crate::control_request::{ControlIndex, DeclKind, PayloadCodec};
 use crate::payload::Payload;
 use crate::ControlValue;
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl DeclaredSurface {
     /// Records `value` as what payload control `key` reads back as, for
     /// the payload its module was built with, or as another key on the

@@ -3,10 +3,10 @@
 //! render's own request queue (see `graph::offline_timed`), which the
 //! render's drain takes and applies where a live graph's drain would.
 
-use super::deliver::{QUEUE_FULL, SCHEDULE_UNTIMED, UNTIMED};
+use super::deliver::{Target, QUEUE_FULL, SCHEDULE_UNTIMED, UNTIMED};
 use super::options::{Queued, Write, WriteOptions};
 use super::DeclaredSurface;
-use crate::control_request::{ControlIndex, ControlTarget, Intent, Request, RequestValue, When};
+use crate::control_request::{ControlTarget, RequestValue, When};
 use crate::invention::graph::{OfflineWrite, SignalGraph};
 use crate::invention::publish::timed_write::{self, WriteTime};
 use crate::invention::publish::TopologyMirror;
@@ -17,18 +17,18 @@ pub(crate) const AFTER_UNTIMED: &str =
      nothing was written";
 
 impl DeclaredSurface {
-    /// Submits a write to control `index` of module `module_id` in an
+    /// Submits a write to control `target` of module `module_id` in an
     /// offline render's `graph`, timed as `options` say, as the live route
     /// submits one: a schedule's write cannot be timed, and room for it to
-    /// wait is checked first. `(event, reserved)` are the control's. The
-    /// write waits in the render's queue until a render takes it.
+    /// wait is checked first. The write waits in the render's queue until a
+    /// render takes it.
     pub(super) fn deliver_offline_timed(
         &self,
         graph: &mut SignalGraph,
         module_id: &str,
-        (index, write): (ControlIndex, Write),
+        target: Target,
+        write: Write,
         options: &WriteOptions,
-        (event, reserved): (bool, bool),
     ) -> Result<Queued, String> {
         let time = options.time.ok_or(UNTIMED)?;
         let (value, shown) = match write {
@@ -48,24 +48,15 @@ impl DeclaredSurface {
             _ => timed_write::placed(time, module_id, &TopologyMirror::default()),
         };
         let timed = timed.ok_or(AFTER_UNTIMED)??;
-        let target = ControlTarget {
+        let place = ControlTarget {
             generation: graph.request_generation(),
             module_idx,
-            control: index,
+            control: target.index,
         };
         let offline = graph.offline.as_mut().ok_or(UNTIMED)?;
         offline.settle();
-        timed_write::check_room(&timed, offline.waiting(), reserved)?;
-        let mut request = Request::new(target, value);
-        request.event = event;
-        request.reserved = reserved;
-        request.intent = match options.authored {
-            Some(_) => Intent::Author,
-            None => Intent::Perform,
-        };
-        request.source = options.source;
-        request.priority = options.priority;
-        request.ttl = options.ttl;
+        timed_write::check_room(&timed, offline.waiting(), target.reserved)?;
+        let mut request = options.request(place, value, target);
         // Counted from now as the sender would count it, so the reply
         // knows the sample it is due on.
         request.when = match timed.when {
@@ -80,9 +71,9 @@ impl DeclaredSurface {
         }
         let id = (offline.sender.submit(request)).map_err(|_| QUEUE_FULL.to_string())?;
         if let Some(shown) = shown {
-            self.show(index, shown, None);
+            self.show(target.index, shown, None);
         }
-        let key = self.table.key(index).unwrap_or_default();
+        let key = self.table.key(target.index).unwrap_or_default();
         let module_id = module_id.to_string();
         let beat = timed.beat;
         let authored = options.authored.map(|authoring| authoring.value.clone());
@@ -92,7 +83,7 @@ impl DeclaredSurface {
             when,
             beat,
             authored,
-            generation: target.generation,
+            generation: place.generation,
             announced: true,
         };
         offline.submitted(id, write);

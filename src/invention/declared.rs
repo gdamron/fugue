@@ -123,8 +123,6 @@ impl RequestPort {
 }
 
 /// The [`ControlSurface`] of a module with declared controls.
-// Built by the first modules to declare their controls.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct DeclaredSurface {
     table: ControlTable,
     cells: Arc<ControlCells>,
@@ -160,6 +158,7 @@ thread_local! {
 }
 
 mod deliver;
+mod live;
 mod offline;
 mod offline_timed;
 mod options;
@@ -173,7 +172,6 @@ pub(crate) use offline_timed::AFTER_UNTIMED;
 use options::Write;
 pub(crate) use options::{Checked, Queued, Resolved, WriteOptions, STALE};
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl DeclaredSurface {
     /// A surface over `cells`, which the module built from `table` holds
     /// too, routing writes into the cells until the module is bound.

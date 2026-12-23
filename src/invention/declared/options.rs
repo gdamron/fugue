@@ -1,6 +1,9 @@
 //! The types a write to a declared surface takes and returns.
 
-use crate::control_request::{ControlIndex, RequestId, RtValue, Source};
+use super::deliver::Target;
+use crate::control_request::{
+    ControlIndex, ControlTarget, Intent, Request, RequestId, RequestValue, RtValue, Source,
+};
 use crate::invention::publish::{Authoring, WriteTime};
 use crate::payload::Payload;
 use crate::ControlValue;
@@ -81,6 +84,26 @@ impl<'a> WriteOptions<'a> {
         }
     }
 
+    /// The request writing `value` to `place`, the control `target`.
+    pub(super) fn request(
+        &self,
+        place: ControlTarget,
+        value: RequestValue,
+        target: Target,
+    ) -> Request {
+        let mut request = Request::new(place, value);
+        request.event = target.event;
+        request.reserved = target.reserved;
+        request.intent = match self.authored {
+            Some(_) => Intent::Author,
+            None => Intent::Perform,
+        };
+        request.source = self.source;
+        request.priority = self.priority;
+        request.ttl = self.ttl;
+        request
+    }
+
     /// The same write, announced once it applies.
     pub(crate) const fn announcing(self) -> Self {
         Self {
@@ -114,7 +137,6 @@ impl Default for WriteOptions<'_> {
 }
 
 /// A write resolved for a request the live graph times itself.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Resolved {
     pub(crate) index: ControlIndex,
     pub(crate) raw: RtValue,
