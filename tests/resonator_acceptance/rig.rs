@@ -6,8 +6,11 @@ use fugue::ControlMeta;
 
 #[path = "../support/signal.rs"]
 mod signal;
+#[path = "../support/stress.rs"]
+mod stress;
 
 pub use signal::{cents, max_step, peak};
+pub use stress::{assert_bounded, Input, Stress, Stressed};
 
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
@@ -220,6 +223,34 @@ impl Reso {
 
     pub fn render(&mut self, frames: usize) -> Vec<f32> {
         self.render_blocks(frames, BLOCK)
+    }
+}
+
+impl Stressed for Reso {
+    fn controls(&self) -> Vec<ControlMeta> {
+        self.controls.clone()
+    }
+
+    fn set(&mut self, key: &str, value: f32) {
+        // The one control that counts.
+        let whole = key == "polyphony";
+        Reso::set(self, key, if whole { value.round() } else { value });
+    }
+
+    fn input(&mut self, port: usize) -> &mut [f32] {
+        self.input_block(port)
+    }
+
+    fn process(&mut self, frames: usize) {
+        self.module.module_mut().process(frames);
+    }
+
+    fn outputs(&self, frames: usize) -> Vec<(&'static str, &[f32])> {
+        vec![
+            ("audio", self.audio(frames)),
+            ("odd", self.odd(frames)),
+            ("even", self.even(frames)),
+        ]
     }
 }
 

@@ -7,7 +7,10 @@ use super::*;
 mod macro_voice;
 
 pub use macro_voice::hann_peak_near as peak_near;
-pub use macro_voice::{cents, fft, max_step, peak, seconds, voice, Voice, SR, SRF};
+pub use macro_voice::{
+    assert_bounded, cents, fft, full_range, max_step, peak, seconds, voice, Input, Stress, Voice,
+    SR, SRF,
+};
 
 /// The engines under test, in the order the spec appends them.
 pub const NEW: [&str; 7] = [
