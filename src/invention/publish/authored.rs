@@ -25,6 +25,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use super::timed::{adopt_into, sync_ledger};
+use super::timed_chain::{lists, touches};
 use super::timed_status::{CancelCause, Touched};
 use super::{Authoring, DocumentStep, LiveGraph, Mirrors, PendingLog, PreparedChange, Publisher};
 use crate::control_request::RequestId;
@@ -75,10 +76,8 @@ impl LiveGraph {
     /// applied as it was made rather than as a request (building, an undeclared
     /// control, a payload travelling in a publication).
     ///
-    /// A timed edit waiting that rebuilds or removes the module is
-    /// cancelled, and the edit reports why, as is one that writes the
-    /// control as it lands but did not keep the write over its own (see
-    /// `Publisher::keep_authored`): the write may reach the audio thread
+    /// A timed edit waiting that would undo the write is cancelled (see
+    /// [`touches`]), and reports why: the write may reach the audio thread
     /// before or after the edit lands, so only that makes the write what
     /// plays. One landed already is adopted: the write's outcome then says
     /// whether it plays (applied to the graph the edit built, or refused
@@ -90,17 +89,14 @@ impl LiveGraph {
         now: Option<&Authoring>,
     ) {
         let mut publisher = self.lock();
-        let touches = publisher.timed_replaces(module_id, key).or_else(|| {
-            let written = publisher.timed_chains(module_id, key) && publisher.timed_id() != safe;
-            written.then_some(Touched::Written)
-        });
+        let touches = touches(
+            publisher.timed_replaces(module_id, key),
+            publisher.timed_chains(module_id, key),
+            publisher.timed_id() == safe,
+        );
         let mut cancelled = false;
         if let Some(touches) = touches {
-            let cause = || CancelCause::AuthoredWrite {
-                module_id: module_id.to_string(),
-                key: key.to_string(),
-                touches,
-            };
+            let cause = || CancelCause::authored_write((module_id, key), touches);
             cancelled = publisher.cancel_timed(cause);
             if !cancelled {
                 self.catch_up(&mut publisher);
@@ -128,11 +124,7 @@ impl LiveGraph {
         if !publisher.timed_payload_to_carried(module_id, key) {
             return;
         }
-        let cause = || CancelCause::AuthoredWrite {
-            module_id: module_id.to_string(),
-            key: key.to_string(),
-            touches: Touched::Rebuilt,
-        };
+        let cause = || CancelCause::authored_write((module_id, key), Touched::Rebuilt);
         if publisher.cancel_timed(cause) {
             drop(publisher);
             self.settle();
@@ -245,7 +237,7 @@ impl<'a> Fence<'a> {
                 // each applies (see `Committed::contested`).
                 stopped.iter().any(|stopped| stopped == module_id)
             } else {
-                replaced.iter().any(|(m, k)| m == module_id && k == key)
+                lists(&replaced, (module_id, key))
             }
         };
         later.retain(|step| !(step.authored()).is_some_and(|(m, k, a)| is_replaced(m, k, a)));
@@ -342,8 +334,7 @@ impl Since {
         }
         let mut state = state.lock().unwrap();
         let replaced = |module_id: &str, key: &str| {
-            stopped.iter().any(|m| m == module_id)
-                || writes.iter().any(|(m, k)| m == module_id && k == key)
+            stopped.iter().any(|m| m == module_id) || lists(writes, (module_id, key))
         };
         let mut earlier = self.writes;
         earlier.retain(|(module_id, key, _)| !replaced(module_id, key));
@@ -377,8 +368,9 @@ impl Since {
 }
 
 /// The controls a change writes (`writes`) that applied after authored
-/// writes to the controls `earlier` of their module where one of the two replaces the other
-/// (see [`ConfigKey::replacing`](crate::module_config::ConfigKey::replacing)),
+/// writes to the controls `earlier` of their module, where one of the two
+/// replaces the other (see
+/// [`ConfigKey::replacing`](crate::module_config::ConfigKey::replacing)),
 /// with the values `state`'s document holds for them: recorded again after
 /// `earlier` is, so the document records them in the order they applied.
 /// One no control takes is left as the document holds it.

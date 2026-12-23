@@ -15,13 +15,16 @@ use std::sync::Arc;
 
 use super::{Published, Publisher, Refused};
 use crate::control_request::{
-    Condition, ControlTarget, Intent, QueueFull, Request, RequestId, RequestSender, RequestValue,
-    RtValue, When,
+    Condition, ControlTarget, QueueFull, Request, RequestId, RequestSender, RequestValue, RtValue,
+    When,
 };
 use crate::invention::declared::{RequestPort, WriteOptions};
 use crate::invention::graph::{Fate, TIMED_EDIT_MODULE};
-use crate::invention::publish::change::{BuiltModule, PreparedChange, TopologyMirror};
+use crate::invention::publish::change::{
+    payload_to_carried, BuiltModule, PreparedChange, TopologyMirror,
+};
 use crate::invention::publish::rebind::Packed;
+use crate::invention::publish::timed_chain::{kept_copy, lists, meets, Meets};
 use crate::invention::publish::timed_status::{CancelCause, Ledger, Touched};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
@@ -275,14 +278,11 @@ impl Publisher {
         waiting.mirror.touched(&waiting.built, (id, key))
     }
 
-    /// Whether the timed edit waiting rebuilds module `id` taking over its
-    /// running instance and `key` is a payload (a sample its voices play):
-    /// a write to it, timed or not, leaves the voices the edit adds on the
-    /// payload they were built with.
+    /// Whether control `key` of module `id` is a payload to an instance the
+    /// timed edit waiting takes over (see [`payload_to_carried`]).
     pub(crate) fn timed_payload_to_carried(&self, id: &str, key: &str) -> bool {
         let waiting = self.timed.as_ref();
-        let built = waiting.and_then(|waiting| waiting.built.get(id));
-        built.is_some_and(|module| module.carried && module.takes_payload(key))
+        waiting.is_some_and(|waiting| payload_to_carried(&waiting.built, (id, key)))
     }
 
     /// Folds an authored write to a module the timed edit waiting keeps
@@ -301,11 +301,8 @@ impl Publisher {
     /// Whether the timed edit waiting writes control `key` of `module_id`
     /// as it lands (see [`Self::chain_timed`]).
     pub(crate) fn timed_chains(&self, module_id: &str, key: &str) -> bool {
-        self.timed.as_ref().is_some_and(|waiting| {
-            let chained =
-                |(module, control): &(String, String)| module == module_id && control == key;
-            waiting.chained.iter().any(chained)
-        })
+        let waiting = self.timed.as_ref();
+        waiting.is_some_and(|waiting| lists(&waiting.chained, (module_id, key)))
     }
 
     /// Notes the controls of modules it keeps that the timed edit waiting
@@ -322,16 +319,12 @@ impl Publisher {
     /// against the timed edit waiting, and returns the edit it is safe from
     /// (one whose write to the control does not replace it, see
     /// `LiveGraph::reconcile_authored`) with the copy it queued, if any.
-    /// One landed already: the write follows its writes. One that writes
-    /// the control as it lands: the write is kept over it by a copy, as
-    /// `timed_chain` describes. The write must then be queued with the
-    /// copy's [`Kept::write`] id, straight after it.
+    /// The write must then be queued with the copy's [`Kept::write`] id,
+    /// straight after it (see `timed_chain` for when one is kept).
     ///
-    /// `None`, with nothing queued, when neither: none waits, it does not
-    /// write the control, or the write cannot be kept (an event, the
-    /// requests waiting on conditions are full, or `requests`, the sender
-    /// the write goes through, has no room for both), and an edit writing
-    /// the control is cancelled as the write is recorded.
+    /// `None`, with nothing queued, when it follows no edit and none keeps
+    /// it: an event is not kept, nor a write when no more requests can wait
+    /// or `requests`, the sender it goes through, has no room for both.
     pub(crate) fn keep_authored(
         &mut self,
         (module_id, key): (&str, &str),
@@ -340,14 +333,9 @@ impl Publisher {
         requests: &RequestSender,
     ) -> Option<(RequestId, Option<Kept>)> {
         let waiting = self.timed.as_ref()?;
-        match waiting.fate.settled() {
-            Some(true) => return Some((waiting.id, None)),
-            Some(false) => return None,
-            None => {}
-        }
-        let chained = |(module, control): &(String, String)| module == module_id && control == key;
-        if event || !waiting.chained.iter().any(chained) {
-            return None;
+        let chains = !event && lists(&waiting.chained, (module_id, key));
+        if meets(waiting.fate.settled(), chains)? == Meets::Follows {
+            return Some((waiting.id, None));
         }
         // Room for the write itself after it, through the same sender (and
         // its reserve), so a kept write is always made.
@@ -356,13 +344,9 @@ impl Publisher {
         }
         let id = waiting.id;
         let write = requests.take_id();
-        let mut kept = Request::new(target, RequestValue::Value(raw));
-        kept.intent = Intent::Author;
-        kept.source = options.source;
-        kept.priority = options.priority;
-        kept.ttl = options.ttl;
-        kept.when = kept_until(id, write);
-        let copy = requests.submit(kept).ok()?;
+        let standing = (options.source, options.priority, options.ttl);
+        let copy = kept_copy((target, raw), standing, kept_until(id, write));
+        let copy = requests.submit(copy).ok()?;
         self.ledger.kept(id, format!("{module_id}.{key}"));
         Some((id, Some(Kept { copy, write })))
     }

@@ -1,21 +1,18 @@
-//! The control writes a timed batch makes to modules it keeps, on an
-//! offline render, chained to its landing as a live graph's are (see
-//! `timed_chain`): each waits in the render's queue on the edit applying,
-//! so it plays from the edit's sample and never before, and is refused
-//! with it when the edit is cancelled, refused or expires. Each is
-//! recorded in the document as it applies, after the edit's change.
+//! A timed edit's chained writes and the authored writes kept over them,
+//! on an offline render: `timed_chain`'s rules, submitted to the render's
+//! own queue under its graph's lock.
 //!
-//! An authored write to one of those controls while the edit waits is kept
-//! over it as on a live graph, but applies as it is made, as an offline
-//! write does, so its copy waits on the landing alone
-//! ([`keep_offline_authored`]).
+//! One thing differs. An offline write applies as it is made, so its copy
+//! waits on the landing alone ([`keep_offline_authored`]).
 
 use crate::control_request::{
-    Condition, ControlIndex, ControlTarget, Intent, Predicate, Request, RequestId, RequestValue,
-    RtValue, Source, When, CONDITION_CAPACITY,
+    Condition, ControlIndex, ControlTarget, Request, RequestId, RtValue, Source, When,
+    CONDITION_CAPACITY,
 };
 use crate::invention::graph::{OfflineWrite, SignalGraph};
-use crate::invention::publish::timed_chain::{check_chain_room, resolve_kept};
+use crate::invention::publish::timed_chain::{
+    check_chain_room, kept_copy, lands_with, lists, meets, resolve_chained, Meets,
+};
 use crate::invention::publish::timed_write::TIMED_WRITE_ROOM;
 use crate::invention::runtime::GraphCommandError;
 use crate::modules::control_scheduler::SurfaceDirectory;
@@ -51,18 +48,18 @@ pub(super) fn resolve_offline_chain(
     check_chain_room(writes.len(), free)?;
     let generation = locked.request_generation();
     let surfaces = surfaces.lock().unwrap();
-    let resolve = |written: &(String, String, ControlValue)| {
-        let write = resolve_kept(&surfaces, written)?;
-        let (module_id, key, value) = written;
-        let module_idx = locked.modules.get_index_of(module_id.as_str());
-        let target = ControlTarget {
+    let target = |module_id: &str, control| {
+        let module_idx = locked.modules.get_index_of(module_id);
+        Ok(ControlTarget {
             generation,
             module_idx: module_idx
-                .ok_or_else(|| GraphCommandError::UnknownModule(module_id.clone()))?,
-            control: write.index,
-        };
-        let mut request = Request::new(target, RequestValue::Value(write.raw));
-        request.event = write.event;
+                .ok_or_else(|| GraphCommandError::UnknownModule(module_id.to_string()))?,
+            control,
+        })
+    };
+    let resolve = |written: &(String, String, ControlValue)| {
+        let (request, write) = resolve_chained(&surfaces, target, written)?;
+        let (module_id, key, value) = written;
         let write = OfflineWrite {
             module_id: module_id.clone(),
             key: key.clone(),
@@ -92,7 +89,7 @@ pub(super) fn submit_offline_chain(
     let Some(offline) = locked.offline.as_mut() else {
         return Err(GraphCommandError::AudioThreadStopped);
     };
-    let when = When::Condition(Condition::all(&[Predicate::Applied(edit)]).expect("one part"));
+    let when = lands_with(edit);
     let mut chained = Vec::with_capacity(chain.len());
     for OfflineChained {
         mut request,
@@ -113,15 +110,11 @@ pub(super) fn submit_offline_chain(
 
 /// Keeps an authored write of `raw` to control `index` (`key`) of
 /// `module_id`, which just applied on an offline render's `locked` graph,
-/// over the timed edit waiting there when that edit writes the control as
-/// it lands, as a live graph keeps one (see `Publisher::keep_authored`): a
-/// copy, at the write's `(source, priority, ttl)`, waits on the edit
-/// landing and replaces any copy before it. Returns the edit it is kept
-/// over, or `None` with nothing queued when none waits, it does not write
-/// the control, or no request can wait (a write then cancels the edit, as
-/// it is reconciled). The copy of an `authored` value is recorded in the
-/// document once it applies, after the edit's change, as a live graph
-/// records it; one replaced, expired or refused is not. Each copy holds a
+/// over the timed edit waiting there, as `Publisher::keep_authored` does on
+/// a live one, by a copy at the write's `(source, priority, ttl)`. Returns
+/// the edit it is kept over, or `None` with nothing queued. The copy of an
+/// `authored` value is recorded in the document once it applies, after the
+/// edit's change; one replaced, expired or refused is not. Each copy holds a
 /// slot until the render takes it, so a host writing many times between
 /// two renders can run out of room, and the write then cancels the edit,
 /// as on a live graph whose queue fills.
@@ -139,21 +132,16 @@ pub(crate) fn keep_offline_authored(
     let offline = locked.offline.as_mut()?;
     offline.settle();
     let waiting = offline.edits.waiting()?;
-    let chained = |(module, control): &(String, String)| module == module_id && control == key;
-    if waiting.fate.settled().is_some() || !waiting.chained.iter().any(chained) {
+    let chains = lists(&waiting.chained, (module_id, key));
+    if meets(waiting.fate.settled(), chains) != Some(Meets::Keeps) {
         return None;
     }
     if offline.sender.watchers_full(false) || !offline.sender.has_room() {
         return None;
     }
     let edit = waiting.id;
-    let mut copy = Request::new(target, RequestValue::Value(raw));
-    copy.intent = Intent::Author;
-    copy.source = source;
-    copy.priority = priority;
-    copy.ttl = ttl;
-    copy.when = When::Condition(Condition::kept_applied(edit));
-    let when = copy.when;
+    let when = When::Condition(Condition::kept_applied(edit));
+    let copy = kept_copy((target, raw), (source, priority, ttl), when);
     let id = offline.sender.submit(copy).ok()?;
     let write = OfflineWrite {
         module_id: module_id.to_string(),

@@ -484,11 +484,7 @@ fn a_clockless_graph_cancels_an_edit_rather_than_keep_a_write_over_it() {
     }
     let status = live.timed_status(id).unwrap();
     assert!(status.kept.is_empty());
-    let cause = CancelCause::AuthoredWrite {
-        module_id: "osc".to_string(),
-        key: "frequency".to_string(),
-        touches: Touched::Written,
-    };
+    let cause = CancelCause::authored_write(("osc", "frequency"), Touched::Written);
     assert_eq!(status.state, EditState::Cancelled(cause));
 }
 

@@ -88,7 +88,8 @@ impl TopologyMirror {
             return Some(Touched::Removed);
         }
         let module = built.get(id)?;
-        (!module.carried || module.takes_payload(key)).then_some(Touched::Rebuilt)
+        let replaces = !module.carried || payload_to_carried(built, (id, key));
+        replaces.then_some(Touched::Rebuilt)
     }
 
     /// Mirrors the modules and edges of a graph about to go live.
@@ -174,6 +175,19 @@ impl TopologyMirror {
             .map(|module| module.instance)
             .collect()
     }
+}
+
+/// Whether an edit that `built` these modules rebuilds module `id` taking
+/// over its running instance, and `key` is a payload (a sample its voices
+/// play): a write to it, timed or not, leaves the voices the edit adds on
+/// the payload they were built with.
+pub(in crate::invention::publish) fn payload_to_carried(
+    built: &IndexMap<String, BuiltModule>,
+    (id, key): (&str, &str),
+) -> bool {
+    built
+        .get(id)
+        .is_some_and(|module| module.carried && module.takes_payload(key))
 }
 
 /// Whether `edge` survives module `id` being replaced by one with `ports`:
