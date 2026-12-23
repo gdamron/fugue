@@ -95,8 +95,11 @@ fn a_write_that_fails_ends_the_recording_and_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     let (mut sink, handle) = wav_sink(&path, 4_096);
-    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(|file| {
-        if file.is_some() {
+    let mut swapped = false;
+    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(move |file| {
+        // Once: a fresh writer each pass might never fill its buffer.
+        if file.is_some() && !swapped {
+            swapped = true;
             *file = Some(read_only_writer());
         }
     }));
