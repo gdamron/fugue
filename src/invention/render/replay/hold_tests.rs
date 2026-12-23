@@ -1,12 +1,13 @@
 //! A replay re-imposes the holds a live session's writes kept against a
-//! scheduler (A4): a write mid-ramp holds the control until the next
+//! scheduler: a write mid-ramp holds the control until the next
 //! entry, and a late write holds from the sample it was due at, so an
 //! entry at the very sample it applied takes the control, live and in the
 //! replay alike.
 
 use crate::control_request::{RtValue, When};
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
-use crate::{Invention, InventionBuilder, RenderEngine, RequestLog};
+use crate::RequestLog;
+
+use super::test_support::{first_difference, replayed, Session, BLOCK};
 
 /// A 1 Hz square through `dyn`, whose level a scheduler sets, a step per
 /// beat of a clock at 117.8 bpm: step 4's entry fires on the first frame of
@@ -33,49 +34,25 @@ const DOC: &str = r#"{
     ]
 }"#;
 
-const BLOCK: usize = 64;
 /// The step 4 entry's sample, a block start.
 const STEP_4: u64 = 97_792;
 
 /// A live session: a user's write mid-ramp, then, at the block where step
-/// 4's entry fires, a write due long ago. Returns the log and the left
-/// channel played.
+/// 4's entry fires, a write due long ago. Returns the log and what played.
 fn live_session() -> (RequestLog, Vec<f32>) {
-    let invention = Invention::from_json(DOC).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
-    let mut played = pump.render(1000);
-    running.set_control("dyn", "level", 0.3.into()).unwrap();
-    played.extend(pump.render(STEP_4 as usize / BLOCK - 1000));
-    running.live.submit_logged(
+    let mut session = Session::start(DOC);
+    session.play(1000);
+    let level = 0.3.into();
+    session.running.set_control("dyn", "level", level).unwrap();
+    session.play(STEP_4 as usize / BLOCK - 1000);
+    session.running.live.submit_logged(
         ("dyn", "level"),
         RtValue::F32(0.7),
         When::AtSample(100),
         None,
     );
-    played.extend(pump.render(1000));
-    let log = running.request_log();
-    running.stop();
-    (log, played)
-}
-
-/// An offline render of [`DOC`] replaying `log`: its left channel.
-fn replayed(log: &RequestLog, frames: usize) -> Vec<f32> {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.load_json(DOC).unwrap();
-    engine.replay(log).unwrap();
-    let mut left = Vec::with_capacity(frames);
-    let mut buffer = [0.0f32; BLOCK * 2];
-    for _ in 0..frames / BLOCK {
-        engine.render_interleaved(&mut buffer).unwrap();
-        left.extend(buffer.as_chunks::<2>().0.iter().map(|frame| frame[0]));
-    }
-    assert_eq!(engine.replay_refused(), 0);
-    left
-}
-
-fn bits(samples: &[f32]) -> Vec<u32> {
-    samples.iter().map(|sample| sample.to_bits()).collect()
+    session.play(1000);
+    session.finish()
 }
 
 #[test]
@@ -86,11 +63,12 @@ fn a_replay_holds_off_the_scheduler_as_the_session_did() {
     assert_eq!(applied, [(64_000, None), (STEP_4, Some(100))]);
     // Held at the user's 0.3 until step 4, then ramping from the late 0.7
     // towards 0.2: the entry at its very sample took the control.
-    let level = |at: usize| played[at].abs();
+    let level = |at: usize| played[2 * at].abs();
     assert_eq!(level(95_000), 0.3, "held through the ramp");
     assert!((0.2..0.7).contains(&level(130_000)), "{}", level(130_000));
 
-    assert_eq!(bits(&replayed(&log, played.len())), bits(&played));
+    let replayed = replayed(DOC, &log, &played);
+    assert_eq!(first_difference(&played, &replayed), None);
 }
 
 /// A replay that held the late write from where it applied, not from where
@@ -99,12 +77,13 @@ fn a_replay_holds_off_the_scheduler_as_the_session_did() {
 fn a_replay_holding_a_late_write_from_where_it_applied_does_not_match() {
     let (mut log, played) = live_session();
     log.requests[1].due = None;
-    let replayed = replayed(&log, played.len());
-    assert_eq!(replayed[130_000].abs(), 0.7, "held off");
-    assert_ne!(bits(&replayed), bits(&played));
+    let replayed = replayed(DOC, &log, &played);
+    assert_eq!(replayed[2 * 130_000].abs(), 0.7, "held off");
+    assert!(first_difference(&played, &replayed).is_some());
 
     // A logged due past the sample it applied at holds from that sample;
     // unclamped, past step 6's entry, it would hold that one off too.
     log.requests[1].due = Some(STEP_4 + 60_000);
-    assert_eq!(bits(&self::replayed(&log, played.len())), bits(&replayed));
+    let clamped = self::replayed(DOC, &log, &played);
+    assert_eq!(first_difference(&clamped, &replayed), None);
 }

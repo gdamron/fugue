@@ -4,12 +4,11 @@
 //! render still matches what played sample for sample.
 
 use crate::control_request::{BeatSpec, BeatTime, ControlIndex, RtValue, When};
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
 use crate::invention::RunningInvention;
 use crate::rpc::{ControlWriteIntent, EditWhen, StructuralEdit};
-use crate::{Invention, InventionBuilder, LoggedBeat, LoggedEditOutcome, RenderEngine, RequestLog};
+use crate::{LoggedBeat, LoggedEditOutcome, RequestLog};
 
-const BLOCK: usize = 64;
+use super::test_support::{first_difference, replayed, Session};
 
 /// The step sequencer's line, with a second clock beating with the first
 /// (heard through nothing) and a spare oscillator.
@@ -49,45 +48,23 @@ fn bar(running: &RunningInvention, clock: &str) -> (When, LoggedBeat) {
 /// A live session of [`document`]: after a while, `refuse` queues
 /// something on the next bar of `clock` that is refused there, then the
 /// main clock's tempo is written on the same bar of `clock2`, which latches
-/// only `clock2`. Returns the log, through JSON, and what played.
+/// only `clock2`. Returns the log and what played.
 fn session(refuse: impl FnOnce(&mut RunningInvention)) -> (RequestLog, Vec<f32>) {
-    let invention = Invention::from_json(&document()).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
-    let mut out = Vec::new();
-    let mut play = |blocks| {
-        let (left, right) = pump.render_stereo(blocks);
-        for (l, r) in left.into_iter().zip(right) {
-            out.extend([l, r]);
-        }
-    };
-    play(300);
-    refuse(&mut running);
-    let (when, beat) = bar(&running, "clock2");
+    let mut session = Session::start(&document());
+    session.play(300);
+    refuse(&mut session.running);
+    let (when, beat) = bar(&session.running, "clock2");
     let tempo = ("clock", "bpm");
-    running
-        .live
-        .submit_logged(tempo, RtValue::F32(90.0), when, Some(beat));
-    play(2_000);
-    let json = serde_json::to_string(&running.request_log()).unwrap();
-    running.stop();
-    (serde_json::from_str(&json).unwrap(), out)
+    let live = &session.running.live;
+    live.submit_logged(tempo, RtValue::F32(90.0), when, Some(beat));
+    session.play(2_000);
+    session.finish()
 }
 
 /// Replays `log` over [`document`] as loaded, for as long as `played`:
 /// the first frame it renders differently, if any.
 fn replay(log: &RequestLog, played: &[f32]) -> Option<usize> {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.load_json(&document()).unwrap();
-    engine.replay(log).unwrap();
-    let mut replayed = vec![0.0f32; played.len()];
-    for chunk in replayed.chunks_mut(BLOCK * 2) {
-        engine.render_interleaved(chunk).unwrap();
-    }
-    assert_eq!(engine.replay_refused(), 0);
-    let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
-    let first = played.iter().zip(&replayed).position(|pair| !same(pair));
-    first.map(|at| at / 2)
+    first_difference(played, &replayed(&document(), log, played))
 }
 
 /// The tempo write's sample, which the one latch logged shares.
