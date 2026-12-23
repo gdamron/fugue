@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use crate::RenderEngine;
+use crate::{ControlValue, RenderEngine};
 
 /// The left channel of the first `frames` frames of `invention`.
 fn render(invention: &Value, frames: usize) -> Vec<f32> {
@@ -167,6 +167,32 @@ fn a_value_refused_inside_a_nested_development_is_reported_once_per_development(
     let warnings = engine.load_warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].starts_with("module 'v': development 'voice' control 'level'"));
+}
+
+#[test]
+fn a_switch_given_as_text_starts_as_it_says_and_any_other_value_is_reported_once() {
+    let load = |freeze: Value| {
+        let invention = development(
+            &[(
+                json!({ "id": "verb", "type": "reverb" }),
+                "audio_left",
+                "audio_left",
+            )],
+            json!([{ "name": "hold", "module": "verb", "control": "freeze" }]),
+            json!({ "hold": freeze }),
+        );
+        let mut engine = RenderEngine::new(48_000);
+        engine.load_json(&invention.to_string()).unwrap();
+        (
+            engine.get_control("v", "hold").unwrap(),
+            engine.load_warnings(),
+        )
+    };
+    assert_eq!(load(json!("true")), (ControlValue::Bool(true), Vec::new()));
+    let (held, warnings) = load(json!(1));
+    assert_eq!(held, ControlValue::Bool(false));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("module 'v': development 'voice' control 'hold' refused"));
 }
 
 #[test]

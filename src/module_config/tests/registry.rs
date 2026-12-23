@@ -340,10 +340,30 @@ fn a_mistyped_value_stops_a_piece_only_when_its_meaning_is_lost() {
     }
     for (type_id, config) in [
         ("code", json!({ "script": 1 })),
-        ("code", json!({ "enabled": "false" })),
-        ("agent", json!({ "enabled": "false" })),
+        ("code", json!({ "enabled": 0 })),
+        ("agent", json!({ "enabled": "no" })),
         ("agent", json!({ "backend": 1 })),
     ] {
         assert!(load(type_id, config.clone()).is_err(), "{type_id} {config}");
+    }
+}
+
+/// `"false"` asks for what the default does not do, so a script or an agent
+/// turned off as text stays off.
+#[test]
+fn a_script_or_agent_switched_by_text_does_as_it_says_with_a_warning() {
+    let registry = ModuleRegistry::default();
+    for type_id in ["code", "agent"] {
+        for (text, on) in [("true", true), ("false", false)] {
+            let config = json!({ "enabled": text });
+            let (built, warnings) = collected(|| registry.build(type_id, 48_000, &config));
+            let surface = built.unwrap().control_surface.unwrap();
+            assert_eq!(surface.get_control("enabled"), Ok(ControlValue::Bool(on)));
+            let expected = format!(
+                "{type_id} config 'enabled' is text, read as {on}; write {on} without quotes"
+            );
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(warnings[0].message, expected);
+        }
     }
 }

@@ -206,7 +206,7 @@ impl LoggedEdit {
             },
             Outcome::Superseded => refused("superseded"),
             Outcome::Overridden => refused("overridden"),
-            Outcome::Refused(refusal) => refused(&snake_case(refusal)),
+            Outcome::Refused(refusal) => refused(refusal_name(refusal)),
         };
         self
     }
@@ -226,14 +226,19 @@ fn refused(reason: &str) -> LoggedEditOutcome {
     }
 }
 
-/// `TargetGone` as `target_gone`.
-fn snake_case(refusal: Refusal) -> String {
-    let mut name = String::new();
-    for (i, c) in format!("{refusal:?}").chars().enumerate() {
-        if c.is_ascii_uppercase() && i > 0 {
-            name.push('_');
-        }
-        name.push(c.to_ascii_lowercase());
+/// What the log records `refusal` as. Saved logs hold these names.
+fn refusal_name(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::TargetGone => "target_gone",
+        Refusal::PendingFull => "pending_full",
+        Refusal::Unsupported => "unsupported",
+        Refusal::Invalid => "invalid",
+        Refusal::Expired => "expired",
+        Refusal::NoClock => "no_clock",
+        Refusal::NoTimeline => "no_timeline",
+        Refusal::TimelineGone => "timeline_gone",
+        Refusal::SourceGone => "source_gone",
+        Refusal::ChainBroken => "chain_broken",
+        Refusal::Stopped => "stopped",
     }
-    name
 }

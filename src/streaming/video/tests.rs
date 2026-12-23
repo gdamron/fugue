@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::decoder::FfmpegVideoCommandSpec;
 use super::fake::{FakeDecoders, FakeRun, SteppedClock};
 use super::*;
 use crate::test_support::wait_until;
@@ -118,7 +117,7 @@ impl Drop for Rig {
 #[test]
 fn builds_picture_only_rgba_decode_command() {
     let config = config(PathBuf::from("loop with spaces.mp4"));
-    let spec = FfmpegVideoCommandSpec::new(&config);
+    let spec = crate::streaming::FfmpegCommandSpec::decoding(&config);
     let args = spec.args.join(" ");
 
     assert_eq!(spec.program, "ffmpeg");
@@ -311,7 +310,7 @@ fn a_failed_decoder_exit_stops_playback_with_its_status() {
 #[test]
 fn a_looping_video_with_no_frames_pauses_with_an_error_instead_of_relaunching() {
     // A relaunch would reach the second run, which fails to start and
-    // pauses, so the old relaunch loop fails this test instead of hanging.
+    // pauses, so a relaunch loop fails this test instead of hanging.
     let rig = Rig::start(
         vec![
             FakeRun::bytes(Vec::new()),

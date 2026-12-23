@@ -14,19 +14,23 @@
 //!   with a load warning where the piece plays as well without it
 //!   (`or_warn`).
 //!
-//! A factory declares each numeric key once as a [`ConfigKey`] constant,
-//! reads it through that constant and lists it in
+//! A factory declares each number, switch and text key once as a
+//! [`ConfigKey`] constant, reads it through that constant and lists it in
 //! [`ModuleFactory::config_keys`](crate::ModuleFactory::config_keys), so the
-//! declaration and the read cannot diverge. It lists its text, boolean and
-//! structured keys there too: config is closed, so a build refuses a key
-//! that is neither declared nor one of the module's controls (see
-//! [`ModuleRegistry::build`](crate::ModuleRegistry::build)). Array elements and nested
-//! values are read with [`whole_number`], [`whole_number_in`] and
+//! declaration and the read cannot diverge. It lists its structured keys
+//! there too: config is closed, so a build refuses a key that is neither
+//! declared nor one of the module's controls (see
+//! [`ModuleRegistry::build`](crate::ModuleRegistry::build)). Array elements
+//! and nested values are read with [`whole_number`], [`whole_number_in`] and
 //! [`finite_f32`], and refused through [`ConfigReader::refuse`].
 
 use crate::invention::load_warnings::{warn, Warning};
 use serde_json::Value;
 use std::fmt;
+
+mod numbers;
+use numbers::exact_whole;
+pub use numbers::{finite_f32, whole_number, whole_number_in, ConfigInt, NumberRefusal};
 
 mod spelling;
 pub(crate) use spelling::{same_spelled, spelled_whole};
@@ -41,14 +45,14 @@ pub(crate) mod tests;
 /// was saved with a value its module ignored.
 pub(crate) fn or_warn<T>(read: Result<Option<T>, ConfigError>) -> Option<T> {
     read.unwrap_or_else(|refusal| {
-        let message = format!("{refusal}, so it is ignored");
-        warn(Warning::new(message));
+        warn(Warning {
+            message: format!("{refusal}, so it is ignored"),
+            modules: Vec::new(),
+            refused: Some(refusal.key),
+        });
         None
     })
 }
-
-/// The largest whole number every float spelling holds exactly.
-const EXACT_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
 
 /// What a declared config key holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,54 +199,6 @@ pub(crate) fn names(key: &str, name: &str) -> bool {
     }
 }
 
-/// An integer type a config key can be read as.
-pub trait ConfigInt: Copy {
-    /// The type's smallest value.
-    const MIN: i128;
-    /// The type's largest value.
-    const MAX: i128;
-    /// Converts a value already checked to lie in `MIN..=MAX`.
-    fn from_checked(value: i128) -> Self;
-}
-
-macro_rules! config_int {
-    ($($int:ty),*) => {$(
-        impl ConfigInt for $int {
-            const MIN: i128 = <$int>::MIN as i128;
-            const MAX: i128 = <$int>::MAX as i128;
-            fn from_checked(value: i128) -> Self {
-                value as $int
-            }
-        }
-    )*};
-}
-
-config_int!(u8, u16, u32, u64, usize, i8, i16, i32, i64);
-
-/// Why a JSON value is not what a key expects. Displays as
-/// `expects {expected}, got {got}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NumberRefusal {
-    /// What the key expects, e.g. `a finite number`.
-    pub expected: String,
-    /// The value as written (cut short when long).
-    pub got: String,
-}
-
-impl NumberRefusal {
-    fn new(expected: impl Into<String>, value: &Value) -> Self {
-        let got = written(value);
-        let expected = expected.into();
-        Self { expected, got }
-    }
-}
-
-impl fmt::Display for NumberRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "expects {}, got {}", self.expected, self.got)
-    }
-}
-
 /// A config value a module type refused. Displays as
 /// `{module_type} config '{key}' expects …, got …`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,6 +300,22 @@ impl<'a> ConfigReader<'a> {
             .transpose()
     }
 
+    /// [`Self::boolean`], but the text `"true"` or `"false"` reads as what it
+    /// says, as a control write reads it, with a load warning. For a key
+    /// whose default does the opposite of what such text asks.
+    pub(crate) fn switch(&self, key: &ConfigKey) -> Result<Option<bool>, ConfigError> {
+        let on = match self.get(key.key).and_then(Value::as_str).map(str::trim) {
+            Some("true") => true,
+            Some("false") => false,
+            _ => return self.boolean(key),
+        };
+        warn(Warning::new(format!(
+            "{} config '{}' is text, read as {on}; write {on} without quotes",
+            self.module_type, key.key
+        )));
+        Ok(Some(on))
+    }
+
     /// Reads text key `key`, or `None` when it is absent or `null`. Any value
     /// but text is refused.
     pub fn text(&self, key: &ConfigKey) -> Result<Option<&'a str>, ConfigError> {
@@ -419,87 +391,4 @@ impl<'a> ConfigReader<'a> {
             refusal,
         }
     }
-}
-
-/// Reads `value` as a whole number over the whole range of `T`.
-pub fn whole_number<T: ConfigInt>(value: &Value) -> Result<T, NumberRefusal> {
-    whole_number_in(value, T::MIN, T::MAX)
-}
-
-/// Reads `value` as a whole number from `min` to `max` (within `T`'s
-/// range): a JSON integer, or a float that is exactly whole, in range and
-/// no larger than 2^53.
-pub fn whole_number_in<T: ConfigInt>(
-    value: &Value,
-    min: i128,
-    max: i128,
-) -> Result<T, NumberRefusal> {
-    let (min, max) = (min.max(T::MIN), max.min(T::MAX));
-    let expected = format!("a whole number from {min} to {max}");
-    let whole = match value {
-        // serde_json holds only finite floats.
-        Value::Number(number) if number.is_f64() => {
-            let float = number.as_f64().unwrap_or(f64::NAN);
-            let in_range = float >= min as f64 && float <= max as f64;
-            if float.fract() == 0.0 && in_range && float.abs() > EXACT_FLOAT_LIMIT {
-                let expected = format!("{expected}, written as an integer beyond 2^53");
-                return Err(NumberRefusal::new(expected, value));
-            }
-            (float.fract() == 0.0 && in_range).then_some(float as i128)
-        }
-        Value::Number(number) => number
-            .as_i64()
-            .map(i128::from)
-            .or(number.as_u64().map(i128::from)),
-        _ => None,
-    };
-    match whole {
-        Some(whole) if (min..=max).contains(&whole) => Ok(T::from_checked(whole)),
-        _ => Err(NumberRefusal::new(expected, value)),
-    }
-}
-
-/// `value` as the whole number an integer key reads it as, before its
-/// range: a JSON integer, or a float that is exactly whole and no larger
-/// than 2^53.
-fn exact_whole(value: &Value) -> Option<i128> {
-    let Value::Number(number) = value else {
-        return None;
-    };
-    if number.is_f64() {
-        let float = number.as_f64()?;
-        return (float.fract() == 0.0 && float.abs() <= EXACT_FLOAT_LIMIT).then_some(float as i128);
-    }
-    number
-        .as_i64()
-        .map(i128::from)
-        .or(number.as_u64().map(i128::from))
-}
-
-/// Reads `value` as a number that is finite as an `f32`; one too large for
-/// an `f32` would become an infinity.
-pub fn finite_f32(value: &Value) -> Result<f32, NumberRefusal> {
-    match value.as_f64().map(|number| number as f32) {
-        Some(narrowed) if narrowed.is_finite() => Ok(narrowed),
-        _ => Err(NumberRefusal::new("a finite number", value)),
-    }
-}
-
-/// `value` as its JSON, with exponents as people write them (`1e39`, not
-/// `1e+39`), cut to about 40 bytes.
-fn written(value: &Value) -> String {
-    const LIMIT: usize = 40;
-    let mut text = match value {
-        Value::Number(number) => number.to_string().replace("e+", "e"),
-        _ => value.to_string(),
-    };
-    if text.len() > LIMIT {
-        let mut end = LIMIT;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push('…');
-    }
-    text
 }

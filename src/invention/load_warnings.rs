@@ -19,9 +19,9 @@ use std::fmt;
 pub(crate) struct Warning {
     /// The modules it is in, outermost first.
     pub(crate) modules: Vec<String>,
-    /// The control of the innermost development whose starting value it
-    /// set aside, if that is what it is: a development passing its value
-    /// down sets it aside too, and says so itself.
+    /// The config key of the innermost module whose value it set aside, if
+    /// that is what it is: a development passing its value down sets it
+    /// aside too, and says so itself.
     pub(crate) refused: Option<String>,
     pub(crate) message: String,
 }

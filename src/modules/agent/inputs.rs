@@ -2,14 +2,17 @@
 
 use crate::MAX_BLOCK;
 
+/// The input ports, in index order.
 pub const INPUTS: [&str; 2] = ["trigger", "reset"];
 
+/// The input ports' buffers.
 pub struct AgentInputs {
     trigger: [f32; MAX_BLOCK],
     reset: [f32; MAX_BLOCK],
 }
 
 impl AgentInputs {
+    /// Every input silent.
     pub fn new() -> Self {
         Self {
             trigger: [0.0; MAX_BLOCK],
@@ -41,11 +44,13 @@ impl AgentInputs {
         }
     }
 
+    /// Sample `i` of the trigger input.
     #[inline]
     pub fn trigger(&self, i: usize) -> f32 {
         self.trigger[i]
     }
 
+    /// Sample `i` of the reset input.
     #[inline]
     pub fn reset(&self, i: usize) -> f32 {
         self.reset[i]

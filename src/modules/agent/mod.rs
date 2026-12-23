@@ -100,7 +100,7 @@ impl ModuleFactory for AgentFactory {
                 ENABLED_KEY,
                 PROMPT,
                 SYSTEM_PROMPT,
-                ConfigKey::text(definition::DEFINITION),
+                definition::DEFINITION_KEY,
                 BACKEND,
                 // Read by the agent host (src/agents) as it runs.
                 ConfigKey::json("response"),
@@ -180,7 +180,7 @@ fn parse_config(config: &serde_json::Value) -> Result<AgentConfig, Box<dyn std::
         or_warn(reader.text(&key));
     }
     Ok(AgentConfig {
-        enabled: reader.boolean(&ENABLED_KEY)?.unwrap_or(true),
+        enabled: reader.switch(&ENABLED_KEY)?.unwrap_or(true),
         prompt: reader.text(&PROMPT)?.unwrap_or_default().to_string(),
         system_prompt: reader.text(&SYSTEM_PROMPT)?.unwrap_or_default().to_string(),
         backend: reader.text(&BACKEND)?.unwrap_or("local:auto").to_string(),

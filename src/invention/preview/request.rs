@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::module_config::whole_number;
+
 /// The bars a request without `bars` spans.
 pub const DEFAULT_BARS: u64 = 4;
 
@@ -139,10 +141,9 @@ impl Request {
 fn whole(fields: &Map<String, Value>, name: &str) -> Result<Option<u64>, String> {
     match fields.get(name) {
         None => Ok(None),
-        Some(value) => value
-            .as_u64()
+        Some(value) => whole_number(value)
             .map(Some)
-            .ok_or_else(|| format!("{name} must be a whole number of 0 or more, not {value}")),
+            .map_err(|_| format!("{name} must be a whole number of 0 or more, not {value}")),
     }
 }
 
@@ -164,6 +165,8 @@ mod tests {
         let request = Request::parse(r#"{"bars":8}"#).unwrap();
         assert_eq!((request.bars, request.start_bar, request.seed), (8, 0, 0));
         assert_eq!(request.module_id, None);
+        let spelled = Request::parse(r#"{"bars":8.0,"seed":2.0}"#).unwrap();
+        assert_eq!((spelled.bars, spelled.seed), (8, 2));
         let bare = Request::parse("{}").unwrap();
         assert_eq!(bare.bars, DEFAULT_BARS, "four bars when none are asked for");
         for (json, field) in [

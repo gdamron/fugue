@@ -11,7 +11,9 @@ pub const EXAMPLES_DIR: &str = "examples";
 pub struct ExampleDefinition {
     /// Its path within the examples.
     pub file_name: &'static str,
+    /// Its name in the menu.
     pub title: &'static str,
+    /// What it plays, in a line.
     pub summary: &'static str,
 }
 
@@ -203,6 +205,7 @@ pub enum ExampleCommand {
     Interactive,
     /// Play the example [`resolve_example`] finds by this name.
     RunByName(String),
+    /// Print the help text.
     Help,
 }
 
@@ -215,35 +218,19 @@ pub fn playable_examples() -> Vec<ExampleDefinition> {
         .collect()
 }
 
-/// The example named by its file, its path within the examples, or its path
-/// from the repository's root.
+/// The example with `name`'s file name, whatever folder `name` puts it in.
 pub fn resolve_example(name: &str) -> Result<ExampleDefinition, String> {
-    let full = Path::new(name)
-        .strip_prefix(EXAMPLES_DIR)
-        .unwrap_or_else(|_| Path::new(name));
-    let full = full.to_string_lossy();
-    let bare = Path::new(name)
-        .file_name()
-        .and_then(|file_name| file_name.to_str());
-
+    let file_name = Path::new(name).file_name();
     playable_examples()
         .into_iter()
-        .find(|example| {
-            example.file_name == full
-                || bare.is_some_and(|bare| {
-                    example.file_name == bare
-                        || Path::new(example.file_name)
-                            .file_name()
-                            .and_then(|file_name| file_name.to_str())
-                            == Some(bare)
-                })
-        })
+        .find(|example| Path::new(example.file_name).file_name() == file_name)
         .ok_or_else(|| format!("Unknown example '{name}'.\n\n{}", valid_examples_message()))
 }
 
 /// The runner's arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExampleArgs {
+    /// What to do.
     pub command: ExampleCommand,
     /// The seed (`--seed N`) that unseeded random sources derive theirs from,
     /// so a run repeats.
@@ -312,14 +299,10 @@ pub fn usage() -> String {
 
 /// The examples' names, for a refusal to list.
 pub fn valid_examples_message() -> String {
-    let mut message = String::from("Available examples:");
-
-    for example in playable_examples() {
-        message.push_str("\n  - ");
-        message.push_str(example.file_name);
-    }
-
-    message
+    let names = playable_examples()
+        .into_iter()
+        .map(|example| format!("\n  - {}", example.file_name));
+    format!("Available examples:{}", names.collect::<String>())
 }
 
 #[cfg(test)]

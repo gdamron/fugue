@@ -84,17 +84,9 @@ pub(super) fn from_json_with_env(
     {
         mapped.insert("resolution".to_string(), "1920x1080".into());
     }
-    let defaults: [(&str, Value); 6] = [
-        ("fps", 30.into()),
-        ("video_encoder", "libx264".into()),
-        ("audio_encoder", "aac".into()),
-        ("video_bitrate", 10_000.into()),
-        ("audio_bitrate", 128.into()),
-        ("gop_duration", 2.into()),
-    ];
-    for (key, value) in defaults {
-        mapped.entry(key).or_insert(value);
-    }
+    mapped
+        .entry("video_bitrate")
+        .or_insert_with(|| 10_000.into());
 
     RtmpSinkConfig::from_json(TYPE_ID, &Value::Object(mapped), sample_rate)
 }

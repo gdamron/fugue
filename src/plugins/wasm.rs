@@ -9,6 +9,7 @@ use wasmtime::component::{ComponentExportIndex, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::module_config::{ConfigKey, ConfigReader};
 use crate::pkg::{EntrySpec, PackageManifest};
 use crate::{Module, MAX_BLOCK};
 
@@ -22,6 +23,9 @@ mod world;
 
 pub use cache::CACHE_DIR_ENV;
 pub use failure::WasmModuleHandle;
+
+const TYPE_ID: &str = "wasm_module";
+const MANIFEST: ConfigKey = ConfigKey::text("manifest");
 
 /// Builds `wasm_module` modules, each from the module package whose manifest
 /// its `manifest` config key names, with a [`WasmModuleHandle`] as its
@@ -48,11 +52,11 @@ impl ModuleFactory for WasmModuleFactory {
     }
 
     fn type_id(&self) -> &'static str {
-        "wasm_module"
+        TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        const { &[crate::module_config::ConfigKey::text("manifest")] }
+    fn config_keys(&self) -> &'static [ConfigKey] {
+        &[MANIFEST]
     }
 
     fn build(
@@ -60,10 +64,9 @@ impl ModuleFactory for WasmModuleFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn Error>> {
-        let manifest = config
-            .get("manifest")
-            .and_then(|value| value.as_str())
-            .ok_or_else(|| "wasm_module config requires a `manifest` path".to_string())?;
+        let manifest = ConfigReader::new(TYPE_ID, config)
+            .text(&MANIFEST)?
+            .ok_or("wasm_module config requires a `manifest` path")?;
         let (module, handle) = load_manifest_parts(Path::new(manifest), sample_rate)?;
         Ok(ModuleBuildResult {
             module: GraphModule::Module(Box::new(module)),
@@ -461,6 +464,8 @@ fn missing_export(name: &str) -> String {
 
 #[cfg(test)]
 mod alloc_tests;
+#[cfg(test)]
+mod factory_tests;
 #[cfg(test)]
 pub(crate) mod failure_tests;
 #[cfg(test)]

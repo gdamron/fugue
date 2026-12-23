@@ -1,12 +1,7 @@
 //! The ffmpeg command line for one streaming session.
 
 use crate::modules::RtmpSinkConfig;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FfmpegCommandSpec {
-    pub(super) program: String,
-    pub(super) args: Vec<String>,
-}
+use crate::streaming::FfmpegCommandSpec;
 
 impl FfmpegCommandSpec {
     /// ffmpeg reading raw audio and video from two local ports.

@@ -97,7 +97,7 @@ fn parse_config(config: &serde_json::Value) -> Result<CodeConfig, Box<dyn std::e
     Ok(CodeConfig {
         script: reader.text(&SCRIPT)?.unwrap_or_default().to_string(),
         entrypoint: or_warn(reader.text(&ENTRYPOINT)).map(str::to_string),
-        enabled: reader.boolean(&ENABLED_KEY)?.unwrap_or(true),
+        enabled: reader.switch(&ENABLED_KEY)?.unwrap_or(true),
         tick_rate: reader.float(&TICK_RATE)?.unwrap_or(0.0),
     })
 }
