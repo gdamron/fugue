@@ -159,6 +159,46 @@ fn reset_rearms_the_schedule() {
 }
 
 #[test]
+fn reset_ends_a_ramp_in_flight() {
+    let (mut module, mixer, _dir) = setup(
+        r#"[{ "at_step": 1, "module": "mixer", "control": "level.0", "value": 0.0, "ramp_steps": 4 }]"#,
+    );
+    for _ in 0..3 {
+        pulse(&mut module, 15);
+    }
+    let reached = mixer.level(0);
+    assert!(reached > 0.0 && reached < 1.0, "{reached}");
+
+    module.set_input("reset", 1.0).unwrap();
+    module.process(1);
+    module.set_input("reset", 0.0).unwrap();
+    pulse(&mut module, 15); // step 0 again
+    assert_eq!(mixer.level(0), reached, "the ramp stops where it was");
+}
+
+/// The latest entry on a control holds it, whichever scheduler plays it.
+#[test]
+fn another_schedulers_entry_ends_a_ramp() {
+    let (mut fading, mixer, directory) = setup(
+        r#"[{ "at_step": 0, "module": "mixer", "control": "level.0", "value": 0.0, "ramp_steps": 8 }]"#,
+    );
+    let entry = r#"[{ "at_step": 0, "module": "mixer", "control": "level.0", "value": 0.75 }]"#;
+    let controls = ControlSchedulerControls::new(parse_schedule_json(entry).unwrap());
+    controls.attach("other", &directory).unwrap();
+    let mut other = ControlScheduler::new(48_000, controls);
+    other.settle();
+
+    pulse(&mut fading, 15);
+    pulse(&mut fading, 15);
+    assert!(mixer.level(0) < 1.0);
+    pulse(&mut other, 3);
+    for _ in 0..3 {
+        pulse(&mut fading, 15);
+        assert_eq!(mixer.level(0), 0.75);
+    }
+}
+
+#[test]
 fn the_step_is_listed_read_only() {
     let (module, _mixer, _dir) = setup("[]");
     let listed = crate::traits::ControlSurface::controls(module.controls());

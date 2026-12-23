@@ -1,4 +1,4 @@
-//! The clock's `bpm` output.
+//! The clock's gates, tempo and meter, as heard and read back.
 
 use super::*;
 use crate::control_request::{apply_declared, RtValue};
@@ -82,4 +82,53 @@ fn adding_the_bpm_output_leaves_the_gates_unchanged() {
         }
     }
     assert_eq!(&rises[..4], &[0, 23_999, 47_999, 71_999]);
+}
+
+/// Samples in the first beat at 120 bpm (24,000 of them) with `beat` high.
+fn first_gate(clock: &mut Clock) -> usize {
+    let beat = clock.output_port_index("beat").unwrap();
+    (0..24_000)
+        .filter(|_| {
+            clock.process(1);
+            clock.output_block(beat)[0] > 0.5
+        })
+        .count()
+}
+
+#[test]
+fn gate_length_is_the_share_of_the_beat_the_gate_is_high_kept_to_0_to_1() {
+    for (written, share) in [(0.25, 0.25), (0.5, 0.5), (0.0, 0.0), (3.0, 1.0)] {
+        let mut clock = Clock::new(48_000, 120.0);
+        apply_declared(&mut clock, GATE_LENGTH, RtValue::F32(written)).unwrap();
+        let high = first_gate(&mut clock) as f32;
+        assert!((high - share * 24_000.0).abs() <= 1.0, "{written}: {high}");
+    }
+}
+
+#[test]
+fn a_config_sets_the_tempo_gate_length_and_meter() {
+    let config = serde_json::json!({ "bpm": 90.0, "gate_length": 0.5, "beats_per_bar": 3 });
+    let surface = ClockFactory.build(48_000, &config).unwrap();
+    let surface = surface.control_surface.unwrap();
+    for (key, expected) in [("bpm", 90.0), ("gate_length", 0.5), ("beats_per_bar", 3.0)] {
+        let shown = surface.get_control(key).unwrap().as_number().unwrap();
+        assert_eq!(shown, expected, "{key}");
+    }
+    let wrong = serde_json::json!({ "beats_per_bar": 2.5 });
+    assert!(ClockFactory.build(48_000, &wrong).is_err());
+}
+
+#[test]
+fn bars_and_beats_read_back_from_one() {
+    let mut clock = Clock::new(48_000, 120.0);
+    apply_declared(&mut clock, BEATS_PER_BAR, RtValue::I32(3)).unwrap();
+    for beat in 0..7 {
+        clock.process(1);
+        let read = |key: &str| clock.get_control(key).unwrap() as i32;
+        let expected = (3, 1 + beat / 3, 1 + beat % 3);
+        assert_eq!((read("meter"), read("bar"), read("beat_in_bar")), expected);
+        for _ in 0..23_999 {
+            clock.process(1);
+        }
+    }
 }

@@ -500,4 +500,6 @@ mod player_tests;
 #[cfg(test)]
 mod queued_event_tests;
 #[cfg(test)]
+mod rebind_tests;
+#[cfg(test)]
 mod tests;
