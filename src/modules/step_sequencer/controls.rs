@@ -73,12 +73,6 @@ const DECLS: &[ControlDecl] = &[
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 
-/// The table's defaults, in index order: where every step sequencer's cells
-/// start before it applies its own values.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}
-
 /// The pattern's description, with an example of each kind of step a
 /// first pattern needs: a note, a held step and a rest.
 pub(crate) const PATTERN_DESCRIPTION: &str = "Steps as JSON, one per clock edge: a number is a \

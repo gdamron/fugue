@@ -47,7 +47,7 @@ impl Written {
         let mut state = self.controls.shared.state.lock().unwrap();
         match self.spec {
             Some(spec) => state.record_handed(spec, self.id),
-            None => state.recorded = self.id,
+            None => state.recorded = Some(self.id),
         }
     }
 }
@@ -78,7 +78,7 @@ impl ControlSchedulerControls {
             let Some(attachment) = state.attachment.as_ref() else {
                 return Ok(None);
             };
-            let settled = self.shared.adopted.load(Ordering::Acquire) == state.recorded;
+            let settled = state.recorded == Some(self.shared.adopted.load(Ordering::Acquire));
             if settled && !state.targets.iter().any(|id| touched.contains(id)) {
                 return Ok(None);
             }

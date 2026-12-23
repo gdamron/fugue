@@ -7,6 +7,7 @@
 //! all outputs share) through attack-decay, attack-release or a loop.
 
 use super::ratios::Ratio;
+use super::shaper::constrain_width;
 use super::{OutputMode, RampMode, Range};
 use crate::dsp::{Phase, PhaseStep};
 
@@ -189,9 +190,7 @@ impl RampGenerator {
             } else {
                 pw[i]
             };
-            // Each stage at least two samples long.
-            let edge = (2.0 * self.frequency[i]).clamp(1.0e-6, 0.5);
-            let width = width.max(edge).min(1.0 - edge);
+            let width = constrain_width(width, self.frequency[i]);
             let rate = if self.phase[i] < 0.5 {
                 0.5 / (1.0e-6 + width)
             } else {

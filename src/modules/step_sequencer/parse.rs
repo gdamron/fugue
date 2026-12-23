@@ -199,19 +199,10 @@ fn parse_grace(value: Option<&Value>, note: Option<i8>) -> Result<GraceChain, St
     if note.is_none() {
         return Err("step.grace requires a principal note".into());
     }
-    if items.len() > MAX_GRACE_NOTES {
-        return Err(format!(
-            "step.grace holds at most {} offsets (got {})",
-            MAX_GRACE_NOTES,
-            items.len()
-        )
-        .into());
-    }
-
-    let mut offsets = [0i8; MAX_GRACE_NOTES];
-    for (index, item) in items.iter().enumerate() {
-        offsets[index] = whole_number::<i8>(item)
-            .map_err(|refusal| StepError::Number(format!("grace[{index}]"), refusal))?;
-    }
-    Ok(GraceChain::from_slice(&offsets[..items.len()])?)
+    let offsets = items.iter().enumerate().map(|(index, item)| {
+        whole_number::<i8>(item)
+            .map_err(|refusal| StepError::Number(format!("grace[{index}]"), refusal))
+    });
+    let offsets = offsets.collect::<Result<Vec<i8>, StepError>>()?;
+    Ok(GraceChain::from_slice(&offsets).map_err(|refusal| format!("step.grace: {refusal}"))?)
 }

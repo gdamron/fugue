@@ -200,7 +200,7 @@ impl Clock {
             sample_rate,
             bpm: 120.0,
             gate_length: 0.25,
-            cells: Arc::new(ControlCells::new(controls::defaults())),
+            cells: Arc::new(ControlCells::new(TABLE.defaults())),
             sample_count: 0,
             epoch_sample: 0,
             epoch_beats: 0.0,

@@ -11,7 +11,7 @@ use crate::control_request::{
     RtValue,
 };
 use crate::module_config::{finite_f32, whole_number};
-use crate::modules::seeded_stream::UNSEEDED;
+use crate::modules::seeded_stream::seed_decl;
 use crate::payload::Payload;
 use crate::ControlValue;
 
@@ -25,9 +25,6 @@ pub(super) const DEGREES: ControlIndex = ControlIndex(3);
 pub(super) const NOTE_WEIGHTS: ControlIndex = ControlIndex(4);
 const FIRST_DEGREE: u16 = 5;
 const FIRST_WEIGHT: u16 = FIRST_DEGREE + MAX_DEGREES as u16;
-
-/// The seed as a number: f32 controls hold integers exactly to 2^24.
-const SEED_LIMIT: f32 = 16_777_216.0;
 
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(
@@ -53,20 +50,11 @@ const DECLS: &[ControlDecl] = &[
     )
     .clamped(1.0, MAX_DEGREES as f32)
     .whole(),
-    ControlDecl::new(
-        "seed",
-        DeclKind::Number {
-            min: UNSEEDED,
-            max: SEED_LIMIT,
-        },
-        RtValue::F32(UNSEEDED),
+    seed_decl(
         "RNG seed: same seed, same melody; setting it (re)starts the stream. \
          -1 is no seed (entropy), as with none configured. Controls hold 24 \
          bits of integer: set a full 64-bit seed in config.",
-    )
-    // Only from below: the melody seeds from any number written.
-    .clamped(UNSEEDED, f32::MAX)
-    .whole(),
+    ),
     ControlDecl::payload(
         "degrees",
         PayloadCodec {
@@ -110,13 +98,6 @@ const DECLS: &[ControlDecl] = &[
 ];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
-
-/// The table's defaults, in index order.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS
-        .iter()
-        .flat_map(|decl| std::iter::repeat_n(decl.default, usize::from(decl.count)))
-}
 
 pub(super) fn degree_index(position: usize) -> ControlIndex {
     ControlIndex(FIRST_DEGREE + position as u16)

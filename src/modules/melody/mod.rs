@@ -113,7 +113,7 @@ impl ModuleFactory for MelodyFactory {
         }
         write_positions(&mut table, config)?;
 
-        let cells = Arc::new(ControlCells::new(declared::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let melody = MelodyGenerator::with_parts(root_note, seed, table, cells.clone());
         let surface = DeclaredSurface::new(TABLE.clone(), cells);
         surface.show_payload("degrees", declared::shown(&scale));
@@ -234,7 +234,7 @@ impl MelodyGenerator {
     /// entropy. Note changes are triggered by the rising edge of the
     /// `gate` input.
     pub fn new(root_note: u8, degrees: Vec<i32>) -> Self {
-        let cells = Arc::new(ControlCells::new(declared::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_parts(root_note, None, Degrees::new(&degrees), cells)
     }
 

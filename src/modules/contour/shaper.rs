@@ -194,9 +194,9 @@ fn gate(high: bool) -> f32 {
 /// stopped ramp never divides by zero.
 const MIN_WIDTH: f32 = 1.0e-6;
 
-/// Keeps the rise and the fall at least two samples long.
+/// The width `pw` with the rise and the fall each at least two samples long.
 #[inline]
-fn constrain_width(pw: f32, frequency: f32) -> f32 {
+pub(super) fn constrain_width(pw: f32, frequency: f32) -> f32 {
     let edge = (2.0 * frequency.abs()).clamp(MIN_WIDTH, 0.5);
     pw.max(edge).min(1.0 - edge)
 }

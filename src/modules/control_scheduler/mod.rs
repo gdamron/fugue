@@ -147,7 +147,7 @@ use super::ports::{rises, InputPorts, OutputPorts};
 use beat_table::Playing;
 use controls::{SCHEDULE, TABLE};
 use ramp::ActiveRamp;
-use resolved::{same_plan, ResolvedSchedule};
+use resolved::{distinct, same_plan, ResolvedSchedule};
 use schedule::ResolvedEntry;
 
 /// Module type id, shared with the runtime attachment points.
@@ -176,7 +176,7 @@ pub struct ControlScheduler {
     /// The declared `schedule` control's cells (see [`Module::declared`]).
     cells: Arc<ControlCells>,
 
-    /// Adopted schedule, preloaded and sorted by `at` (audio-thread owned;
+    /// Adopted schedule, preloaded and sorted by `at_step` (audio-thread owned;
     /// handed over whole by the `schedule` payload, see [`resolved`]).
     entries: Vec<ResolvedEntry>,
     /// Next schedule entry to fire.
@@ -401,15 +401,9 @@ impl Module for ControlScheduler {
     /// and then never waits for the control thread holding them: it orders
     /// by the schedule playing instead.
     fn control_targets(&self) -> Vec<String> {
-        self.ctrl.try_target_module_ids().unwrap_or_else(|| {
-            let mut ids: Vec<String> = Vec::new();
-            for entry in &self.entries {
-                if !ids.contains(&entry.module) {
-                    ids.push(entry.module.clone());
-                }
-            }
-            ids
-        })
+        self.ctrl
+            .try_target_module_ids()
+            .unwrap_or_else(|| distinct(self.entries.iter().map(|entry| &entry.module)))
     }
 
     #[allow(private_interfaces)]

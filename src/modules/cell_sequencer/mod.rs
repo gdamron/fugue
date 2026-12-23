@@ -11,33 +11,21 @@
 //! and steps whose gate never opens keep it. Patch it into a voice's level or
 //! brightness (a VCA's `level`, say) to realize the score's dynamic marks.
 //!
-//! # Grace notes
+//! # Steps and playback modes
 //!
-//! A step's `grace` chain is played as short attacks of its own, each with a
-//! release before the next so that envelopes and voice allocators (`divisi`)
-//! see them all. A chain takes at most half a step, its graces shrinking to
-//! fit. With `grace_placement` at `before` it takes the end of the previous
-//! step, up to the beat, and the note lands on the beat; at `on_beat` it starts on the beat
-//! and delays the note, as it also does where there is no previous step in
-//! the cell. A clock edge that comes early cuts the chain short.
+//! How held steps, grace notes, resets and one-shot playback sound is said in
+//! `docs/musical-time.md`, for this and the step sequencer. What is this
+//! one's own:
 //!
-//! # Held steps
-//!
-//! A note and the held steps after it are one unbroken gate. If the clock
-//! stops, the gate releases two measured steps after the last edge, plus
-//! two samples; a held edge later than that (a slowdown past half) finds
-//! it released and re-attacks the note. See `docs/musical-time.md`.
-//!
-//! # Playback modes
-//!
-//! The `mode` control selects `loop` (default: the active cell repeats until
-//! a command switches cells) or `one_shot`: at each cycle end the sequencer
-//! auto-advances to the next cell, playing the bank through once as a single
-//! long sequence; after the final cell's last step completes it falls silent
-//! and latches the `ended` output gate high (exactly one rising edge). Explicit
-//! cell commands (`select_cell`, `next_cell`/`previous_cell`) still work in
-//! one_shot and take priority over the auto-advance; `reset` or selecting a
-//! cell re-arms a finished sequencer.
+//! - A step looks no further than its cell. A held first step does not
+//!   continue the gate of the note before it, and a decorated one plays its
+//!   chain on the beat.
+//! - A held step before a note releases at the sequencer's `gate_length`, so
+//!   that the note is struck.
+//! - `loop` repeats the cell playing. `one_shot` plays the bank through once
+//!   as a single long sequence, and only the last cell's end is its end. A
+//!   selection takes priority over the next cell in the bank, and selecting
+//!   another cell plays on after the end, as a reset does.
 //!
 //! # Selecting a cell
 //!
@@ -67,6 +55,7 @@ use crate::Module;
 
 use super::ports::{rises, InputPorts, OutputPorts};
 use super::step_sequencer::grace::DEFAULT_GRACE_VELOCITY;
+use super::step_sequencer::transport::{Edge, Transport};
 use super::step_sequencer::voice::{StepCue, StepVoice};
 use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
@@ -158,16 +147,8 @@ pub struct CellSequencer {
     current_sequence: usize,
     pending_sequence: Option<usize>,
     current_step: usize,
-    /// A reset or an immediate cell change since the last clock edge: the
-    /// next edge plays step 0 rather than advancing past it (the step period
-    /// is still measured).
-    restart: bool,
-    /// One-shot playback of the bank has completed; `ended` latches high and
-    /// clock edges are ignored until reset or an explicit cell selection.
-    finished: bool,
+    transport: Transport,
     voice: StepVoice,
-    last_gate_in: f32,
-    last_reset_in: f32,
     last_next_cell_in: f32,
     last_previous_cell_in: f32,
     inputs: InputPorts<{ INPUTS.len() }>,
@@ -177,7 +158,7 @@ pub struct CellSequencer {
 impl CellSequencer {
     /// Creates a sequencer with default settings and no cells.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(table::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_parts(sample_rate, cells, Shared::new(Vec::new()), 0)
     }
 
@@ -195,6 +176,7 @@ impl CellSequencer {
             follow_cell_length: false,
             wait_for_cycle_end: false,
             loop_count: 0,
+            transport: Transport::new(cells.clone(), ENDED),
             cells,
             sequences: bank,
             selected: current_sequence,
@@ -203,11 +185,7 @@ impl CellSequencer {
             current_sequence,
             pending_sequence: None,
             current_step: 0,
-            restart: false,
-            finished: false,
             voice: StepVoice::new(sample_rate),
-            last_gate_in: 0.0,
-            last_reset_in: 0.0,
             last_next_cell_in: 0.0,
             last_previous_cell_in: 0.0,
             inputs: InputPorts::new(&INPUTS),

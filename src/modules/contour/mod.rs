@@ -113,7 +113,7 @@ impl ModuleFactory for ContourFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         // The curve tables are built here, off the audio thread.
         tables::force();
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         // Every config key is a control's starting value; the registry
         // refuses any other key.

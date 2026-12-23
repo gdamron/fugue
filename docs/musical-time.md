@@ -303,7 +303,40 @@ resumes after a release, the next edge plays as written: a held step
 re-attacks the note it continues (one after a rest stays silent), a rest
 stays low and a note attacks.
 
-The rule generalises: any module that gates or retriggers on musical steps
+### Grace notes
+
+Both sequencers play a step's `grace` chain as short attacks of its own ahead
+of the note, each with a release before the next, so that envelopes and voice
+allocators ([`divisi`](../src/modules/divisi/mod.rs)) see them all.
+`grace_duration` sets how long each one lasts; a chain takes at most half a
+step, its graces shrinking to fit.
+
+With `grace_placement` at `before`, the default, a chain takes the end of the
+step before, up to the beat, and the note lands on the beat. The measured beat
+can come a sample or more before the real one, as above, or many samples in a
+ritardando; the last grace is then releasing until the note. At `on_beat` a
+chain starts on the beat and delays the note.
+
+A chain that has not started by its beat plays on it: the one on a first step,
+which has no step before it to take from, or one whose clock edge came early.
+One that has started is not played again, and an edge that comes before its
+end cuts it short, because the note always wins.
+
+### Resets and one-shot playback
+
+A `reset` silences the note, and the next clock edge plays step 0. Both may
+rise on one sample.
+
+In `loop` mode a sequencer starts over at the end of its steps. In `one_shot`
+mode it plays them once: the last step sounds for its whole length, and the
+clock edge after it silences the voice and raises `ended`, which stays high.
+Further edges play nothing until a reset or a switch to `loop`. They are still
+timed, so the first note after a long rest has the clock's step length and not
+the length of the rest.
+
+### Any other module
+
+The rule generalizes: any module that gates or retriggers on musical steps
 must not assume a step is a whole number of samples.
 
 ## Timing inside a development

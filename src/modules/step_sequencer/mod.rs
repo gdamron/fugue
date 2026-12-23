@@ -4,16 +4,10 @@
 //! per clock gate. Unlike the `MelodyGenerator` which uses weighted random
 //! selection, the step sequencer provides deterministic, repeatable patterns.
 //!
-//! # Features
-//!
-//! - Configurable pattern length (default 16 steps)
-//! - Per-step note values with base note offset
-//! - Per-step gate length control
-//! - Support for rests (null notes)
-//! - Per-step velocity on a `velocity` output, heard only where it is
-//!   connected (a voice's `velocity` input, say)
-//! - Reset input for pattern restart
-//! - Step output for visualization/sync
+//! How held steps, grace notes, resets and one-shot playback sound is said in
+//! `docs/musical-time.md`, for this and the cell sequencer. What is this
+//! one's own: when the pattern loops, a held first step continues the note
+//! that ends it; and a held step before a note sounds for its whole length.
 //!
 //! # Example Invention
 //!
@@ -65,7 +59,7 @@ use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{rises, InputPorts, OutputPorts};
+use super::ports::{InputPorts, OutputPorts};
 
 use self::controls::{
     ENDED, GATE_LENGTH, MAX_STEPS, MODE, PATTERN, ROOT_NOTE, SHARED, STEP_COUNT, TABLE,
@@ -77,12 +71,14 @@ mod factory;
 pub(crate) mod grace;
 mod parse;
 mod step;
+pub(crate) mod transport;
 pub(crate) mod voice;
 pub(crate) mod voice_controls;
 
 pub use factory::StepSequencerFactory;
 pub(crate) use parse::{is_asset_reference, parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
+use transport::{Edge, Transport};
 use voice::{StepCue, StepVoice};
 
 const INPUTS: [&str; 2] = ["clock", "reset"];
@@ -117,32 +113,14 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 ///   when it declares none), or a grace note's. It changes on the sample
 ///   the gate rises and holds through the note, its release, rests and held
 ///   steps, so a ringing tail never sees it jump; 1.0 before any note. The
-///   stored velocity is heard only where this output is connected.
+///   stored velocity is heard only where this output is connected (to a
+///   voice's `velocity` input, say).
 /// - `step` - Current step number (0 to `step_count` - 1)
 /// - `ended` - End-of-sequence gate: 0.0 while playing; latches to 1.0 when a
 ///   one-shot pattern completes (exactly one rising edge per playthrough) and
 ///   stays high until `reset` or a switch back to loop mode
 ///
-/// # Grace notes
-///
-/// A step's `grace` chain plays as short separate attacks on the mono
-/// frequency/gate stream ahead of the principal, each followed by a real
-/// release gap so downstream envelopes retrigger. `grace_duration`
-/// (seconds, default 0.06) sets each grace's length (the chain clamps to half the
-/// measured step duration); `grace_placement` selects `before` (default:
-/// steal the previous step's tail up to the beat, principal on the grid) or `on_beat`
-/// (chain starts at the edge and delays the principal). A decorated step
-/// with no previous step to steal from falls back to on-beat realization;
-/// a chain overrun by the next clock edge is truncated — the principal
-/// always wins. Each grace sounds at 0.8 times its step's velocity, under
-/// either placement; the principal at the step's own.
-///
-/// # Playback modes
-///
-/// The `mode` control selects `loop` (default; the pattern repeats forever)
-/// or `one_shot`: the pattern plays once, the final step sounds for its full
-/// duration, and on the next clock edge the sequencer falls silent and fires
-/// `ended`. Further clock edges are ignored until `reset` re-arms it.
+/// A grace sounds at 0.8 times its step's velocity.
 ///
 /// # Example
 ///
@@ -168,17 +146,8 @@ pub struct StepSequencer {
     pattern: Shared<Vec<Step>>,
     /// Current step index (0 to `step_count` - 1).
     current_step: usize,
-    /// A reset since the last clock edge: the next edge plays step 0
-    /// rather than advancing past it (the step period is still measured).
-    restart: bool,
-    /// One-shot playback has completed; the `ended` output latches high and
-    /// clock edges are ignored until reset (or a switch back to loop mode).
-    finished: bool,
+    transport: Transport,
     voice: StepVoice,
-
-    // Edge detection state
-    last_gate_in: f32,
-    last_reset_in: f32,
 
     // Input values
     inputs: InputPorts<{ INPUTS.len() }>,
@@ -190,7 +159,7 @@ pub struct StepSequencer {
 impl StepSequencer {
     /// Creates a new step sequencer with the given sample rate.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_parts(sample_rate, cells, Shared::new(Vec::new()))
     }
 
@@ -199,14 +168,11 @@ impl StepSequencer {
     fn with_parts(sample_rate: u32, cells: Arc<ControlCells>, pattern: Shared<Vec<Step>>) -> Self {
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
+            transport: Transport::new(cells.clone(), ENDED),
             cells,
             pattern,
             current_step: 0,
-            restart: false,
-            finished: false,
             voice: StepVoice::new(sample_rate),
-            last_gate_in: 0.0,
-            last_reset_in: 0.0,
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0]),
         };
@@ -295,50 +261,16 @@ impl StepSequencer {
         });
     }
 
-    /// Resets to step 0 and re-arms one-shot playback: the next clock edge
-    /// plays step 0, as the first one does.
-    fn reset(&mut self) {
-        self.current_step = 0;
-        self.restart = true;
-        self.voice.silence();
-        self.set_finished(false);
-    }
-
-    /// Ends one-shot playback: silence the voice and latch the `ended` gate.
-    fn finish(&mut self) {
-        self.set_finished(true);
-        self.voice.silence();
-    }
-
-    /// Updates `finished` and publishes it as the read-only `ended` control
-    /// (an event-rate store, not per sample).
-    fn set_finished(&mut self, finished: bool) {
-        self.finished = finished;
-        self.cells.publish(ENDED, RtValue::Bool(finished));
-    }
-
     /// Processes one sample.
     fn process_sample(&mut self, i: usize) {
         let (clock, reset) = (self.inputs.at(CLOCK_IN, i), self.inputs.at(RESET_IN, i));
 
         // A reset takes priority over a clock edge on its sample.
-        if rises(reset, self.last_reset_in) {
-            self.reset();
+        if self.transport.reset(reset, &mut self.voice) {
+            self.current_step = 0;
         }
-
-        // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.voice.one_shot {
-            self.set_finished(false);
-        }
-
-        if rises(clock, self.last_gate_in) {
-            // Edges a finished one-shot pattern ignores still keep time, so
-            // a reset plays its first step at the clock's length.
-            let advances = self.voice.clock_edge() && !self.restart;
-            if !self.finished {
-                self.restart = false;
-                self.play_edge(advances);
-            }
+        if let Some(edge) = self.transport.clock(clock, &mut self.voice) {
+            self.play_edge(edge);
         }
 
         let sounding = self.voice.next_sample();
@@ -349,21 +281,17 @@ impl StepSequencer {
                 f32::from(sounding.gate),
                 sounding.velocity,
                 self.current_step as f32,
-                f32::from(self.finished),
+                f32::from(self.transport.finished()),
             ],
         );
-
-        self.last_gate_in = clock;
-        self.last_reset_in = reset;
     }
 
-    /// Plays the step a clock edge starts: the next one when it `advances`,
-    /// or the current one. In one-shot playback the edge after the last step
-    /// ends the pattern instead.
-    fn play_edge(&mut self, advances: bool) {
-        if advances {
+    /// Plays the step a clock edge starts. In one-shot playback the edge
+    /// after the last step ends the pattern instead.
+    fn play_edge(&mut self, edge: Edge) {
+        if edge == Edge::Advance {
             if self.voice.one_shot && self.current_step + 1 >= self.step_count {
-                self.finish();
+                self.transport.finish(&mut self.voice);
                 return;
             }
             self.current_step = (self.current_step + 1) % self.step_count;
