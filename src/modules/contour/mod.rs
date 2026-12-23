@@ -380,6 +380,8 @@ impl Module for Contour {
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
         let heard = self.heard;
         let mut modes = self.voice.modes;
+        let (decl, _) = TABLE.decl(control).ok_or(Refusal::Unsupported)?;
+        let value = decl.held(value);
         match (control, value) {
             (FREQUENCY, RtValue::F32(hz)) => Self::glide(heard, &mut self.frequency, hz),
             (SHAPE, RtValue::F32(v)) => Self::glide(heard, &mut self.shape, v),

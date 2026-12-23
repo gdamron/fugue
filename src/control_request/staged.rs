@@ -365,20 +365,24 @@ impl ControlCells {
     }
 }
 
-/// `value` clamped (and truncated) as `decl`'s module keeps it.
-fn held(decl: &ControlDecl, value: RtValue) -> RtValue {
-    match (decl.kind, value) {
-        (DeclKind::Number { .. }, RtValue::F32(value)) => {
-            let value = if decl.whole { value.trunc() } else { value };
-            RtValue::F32(match decl.clamp {
-                Some((min, max)) => value.max(min).min(max),
-                None => value,
-            })
+impl ControlDecl {
+    /// `value` clamped (and truncated) as declared, which is how the module
+    /// keeps it.
+    #[inline]
+    pub(crate) fn held(&self, value: RtValue) -> RtValue {
+        match (self.kind, value) {
+            (DeclKind::Number { .. }, RtValue::F32(value)) => {
+                let value = if self.whole { value.trunc() } else { value };
+                RtValue::F32(match self.clamp {
+                    Some((min, max)) => value.max(min).min(max),
+                    None => value,
+                })
+            }
+            (DeclKind::Integer { min, max }, RtValue::I32(value)) if self.clamp.is_some() => {
+                RtValue::I32(value.clamp(min, max))
+            }
+            _ => value,
         }
-        (DeclKind::Integer { min, max }, RtValue::I32(value)) if decl.clamp.is_some() => {
-            RtValue::I32(value.clamp(min, max))
-        }
-        _ => value,
     }
 }
 
@@ -495,7 +499,7 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
         prev
     };
     slot.value.store(encode(value), Relaxed);
-    slot.held.store(encode(held(decl, value)), Relaxed);
+    slot.held.store(encode(decl.held(value)), Relaxed);
     slot.id.store(applying.id.0, Relaxed);
     slot.at.store(applying.at, Relaxed);
     slot.due.store(standing.due, Relaxed);
