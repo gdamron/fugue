@@ -263,29 +263,25 @@ impl AudioFileSinkHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(target_arch = "wasm32"))]
-    use std::path::PathBuf;
-    #[cfg(not(target_arch = "wasm32"))]
-    use std::time::{SystemTime, UNIX_EPOCH};
 
+    /// A 44.1 kHz sink, and what to keep while it records.
     #[cfg(not(target_arch = "wasm32"))]
-    fn temp_wav_path(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("fugue-{}-{}.wav", name, nanos))
+    fn sink(soft_clip: bool, monitor: bool) -> (AudioFileSink, impl Sized) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("take.wav");
+        let format = OutputFormat::Wav;
+        let (sink, _) = AudioFileSink::new(path, format, 44_100, soft_clip, monitor, 16).unwrap();
+        (sink, dir)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sink(soft_clip: bool, monitor: bool) -> (AudioFileSink, impl Sized) {
+        AudioFileSink::new_wasm(44_100, soft_clip, monitor, 16).unwrap()
     }
 
     #[test]
     fn monitor_controls_sink_output() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = temp_wav_path("audio-file-sink-monitor");
-        #[cfg(not(target_arch = "wasm32"))]
-        let (mut sink, handle) =
-            AudioFileSink::new(path.clone(), OutputFormat::Wav, 44_100, false, false, 16).unwrap();
-        #[cfg(target_arch = "wasm32")]
-        let (mut sink, handle) = AudioFileSink::new_wasm(44_100, false, false, 16).unwrap();
+        let (mut sink, _kept) = sink(false, false);
 
         sink.set_input("audio_left", 0.2).unwrap();
         sink.set_input("audio_right", 0.4).unwrap();
@@ -299,21 +295,11 @@ mod tests {
         let (left, right) = sink.sink_block();
         assert_eq!(left[0], 0.2);
         assert_eq!(right[0], 0.4);
-
-        handle.finish();
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn soft_clip_can_be_disabled() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = temp_wav_path("audio-file-sink-clip");
-        #[cfg(not(target_arch = "wasm32"))]
-        let (mut sink, handle) =
-            AudioFileSink::new(path.clone(), OutputFormat::Wav, 44_100, true, true, 16).unwrap();
-        #[cfg(target_arch = "wasm32")]
-        let (mut sink, handle) = AudioFileSink::new_wasm(44_100, true, true, 16).unwrap();
+        let (mut sink, _kept) = sink(true, true);
 
         sink.set_input("audio", 3.0).unwrap();
         sink.process(1);
@@ -325,21 +311,11 @@ mod tests {
         let (left, right) = sink.sink_block();
         assert_eq!(left[0], 3.0);
         assert_eq!(right[0], 3.0);
-
-        handle.finish();
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
-    fn non_finite_samples_are_recorded_and_monitored_as_silence() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let path = temp_wav_path("audio-file-sink-non-finite");
-        #[cfg(not(target_arch = "wasm32"))]
-        let (mut sink, handle) =
-            AudioFileSink::new(path.clone(), OutputFormat::Wav, 44_100, true, true, 16).unwrap();
-        #[cfg(target_arch = "wasm32")]
-        let (mut sink, handle) = AudioFileSink::new_wasm(44_100, true, true, 16).unwrap();
+    fn non_finite_samples_are_counted_and_monitored_as_silence() {
+        let (mut sink, _kept) = sink(true, true);
 
         sink.set_input("audio_left", f32::NAN).unwrap();
         sink.set_input("audio_right", 0.5).unwrap();
@@ -350,10 +326,6 @@ mod tests {
             (&[0.0, 0.0][..], &[0.5, 0.5][..])
         );
         assert_eq!(sink.non_finite_samples(), 2);
-
-        handle.finish();
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

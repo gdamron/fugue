@@ -131,14 +131,15 @@ pub(super) struct NativeAudioFileSinkShared {
     frames_written: AtomicUsize,
     join_handle: Mutex<Option<JoinHandle<()>>>,
     /// Test-only: run by the writer thread on every pass, between the
-    /// activation check and the drain, with whether its file is open. A test
-    /// parks the writer here to hold a pass open at an exact point.
+    /// activation check and the drain, with its file if open. A test parks
+    /// the writer here to hold a pass open at an exact point, or swaps the
+    /// file for one that fails.
     #[cfg(test)]
     after_activation_check: Mutex<Option<PassHook>>,
 }
 
 #[cfg(test)]
-type PassHook = Box<dyn FnMut(bool) + Send>;
+type PassHook = Box<dyn FnMut(&mut Option<file::FileWriter>) + Send>;
 
 impl NativeAudioFileSinkShared {
     #[inline]
@@ -213,15 +214,16 @@ fn write_worker(shared: Arc<NativeAudioFileSinkShared>, destination: Destination
 
         #[cfg(test)]
         if let Some(hook) = shared.after_activation_check.lock().unwrap().as_mut() {
-            hook(writer.is_some());
+            hook(&mut writer);
         }
 
         let mut wrote = false;
         if let Some(writer) = writer.as_mut() {
             while let Some((left, right)) = shared.ring.pop() {
-                if writer.write_frame(left, right).is_err() {
-                    shared.fail(format!("Failed to write '{}'", destination.path.display()));
-                    break;
+                if let Err(error) = writer.write_frame(left, right) {
+                    let path = destination.path.display();
+                    shared.fail(format!("Failed to write '{path}': {error}"));
+                    return;
                 }
                 shared.frames_written.fetch_add(1, Ordering::Relaxed);
                 wrote = true;

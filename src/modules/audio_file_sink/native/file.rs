@@ -110,12 +110,11 @@ pub(super) enum FileWriter {
 }
 
 impl FileWriter {
-    pub(super) fn write_frame(&mut self, left: f32, right: f32) -> Result<(), ()> {
+    pub(super) fn write_frame(&mut self, left: f32, right: f32) -> hound::Result<()> {
         match self {
             FileWriter::Wav(writer) => {
-                writer.write_sample(left).map_err(|_| ())?;
-                writer.write_sample(right).map_err(|_| ())?;
-                Ok(())
+                writer.write_sample(left)?;
+                writer.write_sample(right)
             }
             FileWriter::Flac { samples, .. } => {
                 samples.push(float_to_i24(left));

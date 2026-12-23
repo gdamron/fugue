@@ -1,32 +1,47 @@
 //! Recording to real files, and holding the writer thread at exact points.
 
-use hound::SampleFormat;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::Path;
+use std::sync::mpsc;
 
+use hound::{SampleFormat, WavSpec, WavWriter};
+
+use super::file::FileWriter;
 use super::*;
+use crate::test_support::WAIT_TIMEOUT;
 use crate::Module;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-fn temp_wav_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("fugue-{}-{}.wav", name, nanos))
+/// A soft-clipping, unmonitored WAV sink recording to `path`.
+fn wav_sink(path: &Path, buffer_frames: usize) -> (AudioFileSink, AudioFileSinkHandle) {
+    let format = OutputFormat::Wav;
+    AudioFileSink::new(path.into(), format, 48_000, true, false, buffer_frames).unwrap()
 }
 
-fn temp_flac_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("fugue-{}-{}.flac", name, nanos))
+/// Parks `handle`'s writer thread on its first pass, before it opens its
+/// file, and returns the sender that lets it go.
+fn park_writer(handle: &AudioFileSinkHandle) -> mpsc::Sender<()> {
+    let (parked_tx, parked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let mut parked = false;
+    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(move |file| {
+        if file.is_none() && !parked {
+            parked = true;
+            parked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        }
+    }));
+    parked_rx
+        .recv_timeout(WAIT_TIMEOUT)
+        .expect("the writer reaches a pass that has not seen the activation");
+    release_tx
 }
 
 #[test]
 fn a_sink_dropped_without_playing_never_creates_its_file() {
-    let path = temp_wav_path("unplayed");
-    let (sink, handle) =
-        AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let (sink, handle) = wav_sink(&path, 64);
     drop(sink);
     handle.finish();
     assert!(!path.exists());
@@ -34,66 +49,77 @@ fn a_sink_dropped_without_playing_never_creates_its_file() {
 
 #[test]
 fn a_sink_creates_its_file_once_it_plays() {
-    let path = temp_wav_path("played");
-    let (mut sink, handle) =
-        AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let (mut sink, handle) = wav_sink(&path, 64);
     sink.process(8);
     drop(sink);
     let stats = handle.finish();
     assert!(path.exists());
     assert_eq!(stats.frames_written, 8);
-    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
 fn a_sink_that_plays_and_stops_mid_pass_records_every_frame() {
     // The writer must not take the stop for "drained" when the sink
     // activates, pushes and stops after the pass checked activation.
-    // The hook parks the writer in exactly that window.
-    use std::sync::mpsc;
-
-    let path = temp_wav_path("stopped-mid-pass");
-    let (mut sink, handle) =
-        AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64).unwrap();
-    let (parked_tx, parked_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let mut parked = false;
-    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(move |opened| {
-        if !opened && !parked {
-            parked = true;
-            parked_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-        }
-    }));
-
-    parked_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the writer reaches a pass that has not seen the activation");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let (mut sink, handle) = wav_sink(&path, 64);
+    let release = park_writer(&handle);
     sink.process(8);
     drop(sink);
-    release_tx.send(()).unwrap();
+    release.send(()).unwrap();
 
-    let stats = handle.finish();
-    assert_eq!(stats.frames_written, 8);
+    assert_eq!(handle.finish().frames_written, 8);
     assert!(path.exists());
-    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
-fn a_sink_stopped_right_after_playing_records_every_frame() {
-    // A free-running smoke test of the same window; the test above
-    // reaches it deterministically.
-    for attempt in 0..50 {
-        let path = temp_wav_path("stopped");
-        let (mut sink, handle) =
-            AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64).unwrap();
-        sink.process(8);
-        drop(sink);
-        let stats = handle.finish();
-        assert_eq!(stats.frames_written, 8, "attempt {attempt}");
-        assert!(path.exists(), "attempt {attempt}");
-        std::fs::remove_file(&path).unwrap();
-    }
+fn frames_that_find_the_ring_full_are_dropped_and_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let (mut sink, handle) = wav_sink(&path, 8);
+    let release = park_writer(&handle);
+    sink.process(10);
+    release.send(()).unwrap();
+
+    let stats = handle.finish();
+    assert_eq!((stats.frames_written, stats.frames_dropped), (7, 3));
+    assert_eq!(handle.error(), None);
+    assert_eq!(read_wav(&path).1.len(), 14);
+}
+
+#[test]
+fn a_write_that_fails_ends_the_recording_and_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let (mut sink, handle) = wav_sink(&path, 4_096);
+    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(|file| {
+        if file.is_some() {
+            *file = Some(read_only_writer());
+        }
+    }));
+    sink.process(1_000);
+
+    let stats = handle.finish();
+    assert!(stats.frames_written < 1_000, "{stats:?}");
+    let error = handle.error().expect("the write failed");
+    assert!(error.starts_with("Failed to write '"), "{error}");
+    assert!(error.contains("take.wav"), "{error}");
+}
+
+/// A writer whose file takes no writes, so it fails once its buffer fills.
+fn read_only_writer() -> FileWriter {
+    let file = File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    let spec = WavSpec {
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 32,
+        sample_format: SampleFormat::Float,
+    };
+    let buffer = BufWriter::with_capacity(1_024, file);
+    FileWriter::Wav(WavWriter::new(buffer, spec).unwrap())
 }
 
 #[cfg(unix)]
@@ -102,8 +128,7 @@ fn a_file_that_cannot_be_created_is_reported_through_the_handle() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
-    let (mut sink, handle) =
-        AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64).unwrap();
+    let (mut sink, handle) = wav_sink(&path, 64);
     // The folder stops taking new files after the sink was built.
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
     sink.process(8);
@@ -130,9 +155,8 @@ fn an_existing_file_that_cannot_be_written_is_refused_when_built() {
 
 #[test]
 fn a_destination_in_a_missing_folder_is_refused_when_built() {
-    let path = std::env::temp_dir()
-        .join("fugue-no-such-folder")
-        .join("take.wav");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("no-such-folder").join("take.wav");
     let error = AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64)
         .err()
         .expect("the folder does not exist")
@@ -141,7 +165,7 @@ fn a_destination_in_a_missing_folder_is_refused_when_built() {
     assert!(!path.exists());
 }
 
-fn read_wav(path: &PathBuf) -> (hound::WavSpec, Vec<f32>) {
+fn read_wav(path: &Path) -> (hound::WavSpec, Vec<f32>) {
     let mut reader = hound::WavReader::open(path).unwrap();
     let spec = reader.spec();
     let samples = reader
@@ -152,7 +176,7 @@ fn read_wav(path: &PathBuf) -> (hound::WavSpec, Vec<f32>) {
 }
 
 /// Decodes a FLAC file back into normalized f32 samples for assertions.
-fn read_flac(path: &PathBuf) -> (u32, u32, Vec<f32>) {
+fn read_flac(path: &Path) -> (u32, u32, Vec<f32>) {
     let mut reader = claxon::FlacReader::open(path).unwrap();
     let info = reader.streaminfo();
     let scale = (1_i64 << (info.bits_per_sample - 1)) as f32;
@@ -165,7 +189,8 @@ fn read_flac(path: &PathBuf) -> (u32, u32, Vec<f32>) {
 
 #[test]
 fn writes_stereo_float_wav() {
-    let path = temp_wav_path("audio-file-sink");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
     let (mut sink, handle) =
         AudioFileSink::new(path.clone(), OutputFormat::Wav, 44_100, false, false, 16).unwrap();
 
@@ -187,8 +212,6 @@ fn writes_stereo_float_wav() {
     assert_eq!(spec.bits_per_sample, 32);
     assert_eq!(spec.sample_format, SampleFormat::Float);
     assert_eq!(samples, vec![0.25, -0.5, 0.125, 0.125]);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -196,7 +219,8 @@ fn writes_stereo_flac() {
     // FLAC requires a block size of at least 16 frames, so render a short
     // ramp rather than a couple of samples.
     const FRAMES: usize = 64;
-    let path = temp_flac_path("audio-file-sink");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.flac");
     let (mut sink, handle) =
         AudioFileSink::new(path.clone(), OutputFormat::Flac, 44_100, false, false, 1024).unwrap();
 
@@ -227,8 +251,6 @@ fn writes_stereo_flac() {
             want
         );
     }
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
