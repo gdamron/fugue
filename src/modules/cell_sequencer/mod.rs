@@ -83,8 +83,8 @@ mod playback;
 mod selection;
 mod table;
 
+use parse::normalize_sequence_index;
 pub(crate) use parse::parse_sequence_bank_json;
-use parse::{normalize_sequence_index, parse_sequence_bank};
 
 const INPUTS: [&str; 6] = [
     "clock",

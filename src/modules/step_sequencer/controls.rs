@@ -10,6 +10,7 @@ use crate::payload::Payload;
 use crate::{ControlValue, StepFields, StoredNotes};
 
 use super::grace::{DEFAULT_GRACE_DURATION, MAX_GRACE_DURATION, MIN_GRACE_DURATION};
+use super::parse::written_pattern;
 use super::{Step, DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE, DEFAULT_STEPS};
 
 pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
@@ -136,7 +137,7 @@ impl PatternCodec {
     };
 
     fn prepare(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
-        let pattern = parse_pattern_json(value.as_string()?)?;
+        let pattern = written_pattern(value.as_string()?).map_err(|error| error.to_string())?;
         let shown = pattern_json(&pattern).into();
         Ok((Payload::new(pattern), shown))
     }
@@ -145,12 +146,4 @@ impl PatternCodec {
 /// `pattern` as the control reads back: JSON text.
 pub(super) fn pattern_json(pattern: &[Step]) -> String {
     serde_json::to_string(pattern).unwrap_or_else(|_| "[]".to_string())
-}
-
-pub(super) fn parse_pattern_json(value: &str) -> Result<Vec<Step>, String> {
-    let pattern: Vec<Step> = serde_json::from_str(value).map_err(|err| err.to_string())?;
-    if pattern.len() > MAX_STEPS as usize {
-        return Err("pattern may not contain more than 64 steps".to_string());
-    }
-    Ok(pattern)
 }

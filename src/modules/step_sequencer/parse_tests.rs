@@ -82,7 +82,7 @@ fn pattern_of(config: serde_json::Value) -> Result<Vec<Step>, String> {
         .build(44_100, &config)
         .map_err(|error| error.to_string())?;
     let pattern = built.control_surface.unwrap().get_control("pattern")?;
-    controls::parse_pattern_json(pattern.as_string()?)
+    parse::written_pattern(pattern.as_string()?).map_err(|error| error.to_string())
 }
 
 #[test]
@@ -91,7 +91,6 @@ fn pattern_numbers_read_whole_floats_as_written() {
         "pattern": [{ "note": 2.0, "grace": [-1.0] }, 4.0, { "note": -3, "gate_length": 2 }]
     }))
     .unwrap();
-    // `{"note": 2.0}` was a rest, and a bare `4.0` was refused.
     assert_eq!(pattern[0].note, Some(2));
     assert_eq!(pattern[0].grace.iter().collect::<Vec<_>>(), vec![-1]);
     assert_eq!(pattern[1].note, Some(4));
@@ -112,9 +111,7 @@ fn pattern_numbers_are_refused_with_their_path() {
         refused(serde_json::json!([0, { "note": 2.5 }])),
         format!("step_sequencer config 'pattern[1].note' {note}, got 2.5")
     );
-    // `as i8` used to wrap 300 to 44.
     assert!(refused(serde_json::json!([{ "note": 300 }])).contains("'pattern[0].note'"));
-    // A note of another type was a rest.
     assert!(refused(serde_json::json!([{ "note": "C4" }])).contains("'pattern[0].note'"));
     assert_eq!(
         refused(serde_json::json!([7.5])),
@@ -152,11 +149,14 @@ fn the_pattern_control_reads_step_numbers_by_the_same_rules() {
     let write = |json: &str| surface.set_control("pattern", json.into());
     write(r#"[{"note": 2.0}, 3.0]"#).unwrap();
     let pattern = surface.get_control("pattern").unwrap();
-    let pattern = controls::parse_pattern_json(pattern.as_string().unwrap()).unwrap();
+    let pattern = parse::written_pattern(pattern.as_string().unwrap()).unwrap();
     let notes: Vec<_> = pattern.iter().map(|step| step.note).collect();
     assert_eq!(notes, vec![Some(2), Some(3)]);
     let error = write(r#"[{"note": 2.5}]"#).unwrap_err();
-    assert!(error.contains("'note' expects a whole number"), "{error}");
+    assert!(
+        error.contains("'pattern[0].note' expects a whole number"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -169,4 +169,38 @@ fn steps_refuse_unknown_fields() {
     );
     let step = parse_step(&serde_json::json!({"note": 0, "velocity": 0.5})).unwrap();
     assert_eq!(step.velocity, Some(0.5));
+}
+
+/// A config takes the patterns a `pattern` write takes, and no others.
+#[test]
+fn a_config_and_a_write_refuse_the_same_patterns() {
+    let surface = surface_of(serde_json::json!({}));
+    for (steps, accepted) in [(64, true), (65, false)] {
+        let pattern = serde_json::json!(vec![0; steps]);
+        let written = surface.set_control("pattern", pattern.to_string().into());
+        assert_eq!(written.is_ok(), accepted, "{steps} steps written");
+        let configured = pattern_of(serde_json::json!({ "pattern": pattern }));
+        assert_eq!(configured.is_ok(), accepted, "{steps} steps configured");
+    }
+    assert!(surface.set_control("pattern", "{}".into()).is_err());
+    assert!(pattern_of(serde_json::json!({ "pattern": 5 })).is_err());
+}
+
+/// A config is also read before its assets are resolved, to learn a
+/// module's controls: a pattern still in its asset builds, with no steps.
+#[test]
+fn an_unresolved_asset_reference_is_an_empty_pattern() {
+    let reference = serde_json::json!({ "$asset": "score", "path": "/pattern" });
+    assert!(pattern_of(serde_json::json!({ "pattern": reference }))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_choice_that_is_not_text_is_refused_and_null_is_the_default() {
+    for key in ["mode", "grace_placement"] {
+        let error = pattern_of(serde_json::json!({ key: 1 })).unwrap_err();
+        assert!(error.contains(&format!("'{key}' expects text")), "{error}");
+        assert!(pattern_of(serde_json::json!({ key: null })).is_ok());
+    }
 }

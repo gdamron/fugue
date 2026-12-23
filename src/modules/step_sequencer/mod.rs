@@ -74,7 +74,7 @@ use self::controls::{
 
 mod apply;
 mod controls;
-mod factory;
+pub(crate) mod factory;
 pub(crate) mod grace;
 mod parse;
 mod step;

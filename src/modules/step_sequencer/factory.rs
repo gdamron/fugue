@@ -53,6 +53,22 @@ const ROOT_NOTE: ConfigKey = ConfigKey::int::<u8>("root_note");
 const STEP_COUNT: ConfigKey = ConfigKey::int::<usize>("step_count");
 const GATE_LENGTH: ConfigKey = ConfigKey::float("gate_length");
 const GRACE_DURATION: ConfigKey = ConfigKey::float("grace_duration");
+pub(crate) const MODE: ConfigKey = ConfigKey::text("mode");
+pub(crate) const GRACE_PLACEMENT: ConfigKey = ConfigKey::text("grace_placement");
+
+/// Applies the choices both sequencers' configs name: `mode` and
+/// `grace_placement`.
+pub(crate) fn apply_choices(
+    reader: &ConfigReader,
+    surface: &DeclaredSurface,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for key in [MODE, GRACE_PLACEMENT] {
+        if let Some(text) = reader.text(&key)? {
+            surface.set_control(key.key, text.into())?;
+        }
+    }
+    Ok(())
+}
 
 impl ModuleFactory for StepSequencerFactory {
     fn type_id(&self) -> &'static str {
@@ -87,8 +103,8 @@ impl ModuleFactory for StepSequencerFactory {
                 GATE_LENGTH,
                 GRACE_DURATION,
                 ConfigKey::json("pattern"),
-                ConfigKey::text("mode"),
-                ConfigKey::text("grace_placement"),
+                MODE,
+                GRACE_PLACEMENT,
             ]
         }
     }
@@ -103,13 +119,8 @@ impl ModuleFactory for StepSequencerFactory {
         let step_count = reader.int::<usize>(&STEP_COUNT)?.unwrap_or(DEFAULT_STEPS);
         let gate_length = reader.float(&GATE_LENGTH)?.unwrap_or(DEFAULT_GATE_LENGTH);
 
-        // `pattern` is also the pattern control's key, which an authored
-        // write records as JSON text; the array form is the one people write.
-        let pattern = match config.get("pattern").and_then(|value| value.as_str()) {
-            Some(json) => parse_pattern(Some(&serde_json::from_str(json)?), "pattern"),
-            None => parse_pattern(config.get("pattern"), "pattern"),
-        }
-        .map_err(|error| error.refused_by(&reader))?;
+        let pattern = parse::configured_pattern(config.get("pattern"))
+            .map_err(|error| error.refused_by(&reader))?;
 
         let cells = Arc::new(ControlCells::new(controls::defaults()));
         cells.publish(controls::ROOT_NOTE, RtValue::I32(i32::from(root_note)));
@@ -121,11 +132,7 @@ impl ModuleFactory for StepSequencerFactory {
         }
         let surface = DeclaredSurface::new(controls::TABLE.clone(), cells.clone());
         surface.show_payload("pattern", controls::pattern_json(&pattern).into());
-        for key in ["mode", "grace_placement"] {
-            if let Some(text) = config.get(key).and_then(|v| v.as_str()) {
-                surface.set_control(key, text.into())?;
-            }
-        }
+        apply_choices(&reader, &surface)?;
         let seq = StepSequencer::with_parts(sample_rate, cells, Shared::new(pattern));
 
         Ok(ModuleBuildResult {
