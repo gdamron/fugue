@@ -51,6 +51,19 @@ pub struct RuntimeConnectionInfo {
     pub to_port: String,
 }
 
+impl RuntimeConnectionInfo {
+    /// The connection as a document writes it, an unnamed port left out.
+    pub(crate) fn to_connection(&self) -> Connection {
+        let named = |port: &String| (!port.is_empty()).then(|| port.clone());
+        Connection {
+            from: self.from.clone(),
+            to: self.to.clone(),
+            from_port: named(&self.from_port),
+            to_port: named(&self.to_port),
+        }
+    }
+}
+
 /// Lightweight runtime status used by orchestration and external APIs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
@@ -470,15 +483,9 @@ impl RuntimeState {
     /// graph's connections. Returns `None` when no document was retained.
     pub fn document(&self) -> Option<Invention> {
         let mut document = self.document.clone()?;
-        document.connections = self
-            .connections
-            .iter()
-            .map(|conn| Connection {
-                from: conn.from.clone(),
-                to: conn.to.clone(),
-                from_port: (!conn.from_port.is_empty()).then(|| conn.from_port.clone()),
-                to_port: (!conn.to_port.is_empty()).then(|| conn.to_port.clone()),
-            })
+        let connections = self.connections.iter();
+        document.connections = connections
+            .map(RuntimeConnectionInfo::to_connection)
             .collect();
         Some(document)
     }

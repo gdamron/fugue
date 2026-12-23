@@ -2,9 +2,10 @@
 //! the audio files modules name.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
+use super::development_definitions::resolve_relative;
 use crate::invention::format::Invention;
 use crate::invention::reload::LoadedDevelopments;
 use crate::registry::ModuleRegistry;
@@ -48,7 +49,7 @@ pub(crate) fn resolve_json_assets(
 
     let mut assets = HashMap::new();
     for (name, asset) in &invention.assets {
-        let resolved = resolve_asset_path(invention.source_path.as_deref(), &asset.path)?;
+        let resolved = resolve_relative(invention.source_path.as_deref(), &asset.path, "asset")?;
         let contents = read_asset_text(name, &resolved)?;
         #[cfg(not(target_arch = "wasm32"))]
         crate::pkg::lock::check_bytes(&resolved, contents.as_bytes())?;
@@ -139,27 +140,6 @@ fn declares_score_schema(value: &serde_json::Value) -> bool {
         .and_then(|schema| schema.as_str())
         .map(|schema| schema == crate::invention::score::SCORE_SCHEMA_V1)
         .unwrap_or(false)
-}
-
-fn resolve_asset_path(
-    source_path: Option<&Path>,
-    path: &str,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let candidate = PathBuf::from(path);
-    if candidate.is_absolute() {
-        return Ok(candidate);
-    }
-
-    let Some(source_path) = source_path else {
-        return Err(format!(
-            "Relative asset path '{}' requires the parent invention to be loaded from a file",
-            path
-        )
-        .into());
-    };
-
-    let base_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
-    Ok(base_dir.join(candidate))
 }
 
 pub(super) fn resolve_asset_refs(

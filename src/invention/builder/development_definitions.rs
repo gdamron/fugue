@@ -60,23 +60,30 @@ fn read_development_definition(
     }
 }
 
+/// Where the development file at `path` is, for a document at `source_path`.
 pub(crate) fn resolve_development_path(
     source_path: Option<&Path>,
     path: &str,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    resolve_relative(source_path, path, "development")
+}
+
+/// Resolves the path of a `kind` of file a document names, a relative one
+/// from the directory of the document's own file, at `source_path`.
+pub(super) fn resolve_relative(
+    source_path: Option<&Path>,
+    path: &str,
+    kind: &str,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let candidate = PathBuf::from(path);
     if candidate.is_absolute() {
         return Ok(candidate);
     }
-
-    let Some(source_path) = source_path else {
-        return Err(format!(
-            "Relative development path '{}' requires the parent invention to be loaded from a file",
-            path
+    let source_path = source_path.ok_or_else(|| {
+        format!(
+            "Relative {kind} path '{path}' requires the parent invention to be loaded from a file"
         )
-        .into());
-    };
-
+    })?;
     let base_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     Ok(base_dir.join(candidate))
 }

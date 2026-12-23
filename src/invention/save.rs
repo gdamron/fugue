@@ -83,8 +83,8 @@ impl Invention {
             }
             Err(_) => LoadedDevelopments::default(),
         };
+        let declarations = Declarations::of(&developments, None);
         for module in &mut document.modules {
-            let declarations = Declarations::of(&developments, None);
             for value in audio_slots(module, &declarations) {
                 let path = match value {
                     serde_json::Value::String(path) => path,
@@ -257,19 +257,45 @@ mod tests {
     }
 
     #[test]
-    fn save_into_subdirectory_of_source_rebases_relative() {
+    fn save_into_a_parent_directory_rebases_to_relative() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("original.json");
-        let target = dir.path().join("nested/copy.json");
+        let source = dir.path().join("nested").join("original.json");
+        let target = dir.path().join("copy.json");
         let invention = doc_with_refs(Some(&source.to_string_lossy()));
 
         invention.save_to_file(&target).unwrap();
 
-        // The referenced files live in the parent of the target directory,
-        // which is not under it, so the rebased paths must be absolute.
         let saved = Invention::from_file(&target.to_string_lossy()).unwrap();
-        let dev_path = PathBuf::from(saved.developments[0].path.as_deref().unwrap());
-        assert!(dev_path.is_absolute(), "{}", dev_path.display());
+        let path = saved.developments[0].path.as_deref();
+        assert_eq!(path, Some("nested/voice.json"));
+        assert_eq!(saved.assets["score"].path, "nested/assets/score.json");
+    }
+
+    #[test]
+    fn save_into_another_directory_is_refused_when_what_holds_audio_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut invention = Invention::from_json(
+            r#"{
+                "developments": [{ "name": "kit", "path": "missing.json" }],
+                "modules": [{ "id": "k", "type": "kit", "config": { "asset": "a.wav" } }],
+                "connections": []
+            }"#,
+        )
+        .unwrap();
+        invention.source_path = Some(dir.path().join("original.json"));
+
+        let elsewhere = dir.path().join("elsewhere").join("copy.json");
+        let error = invention.save_to_file(&elsewhere).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot save into another directory"),
+            "{error}"
+        );
+        assert!(!elsewhere.exists());
+
+        let beside = dir.path().join("copy.json");
+        invention.save_to_file(&beside).unwrap();
+        let saved = Invention::from_file(&beside.to_string_lossy()).unwrap();
+        assert_eq!(saved.modules[0].config["asset"], "a.wav");
     }
 
     #[test]
