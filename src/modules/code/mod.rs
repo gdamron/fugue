@@ -6,7 +6,7 @@ use crate::control_request::{
     RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::{ControlMeta, Module};
 
 use self::controls::{ENABLED, TABLE, TICK_RATE as TICK_RATE_CONTROL};
@@ -35,6 +35,9 @@ struct CodeConfig {
 
 pub(crate) const TYPE_ID: &str = "code";
 const TICK_RATE: ConfigKey = ConfigKey::float("tick_rate");
+const SCRIPT: ConfigKey = ConfigKey::text("script");
+const ENTRYPOINT: ConfigKey = ConfigKey::text("entrypoint");
+const ENABLED_KEY: ConfigKey = ConfigKey::boolean("enabled");
 
 impl ModuleFactory for CodeFactory {
     fn type_id(&self) -> &'static str {
@@ -45,9 +48,9 @@ impl ModuleFactory for CodeFactory {
         const {
             &[
                 TICK_RATE,
-                ConfigKey::text("script"),
-                ConfigKey::text("entrypoint"),
-                ConfigKey::boolean("enabled"),
+                SCRIPT,
+                ENTRYPOINT,
+                ENABLED_KEY,
                 // The script's own parameters (a `mixer_id`, say), an
                 // object it reads from its module's config.
                 ConfigKey::json("params"),
@@ -90,28 +93,12 @@ fn parse_config(config: &serde_json::Value) -> Result<CodeConfig, Box<dyn std::e
     {
         return Err("code config 'params' must be an object".into());
     }
-    let script = config
-        .get("script")
-        .and_then(|value| value.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let entrypoint = config
-        .get("entrypoint")
-        .and_then(|value| value.as_str())
-        .map(|value| value.to_string());
-    let enabled = config
-        .get("enabled")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(true);
-    let tick_rate = ConfigReader::new(TYPE_ID, config)
-        .float(&TICK_RATE)?
-        .unwrap_or(0.0);
-
+    let reader = ConfigReader::new(TYPE_ID, config);
     Ok(CodeConfig {
-        script,
-        entrypoint,
-        enabled,
-        tick_rate,
+        script: reader.text(&SCRIPT)?.unwrap_or_default().to_string(),
+        entrypoint: or_warn(reader.text(&ENTRYPOINT)).map(str::to_string),
+        enabled: reader.boolean(&ENABLED_KEY)?.unwrap_or(true),
+        tick_rate: reader.float(&TICK_RATE)?.unwrap_or(0.0),
     })
 }
 

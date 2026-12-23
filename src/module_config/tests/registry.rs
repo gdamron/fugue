@@ -1,10 +1,11 @@
-//! Every registered module type reads its declared config keys by the
-//! reader's rules, and refuses a non-finite number for each of its number
-//! controls (a module's config must accept each control key, see
-//! `apply_control_keys`).
+//! Every registered module type reads its declared numbers, switches and text
+//! by the reader's rules, refusing or warning of a value of another type, and
+//! refuses a non-finite number for each of its number controls (a module's
+//! config must accept each control key, see `apply_control_keys`).
 
 use super::probe::{LegacyProbeFactory, ProbeFactory};
 use super::*;
+use crate::invention::load_warnings::collected;
 use crate::{ControlKind, ControlValue, GraphModule, ModuleRegistry, DEFAULT_BLOCK_SIZE};
 
 /// Number controls a factory does not read from config, so a config value
@@ -36,6 +37,10 @@ const CONTROLS_NOT_READ_FROM_CONFIG: &[(&str, &str, &str)] = &[
     ),
     ("control_scheduler", "step", "read-only playhead"),
 ];
+
+/// Types whose factories do not read text and switches by the reader yet, so
+/// one of the wrong type is taken for the default.
+const LAX_TEXT_AND_SWITCHES: &[&str] = &["cell_sequencer", "control_scheduler", "step_sequencer"];
 
 /// Types the harness cannot build: they need what a test has not got.
 pub(crate) const UNBUILDABLE: &[(&str, &str)] = &[("wasm_module", "needs a compiled guest module")];
@@ -165,7 +170,27 @@ fn check_declared_keys(registry: &ModuleRegistry, type_id: &str, misses: &mut Ve
                     other => misses.push(format!("{name}: {fraction} gave {other:?}")),
                 }
             }
-            ConfigKind::Text | ConfigKind::Bool | ConfigKind::Json => {}
+            ConfigKind::Json => {}
+            ConfigKind::Text | ConfigKind::Bool => {
+                if LAX_TEXT_AND_SWITCHES.contains(&type_id) {
+                    continue;
+                }
+                // Not "true", which a switch that is also a control reads.
+                let wrong = match key.kind {
+                    ConfigKind::Text => [json!(7), json!(true)],
+                    _ => [json!(1), json!("maybe")],
+                };
+                for value in wrong {
+                    let config = with(&base, key.key, value.clone());
+                    let (built, warnings) = collected(|| observe(registry, type_id, &config));
+                    let warned = (warnings.iter()).any(|warning| warning.message.contains(key.key));
+                    match built {
+                        Err(error) if error.contains(key.key) => {}
+                        Ok(_) if warned => {}
+                        other => misses.push(format!("{name}: {value} gave {other:?}")),
+                    }
+                }
+            }
             ConfigKind::Float => {
                 expect_not_finite(registry, type_id, &base, key.key, misses);
                 if let Err(error) =
@@ -255,7 +280,7 @@ fn check_registry(registry: &ModuleRegistry) -> Vec<String> {
 }
 
 #[test]
-fn every_module_type_reads_its_config_numbers_by_the_reader() {
+fn every_module_type_reads_its_config_by_the_reader() {
     let registry = ModuleRegistry::default();
     let misses = check_registry(&registry);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
@@ -286,4 +311,39 @@ fn the_harness_catches_a_factory_that_reads_numbers_its_own_way() {
             .any(|miss| miss.starts_with("legacy_probe.hz: 3.5 gave Ok")),
         "{misses:#?}"
     );
+}
+
+/// A piece saved with a value its module ignored still loads and says so; one
+/// whose meaning would be lost is refused.
+#[test]
+fn a_mistyped_value_stops_a_piece_only_when_its_meaning_is_lost() {
+    let load = |type_id: &str, config: Value| {
+        let document = json!({
+            "version": "1.0.0",
+            "modules": [{ "id": "m", "type": type_id, "config": config }],
+            "connections": [],
+        });
+        let invention = crate::Invention::from_json(&document.to_string()).unwrap();
+        let built = crate::InventionBuilder::new(48_000).build(invention);
+        built.map(|(runtime, _)| runtime.load_warnings())
+    };
+    for (type_id, config, said) in [
+        ("dac", json!({ "soft_clip": "false" }), "'soft_clip'"),
+        ("reverb", json!({ "freeze": 1 }), "'freeze'"),
+        ("code", json!({ "entrypoint": 1 }), "'entrypoint'"),
+        ("agent", json!({ "model": 1 }), "'model'"),
+    ] {
+        let warnings = load(type_id, config).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with(&format!("module 'm': {type_id} config {said} expects")));
+        assert!(warnings[0].ends_with(", so it is ignored"), "{warnings:?}");
+    }
+    for (type_id, config) in [
+        ("code", json!({ "script": 1 })),
+        ("code", json!({ "enabled": "false" })),
+        ("agent", json!({ "enabled": "false" })),
+        ("agent", json!({ "backend": 1 })),
+    ] {
+        assert!(load(type_id, config.clone()).is_err(), "{type_id} {config}");
+    }
 }

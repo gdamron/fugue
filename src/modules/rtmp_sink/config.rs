@@ -4,7 +4,7 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 
-use crate::module_config::{ConfigInt, ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigInt, ConfigKey, ConfigReader};
 use crate::streaming::ffmpeg::{
     FfmpegStreamConfig, DEFAULT_AUDIO_BUFFER_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES,
 };
@@ -12,6 +12,7 @@ use crate::streaming::video::VideoPlaybackConfig;
 
 type Refused = Box<dyn std::error::Error>;
 
+const URL: ConfigKey = ConfigKey::text("url");
 const WIDTH: ConfigKey = ConfigKey::int::<u32>("width");
 const HEIGHT: ConfigKey = ConfigKey::int::<u32>("height");
 const FPS: ConfigKey = ConfigKey::int::<u32>("fps");
@@ -23,6 +24,12 @@ const VIDEO_BITRATE: ConfigKey = ConfigKey::int::<u64>("video_bitrate");
 const AUDIO_BITRATE: ConfigKey = ConfigKey::int::<u64>("audio_bitrate");
 const MONITOR: ConfigKey = ConfigKey::boolean("monitor");
 const SOFT_CLIP: ConfigKey = ConfigKey::boolean("soft_clip");
+const RESOLUTION: ConfigKey = ConfigKey::text("resolution");
+const FFMPEG_PATH: ConfigKey = ConfigKey::text("ffmpeg_path");
+const TEE_TO_DISK: ConfigKey = ConfigKey::text("tee_to_disk");
+const VIDEO_ENCODER: ConfigKey = ConfigKey::text("video_encoder");
+const AUDIO_ENCODER: ConfigKey = ConfigKey::text("audio_encoder");
+const BACKGROUND_VIDEO: ConfigKey = ConfigKey::text("background_video");
 
 /// The keys both stream sinks take.
 const STREAM_KEYS: [ConfigKey; 16] = [
@@ -36,16 +43,16 @@ const STREAM_KEYS: [ConfigKey; 16] = [
     AUDIO_BITRATE,
     MONITOR,
     SOFT_CLIP,
-    ConfigKey::text("resolution"),
-    ConfigKey::text("ffmpeg_path"),
-    ConfigKey::text("tee_to_disk"),
-    ConfigKey::text("video_encoder"),
-    ConfigKey::text("audio_encoder"),
-    ConfigKey::text("background_video"),
+    RESOLUTION,
+    FFMPEG_PATH,
+    TEE_TO_DISK,
+    VIDEO_ENCODER,
+    AUDIO_ENCODER,
+    BACKGROUND_VIDEO,
 ];
 
 /// The keys of `rtmp_sink`.
-pub(super) const RTMP_KEYS: &[ConfigKey; 17] = &with_stream_keys(&[ConfigKey::text("url")]);
+pub(super) const RTMP_KEYS: &[ConfigKey; 17] = &with_stream_keys(&[URL]);
 
 /// `own`, then the keys both stream sinks take: `N` in all.
 pub(crate) const fn with_stream_keys<const N: usize>(own: &[ConfigKey]) -> [ConfigKey; N] {
@@ -110,26 +117,26 @@ impl RtmpSinkConfig {
         sample_rate: u32,
     ) -> Result<Self, Refused> {
         let config = &ConfigReader::new(module_type, config);
-        let url = text(config, "url")?.ok_or_else(|| refusal(config, "requires config.url"))?;
+        let url = (config.text(&URL)?).ok_or_else(|| refusal(config, "requires config.url"))?;
         let (width, height) = dimensions(config)?;
         Ok(Self {
-            ffmpeg_path: text_or(config, "ffmpeg_path", "ffmpeg")?,
-            url,
-            tee_to_disk: nonempty_text(config, "tee_to_disk")?,
+            ffmpeg_path: text_or(config, &FFMPEG_PATH, "ffmpeg"),
+            url: url.to_string(),
+            tee_to_disk: nonempty_text(config, &TEE_TO_DISK)?,
             width,
             height,
             fps: positive(config, &FPS, 30)?,
             sample_rate,
-            video_encoder: text_or(config, "video_encoder", "libx264")?,
-            audio_encoder: text_or(config, "audio_encoder", "aac")?,
+            video_encoder: text_or(config, &VIDEO_ENCODER, "libx264"),
+            audio_encoder: text_or(config, &AUDIO_ENCODER, "aac"),
             video_bitrate: bitrate(config, &VIDEO_BITRATE, "2500k")?,
             audio_bitrate: bitrate(config, &AUDIO_BITRATE, "128k")?,
             gop_duration: positive(config, &GOP_DURATION, 2)?,
             buffer_frames: positive(config, &BUFFER_FRAMES, DEFAULT_AUDIO_BUFFER_FRAMES)?,
             video_queue_frames: positive(config, &VIDEO_QUEUE_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES)?,
-            monitor: config.boolean(&MONITOR)?.unwrap_or(false),
-            soft_clip: config.boolean(&SOFT_CLIP)?.unwrap_or(true),
-            background_video: text(config, "background_video")?,
+            monitor: or_warn(config.boolean(&MONITOR)).unwrap_or(false),
+            soft_clip: or_warn(config.boolean(&SOFT_CLIP)).unwrap_or(true),
+            background_video: config.text(&BACKGROUND_VIDEO)?.map(str::to_string),
         })
     }
 
@@ -173,24 +180,17 @@ fn refusal(config: &ConfigReader, reason: impl Display) -> Refused {
     format!("{} {reason}", config.module_type()).into()
 }
 
-fn text(config: &ConfigReader, key: &str) -> Result<Option<String>, Refused> {
-    match config.get(key) {
-        Some(serde_json::Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(refusal(config, format!("config.{key} must be a string"))),
-        None => Ok(None),
-    }
+fn text_or(config: &ConfigReader, key: &ConfigKey, default: &str) -> String {
+    or_warn(config.text(key)).unwrap_or(default).to_string()
 }
 
-fn text_or(config: &ConfigReader, key: &str, default: &str) -> Result<String, Refused> {
-    Ok(text(config, key)?.unwrap_or_else(|| default.to_string()))
-}
-
-fn nonempty_text(config: &ConfigReader, key: &str) -> Result<Option<String>, Refused> {
-    match text(config, key)? {
+fn nonempty_text(config: &ConfigReader, key: &ConfigKey) -> Result<Option<String>, Refused> {
+    match config.text(key)? {
         Some(text) if text.trim().is_empty() => {
-            Err(refusal(config, format!("config.{key} must not be empty")))
+            let reason = format!("config.{} must not be empty", key.key);
+            Err(refusal(config, reason))
         }
-        text => Ok(text),
+        text => Ok(text.map(str::to_string)),
     }
 }
 
@@ -208,9 +208,15 @@ fn positive<T: ConfigInt + Default + PartialEq>(
 }
 
 fn dimensions(config: &ConfigReader) -> Result<(u32, u32), Refused> {
+    let resolution = or_warn(config.text(&RESOLUTION));
     let (width, height) = match (config.int(&WIDTH)?, config.int(&HEIGHT)?) {
         (Some(width), Some(height)) => (width, height),
-        (None, None) => resolution(config)?,
+        (None, None) => {
+            let missing = "requires config.width/config.height or config.resolution";
+            let resolution = resolution.ok_or_else(|| refusal(config, missing))?;
+            parse_resolution(resolution)
+                .ok_or_else(|| refusal(config, "resolution must look like 1920x1080"))?
+        }
         _ => {
             let reason = "requires both config.width and config.height, or config.resolution";
             return Err(refusal(config, reason));
@@ -223,14 +229,10 @@ fn dimensions(config: &ConfigReader) -> Result<(u32, u32), Refused> {
     Ok((width, height))
 }
 
-/// `config.resolution` as width and height: `1920x1080`.
-fn resolution(config: &ConfigReader) -> Result<(u32, u32), Refused> {
-    let missing = "requires config.width/config.height or config.resolution";
-    let resolution = text(config, "resolution")?.ok_or_else(|| refusal(config, missing))?;
-    resolution
-        .split_once(['x', 'X'])
-        .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
-        .ok_or_else(|| refusal(config, "resolution must look like 1920x1080"))
+/// `1920x1080` as width and height.
+fn parse_resolution(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once(['x', 'X'])?;
+    Some((width.parse().ok()?, height.parse().ok()?))
 }
 
 /// A bitrate as text (`"2500k"`) or as whole kbps.
@@ -336,23 +338,11 @@ mod tests {
             ),
             (
                 json!({ "background_video": 1 }),
-                "config.background_video must",
-            ),
-            (
-                json!({ "video_encoder": 264 }),
-                "config.video_encoder must be a",
+                "config 'background_video' expects text",
             ),
             (
                 json!({ "tee_to_disk": "  " }),
                 "config.tee_to_disk must not be",
-            ),
-            (
-                json!({ "monitor": "on" }),
-                "config 'monitor' expects true or",
-            ),
-            (
-                json!({ "soft_clip": 1 }),
-                "config 'soft_clip' expects true or",
             ),
         ];
         for (changes, reason) in cases {

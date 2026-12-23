@@ -39,7 +39,7 @@ use crate::control_request::{
 use crate::dsp::{Damper, LinearRamp};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::traits::ControlMeta;
 use crate::Module;
@@ -427,6 +427,7 @@ pub struct ReverbFactory;
 
 const TYPE_ID: &str = "reverb";
 /// The number controls' config keys, in control index order, then `freeze`.
+const FREEZE_KEY: ConfigKey = ConfigKey::boolean("freeze");
 const CONFIG_KEYS: &[ConfigKey] = &[
     ConfigKey::float("room_size"),
     ConfigKey::float("decay"),
@@ -434,7 +435,7 @@ const CONFIG_KEYS: &[ConfigKey] = &[
     ConfigKey::float("wet"),
     ConfigKey::float("dry"),
     ConfigKey::float("width"),
-    ConfigKey::boolean("freeze"),
+    FREEZE_KEY,
 ];
 
 impl ModuleFactory for ReverbFactory {
@@ -458,7 +459,7 @@ impl ModuleFactory for ReverbFactory {
                 cells.publish(ControlIndex(index as u16), RtValue::F32(value));
             }
         }
-        if let Some(freeze) = config.get("freeze").and_then(|v| v.as_bool()) {
+        if let Some(freeze) = or_warn(reader.boolean(&FREEZE_KEY)) {
             cells.publish(FREEZE, RtValue::Bool(freeze));
         }
         let reverb = Reverb::with_cells(sample_rate, cells.clone());

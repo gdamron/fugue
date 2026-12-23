@@ -2,7 +2,8 @@
 
 use serde_json::{Map, Value};
 
-use super::TYPE_ID;
+use super::{SERVER_URL, STREAM_KEY, STREAM_KEY_ENV, TYPE_ID};
+use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::rtmp_sink::{RtmpSink, RtmpSinkConfig, RtmpSinkHandle};
 use crate::streaming::ffmpeg::FfmpegStreamBackend;
 
@@ -25,9 +26,14 @@ pub(super) fn from_json_with_env(
     sample_rate: u32,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<RtmpSinkConfig, Box<dyn std::error::Error>> {
-    let mut mapped = match config {
+    let reader = ConfigReader::new(TYPE_ID, config);
+    // Without its nulls, which read as absent, so the defaults below fill in.
+    let mut mapped: Map<String, Value> = match config {
         Value::Null => Map::new(),
-        Value::Object(values) => values.clone(),
+        Value::Object(values) => (values.iter())
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
         _ => return Err("youtube_sink config must be an object".into()),
     };
 
@@ -35,16 +41,16 @@ pub(super) fn from_json_with_env(
         return Err("youtube_sink config.url is unsupported; use config.server_url".into());
     }
 
-    let stream_key_env = optional_nonempty_string(&mapped, "stream_key_env")?;
-    let inline_stream_key = optional_nonempty_string(&mapped, "stream_key")?;
+    let stream_key_env = nonempty_text(&reader, &STREAM_KEY_ENV)?;
+    let inline_stream_key = nonempty_text(&reader, &STREAM_KEY)?;
     let stream_key = if let Some(name) = stream_key_env {
-        env(&name)
+        env(name)
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| {
                 format!("youtube_sink stream key environment variable {name} is missing or empty")
             })?
     } else if let Some(stream_key) = inline_stream_key {
-        stream_key
+        stream_key.to_string()
     } else {
         env(DEFAULT_STREAM_KEY_ENV)
             .filter(|value| !value.trim().is_empty())
@@ -55,9 +61,9 @@ pub(super) fn from_json_with_env(
             })?
     };
 
-    let server_url = optional_nonempty_string(&mapped, "server_url")?
-        .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string());
-    let server_url = server_url.trim_end_matches('/');
+    let server_url = nonempty_text(&reader, &SERVER_URL)?
+        .unwrap_or(DEFAULT_SERVER_URL)
+        .trim_end_matches('/');
     if !server_url.starts_with("rtmps://") || server_url.len() == "rtmps://".len() {
         return Err("youtube_sink config.server_url must be a valid rtmps:// URL".into());
     }
@@ -93,19 +99,17 @@ pub(super) fn from_json_with_env(
     RtmpSinkConfig::from_json(TYPE_ID, &Value::Object(mapped), sample_rate)
 }
 
-fn optional_nonempty_string(
-    config: &Map<String, Value>,
-    key: &str,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    match config.get(key) {
-        Some(Value::String(value)) if !value.trim().is_empty() => {
-            Ok(Some(value.trim().to_string()))
-        }
-        Some(Value::String(_)) => {
-            Err(format!("youtube_sink config.{key} must not be empty").into())
-        }
-        Some(_) => Err(format!("youtube_sink config.{key} must be a string").into()),
-        None => Ok(None),
+/// The text at `key`, trimmed; empty text is refused.
+fn nonempty_text<'a>(
+    config: &ConfigReader<'a>,
+    key: &ConfigKey,
+) -> Result<Option<&'a str>, Box<dyn std::error::Error>> {
+    // Refused without the value, which may be the stream key.
+    let text = (config.text(key))
+        .map_err(|_| format!("youtube_sink config '{}' expects text", key.key))?;
+    match text.map(str::trim) {
+        Some("") => Err(format!("youtube_sink config.{} must not be empty", key.key).into()),
+        text => Ok(text),
     }
 }
 
@@ -132,6 +136,19 @@ mod tests {
         assert_eq!(config.video_bitrate, "10000k");
         assert_eq!(config.audio_bitrate, "128k");
         assert_eq!(config.gop_duration, 2);
+    }
+
+    #[test]
+    fn a_null_value_reads_as_an_absent_key() {
+        let env = |name: &str| (name == DEFAULT_STREAM_KEY_ENV).then(|| "key".to_string());
+        let absent = from_json_with_env(&json!({}), 48_000, env).unwrap();
+        let mut nulls = Map::new();
+        for key in super::super::CONFIG_KEYS {
+            nulls.insert(key.key.to_string(), Value::Null);
+        }
+        nulls.insert("url".to_string(), Value::Null);
+        let read = from_json_with_env(&Value::Object(nulls), 48_000, env).unwrap();
+        assert_eq!(read, absent);
     }
 
     #[test]
@@ -208,6 +225,13 @@ mod tests {
         .to_string();
         assert!(insecure.contains("rtmps://"));
         assert!(!insecure.contains("do-not-echo-this"));
+
+        let mistyped = json!({ "stream_key": ["do-not-echo-this"] });
+        let refused = from_json_with_env(&mistyped, 48_000, |_| None).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "youtube_sink config 'stream_key' expects text"
+        );
     }
 
     #[test]

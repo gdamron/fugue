@@ -17,11 +17,10 @@ use super::stereo_sink_ports::PORTS;
 mod native;
 
 const TYPE_ID: &str = "youtube_sink";
-const CONFIG_KEYS: [ConfigKey; 19] = with_stream_keys(&[
-    ConfigKey::text("stream_key"),
-    ConfigKey::text("stream_key_env"),
-    ConfigKey::text("server_url"),
-]);
+const STREAM_KEY: ConfigKey = ConfigKey::text("stream_key");
+const STREAM_KEY_ENV: ConfigKey = ConfigKey::text("stream_key_env");
+const SERVER_URL: ConfigKey = ConfigKey::text("server_url");
+const CONFIG_KEYS: [ConfigKey; 19] = with_stream_keys(&[STREAM_KEY, STREAM_KEY_ENV, SERVER_URL]);
 
 /// Factory for the native `youtube_sink` module type.
 pub struct YoutubeSinkFactory;

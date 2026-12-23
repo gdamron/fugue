@@ -1,6 +1,5 @@
-//! Test-only factories with a declared integer key, for checking the
-//! registry harness and the entry points on an integer key before any
-//! built-in module declares one.
+//! Test-only factories with a declared integer key: one that reads it by the
+//! reader and one that does not, for checking the registry harness itself.
 
 use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
@@ -10,8 +9,8 @@ use crate::module_config::{ConfigKey, ConfigReader};
 /// control keys it applies.
 pub(crate) struct ProbeFactory;
 
-/// Like [`ProbeFactory`], but reading `hz` as factories did before the
-/// reader: a float spelling falls back to the default.
+/// Like [`ProbeFactory`], but reading `hz` by hand: a float spelling falls
+/// back to the default.
 pub(crate) struct LegacyProbeFactory;
 
 const HZ: ConfigKey = ConfigKey::int::<u16>("hz");

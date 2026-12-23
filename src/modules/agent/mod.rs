@@ -41,7 +41,7 @@ use crate::control_request::{
     RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::{ControlMeta, Module};
 
 use self::controls::{Edges, COOLDOWN as COOLDOWN_CONTROL, ENABLED, RESET, TABLE, TRIGGER};
@@ -80,6 +80,14 @@ struct AgentConfig {
 
 const TYPE_ID: &str = "agent";
 const COOLDOWN: ConfigKey = ConfigKey::float("cooldown");
+const ENABLED_KEY: ConfigKey = ConfigKey::boolean("enabled");
+const PROMPT: ConfigKey = ConfigKey::text("prompt");
+const SYSTEM_PROMPT: ConfigKey = ConfigKey::text("system_prompt");
+const BACKEND: ConfigKey = ConfigKey::text("backend");
+const INCLUDE_GRAPH_SUMMARY: ConfigKey = ConfigKey::boolean("include_graph_summary");
+const COMMAND: ConfigKey = ConfigKey::text("command");
+const PROVIDER: ConfigKey = ConfigKey::text("provider");
+const MODEL: ConfigKey = ConfigKey::text("model");
 
 impl ModuleFactory for AgentFactory {
     fn type_id(&self) -> &'static str {
@@ -90,24 +98,24 @@ impl ModuleFactory for AgentFactory {
         const {
             &[
                 COOLDOWN,
-                ConfigKey::boolean("enabled"),
-                ConfigKey::text("prompt"),
-                ConfigKey::text("system_prompt"),
+                ENABLED_KEY,
+                PROMPT,
+                SYSTEM_PROMPT,
                 ConfigKey::text(definition::DEFINITION),
-                ConfigKey::text("backend"),
+                BACKEND,
                 // Read by the agent host (src/agents) as it runs.
                 ConfigKey::json("response"),
                 // `max_turns` and `max_chars` of the history sent with each
                 // request (the `history` telemetry is the record itself).
                 ConfigKey::json("history_limits"),
                 ConfigKey::json("context"),
-                ConfigKey::boolean("include_graph_summary"),
+                INCLUDE_GRAPH_SUMMARY,
                 ConfigKey::json("apply"),
                 ConfigKey::json("test_response"),
-                ConfigKey::text("command"),
+                COMMAND,
                 ConfigKey::json("args"),
-                ConfigKey::text("provider"),
-                ConfigKey::text("model"),
+                PROVIDER,
+                MODEL,
                 ConfigKey::json("max_tokens"),
             ]
         }
@@ -163,29 +171,18 @@ fn parse_config(config: &serde_json::Value) -> Result<AgentConfig, Box<dyn std::
         };
         return Err(format!("agent config can't set read-only telemetry '{key}'{hint}").into());
     }
+    let reader = ConfigReader::new(TYPE_ID, config);
+    // The agent host reads these as it runs, taking a mistyped one as absent.
+    or_warn(reader.boolean(&INCLUDE_GRAPH_SUMMARY));
+    for key in [COMMAND, PROVIDER, MODEL] {
+        or_warn(reader.text(&key));
+    }
     Ok(AgentConfig {
-        enabled: config
-            .get("enabled")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true),
-        prompt: config
-            .get("prompt")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default()
-            .to_string(),
-        system_prompt: config
-            .get("system_prompt")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default()
-            .to_string(),
-        backend: config
-            .get("backend")
-            .and_then(|value| value.as_str())
-            .unwrap_or("local:auto")
-            .to_string(),
-        cooldown: ConfigReader::new(TYPE_ID, config)
-            .float(&COOLDOWN)?
-            .unwrap_or(0.0),
+        enabled: reader.boolean(&ENABLED_KEY)?.unwrap_or(true),
+        prompt: reader.text(&PROMPT)?.unwrap_or_default().to_string(),
+        system_prompt: reader.text(&SYSTEM_PROMPT)?.unwrap_or_default().to_string(),
+        backend: reader.text(&BACKEND)?.unwrap_or("local:auto").to_string(),
+        cooldown: reader.float(&COOLDOWN)?.unwrap_or(0.0),
         definition: definition::from_config(config)?,
     })
 }

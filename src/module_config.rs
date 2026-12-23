@@ -1,6 +1,5 @@
-//! Typed reads of the numbers in a module's config, so every module agrees
-//! on what a number means. Read on the control thread, while a module is
-//! built.
+//! Typed reads of a module's config, so every module agrees on what a number,
+//! a switch or a text is. Read on the control thread, while a module is built.
 //!
 //! - An integer key accepts a JSON integer, or a float that is exactly whole
 //!   and in range (`72.0` reads as 72). A fractional or out-of-range value
@@ -11,7 +10,9 @@
 //!   `f32` (`1e39`) is refused with "expects a finite number", as a live
 //!   control write is.
 //! - An absent key, or `null`, reads as absent (the default). A value of
-//!   another JSON type (text, a boolean, an object) is refused.
+//!   another JSON type (text, a boolean, an object) is refused, or set aside
+//!   with a load warning where the piece plays as well without it
+//!   ([`or_warn`]).
 //!
 //! A factory declares each numeric key once as a [`ConfigKey`] constant,
 //! reads it through that constant and lists it in
@@ -23,6 +24,7 @@
 //! values are read with [`whole_number`], [`whole_number_in`] and
 //! [`finite_f32`], and refused through [`ConfigReader::refuse`].
 
+use crate::invention::load_warnings::{warn, Warning};
 use serde_json::Value;
 use std::fmt;
 
@@ -33,6 +35,17 @@ pub(crate) mod serde_whole;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// What `read` gave, or `None` with a load warning for a refused value. For a
+/// key whose default still plays the piece: refusing would silence one that
+/// was saved with a value its module ignored.
+pub(crate) fn or_warn<T>(read: Result<Option<T>, ConfigError>) -> Option<T> {
+    read.unwrap_or_else(|refusal| {
+        let message = format!("{refusal}, so it is ignored");
+        warn(Warning::new(message));
+        None
+    })
+}
 
 /// The largest whole number every float spelling holds exactly.
 const EXACT_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
@@ -206,8 +219,7 @@ macro_rules! config_int {
 
 config_int!(u8, u16, u32, u64, usize, i8, i16, i32, i64);
 
-/// Why a JSON value is not what a key expects: a number, or for a boolean
-/// key `true` or `false`. Displays as
+/// Why a JSON value is not what a key expects. Displays as
 /// `expects {expected}, got {got}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumberRefusal {
@@ -328,6 +340,23 @@ impl<'a> ConfigReader<'a> {
                 value
                     .as_bool()
                     .ok_or_else(|| self.refuse(key.key, NumberRefusal::new("true or false", value)))
+            })
+            .transpose()
+    }
+
+    /// Reads text key `key`, or `None` when it is absent or `null`. Any value
+    /// but text is refused.
+    pub fn text(&self, key: &ConfigKey) -> Result<Option<&'a str>, ConfigError> {
+        debug_assert!(
+            key.kind == ConfigKind::Text,
+            "'{}' is not declared a text key",
+            key.key
+        );
+        self.get(key.key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| self.refuse(key.key, NumberRefusal::new("text", value)))
             })
             .transpose()
     }
