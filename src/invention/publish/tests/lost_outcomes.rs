@@ -182,3 +182,21 @@ fn writes_waiting_as_the_audio_side_ends_settle_stopped() {
     assert_eq!(log.outcome_of(awaited), Some(stopped), "held for its reply");
     assert_eq!(recorded(&mut log), 1, "only the applied one");
 }
+
+/// The invention stopping settles what still waits as the audio side ending
+/// does: a write or an edit asked about afterwards never reads as applied.
+#[test]
+fn writes_and_edits_abandoned_settle_stopped() {
+    let (_sender, receiver) = outcome_channel_reserving(4, 4);
+    let mut log = PendingLog::new(receiver, Arc::default());
+    let (waiting, edit) = (RequestId(1), RequestId(2));
+    log.submitted(waiting, write(330.0, When::Now));
+    log.timed(edit, None);
+    log.abandon();
+
+    let stopped = Outcome::Refused(Refusal::Stopped);
+    assert!(!log.waiting(waiting));
+    assert_eq!(log.outcome_of(waiting), Some(stopped));
+    assert_eq!(log.take_timed(), (vec![(edit, stopped)], false));
+    assert_eq!(recorded(&mut log), 0, "neither applied");
+}

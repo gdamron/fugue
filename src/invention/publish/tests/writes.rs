@@ -374,3 +374,19 @@ fn unknown_modules_and_ports_are_refused_at_once() {
         Err(GraphCommandError::InvalidPort(_))
     ));
 }
+
+/// A write still waiting as the invention stops reads as refused from then
+/// on, never as applied.
+#[test]
+fn a_write_abandoned_never_reads_as_applied() {
+    use crate::control_request::{Outcome, Refusal, RtValue, When};
+    use crate::invention::publish::Progress;
+    let rig = Rig::new(BASE);
+    let target = ("osc1", "frequency");
+    let far = When::AtSample(1_000_000);
+    let id = (rig.live).submit_logged(target, RtValue::F32(220.0), far, None);
+    assert_eq!(rig.live.progress(id), Progress::Waiting);
+    rig.live.abandon_writes();
+    let stopped = Outcome::Refused(Refusal::Stopped);
+    assert_eq!(rig.live.progress(id), Progress::Settled(stopped));
+}

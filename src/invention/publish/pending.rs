@@ -482,14 +482,12 @@ impl PendingLog {
         });
     }
 
-    /// Settles every write still waiting as refused, every outcome received
-    /// first: the invention stopped, so none applies. A timed one is
-    /// announced so.
+    /// Settles every write and timed edit still waiting as [`Self::strand`]
+    /// does, every outcome received first: the invention stopped, so none
+    /// applies.
     pub(crate) fn abandon(&mut self) {
         self.settle();
-        for (id, write) in std::mem::take(&mut self.writes) {
-            self.announce(id, &write, Some(Refusal::Stopped.into()));
-        }
+        self.strand();
     }
 
     /// Each front door's write applied since the last call, oldest first,
