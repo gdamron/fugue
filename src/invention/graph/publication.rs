@@ -36,6 +36,7 @@ use crate::control_request::RampRoom;
 use crate::invention::runtime::ModuleInstance;
 use crate::{GraphModule, Module};
 
+mod arrival;
 mod handover;
 mod install;
 mod landing;
@@ -43,6 +44,7 @@ mod link;
 mod offline_landing;
 mod remap;
 
+pub(crate) use arrival::{Arrival, Origin};
 pub(crate) use handover::Handover;
 pub(crate) use landing::{Fate, FateGuard, TIMED_EDIT_MODULE};
 pub(super) use link::Disposition;
@@ -55,25 +57,9 @@ pub(crate) struct Publication {
     /// replacement) are in place; each surviving module holds a vacant
     /// placeholder until the audio thread moves the running instance in.
     pub(crate) modules: IndexMap<String, ModuleInstance>,
-    /// Whether each entry of `modules` (by index) is a survivor placeholder.
-    pub(crate) survivor: Vec<bool>,
-    /// Whether each entry of `modules` (by index) took over from the running
-    /// instance it replaces (see [`Module::take_over`]). All false until the
-    /// audio thread installs the publication; prepared at full length, so
-    /// marking an entry never allocates.
-    pub(crate) inherited: Vec<bool>,
-    /// Whether each entry of `modules` (by index) was built to take over
-    /// the running instance it replaces with the same controls (see
-    /// `GraphChange::upsert_carried`): once it has (`inherited`), what was
-    /// waiting for that instance goes on to it.
-    pub(crate) carried: Vec<bool>,
-    /// Whether each entry of `modules` (by index) was built to take over
-    /// the inner modules of the running instance it replaces that its
-    /// change left as they were (see `GraphChange::upsert_kept`): once it
-    /// has (`inherited`), it keeps that instance's inputs, releases and
-    /// onsets as a carried one does, so the notes it plays hold, but what
-    /// was waiting for that instance is refused, as for any rebuild.
-    pub(crate) keeps_notes: Vec<bool>,
+    /// How each entry of `modules` (by index) is filled. Prepared at full
+    /// length, so the audio thread marks what took over without allocating.
+    pub(crate) arrivals: Vec<Arrival>,
     /// Sink module ids, in module order.
     pub(crate) sinks: Vec<String>,
     /// The string-keyed edge list the topology was compiled from.
@@ -109,14 +95,19 @@ pub(crate) struct Publication {
 impl Publication {
     /// Number of survivor placeholders the audio thread must fill.
     pub(crate) fn survivor_count(&self) -> usize {
-        self.survivor.iter().filter(|&&s| s).count()
+        self.arrivals.iter().filter(|a| a.survives()).count()
+    }
+
+    /// Whether the running instance of the module at `index` plays on.
+    pub(super) fn survives(&self, index: usize) -> bool {
+        self.arrivals.get(index).is_some_and(|a| a.survives())
     }
 
     /// Maps the modules of the graph that will be running when this
     /// publication installs (`running`, ids in module order) onto this
     /// publication's survivors. Control thread only: allocates.
     pub(crate) fn map_survivors<'a>(&mut self, running: impl IntoIterator<Item = &'a str>) {
-        self.remap = SurvivorRemap::map(running, &self.modules, &self.survivor);
+        self.remap = SurvivorRemap::map(running, &self.modules, &self.arrivals);
     }
 }
 

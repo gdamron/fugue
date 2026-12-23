@@ -2,6 +2,7 @@
 
 use indexmap::IndexMap;
 
+use super::Arrival;
 use crate::invention::runtime::ModuleInstance;
 
 /// The survivor remap: for each module of the graph that is running when a
@@ -47,18 +48,18 @@ pub(crate) struct SurvivorRemap {
 
 impl SurvivorRemap {
     /// Maps the modules `running` (ids in running order) onto `next`, a
-    /// publication's module map, where `survivor[new]` marks the entries the
-    /// running instance will fill. Control thread only: allocates.
+    /// publication's module map, filled as `arrivals` says. Control thread
+    /// only: allocates.
     pub(crate) fn map<'a>(
         running: impl IntoIterator<Item = &'a str>,
         next: &IndexMap<String, ModuleInstance>,
-        survivor: &[bool],
+        arrivals: &[Arrival],
     ) -> Self {
         let new_of_old = running
             .into_iter()
             .map(|id| {
                 next.get_index_of(id)
-                    .filter(|&new| survivor.get(new).copied().unwrap_or(false))
+                    .filter(|&new| arrivals[new].survives())
             })
             .collect();
         Self { new_of_old }

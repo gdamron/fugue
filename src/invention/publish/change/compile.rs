@@ -2,11 +2,10 @@
 
 use indexmap::IndexMap;
 
-use super::{order, TopologyMirror};
+use super::{order, BuiltModule, TopologyMirror};
 use crate::invention::graph::{
-    compile_topology, vacant, Publication, SurvivorRemap, TopologyFacts,
+    compile_topology, vacant, Arrival, Origin, Publication, SurvivorRemap, TopologyFacts,
 };
-use crate::invention::runtime::ModuleInstance;
 use crate::FeedbackCut;
 
 /// Compilation facts read from a mirror, with each module's control
@@ -62,27 +61,23 @@ impl TopologyFacts for MirrorFacts<'_> {
     }
 }
 
-/// Compiles `mirror` into a publication, taking the prepared instance for
-/// each module from `instances` and a survivor placeholder otherwise.
+/// Compiles `mirror` into a publication, taking each module's prepared
+/// instance out of `built` and a survivor placeholder otherwise.
 pub(super) fn build_publication(
     mirror: &TopologyMirror,
-    instances: &mut IndexMap<String, ModuleInstance>,
+    built: &mut IndexMap<String, BuiltModule>,
     block_size: usize,
 ) -> Box<Publication> {
     let n = mirror.modules.len();
     let mut modules = IndexMap::with_capacity(n);
-    let mut survivor = Vec::with_capacity(n);
+    let mut arrivals = Vec::with_capacity(n);
     for id in mirror.modules.keys() {
-        match instances.shift_remove(id) {
-            Some(instance) => {
-                modules.insert(id.clone(), instance);
-                survivor.push(false);
-            }
-            None => {
-                modules.insert(id.clone(), vacant());
-                survivor.push(true);
-            }
-        }
+        let prepared = built
+            .get_mut(id)
+            .and_then(|module| Some((module.instance.take()?, module.origin())));
+        let (instance, origin) = prepared.unwrap_or_else(|| (vacant(), Origin::Survivor));
+        modules.insert(id.clone(), instance);
+        arrivals.push(Arrival::new(origin));
     }
     let sinks = mirror.sinks();
     let topology = compile_topology(
@@ -95,15 +90,9 @@ pub(super) fn build_publication(
         block_size,
         crate::invention::graph::feedback_chunks(),
     );
-    let inherited = vec![false; survivor.len()];
-    let carried = vec![false; survivor.len()];
-    let keeps_notes = vec![false; survivor.len()];
     Box::new(Publication {
         modules,
-        survivor,
-        inherited,
-        carried,
-        keeps_notes,
+        arrivals,
         sinks,
         edges: mirror.edges.clone(),
         topology,
