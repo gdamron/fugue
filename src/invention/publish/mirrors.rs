@@ -77,7 +77,9 @@ impl Mirrors<'_> {
     pub(super) fn commit(
         self,
         mirror: &TopologyMirror,
-        Published { previous, built }: Published,
+        Published {
+            previous, built, ..
+        }: Published,
         route: impl Fn(&str) -> Route,
         adopting: bool,
         retain: impl FnOnce(&mut RuntimeState),

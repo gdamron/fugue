@@ -13,7 +13,6 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::change::{commit_offline, prepare_offline, OfflinePrepared};
 use super::offline_chain::{resolve_offline_chain, submit_offline_chain, OfflineChained};
-use super::rebind::Packed;
 use super::timed::{edit_when, refuse_followed};
 use super::{CancelCause, EditTime, GraphChange, PreparedChange, TopologyMirror, Touched};
 use crate::control_request::{QueueFull, Request, RequestId, When};
@@ -45,9 +44,6 @@ pub(crate) struct OfflineAdoption {
     prepared: PreparedChange,
     /// The modules running as it was prepared, in order.
     previous: IndexSet<String>,
-    /// The schedules it hands surviving schedulers, recorded once adopted,
-    /// and what a schedule write would race (see [`Self::races`]).
-    packed: Packed,
     surfaces: Weak<Mutex<IndexMap<String, ControlSurfaceInstance>>>,
     ports: Weak<Mutex<IndexMap<String, ModulePorts>>>,
     state: Weak<Mutex<RuntimeState>>,
@@ -79,7 +75,7 @@ impl OfflineAdoption {
     /// playing to write `targets`, races the edit, as on a live graph (see
     /// `Publisher::timed_races`).
     pub(crate) fn races(&self, module_id: &str, targets: &[String]) -> bool {
-        self.packed.races(module_id, targets)
+        self.prepared.packed.races(module_id, targets)
     }
 }
 
@@ -221,7 +217,7 @@ fn submit(
     prepared: &mut Option<OfflinePrepared>,
     timed: TimedEdit,
     (surfaces, ports, state, handles): OfflineTargets<'_>,
-    unsent: &mut Option<(Request, PreparedChange, Packed)>,
+    unsent: &mut Option<(Request, PreparedChange)>,
 ) -> Result<RequestId, GraphCommandError> {
     let generation = (locked.request_generation(), locked.offline_edits + 1);
     let Some(offline) = locked.offline.as_mut() else {
@@ -237,7 +233,6 @@ fn submit(
     let OfflinePrepared {
         mut publication,
         prepared,
-        packed,
         previous,
     } = prepared.take().expect("a structural change");
     let carried = prepared.carried();
@@ -255,13 +250,12 @@ fn submit(
     // to it takes.
     if let Err(QueueFull(request)) = offline.sender.submit_as(id, request) {
         offline.sender.cancelled(id);
-        *unsent = Some((request, prepared, packed));
+        *unsent = Some((request, prepared));
         return Err(GraphCommandError::QueueFull);
     }
     let adoption = OfflineAdoption {
         prepared,
         previous,
-        packed,
         surfaces: Arc::downgrade(surfaces),
         ports: Arc::downgrade(ports),
         state: Arc::downgrade(state),
@@ -294,7 +288,6 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     let OfflineAdoption {
         prepared,
         previous,
-        packed,
         surfaces,
         ports,
         state,
@@ -310,9 +303,6 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     // `edit_offline`), so a write checking its route under it reaches the
     // module its surface belongs to.
     let mut locked = graph.lock().unwrap();
-    for schedule in packed.written {
-        schedule.record();
-    }
     let mirrors = (&surfaces, &*ports, &*state);
     let mut committed = commit_offline(graph, previous, prepared, mirrors, retain);
     let built = std::mem::take(&mut committed.handles);

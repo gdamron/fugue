@@ -21,7 +21,7 @@ use crate::invention::declared::offline_route;
 use crate::invention::graph::{Publication, SignalGraph};
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::publisher::Published;
-use crate::invention::publish::rebind::{self, Packed};
+use crate::invention::publish::rebind;
 use crate::invention::publish::CancelCause;
 use crate::invention::publish::{Committed, Mirrors};
 use crate::invention::runtime::GraphCommandError;
@@ -92,13 +92,9 @@ pub(crate) fn edit_offline_adopting(
     let OfflinePrepared {
         publication,
         prepared,
-        packed,
         previous,
     } = prepared;
     let publication = locked.install_offline(publication, landing);
-    for schedule in packed.written {
-        schedule.record();
-    }
     let committed = commit_offline(graph, previous, prepared, mirrors, adopt);
     drop(locked);
     // What the change displaced drops off the lock.
@@ -139,9 +135,6 @@ pub(crate) struct OfflinePrepared {
     pub(crate) publication: Box<Publication>,
     /// The change, its publication taken.
     pub(crate) prepared: PreparedChange,
-    /// The schedules it hands surviving schedulers, to record once it is
-    /// committed.
-    pub(crate) packed: Packed,
     /// The modules running as it was prepared, in order.
     pub(crate) previous: IndexSet<String>,
 }
@@ -168,9 +161,9 @@ pub(crate) fn prepare_offline(
     let discarded = change.take_discarded();
     let prepared = checked.map(|()| change.compile()).and_then(|mut prepared| {
         // The same handovers a live commit packs (see `rebind::pack`).
-        rebind::pack(&mut prepared).map(|packed| (prepared, packed))
+        rebind::pack(&mut prepared).map(|()| prepared)
     });
-    let (mut prepared, packed) = match prepared {
+    let mut prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => return (Err(error), discarded),
     };
@@ -187,15 +180,15 @@ pub(crate) fn prepare_offline(
     let prepared = OfflinePrepared {
         publication,
         prepared,
-        packed,
         previous,
     };
     (Ok(Some(prepared)), discarded)
 }
 
-/// Commits `mirrors` to `prepared`, now installed in `graph` in place of
-/// the modules `previous` lists, as a live commit does (see
-/// [`Mirrors::commit`]): built modules' surfaces route to the graph. With
+/// Records the schedules `prepared` handed surviving schedulers and commits
+/// `mirrors` to it, now installed in `graph` in place of the modules
+/// `previous` lists, as a live commit does (see [`Mirrors::commit`]): built
+/// modules' surfaces route to the graph. With
 /// `retain`, it adopts that document in place of the change's own steps.
 pub(in crate::invention::publish) fn commit_offline(
     graph: &Arc<Mutex<SignalGraph>>,
@@ -204,7 +197,15 @@ pub(in crate::invention::publish) fn commit_offline(
     (surfaces, ports, state): OfflineMirrors<'_>,
     retain: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Committed {
-    let PreparedChange { mirror, built, .. } = prepared;
+    let PreparedChange {
+        mirror,
+        built,
+        packed,
+        ..
+    } = prepared;
+    for schedule in packed.written {
+        schedule.record();
+    }
     let mirrors = Mirrors {
         surfaces,
         ports,
@@ -214,7 +215,11 @@ pub(in crate::invention::publish) fn commit_offline(
     let adopting = retain.is_some();
     mirrors.commit(
         &mirror,
-        Published { previous, built },
+        Published {
+            previous,
+            built,
+            written: Vec::new(),
+        },
         route,
         adopting,
         |state| {

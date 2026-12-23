@@ -223,12 +223,11 @@ impl LiveGraph {
         if self.reclaimer.backlogged(publisher) {
             return refuse(GraphCommandError::QueueFull, prepared);
         }
-        let packed = match rebind::pack(&mut prepared) {
-            Ok(packed) => packed,
-            Err(error) => return refuse(error, prepared),
-        };
-        let published = publisher.publish(prepared)?;
-        for schedule in packed.written {
+        if let Err(error) = rebind::pack(&mut prepared) {
+            return refuse(error, prepared);
+        }
+        let mut published = publisher.publish(prepared)?;
+        for schedule in published.written.drain(..) {
             schedule.record();
         }
         Ok(published)

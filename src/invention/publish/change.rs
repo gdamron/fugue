@@ -14,6 +14,7 @@ use crate::invention::declared::Route;
 use crate::invention::graph::{Publication, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::publish::rebind::Packed;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, ModuleInstance};
 use crate::invention::state::RuntimeModuleInfo;
 use crate::modules::control_scheduler::{
@@ -407,6 +408,7 @@ impl GraphChange {
                 built: self.built,
                 rescheduling: Rescheduling::default(),
                 publication: None,
+                packed: Packed::default(),
                 writes: Vec::new(),
                 authored_at: None,
             };
@@ -448,6 +450,7 @@ impl GraphChange {
             built: self.built,
             rescheduling: self.rescheduling,
             publication: Some(publication),
+            packed: Packed::default(),
             writes: Vec::new(),
             authored_at: None,
         }
@@ -477,6 +480,9 @@ pub(crate) struct PreparedChange {
     pub(crate) rescheduling: Rescheduling,
     /// The compiled next topology; `None` when the change edits nothing.
     pub(crate) publication: Option<Box<Publication>>,
+    /// What the commit packed into the publication for surviving
+    /// schedulers. Kept here, a refused change comes back with it.
+    pub(super) packed: Packed,
     /// The controls its caller writes once it commits, as an edit batch or
     /// a reload does: an authored write to one, not yet recorded, is
     /// replaced (see `authored::Fence`), whatever value it writes.

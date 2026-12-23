@@ -13,12 +13,7 @@ use crate::invention::publish::EditState;
 /// Queues `prepared` to land `when`, refused once `ttl` samples pass.
 fn time(rig: &Rig, prepared: PreparedChange, when: When, ttl: Option<u64>) -> RequestId {
     let mut publisher = rig.live.publisher().lock().unwrap();
-    let retain = (
-        Box::new(|_: &mut RuntimeState| {}) as _,
-        rig.live.port(),
-        Default::default(),
-    );
-    let Ok(id) = publisher.publish_timed(prepared, when, ttl, retain, |_| Ok(())) else {
+    let Ok(id) = queue_retaining_nothing(&mut publisher, &rig.live, prepared, when, ttl) else {
         panic!("the timed edit was refused");
     };
     id
@@ -212,13 +207,8 @@ fn what_cannot_be_timed_is_refused_with_nothing_queued() {
     let rig = Rig::new(BASE);
     let mut publisher = rig.live.publisher().lock().unwrap();
     let refusal = |prepared, publisher: &mut Publisher| {
-        let retain = (
-            Box::new(|_: &mut RuntimeState| {}) as _,
-            rig.live.port(),
-            Default::default(),
-        );
-        let refused =
-            publisher.publish_timed(prepared, When::AfterSamples(10), None, retain, |_| Ok(()));
+        let when = When::AfterSamples(10);
+        let refused = queue_retaining_nothing(publisher, &rig.live, prepared, when, None);
         refused
             .map(|_| ())
             .map_err(|refused| refused.error.to_string())
@@ -247,11 +237,6 @@ fn what_is_submitted_before_an_edit_is_queued_is_taken_ahead_of_it() {
     let live = rig.live.clone();
     let graph = &mut rig.graph;
     let mut publisher = live.publisher().lock().unwrap();
-    let retain = (
-        Box::new(|_: &mut RuntimeState| {}) as _,
-        live.port(),
-        Default::default(),
-    );
     let mut reserved = None;
     let before = |id| {
         // Already due, yet not queued: a block rendered now leaves it be.
@@ -260,7 +245,9 @@ fn what_is_submitted_before_an_edit_is_queued_is_taken_ahead_of_it() {
         reserved = Some(id);
         Ok(())
     };
-    let queued = publisher.publish_timed(prepared, When::AtSample(0), None, retain, before);
+    let when = When::AtSample(0);
+    let queued =
+        publisher.publish_timed(prepared, when, None, Box::new(|_| {}), live.port(), before);
     let Ok(id) = queued else {
         panic!("the timed edit was refused");
     };

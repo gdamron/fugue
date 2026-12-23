@@ -102,13 +102,8 @@ pub(super) fn keep(
         change.upsert_kept("pad", built);
         let prepared = change.prepare().map_err(|e| e.to_string())?;
         let at = rig.graph.current_sample + 64 * 2;
-        let retain = (
-            Box::new(|_: &mut RuntimeState| {}) as _,
-            rig.live.port(),
-            Default::default(),
-        );
-        let published =
-            publisher.publish_timed(prepared, When::AtSample(at), None, retain, |_| Ok(()));
+        let when = When::AtSample(at);
+        let published = queue_retaining_nothing(&mut publisher, &rig.live, prepared, when, None);
         drop(publisher);
         published.map_err(|_| "the timed change was refused".to_string())?;
         clean_block(rig, "waiting")?;

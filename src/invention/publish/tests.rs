@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::alloc_counter::allocator_events;
+use crate::control_request::When;
 use crate::invention::graph::MasterObservers;
 use crate::invention::runtime::module_ports;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
@@ -268,6 +269,20 @@ impl Rig {
             .unwrap();
         change.prepare().unwrap()
     }
+}
+
+/// Queues `prepared` under `publisher` to land `when`, refused once `ttl`
+/// samples pass, recording nothing of its own as it is adopted.
+#[allow(clippy::result_large_err)] // as `Publisher::publish_timed`
+fn queue_retaining_nothing(
+    publisher: &mut Publisher,
+    live: &LiveGraph,
+    prepared: PreparedChange,
+    when: When,
+    ttl: Option<u64>,
+) -> Result<RequestId, Refused> {
+    let retain = Box::new(|_: &mut RuntimeState| {});
+    publisher.publish_timed(prepared, when, ttl, retain, live.port(), |_| Ok(()))
 }
 
 /// Everything a refused or failed change must leave as it was.
