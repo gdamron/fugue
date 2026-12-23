@@ -3,7 +3,9 @@
 //! equivalent graph — developments intact, not flattened.
 
 use std::path::{Path, PathBuf};
-use std::{sync::mpsc, thread};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use fugue::{ControlValue, Invention, InventionBuilder, RunningInvention};
 
@@ -50,27 +52,42 @@ fn start_from_file(path: &Path) -> (RunningInvention, Pump) {
     pump::play(Invention::from_file(path.to_str().unwrap()).unwrap())
 }
 
-/// What a save writes just after a write. Nothing is rendered until the save
-/// is seen to wait, and rendering then lets it finish.
+/// How long a save not told to wait is given to finish before anything is
+/// rendered: far more than it needs, and far less than [`GIVES_UP`].
+const HEAD_START: Duration = Duration::from_millis(20);
+
+/// A save stops waiting for a write after this long without rendering.
+const GIVES_UP: Duration = Duration::from_millis(200);
+
+/// What a save asked for just after a write holds, when the write is
+/// rendered only once the save has begun.
 fn saved_just_after_a_write(
     running: RunningInvention,
     pump: &Pump,
 ) -> (RunningInvention, Invention) {
-    let (saving, begun) = mpsc::channel();
+    let (saved, finished) = mpsc::channel();
     let save = thread::spawn(move || {
-        saving.send(()).unwrap();
+        let asked = Instant::now();
         let document = running.document_to_save();
-        (running, document.expect("document retained"))
+        let gave_up = asked.elapsed() >= GIVES_UP;
+        saved.send(()).unwrap();
+        (running, document, gave_up)
     });
-    begun.recv().unwrap();
-    for _ in 0..100 {
-        assert!(!save.is_finished(), "a save waits for a write just made");
-        thread::yield_now();
-    }
+    // A save that does not wait finishes now, without the write.
+    let _ = finished.recv_timeout(HEAD_START);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !save.is_finished() {
+        assert!(Instant::now() < deadline, "the save never finishes");
         pump.render(1);
     }
-    save.join().unwrap()
+    let (running, mut document, gave_up) = save.join().unwrap();
+    if gave_up {
+        // This thread stalled before it could render, which says nothing of
+        // the save: ask again with the write applied.
+        pump.render(1);
+        document = running.document_to_save();
+    }
+    (running, document.expect("document retained"))
 }
 
 #[test]
