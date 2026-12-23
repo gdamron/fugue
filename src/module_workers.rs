@@ -8,7 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// One worker thread for each module, reached by `Command`s. A worker stops
-/// when its receiver disconnects.
+/// when its receiver disconnects. Dropping this tells every worker to stop
+/// and waits for none.
 pub(crate) struct ModuleWorkers<Command> {
     workers: Mutex<HashMap<String, Worker<Command>>>,
 }
@@ -59,6 +60,15 @@ impl<Command> Default for ModuleWorkers<Command> {
     fn default() -> Self {
         Self {
             workers: Mutex::default(),
+        }
+    }
+}
+
+impl<Command> Drop for ModuleWorkers<Command> {
+    fn drop(&mut self) {
+        let workers = self.workers.get_mut();
+        for worker in workers.unwrap_or_else(|held| held.into_inner()).values() {
+            worker.stopped.set();
         }
     }
 }
@@ -132,7 +142,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::test_support::WAIT_TIMEOUT;
+    use crate::test_support::{wait_until, WAIT_TIMEOUT};
+
+    #[test]
+    fn dropping_the_workers_tells_a_busy_one_to_stop() {
+        let workers = ModuleWorkers::<Infallible>::default();
+        let (ending, ended) = mpsc::channel();
+        workers.start("module".to_string(), move |_, stopped| {
+            // Busy with something else than its receiver.
+            ending.send(wait_until(|| stopped.is_set())).unwrap();
+        });
+        drop(workers);
+        assert_eq!(ended.recv_timeout(2 * WAIT_TIMEOUT), Ok(true));
+    }
 
     #[test]
     fn a_worker_started_while_another_start_waits_ends_before_it_is_replaced() {

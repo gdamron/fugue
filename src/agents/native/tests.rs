@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+use crate::test_support::program::{Program, START_SLEEP};
 use crate::test_support::wait_until;
 use crate::{
     AgentControls, ControlSurface, ControlValue, Invention, InventionBuilder, NullBackend,
@@ -101,6 +103,29 @@ fn triggers_while_disabled_make_one_request_once_enabled() {
     );
 }
 
+/// A piece whose agent has been asked, and runs a command that never ends:
+/// the program the command starts writes its id to `ready`.
+#[cfg(unix)]
+fn piece_running_a_command(ready: &Path) -> RunningInvention {
+    let script = format!("{START_SLEEP} wait");
+    let (running, agent) = piece(json!({
+        "backend": "local_command", "command": "sh", "args": ["-c", script, ready]
+    }));
+    agent.increment_trigger();
+    running
+}
+
+#[cfg(unix)]
+#[test]
+fn dropping_a_piece_kills_what_its_agents_command_started() {
+    let files = tempfile::tempdir().unwrap();
+    let ready = files.path().join("ready");
+    let running = piece_running_a_command(&ready);
+    let program = Program::written_to(&ready);
+    drop(running);
+    assert!(program.ends(), "the command outlived its piece");
+}
+
 /// Set to the file that a host run by the test below says its command in.
 #[cfg(unix)]
 const HOST: &str = "FUGUE_AGENT_HOST_READY";
@@ -108,8 +133,6 @@ const HOST: &str = "FUGUE_AGENT_HOST_READY";
 #[cfg(unix)]
 #[test]
 fn killing_the_host_kills_what_its_agents_command_started() {
-    use crate::test_support::program::Program;
-
     let files = tempfile::tempdir().unwrap();
     let ready = files.path().join("ready");
     let mut host = std::process::Command::new(std::env::current_exe().unwrap())
@@ -125,7 +148,7 @@ fn killing_the_host_kills_what_its_agents_command_started() {
     assert!(program.unwrap().ends(), "the command outlived its host");
 }
 
-/// Plays a piece whose agent runs a command that never ends.
+/// A host for the test above to kill.
 #[cfg(unix)]
 #[test]
 #[ignore = "run by the test above, which kills it"]
@@ -133,11 +156,7 @@ fn host() {
     let Ok(ready) = std::env::var(HOST) else {
         return;
     };
-    let script = format!("{} wait", crate::test_support::program::START_SLEEP);
-    let (_running, agent) = piece(json!({
-        "backend": "local_command", "command": "sh", "args": ["-c", script, ready]
-    }));
-    agent.increment_trigger();
+    let _running = piece_running_a_command(Path::new(&ready));
     loop {
         std::thread::park();
     }
