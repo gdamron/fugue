@@ -4,7 +4,10 @@
 
 use serde_json::{json, Value};
 
-use super::{assert_ramps, edit, engine, largest_step, near, render, still, RAMP};
+use super::{edit, MAX_ONSETS};
+use crate::invention::graph::ramps::test_support::{
+    assert_ramps, engine, largest_step, near, render, still, RAMP,
+};
 use crate::RenderEngine;
 
 /// Curve `shape`, scaling `a`, a still 1, to `level`.
@@ -177,4 +180,35 @@ fn a_cable_made_twice_from_a_rebuilt_source_crossfades_each() {
     assert!(render(&mut engine, 1_024).iter().all(|&x| near(x, 0.5)));
     rebuild(&engine, 0.125);
     assert_ramps(0.5, 0.25, &render(&mut engine, 2_048));
+}
+
+#[test]
+fn a_rebuilt_source_with_more_cables_than_slots_steps_the_rest_to_what_it_now_plays() {
+    // `shape` into seventy vcas, each a hundredth of what the dac plays.
+    const CABLES: usize = 70;
+    let ids: Vec<String> = (0..CABLES).map(|i| format!("v{i}")).collect();
+    let vca = |id: &String| json!({ "id": id, "type": "vca", "config": { "level": 0.01 } });
+    let cables = ids.iter().flat_map(|id| {
+        [
+            json!({ "from": "shape", "from_port": "value", "to": id, "to_port": "audio" }),
+            json!({ "from": id, "from_port": "audio", "to": "dac", "to_port": "audio" }),
+        ]
+    });
+    let mut engine = shaped(1.0, ids.iter().map(vca).collect(), cables.collect());
+    let before = *render(&mut engine, 1_024).last().unwrap();
+    assert!((before - 0.7).abs() < 1e-4, "{before}");
+
+    rebuild(&engine, 0.5);
+    let out = render(&mut engine, 2_048);
+    // Sixty-four crossfade; six play the new instance whole, with nothing
+    // of the old one beneath.
+    let stepped = (CABLES - MAX_ONSETS) as f32 * 0.01 * 0.5;
+    let even = MAX_ONSETS as f32 * 0.01 * 0.5 / RAMP as f32;
+    assert!(
+        (out[0] - (before - stepped - even)).abs() < 1e-4,
+        "{}",
+        out[0]
+    );
+    assert!(largest_step(out[0], &out) <= even * 1.01);
+    assert!((out[RAMP] - 0.35).abs() < 1e-4, "{}", out[RAMP]);
 }
