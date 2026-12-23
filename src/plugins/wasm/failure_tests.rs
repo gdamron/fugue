@@ -1,6 +1,5 @@
 //! A failing guest is signalled, not printed, on the audio thread.
 
-use super::alloc_tests::{fixture_component, fixture_manifest, temp_cache};
 use super::failure::Reason;
 use super::*;
 use crate::alloc_counter::allocator_events;
@@ -8,10 +7,9 @@ use crate::audio_thread::AudioThreadScope;
 
 #[test]
 fn a_trapping_guest_mutes_the_module_and_is_reported_through_its_handle() {
-    let _cache = temp_cache();
-    let (_temp, path) = fixture_component();
+    let path = fixture::component_path();
     let (mut module, handle) =
-        load_component_parts(&path, 48_000, "{}", &fixture_manifest()).expect("load");
+        load_component_parts(&path, 48_000, "{}", &fixture::manifest()).expect("load");
     assert_eq!(handle.failure(), None, "nothing has failed yet");
     assert!(module.process(64));
 
@@ -38,10 +36,9 @@ fn a_trapping_guest_mutes_the_module_and_is_reported_through_its_handle() {
 
 #[test]
 fn a_guest_error_is_reported_with_the_guests_own_message() {
-    let _cache = temp_cache();
-    let (_temp, path) = fixture_component();
+    let path = fixture::component_path();
     let (mut module, handle) =
-        load_component_parts(&path, 48_000, "{}", &fixture_manifest()).expect("load");
+        load_component_parts(&path, 48_000, "{}", &fixture::manifest()).expect("load");
 
     // The fixture guest refuses an input index it does not have.
     module.input_connected = vec![true, true];
@@ -58,10 +55,9 @@ fn a_guest_error_is_reported_with_the_guests_own_message() {
 
 #[test]
 fn signalling_a_failure_makes_no_host_allocation_and_takes_no_lock() {
-    let _cache = temp_cache();
-    let (_temp, path) = fixture_component();
+    let path = fixture::component_path();
     let (mut module, handle) =
-        load_component_parts(&path, 48_000, "{}", &fixture_manifest()).expect("load");
+        load_component_parts(&path, 48_000, "{}", &fixture::manifest()).expect("load");
     // Built here: what the audio thread moves in already exists.
     let reason = Reason::Guest("refused".to_string());
 
@@ -83,7 +79,7 @@ fn signalling_a_failure_makes_no_host_allocation_and_takes_no_lock() {
 /// reads its failure.
 pub(crate) fn failing_guest(path: &std::path::Path) -> (GraphModule, WasmModuleHandle) {
     let (mut module, handle) =
-        load_component_parts(path, 48_000, "{}", &fixture_manifest()).expect("load");
+        load_component_parts(path, 48_000, "{}", &fixture::manifest()).expect("load");
     module.run_out_of_fuel();
     (GraphModule::Module(Box::new(module)), handle)
 }
