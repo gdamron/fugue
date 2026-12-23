@@ -16,10 +16,8 @@ use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::modules::dac::{finite_or_silence, soft_clip};
+use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
 use crate::{Module, SinkModule, MAX_BLOCK};
-
-mod inputs;
-mod outputs;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -47,10 +45,7 @@ impl ModuleFactory for AudioFileSinkFactory {
         native::inspection_config(config)?;
         #[cfg(target_arch = "wasm32")]
         wasm::max_frames(config, _sample_rate)?;
-        Ok(crate::factory::inspection_sink(
-            &inputs::INPUTS,
-            &outputs::OUTPUTS,
-        ))
+        Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
     fn type_id(&self) -> &'static str {
@@ -105,17 +100,17 @@ impl ModuleFactory for AudioFileSinkFactory {
     }
 
     fn input_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&inputs::INPUTS)
+        Some(&PORTS)
     }
 
     fn output_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&outputs::OUTPUTS)
+        Some(&PORTS)
     }
 }
 
 pub struct AudioFileSink {
-    inputs: inputs::AudioFileSinkInputs,
-    outputs: outputs::AudioFileSinkOutputs,
+    inputs: StereoSinkInputs,
+    outputs: StereoSinkOutputs,
     shared: SharedHandle,
     soft_clip: bool,
     monitor: bool,
@@ -148,8 +143,8 @@ impl AudioFileSink {
         monitor: bool,
     ) -> (Self, AudioFileSinkHandle) {
         let sink = Self {
-            inputs: inputs::AudioFileSinkInputs::new(),
-            outputs: outputs::AudioFileSinkOutputs::new(),
+            inputs: StereoSinkInputs::new(),
+            outputs: StereoSinkOutputs::new(),
             shared: shared.clone(),
             soft_clip,
             monitor,
@@ -211,11 +206,11 @@ impl Module for AudioFileSink {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &PORTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &PORTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -370,7 +365,7 @@ mod tests {
     fn factory_exposes_ports_without_building() {
         let factory = AudioFileSinkFactory;
         assert!(factory.is_sink());
-        assert_eq!(factory.input_ports(), Some(&inputs::INPUTS[..]));
-        assert_eq!(factory.output_ports(), Some(&outputs::OUTPUTS[..]));
+        assert_eq!(factory.input_ports(), Some(&PORTS[..]));
+        assert_eq!(factory.output_ports(), Some(&PORTS[..]));
     }
 }

@@ -11,11 +11,9 @@ use std::sync::Arc;
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 
 use super::rtmp_sink::{RtmpSink, RtmpSinkHandle, RtmpSinkStats};
+use super::stereo_sink_ports::PORTS;
 
 mod native;
-
-const INPUTS: [&str; 3] = ["audio", "audio_left", "audio_right"];
-const OUTPUTS: [&str; 3] = ["audio", "audio_left", "audio_right"];
 
 /// Factory for the native `youtube_sink` module type.
 pub struct YoutubeSinkFactory;
@@ -27,7 +25,7 @@ impl ModuleFactory for YoutubeSinkFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         native::from_json_with_env(config, sample_rate, |name| std::env::var(name).ok())?;
-        Ok(crate::factory::inspection_sink(&INPUTS, &OUTPUTS))
+        Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
     fn type_id(&self) -> &'static str {
@@ -61,11 +59,11 @@ impl ModuleFactory for YoutubeSinkFactory {
     }
 
     fn input_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&INPUTS)
+        Some(&PORTS)
     }
 
     fn output_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&OUTPUTS)
+        Some(&PORTS)
     }
 }
 
@@ -87,11 +85,11 @@ mod tests {
         assert!(registry.is_sink("youtube_sink"));
         assert_eq!(
             registry.factory_input_ports("youtube_sink"),
-            Some(&INPUTS[..])
+            Some(&PORTS[..])
         );
         assert_eq!(
             registry.factory_output_ports("youtube_sink"),
-            Some(&OUTPUTS[..])
+            Some(&PORTS[..])
         );
     }
 }
