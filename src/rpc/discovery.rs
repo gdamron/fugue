@@ -492,7 +492,7 @@ impl ModuleDescription {
             metadata_source: MetadataSource::RunningInstance,
             sample_rate,
             module_id: Some(snapshot.info.id),
-            name: None,
+            name: snapshot.info.name,
             info: ModuleTypeInfo::new(
                 registry,
                 snapshot.info.module_type,
