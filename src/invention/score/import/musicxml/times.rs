@@ -2,8 +2,9 @@
 
 use crate::music::Rat;
 
-/// The most `<divisions>` in a quarter note, the limit MusicXML advises.
-pub(super) const MAX_DIVISIONS: i64 = 16_383;
+/// The most `<divisions>` in a quarter note. MusicXML advises 16383, but
+/// scores are written with more (20160, 27720) to divide by many tuplets.
+pub(super) const MAX_DIVISIONS: i64 = u32::MAX as i64;
 
 /// The longest piece, in quarter notes: some 14 hours at 120 to the minute.
 const MAX_QUARTERS: i64 = 100_000;
@@ -15,6 +16,8 @@ const MAX_QUARTERS: i64 = 100_000;
 const MAX_DENOMINATOR: i64 = 4_000_000;
 
 const _: () = assert!(MAX_DENOMINATOR < i64::MAX / (4 * MAX_QUARTERS * MAX_DENOMINATOR));
+// Nor does a least common multiple, taken before it is held to the limit.
+const _: () = assert!(MAX_DENOMINATOR < i64::MAX / u32::MAX as i64);
 
 /// Makes every time a document is read into, all parts together.
 pub(super) struct Times {

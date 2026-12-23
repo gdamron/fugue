@@ -83,6 +83,15 @@ fn divided(divisions: i64, content: &str) -> String {
 }
 
 #[test]
+fn divisions_above_what_musicxml_advises_import() {
+    let quarter = note("C", 4, None, 20_160, "");
+    let triplet = note("D", 4, None, 6_720, "").repeat(3);
+    let (score, _) = convert(&measure(20_160, 2, &(quarter + &triplet)));
+    assert_eq!(score.rhythm_grid.as_deref(), Some("8th_triplet"));
+    assert_eq!(shape(&score.cells[0]), "0 H H 2 2 2");
+}
+
+#[test]
 fn times_too_large_or_too_fine_to_add_exactly_are_refused_with_their_measure() {
     let c = note("C", 4, None, 1, "");
     let forward = |duration: i64| format!("<forward><duration>{duration}</duration></forward>");
@@ -91,7 +100,10 @@ fn times_too_large_or_too_fine_to_add_exactly_are_refused_with_their_measure() {
     let coprime = [16_381, 16_369].map(|divisions| divided(divisions, &c));
     let across = parts(&[("P1", coprime[0].clone()), ("P2", coprime[1].clone())]);
     for (xml, expected) in [
-        (doc(&divided(i64::MAX, &c)), "<divisions> is above 16383"),
+        (
+            doc(&divided(i64::MAX, &c)),
+            "<divisions> is above 4294967295",
+        ),
         (doc(&divided(16_383, &forward(i64::MAX))), "runs past"),
         (doc(&divided(1, &forward(60_000).repeat(2))), "runs past"),
         (doc(&coprime.concat()), "no rhythm grid"),
