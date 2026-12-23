@@ -72,3 +72,13 @@ fn triggers_do_not_open_a_gate_at_level_zero() {
         assert_silent(model, "triggered at level 0", &x);
     }
 }
+
+#[test]
+fn every_model_plays_on_both_outputs() {
+    for (position, model) in names().iter().enumerate() {
+        let (audio, aux) = settled(position, 440.0).render_both(seconds(0.5));
+        for (output, x) in [("audio", audio), ("aux", aux)] {
+            assert!(peak(&x) > 0.01, "{model}: {output} peaks at {}", peak(&x));
+        }
+    }
+}

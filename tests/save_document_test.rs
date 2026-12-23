@@ -3,6 +3,7 @@
 //! equivalent graph — developments intact, not flattened.
 
 use std::path::{Path, PathBuf};
+use std::{sync::mpsc, thread};
 
 use fugue::{ControlValue, Invention, InventionBuilder, RunningInvention};
 
@@ -47,6 +48,29 @@ fn invention_with_path_development(dir: &Path) -> PathBuf {
 
 fn start_from_file(path: &Path) -> (RunningInvention, Pump) {
     pump::play(Invention::from_file(path.to_str().unwrap()).unwrap())
+}
+
+/// What a save writes just after a write. Nothing is rendered until the save
+/// is seen to wait, and rendering then lets it finish.
+fn saved_just_after_a_write(
+    running: RunningInvention,
+    pump: &Pump,
+) -> (RunningInvention, Invention) {
+    let (saving, begun) = mpsc::channel();
+    let save = thread::spawn(move || {
+        saving.send(()).unwrap();
+        let document = running.document_to_save();
+        (running, document.expect("document retained"))
+    });
+    begun.recv().unwrap();
+    for _ in 0..100 {
+        assert!(!save.is_finished(), "a save waits for a write just made");
+        thread::yield_now();
+    }
+    while !save.is_finished() {
+        pump.render(1);
+    }
+    save.join().unwrap()
 }
 
 #[test]
@@ -103,9 +127,7 @@ fn mutated_invention_round_trips_to_an_equivalent_graph() {
         .set_control("lead", "level", ControlValue::Number(0.7))
         .unwrap();
 
-    // What a save writes: every authored write made, once applied.
-    pump.render(1);
-    let document = running.document_to_save().expect("document retained");
+    let (running, document) = saved_just_after_a_write(running, &pump);
     running.stop();
 
     // The mutations landed in the document.
@@ -151,8 +173,7 @@ fn integral_control_values_save_as_json_integers() {
     running
         .set_control("lead", "level", ControlValue::Number(16.0))
         .unwrap();
-    pump.render(1);
-    let document = running.document_to_save().expect("document retained");
+    let (running, document) = saved_just_after_a_write(running, &pump);
     running.stop();
 
     let lead = document

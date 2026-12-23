@@ -6,11 +6,10 @@
 //! `sustain` module inside each voice (gate + pedal → gate) and a `divisi`
 //! allocator fanning the note line across an explicit bank of voices. A
 //! sequencer plays two notes (C4 then G4) into the bank while a second
-//! sequencer lane holds the pedal for the whole render — the "simple case"
-//! from the issue: a gate lane driven into the bank's `pedal` input, which
-//! fans out to every voice by explicit connections. Long after both note
-//! gates end, both pitches must still be sounding above a floor; without the
-//! pedal lane the same patch is silent there.
+//! sequencer lane holds the pedal for the whole render, fanned out to every
+//! voice by explicit connections. Long after both note gates end, both
+//! pitches must still be sounding above a floor; without the pedal lane the
+//! same patch is silent there.
 
 use fugue::RenderEngine;
 

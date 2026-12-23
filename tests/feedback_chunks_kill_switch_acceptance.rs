@@ -172,15 +172,8 @@ fn the_environment_variable_turns_the_cut_off_at_process_start() {
     let exe = std::env::current_exe().unwrap();
     for value in [Some("0"), Some("off"), Some("false"), None] {
         let mut child = std::process::Command::new(&exe);
-        child.args([
-            "environment_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads=1",
-        ]);
-        child
-            .env("KILL_SWITCH_CHILD", "1")
-            .env_remove("FUGUE_FEEDBACK_CHUNKS");
+        child.args(["environment_child", "--exact", "--ignored"]);
+        child.env_remove("FUGUE_FEEDBACK_CHUNKS");
         if let Some(value) = value {
             child.env("FUGUE_FEEDBACK_CHUNKS", value);
         }
@@ -195,12 +188,9 @@ fn the_environment_variable_turns_the_cut_off_at_process_start() {
     }
 }
 
-/// Runs only as a child of the test above.
 #[test]
+#[ignore = "run by the test above, in a process of its own"]
 fn environment_child() {
-    if std::env::var("KILL_SWITCH_CHILD").is_err() {
-        return;
-    }
     let off = matches!(
         std::env::var("FUGUE_FEEDBACK_CHUNKS").as_deref(),
         Ok("0" | "off" | "false")

@@ -21,34 +21,18 @@
 //!
 //! Run with `cargo test --test clock_meter_acceptance`.
 
-use std::sync::{Arc, Mutex};
-
 use fugue::rpc::{ClockSummary, ControlTiming, ControlWhen, EditWhen};
 use fugue::{
-    AudioBackend, ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder,
-    ModuleRegistry, RunningInvention,
+    ControlValue, ControlWrite, ControlWriteIntent, Invention, ModuleRegistry, RunningInvention,
 };
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
+#[path = "support/pump.rs"]
+mod pump;
+
+use pump::{Pump, BLOCK, RATE};
+
 const BPM: f64 = 225.0;
-
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
 
 fn document(clock_config: Value) -> Value {
     let mut config = json!({ "bpm": BPM });
@@ -70,7 +54,7 @@ fn document(clock_config: Value) -> Value {
 
 struct Rig {
     running: RunningInvention,
-    slot: Arc<Mutex<Option<Render>>>,
+    pump: Pump,
 }
 
 /// What the clock reports at a moment: bar, beat in the bar, meter.
@@ -79,20 +63,14 @@ type Reading = (u32, u32, u32);
 impl Rig {
     fn start(clock_config: Value) -> Rig {
         let invention: Invention = serde_json::from_value(document(clock_config)).unwrap();
-        let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime
-            .start_with_backend(Capture(slot.clone()))
-            .expect("a capturing backend starts");
-        let rig = Rig { running, slot };
+        let (running, pump) = pump::play(invention);
+        let rig = Rig { running, pump };
         rig.block();
         rig
     }
 
     fn block(&self) {
-        let mut slot = self.slot.lock().unwrap();
-        let render = slot.as_mut().expect("backend started");
-        render(&mut [0.0; 64], &mut [0.0; 64]);
+        self.pump.render(1);
     }
 
     fn number(&self, key: &str) -> f64 {
@@ -318,27 +296,41 @@ fn bar_beat_and_meter_cannot_be_written() {
     let rig = Rig::start(json!({ "beats_per_bar": 4 }));
     rig.run_to(1.5);
     for key in ["bar", "beat_in_bar", "meter"] {
-        let _ = rig
+        let write = rig
             .running
             .set_control("clock", key, ControlValue::Number(9.0));
-        rig.block();
-        assert_ne!(rig.number(key), 9.0, "{key} is read-only telemetry");
+        assert!(write.is_err(), "{key} is read-only telemetry");
+    }
+    rig.block();
+    assert_eq!(rig.reading(), (1, 2, 4));
+}
+
+/// "The clock has a whole-number `beats_per_bar` control" of 0 to 32: a write
+/// past either end is held there.
+#[test]
+fn a_meter_outside_0_to_32_is_held_at_the_nearest_end() {
+    for (written, held) in [(33.0, 32), (32.0, 32), (-3.0, 0)] {
+        let rig = Rig::start(json!({}));
+        rig.run_to(0.5);
+        rig.set("beats_per_bar", written);
+        rig.run_to(2.5);
+        assert_eq!(rig.number("beats_per_bar"), f64::from(held), "{written}");
+        let reading = if held == 0 { (0, 0, 0) } else { (1, 3, held) };
+        assert_eq!(rig.reading(), reading, "{written}");
     }
 }
 
-/// "The clock has a whole-number `beats_per_bar` control" of 0 to 32.
 #[test]
-fn a_meter_past_32_beats_is_refused_or_held_at_32() {
-    let rig = Rig::start(json!({}));
+fn a_meter_that_is_not_a_whole_number_is_refused() {
+    let rig = Rig::start(json!({ "beats_per_bar": 4 }));
     rig.run_to(0.5);
-    let _ = rig
-        .running
-        .set_control("clock", "beats_per_bar", ControlValue::Number(33.0));
-    rig.block();
-    assert!(rig.number("beats_per_bar") <= 32.0);
-    rig.set("beats_per_bar", 32.0);
-    rig.run_to(2.5);
-    assert_eq!(rig.reading(), (1, 3, 32));
+    for written in [3.4, f32::NAN] {
+        let write = ControlValue::Number(written);
+        let refused = rig.running.set_control("clock", "beats_per_bar", write);
+        assert!(refused.is_err(), "{written}");
+    }
+    rig.run_to(4.5);
+    assert_eq!(rig.reading(), (2, 1, 4));
 }
 
 // -- changing the meter ------------------------------------------------------
@@ -394,6 +386,17 @@ fn a_changed_meter_is_adopted_at_the_next_bar_line_and_bars_keep_their_numbers()
     ];
     assert_eq!(got, expected);
     assert_eq!(rig.number("beats_per_bar"), 3.0);
+}
+
+#[test]
+fn a_meter_cleared_on_a_running_clock_leaves_it_counting_beats_alone() {
+    let rig = Rig::start(json!({ "beats_per_bar": 4 }));
+    rig.run_to(5.5);
+    rig.set("beats_per_bar", 0.0);
+    rig.run_to(8.5);
+    assert_eq!(rig.reading(), (0, 0, 0));
+    assert_eq!(rig.summary().bar, None);
+    assert!((rig.position() - 8.5).abs() < 0.05, "{}", rig.position());
 }
 
 /// "A reset returns to bar 1, beat 1, and adopts any pending meter at once."
@@ -540,6 +543,26 @@ fn next_bar_with_a_given_length_counts_multiples_from_beat_zero() {
     assert_eq!(rig.frequency(), 330.0, "beat 6 is the next multiple of 3");
 }
 
+#[test]
+fn an_edit_timed_on_the_next_bar_lands_on_the_clocks_own_bar_line() {
+    let rig = Rig::start(json!({ "beats_per_bar": 3 }));
+    rig.run_to(4.5);
+    let when = EditWhen::NextBar {
+        beats_per_bar: None,
+        clock: None,
+    };
+    let config = json!({ "frequency": 330.0 });
+    let edit = (rig.running)
+        .swap_module_at("osc", "oscillator", &config, true, &when, None)
+        .unwrap();
+    rig.run_to(6.5);
+    let landed = rig.running.request_status(&edit.id).unwrap().landing.sample;
+    // Bar 3 begins on beat 6, give or take the sample its edge rounds to.
+    let bar_three = 6 * 200 * BLOCK as u64;
+    assert!(landed.unwrap().abs_diff(bar_three) <= 1, "{landed:?}");
+    assert_eq!(rig.frequency(), 330.0);
+}
+
 /// The wire shape: the bar length may be left out of the JSON.
 #[test]
 fn next_bar_may_leave_its_length_out_of_the_json() {
@@ -564,48 +587,5 @@ fn next_bar_may_leave_its_length_out_of_the_json() {
             beats_per_bar: Some(6.0),
             clock: None
         }
-    );
-}
-
-// -- live playback -----------------------------------------------------------
-
-/// "Live playback shows it: a test drives a running clock through a meter
-/// change and reads the bar and beat from the summary." Two bars of 4, then
-/// 3: bar 3 lasts 3 beats, read every beat through `ClockSummary::read`.
-#[test]
-fn a_running_clock_driven_through_a_meter_change_reports_bar_and_beat_in_its_summary() {
-    let rig = Rig::start(json!({ "beats_per_bar": 4 }));
-    let mut trace = Vec::new();
-    for beat in 0..8 {
-        rig.run_to(f64::from(beat) + 0.5);
-        let s = rig.summary();
-        trace.push((
-            s.bar.unwrap(),
-            s.beat_in_bar.unwrap(),
-            s.beats_per_bar.unwrap(),
-        ));
-    }
-    assert_eq!(trace[7], (2, 4, 4), "two bars of four are about to finish");
-    rig.set("beats_per_bar", 3.0);
-    let mut after = Vec::new();
-    for beat in 8..14 {
-        rig.run_to(f64::from(beat) + 0.5);
-        let s = rig.summary();
-        after.push((
-            s.bar.unwrap(),
-            s.beat_in_bar.unwrap(),
-            s.beats_per_bar.unwrap(),
-        ));
-    }
-    assert_eq!(
-        after,
-        vec![
-            (3, 1, 3),
-            (3, 2, 3),
-            (3, 3, 3),
-            (4, 1, 3),
-            (4, 2, 3),
-            (4, 3, 3)
-        ]
     );
 }

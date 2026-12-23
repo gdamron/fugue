@@ -1,26 +1,16 @@
-//! A full unpatch behaves exactly as it did before partial unpatches were
-//! smoothed: every sample of a document unpatched whole is pinned.
+//! Every sample of a document unpatched whole is pinned, so what smooths a
+//! partial unpatch cannot reach a full one.
 //!
 //! Each case plays a held tone (or constant) whose input is patched from a
-//! single source, drops that one cable at `BEFORE`, and hashes every output
-//! sample's bits. The expected hashes were recorded from the full-unpatch
-//! release as it stood before the partial release was added, so any change
-//! to a full unpatch's samples, even the last bit, fails here. The
-//! oscillator's were re-taken when its phase became exact, which moved its
-//! samples by rounding.
+//! single source, drops that one cable at `BEFORE`, and compares the hash of
+//! every output sample's bits with the one recorded.
+
+#[path = "../support/signal.rs"]
+mod signal;
+
+use signal::hash as fnv;
 
 use super::*;
-
-fn fnv(y: &[f32]) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for sample in y {
-        for byte in sample.to_bits().to_le_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    }
-    hash
-}
 
 struct Case {
     name: &'static str,
@@ -387,10 +377,9 @@ const PINNED: &[(&str, &str, Mode, u64)] = &[
     ),
 ];
 
-/// Criterion: a full unpatch behaves exactly as before, sample for sample,
-/// offline and live.
+/// Criterion: a full unpatch plays the recorded samples, offline and live.
 #[test]
-fn a_full_unpatch_is_sample_for_sample_what_it_was() {
+fn a_full_unpatch_plays_the_recorded_samples() {
     let mut seen = Vec::new();
     for case in cases() {
         for (how, edit) in &case.edits {

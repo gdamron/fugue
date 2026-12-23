@@ -55,6 +55,14 @@ fn level(pump: &Pump, blocks: usize) -> f32 {
     pump.left(blocks).iter().fold(0.0, |m, s| m.max(s.abs()))
 }
 
+/// Cycles started in four seconds, from the second block on.
+fn cycles_in_four_seconds(pump: &Pump) -> usize {
+    pump.render(1);
+    let played = pump.left(4 * RATE as usize / BLOCK);
+    let starts = played.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0);
+    starts.count()
+}
+
 #[test]
 fn test_set_nonexistent_module_is_refused() {
     // Writes are resolved before they are queued, so an unknown module is
@@ -80,7 +88,7 @@ fn test_set_nonexistent_port_is_refused() {
 }
 
 #[test]
-fn the_last_of_many_queued_writes_is_the_one_that_stands() {
+fn the_last_of_many_queued_input_writes_is_the_one_heard() {
     let (running, pump) = build_simple_invention();
     for i in 0..100 {
         let freq = 200.0 + i as f32;
@@ -88,11 +96,23 @@ fn the_last_of_many_queued_writes_is_the_one_that_stands() {
             .set_module_input("osc", "frequency", freq)
             .unwrap_or_else(|e| panic!("write {i}: {e}"));
     }
-    pump.render(1);
-    let second = pump.left(RATE as usize / BLOCK);
-    let cycles = second.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0);
-    let cycles = cycles.count();
-    assert!((298..=300).contains(&cycles), "{cycles} Hz");
+    assert_eq!(cycles_in_four_seconds(&pump).div_ceil(4), 299);
+    running.stop();
+}
+
+#[test]
+fn the_last_of_many_queued_control_writes_is_read_back_and_heard() {
+    let (running, pump) = build_simple_invention();
+    for i in 0..100 {
+        let freq = ControlValue::Number(200.0 + i as f32);
+        running
+            .set_control("osc", "frequency", freq)
+            .unwrap_or_else(|e| panic!("write {i}: {e}"));
+    }
+    let cycles = cycles_in_four_seconds(&pump);
+    let frequency = running.get_control("osc", "frequency").unwrap();
+    assert_eq!(frequency, ControlValue::Number(299.0));
+    assert_eq!(cycles.div_ceil(4), 299);
     running.stop();
 }
 
@@ -212,6 +232,8 @@ fn an_added_module_is_heard_once_connected_and_gone_once_removed() {
     running.connect("osc2", "audio", "dac", "audio").unwrap();
     assert_eq!(cables(&running), [cable("osc2", "dac", "audio")]);
     assert!(level(&pump, 10) > 0.1);
+    // Patching the same cable again is no error.
+    running.connect("osc2", "audio", "dac", "audio").unwrap();
 
     running.remove_module("osc2").unwrap();
     assert_eq!(modules(&running), ["dac"]);

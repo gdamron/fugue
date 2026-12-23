@@ -27,8 +27,16 @@ pub fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
         .collect()
 }
 
+/// The largest of `values`, or 0. Panics on NaN, which `f32::max` drops.
+fn largest(values: impl Iterator<Item = f32>) -> f32 {
+    values.fold(0.0, |max, v| {
+        assert!(!v.is_nan(), "a sample is not a number");
+        max.max(v)
+    })
+}
+
 pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, v| m.max(v.abs()))
+    largest(x.iter().map(|v| v.abs()))
 }
 
 pub fn rms(x: &[f32]) -> f64 {
@@ -37,12 +45,13 @@ pub fn rms(x: &[f32]) -> f64 {
 
 /// The largest step from one sample to the next: a click stands out in it.
 pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+    largest(x.windows(2).map(|w| (w[1] - w[0]).abs()))
 }
 
 /// The largest difference between two signals at one sample.
 pub fn max_diff(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+    assert_eq!(a.len(), b.len(), "signals of one length");
+    largest(a.iter().zip(b).map(|(x, y)| (x - y).abs()))
 }
 
 /// The samples' bits folded into one FNV-1a hash.
