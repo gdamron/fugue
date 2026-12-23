@@ -8,9 +8,8 @@
 
 use indexmap::IndexMap;
 
+use super::cables::{Fresh, Previous};
 use super::chunks::{plan_groups, Edge};
-use super::onsets::Fresh;
-use super::releases::Previous;
 use super::scc::{is_back_edge, positions, process_groups, topological_order};
 use super::{CompiledRoute, ProcessGroup, RoutingConnection, SignalGraph};
 use crate::invention::runtime::ModuleInstance;
@@ -113,6 +112,12 @@ pub(crate) struct CompiledTopology {
 }
 
 impl CompiledTopology {
+    /// The routes into module `module`.
+    #[inline]
+    pub(super) fn routes_into(&self, module: usize) -> &[CompiledRoute] {
+        self.compiled_routes.get(module).map_or(&[], Vec::as_slice)
+    }
+
     /// Exchanges this topology with the graph's. Swaps only: no allocation
     /// and no free, so it is safe on the audio thread.
     pub(crate) fn swap_with(&mut self, graph: &mut SignalGraph) {
@@ -330,16 +335,8 @@ impl SignalGraph {
             self.onsets.clear();
         }
         for mi in 0..self.modules.len() {
-            let was = topology.connected_in_ports.get(mi).filter(|_| same_order);
-            let was = was.map(|ports| Previous {
-                ports,
-                routes: topology.compiled_routes.get(mi).map_or(&[], Vec::as_slice),
-                carry: &topology.out_prev,
-                everyone: &topology.compiled_routes,
-                index: mi,
-                modules: None,
-                fresh: Fresh::default(),
-            });
+            let was = Previous::of(&topology, mi, None, Fresh::default());
+            let was = was.filter(|_| same_order);
             self.reset_module_inputs(mi, was);
         }
         self.topo_dirty = false;
@@ -414,7 +411,7 @@ impl SignalGraph {
                 Some(was) if connected && was_connected => {
                     self.release_routes(mi, p, was);
                     self.renew_routes(mi, p, was);
-                    self.ramp_in(mi, p, Some(was));
+                    self.ramp_in(mi, p, was);
                 }
                 _ => {
                     let shares = if self.releases.is_empty() {
@@ -446,8 +443,9 @@ impl SignalGraph {
             // beneath them, unless a cable steps in, which it then steps to.
             let heard =
                 |was: Previous| self.topology.sink_indices.contains(&mi) || was.fed_a_cable();
-            let patched_anew = connected && !was_connected && was.is_some_and(heard);
-            let stepped = patched_anew && self.ramp_in(mi, p, was);
+            let stepped = was
+                .filter(|&was| connected && !was_connected && heard(was))
+                .is_some_and(|was| self.ramp_in(mi, p, was));
             if connected && held != 0.0 && !stepped && self.fades_in(mi, p) {
                 self.glide_out(mi, p, held);
             }
