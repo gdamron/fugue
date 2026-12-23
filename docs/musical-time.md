@@ -288,8 +288,7 @@ fully into a rest, the end of the cell, or another held step. Both it and the
 [`step_sequencer`](../src/modules/step_sequencer/mod.rs) also force a
 one-sample release when a new note arrives while the gate is still high (the
 first step, before a step length is measured, or a sudden accelerando), as a
-backstop; the `cell_sequencer` does not when a reset or a new cell comes on
-that very sample. Both bridge the gate across the edge into a held step, so a note
+backstop. Both bridge the gate across the edge into a held step, so a note
 and its held steps are one unbroken gate and one attack. The
 `step_sequencer` still holds a held step's gate for the full step into a new
 note, and so relies on that backstop.
@@ -327,10 +326,9 @@ its own note is then never heard, and a held step continues the note before.
 ### Resets and one-shot playback
 
 A `reset` silences the note, and the next clock edge plays step 0. Both may
-rise on one sample. The `step_sequencer` then strikes the note afresh. In the
-`cell_sequencer` a gate still high up to that sample stays high, so the note
-has no attack of its own and keeps the velocity of the one before; the same
-goes for a new cell on a clock edge.
+rise on one sample: a gate still high up to it then falls for that sample, so
+that the note is struck afresh, at its own velocity. The same goes for a new
+cell on a clock edge.
 
 In `loop` mode a sequencer starts over at the end of its steps. In `one_shot`
 mode it plays them once: the last step sounds for its whole length, and the
