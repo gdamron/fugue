@@ -54,26 +54,25 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
-pub(crate) use super::step_sequencer::grace::{
-    DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY, MAX_GRACE_DURATION, MIN_GRACE_DURATION,
-};
-use super::step_sequencer::voice::{rises, StepCue, StepVoice};
+use super::ports::{rises, InputPorts, OutputPorts};
+use super::step_sequencer::grace::DEFAULT_GRACE_VELOCITY;
+use super::step_sequencer::voice::{StepCue, StepVoice};
 use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
 pub use self::factory::CellSequencerFactory;
 use self::table::{
-    Bank, CELL, CELLS, CELL_COUNT, ENDED, FOLLOW_CELL_LENGTH, GATE_LENGTH, GRACE_DURATION,
-    GRACE_PLACEMENT, GRACE_VELOCITY, LOOP_COUNT, MODE, NEXT_CELL, ROOT_NOTE, SELECT_CELL,
-    STEP_COUNT, TABLE, WAIT_FOR_CYCLE_END,
+    Bank, CELL, CELLS, CELL_COUNT, ENDED, FOLLOW_CELL_LENGTH, GATE_LENGTH, GRACE_PLACEMENT,
+    GRACE_VELOCITY, LOOP_COUNT, MODE, NEXT_CELL, ROOT_NOTE, SELECT_CELL, SHARED, STEP_COUNT, TABLE,
+    WAIT_FOR_CYCLE_END,
 };
+pub use super::step_sequencer::{DEFAULT_GATE_LENGTH, DEFAULT_ROOT_NOTE, DEFAULT_STEPS};
 
 mod apply;
 mod factory;
@@ -102,12 +101,6 @@ const SELECT_CELL_IN: usize = 4;
 const WAIT_FOR_CYCLE_END_IN: usize = 5;
 const OUTPUTS: [&str; 6] = ["frequency", "gate", "velocity", "step", "cell", "ended"];
 
-/// Default number of steps in a cycle.
-pub const DEFAULT_STEPS: usize = 16;
-/// Default gate length as a ratio of step duration (0.0-1.0).
-pub const DEFAULT_GATE_LENGTH: f32 = 0.5;
-/// Default base MIDI note (C3).
-pub const DEFAULT_ROOT_NOTE: u8 = 48;
 /// The most cells a bank holds.
 pub const MAX_SEQUENCES: usize = 64;
 /// Upper bound on steps per cell. This sanity-bounds `cells` input (a bank
@@ -142,10 +135,7 @@ pub const MAX_STEPS: usize = 1024;
 pub struct CellSequencer {
     step_count: usize,
     follow_cell_length: bool,
-    gate_length: f32,
     wait_for_cycle_end: bool,
-    /// One-shot playback (the `mode` control: loop | one_shot).
-    one_shot: bool,
     loop_count: u32,
     cells: Arc<ControlCells>,
     /// The bank, kept whole: a written one arrives as a payload, and the one
@@ -195,9 +185,7 @@ impl CellSequencer {
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
             follow_cell_length: false,
-            gate_length: DEFAULT_GATE_LENGTH,
             wait_for_cycle_end: false,
-            one_shot: false,
             loop_count: 0,
             cells,
             sequences: bank,
@@ -216,23 +204,8 @@ impl CellSequencer {
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         };
-        // The parameters the cells hold. The selection is the start cell,
-        // not a request, and a trigger or telemetry is never replayed.
-        for control in [
-            ROOT_NOTE,
-            STEP_COUNT,
-            FOLLOW_CELL_LENGTH,
-            GATE_LENGTH,
-            WAIT_FOR_CYCLE_END,
-            MODE,
-            GRACE_DURATION,
-            GRACE_VELOCITY,
-            GRACE_PLACEMENT,
-        ] {
-            if let Some(value) = seq.cells.load(control) {
-                let _ = apply_declared(&mut seq, control, value);
-            }
-        }
+        // The selection is the start cell, not a request.
+        apply_held(&mut seq, &[SELECT_CELL]);
         // The start cell reads back as asked for, as a request does.
         let start = RtValue::I32(start_cell.min(MAX_SEQUENCES - 1) as i32);
         seq.cells.publish(SELECT_CELL, start);
@@ -268,14 +241,6 @@ impl CellSequencer {
     /// Sets the gate length of steps that set none.
     pub fn with_gate_length(mut self, gate_length: f32) -> Self {
         self.set(GATE_LENGTH, RtValue::F32(gate_length));
-        self
-    }
-
-    /// Requests `selected_cell`, as a `select_cell` write does: the next
-    /// sample switches to it (at the cycle end, when waiting for one).
-    pub fn with_selected_cell(mut self, selected_cell: usize) -> Self {
-        let cell = selected_cell.min(MAX_SEQUENCES - 1) as i32;
-        self.set(SELECT_CELL, RtValue::I32(cell));
         self
     }
 

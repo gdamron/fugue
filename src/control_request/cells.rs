@@ -109,9 +109,6 @@ impl ControlCells {
         self.automation.queues_events()
     }
 
-    /// Publishes `value` as the value `index` holds. Wait-free, allocation-
-    /// and lock-free; an index past the table is ignored.
-    #[inline]
     /// Takes `other`'s value of every control of `table` that holds a
     /// state, the cells of an instance taking over from the one `other`
     /// belongs to (the same table): an event's and a payload's are left as
@@ -127,6 +124,9 @@ impl ControlCells {
         }
     }
 
+    /// Publishes `value` as the value `index` holds. Wait-free, allocation-
+    /// and lock-free; an index past the table is ignored.
+    #[inline]
     pub(crate) fn publish(&self, index: ControlIndex, value: RtValue) {
         if let Some(cell) = self.cells.get(usize::from(index.0)) {
             cell.store(encode(value), Ordering::Release);
@@ -156,6 +156,23 @@ pub(crate) fn apply_declared<M: Module + ?Sized>(
         cells.publish(control, applied);
     }
     Ok(())
+}
+
+/// Applies to a module being built what its own cells hold, clamped as a
+/// write is: every control but its events, its payloads and those in
+/// `except`.
+pub(crate) fn apply_held<M: Module + ?Sized>(module: &mut M, except: &[ControlIndex]) {
+    let count = module.declared().map_or(0, |(_, cells)| cells.len());
+    for index in (0..count).map(|index| ControlIndex(index as u16)) {
+        let held = module
+            .declared()
+            .filter(|(table, _)| holds_state(table, index) && !except.contains(&index))
+            .and_then(|(_, cells)| cells.load(index));
+        if let Some(value) = held {
+            // Telemetry refuses it: its module publishes that itself.
+            let _ = apply_declared(module, index, value);
+        }
+    }
 }
 
 const F32: u64 = 0;

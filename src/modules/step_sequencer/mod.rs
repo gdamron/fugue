@@ -57,34 +57,33 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 
 use self::controls::{
-    ENDED, GATE_LENGTH, GRACE_DURATION, GRACE_PLACEMENT, MAX_STEPS, MODE, PATTERN, ROOT_NOTE,
-    STEP_COUNT, TABLE,
+    ENDED, GATE_LENGTH, MAX_STEPS, MODE, PATTERN, ROOT_NOTE, SHARED, STEP_COUNT, TABLE,
 };
 
 mod apply;
 mod controls;
-pub(crate) mod factory;
+mod factory;
 pub(crate) mod grace;
 mod parse;
 mod step;
 pub(crate) mod voice;
+pub(crate) mod voice_controls;
 
 pub use factory::StepSequencerFactory;
-use grace::{MAX_GRACE_DURATION, MIN_GRACE_DURATION};
 pub(crate) use parse::{is_asset_reference, parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
-use voice::{rises, StepCue, StepVoice};
+use voice::{StepCue, StepVoice};
 
 const INPUTS: [&str; 2] = ["clock", "reset"];
 const CLOCK_IN: usize = 0;
@@ -163,9 +162,6 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 pub struct StepSequencer {
     // Controls, applied on the thread running the sequencer.
     step_count: usize,
-    gate_length: f32,
-    /// One-shot playback (the `mode` control: loop | one_shot).
-    one_shot: bool,
     cells: Arc<ControlCells>,
     /// The pattern, kept whole: a written one arrives as a payload, and
     /// the one it replaces is retired off the audio thread.
@@ -208,8 +204,6 @@ impl StepSequencer {
     fn with_parts(sample_rate: u32, cells: Arc<ControlCells>, pattern: Shared<Vec<Step>>) -> Self {
         let mut seq = Self {
             step_count: DEFAULT_STEPS,
-            gate_length: DEFAULT_GATE_LENGTH,
-            one_shot: false,
             cells,
             pattern,
             current_step: 0,
@@ -223,12 +217,7 @@ impl StepSequencer {
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0]),
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = seq.cells.load(index) {
-                let _ = apply_declared(&mut seq, index, value);
-            }
-        }
+        apply_held(&mut seq, &[]);
         seq
     }
 
@@ -238,19 +227,20 @@ impl StepSequencer {
 
     /// Sets the base MIDI note.
     pub fn with_root_note(mut self, root_note: u8) -> Self {
-        self.set_root_note(root_note);
+        self.set(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
         self
     }
 
     /// Sets the number of steps in the pattern.
     pub fn with_step_count(mut self, step_count: usize) -> Self {
-        self.set_step_count(step_count);
+        let step_count = step_count.min(MAX_STEPS as usize) as i32;
+        self.set(STEP_COUNT, RtValue::I32(step_count));
         self
     }
 
     /// Sets the default gate length (ratio of step duration, 0.0-1.0).
     pub fn with_gate_length(mut self, gate_length: f32) -> Self {
-        self.set_gate_length(gate_length);
+        self.set(GATE_LENGTH, RtValue::F32(gate_length));
         self
     }
 
@@ -264,22 +254,6 @@ impl StepSequencer {
     pub fn with_one_shot(mut self, one_shot: bool) -> Self {
         self.set(MODE, RtValue::U32(u32::from(one_shot)));
         self
-    }
-
-    /// Sets the base MIDI note.
-    pub fn set_root_note(&mut self, root_note: u8) {
-        self.set(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
-    }
-
-    /// Sets the number of steps.
-    pub fn set_step_count(&mut self, step_count: usize) {
-        let step_count = step_count.min(MAX_STEPS as usize) as i32;
-        self.set(STEP_COUNT, RtValue::I32(step_count));
-    }
-
-    /// Sets the default gate length.
-    pub fn set_gate_length(&mut self, gate_length: f32) {
-        self.set(GATE_LENGTH, RtValue::F32(gate_length));
     }
 
     /// Sets the pattern. Allocates, and frees the one it replaces: never
@@ -312,12 +286,12 @@ impl StepSequencer {
         // chain: a decorated step 0 plays its chain on the beat.
         let bridges = match &next {
             Some(next) => next.held,
-            None => !self.one_shot && self.get_step(0).held,
+            None => !self.voice.one_shot && self.get_step(0).held,
         };
         let gate_length = if step.held {
             1.0
         } else {
-            step.gate_length.unwrap_or(self.gate_length)
+            step.gate_length.unwrap_or(self.voice.gate_length)
         };
         self.voice.start_step(StepCue {
             step,
@@ -360,7 +334,7 @@ impl StepSequencer {
         }
 
         // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.one_shot {
+        if self.finished && !self.voice.one_shot {
             self.set_finished(false);
         }
 
@@ -401,7 +375,7 @@ impl StepSequencer {
     /// ends the pattern instead.
     fn play_edge(&mut self, advances: bool) {
         if advances {
-            if self.one_shot && self.current_step + 1 >= self.step_count {
+            if self.voice.one_shot && self.current_step + 1 >= self.step_count {
                 self.finish();
                 return;
             }

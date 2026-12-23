@@ -1,11 +1,13 @@
 //! Building a step sequencer from its config.
 
-use super::controls::{GRACE_PLACEMENTS, MODES};
+use super::voice_controls::{
+    GATE_LENGTH_KEY, GRACE_DURATION_KEY, GRACE_PLACEMENT_KEY, MODE_KEY, ROOT_NOTE_KEY,
+    STEP_COUNT_KEY,
+};
 use super::*;
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::{or_warn, ConfigKey, ConfigReader};
+use crate::module_config::{ConfigKey, ConfigReader};
 use crate::payload::Shared;
-use crate::ControlSurface;
 
 /// Factory for constructing StepSequencer modules from configuration.
 ///
@@ -50,31 +52,6 @@ use crate::ControlSurface;
 pub struct StepSequencerFactory;
 
 const TYPE_ID: &str = "step_sequencer";
-const ROOT_NOTE: ConfigKey = ConfigKey::int::<u8>("root_note");
-const STEP_COUNT: ConfigKey = ConfigKey::int::<usize>("step_count");
-const GATE_LENGTH: ConfigKey = ConfigKey::float("gate_length");
-const GRACE_DURATION: ConfigKey = ConfigKey::float("grace_duration");
-pub(crate) const MODE: ConfigKey = ConfigKey::text("mode");
-pub(crate) const GRACE_PLACEMENT: ConfigKey = ConfigKey::text("grace_placement");
-
-/// Applies the choices both sequencers' configs name: `mode` and
-/// `grace_placement`. One that is not text is ignored, with a load warning.
-pub(crate) fn apply_choices(
-    reader: &ConfigReader,
-    surface: &DeclaredSurface,
-) -> Result<(), Box<dyn std::error::Error>> {
-    for (key, choices) in [(MODE, MODES), (GRACE_PLACEMENT, GRACE_PLACEMENTS)] {
-        let choice = reader.text(&key).map_err(|mut error| {
-            error.refusal.expected = format!("one of {}", choices.join(", "));
-            error
-        });
-        if let Some(text) = or_warn(choice) {
-            surface.set_control(key.key, text.into())?;
-        }
-    }
-    Ok(())
-}
-
 impl ModuleFactory for StepSequencerFactory {
     fn type_id(&self) -> &'static str {
         TYPE_ID
@@ -103,13 +80,13 @@ impl ModuleFactory for StepSequencerFactory {
     fn config_keys(&self) -> &'static [ConfigKey] {
         const {
             &[
-                ROOT_NOTE,
-                STEP_COUNT,
-                GATE_LENGTH,
-                GRACE_DURATION,
+                ROOT_NOTE_KEY,
+                STEP_COUNT_KEY,
+                GATE_LENGTH_KEY,
+                GRACE_DURATION_KEY,
                 ConfigKey::json("pattern"),
-                MODE,
-                GRACE_PLACEMENT,
+                MODE_KEY,
+                GRACE_PLACEMENT_KEY,
             ]
         }
     }
@@ -120,24 +97,17 @@ impl ModuleFactory for StepSequencerFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let root_note = reader.int::<u8>(&ROOT_NOTE)?.unwrap_or(DEFAULT_ROOT_NOTE);
-        let step_count = reader.int::<usize>(&STEP_COUNT)?.unwrap_or(DEFAULT_STEPS);
-        let gate_length = reader.float(&GATE_LENGTH)?.unwrap_or(DEFAULT_GATE_LENGTH);
-
         let pattern = parse::configured_pattern(config.get("pattern"))
             .map_err(|error| error.refused_by(&reader))?;
 
         let cells = Arc::new(ControlCells::new(controls::defaults()));
-        cells.publish(controls::ROOT_NOTE, RtValue::I32(i32::from(root_note)));
-        let step_count = step_count.min(controls::MAX_STEPS as usize) as i32;
-        cells.publish(controls::STEP_COUNT, RtValue::I32(step_count));
-        cells.publish(controls::GATE_LENGTH, RtValue::F32(gate_length));
-        if let Some(seconds) = reader.float(&GRACE_DURATION)? {
-            cells.publish(controls::GRACE_DURATION, RtValue::F32(seconds));
+        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        if let Some(count) = reader.int::<usize>(&STEP_COUNT_KEY)? {
+            let count = count.min(MAX_STEPS as usize) as i32;
+            cells.publish(STEP_COUNT, RtValue::I32(count));
         }
-        let surface = DeclaredSurface::new(controls::TABLE.clone(), cells.clone());
+        SHARED.configure(&reader, &cells, &surface)?;
         surface.show_payload("pattern", controls::pattern_json(&pattern).into());
-        apply_choices(&reader, &surface)?;
         let seq = StepSequencer::with_parts(sample_rate, cells, Shared::new(pattern));
 
         Ok(ModuleBuildResult {

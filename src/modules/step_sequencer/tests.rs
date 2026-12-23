@@ -1,3 +1,6 @@
+//! The step sequencer's own playback and controls. The voice it shares with
+//! the cell sequencer is covered in that module's `tests` and `grace_tests`.
+
 use super::*;
 use crate::music::Note;
 
@@ -160,57 +163,6 @@ fn the_edge_after_a_reset_plays_the_first_step() {
 }
 
 #[test]
-fn test_step_sequencer_held_steps_continue_active_note() {
-    let mut seq = StepSequencer::new(10)
-        .with_step_count(3)
-        .with_gate_length(0.4)
-        .with_pattern(vec![Step::note(0), Step::held(), Step::rest()]);
-
-    seq.set_input("clock", 1.0).unwrap();
-    seq.process(1);
-    let expected = Note::new(DEFAULT_ROOT_NOTE).frequency();
-    assert!((seq.get_output("frequency").unwrap() - expected).abs() < 0.01);
-    assert_eq!(seq.get_output("gate").unwrap(), 1.0);
-
-    seq.set_input("clock", 0.0).unwrap();
-    for _ in 0..3 {
-        seq.process(1);
-    }
-    assert_eq!(
-        seq.get_output("gate").unwrap(),
-        1.0,
-        "note followed by a held step should use a full-step gate"
-    );
-
-    seq.set_input("clock", 1.0).unwrap();
-    seq.process(1);
-    assert_eq!(seq.current_step(), 1);
-    assert!((seq.get_output("frequency").unwrap() - expected).abs() < 0.01);
-    assert_eq!(seq.get_output("gate").unwrap(), 1.0);
-
-    seq.set_input("clock", 0.0).unwrap();
-    seq.process(1);
-    seq.set_input("clock", 1.0).unwrap();
-    seq.process(1);
-    assert_eq!(seq.current_step(), 2);
-    assert_eq!(seq.get_output("frequency").unwrap(), 0.0);
-    assert_eq!(seq.get_output("gate").unwrap(), 0.0);
-}
-
-#[test]
-fn test_step_sequencer_contextless_held_step_is_rest() {
-    let mut seq = StepSequencer::new(44_100)
-        .with_step_count(1)
-        .with_pattern(vec![Step::held()]);
-
-    seq.set_input("clock", 1.0).unwrap();
-    seq.process(1);
-
-    assert_eq!(seq.get_output("frequency").unwrap(), 0.0);
-    assert_eq!(seq.get_output("gate").unwrap(), 0.0);
-}
-
-#[test]
 fn test_step_sequencer_repeated_notes_retrigger() {
     let mut seq = StepSequencer::new(10)
         .with_step_count(2)
@@ -370,89 +322,6 @@ pub(super) fn pulse(seq: &mut StepSequencer) {
     seq.process(1);
 }
 
-// Grace chains. The voice both sequencers share is covered in the cell
-// sequencer's `grace_tests`.
-
-#[test]
-fn test_grace_before_beat_two_attacks() {
-    // Sample rate 1000 so the default 60 ms grace is 60 samples.
-    let mut seq = StepSequencer::new(1000)
-        .with_step_count(4)
-        .with_pattern(vec![
-            Step::note(0),
-            Step::rest(),
-            Step::note_with_grace(10, &[8]),
-            Step::rest(),
-        ]);
-
-    let mut stream: Vec<(f32, f32)> = Vec::new();
-    for _ in 0..4 {
-        for s in 0..200 {
-            let gate_in = if s < 2 { 1.0 } else { 0.0 };
-            seq.set_input("clock", gate_in).unwrap();
-            seq.process(1);
-            stream.push((
-                seq.get_output("frequency").unwrap(),
-                seq.get_output("gate").unwrap(),
-            ));
-        }
-    }
-
-    let mut onsets = Vec::new();
-    for t in 300..600 {
-        if stream[t].1 > 0.5 && stream[t - 1].1 <= 0.5 {
-            onsets.push(t);
-        }
-    }
-    assert_eq!(onsets.len(), 2, "grace + principal, got {:?}", onsets);
-    assert_eq!(onsets[1], 400, "principal stays on the grid");
-    let grace_freq = Note::new((DEFAULT_ROOT_NOTE as i16 + 8) as u8).frequency();
-    let principal_freq = Note::new((DEFAULT_ROOT_NOTE as i16 + 10) as u8).frequency();
-    assert!((stream[onsets[0]].0 - grace_freq).abs() < 0.01);
-    assert!((stream[onsets[1] + 5].0 - principal_freq).abs() < 0.01);
-}
-
-#[test]
-fn test_grace_placement_control_on_beat() {
-    let mut seq = StepSequencer::new(1000)
-        .with_step_count(2)
-        .with_pattern(vec![Step::note(0), Step::note_with_grace(10, &[8])]);
-    seq.set_control("grace_placement", 1.0).unwrap();
-
-    let mut stream: Vec<(f32, f32)> = Vec::new();
-    for _ in 0..3 {
-        for s in 0..200 {
-            let gate_in = if s < 2 { 1.0 } else { 0.0 };
-            seq.set_input("clock", gate_in).unwrap();
-            seq.process(1);
-            stream.push((
-                seq.get_output("frequency").unwrap(),
-                seq.get_output("gate").unwrap(),
-            ));
-        }
-    }
-
-    // Decorated step's edge is t = 200: chain at the edge, principal ~60
-    // samples later.
-    let mut onsets = Vec::new();
-    for t in 195..400 {
-        if stream[t].1 > 0.5 && stream[t - 1].1 <= 0.5 {
-            onsets.push(t);
-        }
-    }
-    assert_eq!(onsets.len(), 2, "got {:?}", onsets);
-    // The chain starts at the edge (one sample later when the previous
-    // step's over-estimated cold-start gate forces a retrigger dip).
-    assert!((200..=201).contains(&onsets[0]), "got {}", onsets[0]);
-    assert!(
-        (255..271).contains(&onsets[1]),
-        "principal is delayed by the grace duration, got {}",
-        onsets[1]
-    );
-    let grace_freq = Note::new((DEFAULT_ROOT_NOTE as i16 + 8) as u8).frequency();
-    assert!((stream[onsets[0]].0 - grace_freq).abs() < 0.01);
-}
-
 #[test]
 fn grace_duration_is_configured_in_seconds_and_clamped() {
     let build = |config: serde_json::Value| number(&surface_of(config), "grace_duration");
@@ -463,34 +332,4 @@ fn grace_duration_is_configured_in_seconds_and_clamped() {
         build(serde_json::json!({ "grace_duration": 0.0001 })),
         0.005
     );
-}
-
-/// An over-estimated
-/// first step must not swallow the retrigger of a note on step 1.
-#[test]
-fn first_step_overrun_still_retriggers_next_note() {
-    let mut seq = StepSequencer::new(1000)
-        .with_step_count(4)
-        .with_gate_length(0.95)
-        .with_pattern(vec![
-            Step::note(0),
-            Step::note(5),
-            Step::rest(),
-            Step::rest(),
-        ]);
-
-    let mut rising_edges = 0;
-    let mut last_gate = 0.0;
-    for sample in 0..400 {
-        let clock = if sample % 100 < 50 { 1.0 } else { 0.0 };
-        seq.set_input("clock", clock).unwrap();
-        seq.process(1);
-        let gate = seq.get_output("gate").unwrap();
-        if gate > 0.5 && last_gate <= 0.5 {
-            rising_edges += 1;
-        }
-        last_gate = gate;
-    }
-
-    assert_eq!(rising_edges, 2);
 }

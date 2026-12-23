@@ -1,6 +1,7 @@
 //! The `velocity` output: the latest attack's velocity, moving only on the
 //! sample the gate rises.
 
+use super::controls::GRACE_PLACEMENT;
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::music::Note;

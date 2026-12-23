@@ -11,6 +11,13 @@ fn position(names: &[&str], port: &str) -> Option<usize> {
     names.iter().position(|name| *name == port)
 }
 
+/// Whether a gate or trigger input rises: high now, and low on the sample
+/// before.
+#[inline]
+pub(crate) fn rises(now: f32, before: f32) -> bool {
+    now > 0.5 && before <= 0.5
+}
+
 /// A module's input blocks, and which of them something is connected to.
 pub(crate) struct InputPorts<const N: usize> {
     names: &'static [&'static str; N],
@@ -118,6 +125,13 @@ mod tests {
         assert_eq!(inputs.at(1, 3), 2.0, "past the end is the last port");
         let error = inputs.set("gate", 1.0).unwrap_err();
         assert_eq!(error, "Unknown input port: gate");
+    }
+
+    #[test]
+    fn an_input_rises_from_at_most_a_half_to_above_it() {
+        assert!(rises(1.0, 0.0) && rises(0.51, 0.5));
+        assert!(!rises(0.5, 0.0) && !rises(1.0, 0.51));
+        assert!(!rises(f32::NAN, 0.0) && !rises(1.0, f32::NAN));
     }
 
     #[test]
