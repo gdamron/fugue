@@ -11,8 +11,11 @@ use fugue::{ControlValue, Invention, InventionBuilder, RunningInvention};
 
 #[path = "support/pump.rs"]
 mod pump;
+#[path = "support/signal.rs"]
+mod signal;
 
 use pump::{Pump, RATE};
+use signal::peak;
 
 const VOICE_DEVELOPMENT: &str = r#"{
     "version": "1.0.0",
@@ -247,6 +250,62 @@ fn removed_module_disappears_from_the_document() {
 
     assert!(document.modules.iter().all(|module| module.id != "lead"));
     assert!(document.connections.is_empty());
+}
+
+/// Saves the running piece, and starts what was saved in a new session.
+fn saved_and_started(running: &RunningInvention, dir: &Path) -> (RunningInvention, Pump) {
+    let saved = dir.join("saved.json");
+    let document = running.document_to_save().expect("document retained");
+    document.save_to_file(&saved).unwrap();
+    start_from_file(&saved)
+}
+
+#[test]
+fn a_disconnected_cable_stays_out_of_the_saved_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    let piece = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "lead", "type": "oscillator" }, { "id": "dac", "type": "dac" }],
+        "connections": [
+            { "from": "lead", "from_port": "audio", "to": "dac", "to_port": "audio" }
+        ]
+    });
+    let (running, pump) = pump::play(serde_json::from_value(piece).unwrap());
+    assert!(peak(&pump.left(20)) > 0.1, "the oscillator plays");
+
+    running.disconnect("lead", "audio", "dac", "audio").unwrap();
+    let (reloaded, pump) = saved_and_started(&running, dir.path());
+    let snapshot = reloaded.full_snapshot();
+    assert_eq!(snapshot.modules.len(), 2);
+    assert!(snapshot.connections.is_empty());
+    assert_eq!(peak(&pump.left(20)), 0.0);
+    running.stop();
+    reloaded.stop();
+}
+
+#[test]
+fn a_swapped_module_is_saved_with_the_cables_it_kept() {
+    let config = serde_json::json!({ "frequency": 330.0 });
+    for keep in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (running, _pump) = start_from_file(&invention_with_path_development(dir.path()));
+        running
+            .swap_module("lead", "oscillator", &config, keep)
+            .unwrap();
+        let (reloaded, pump) = saved_and_started(&running, dir.path());
+
+        let snapshot = reloaded.full_snapshot();
+        let lead = (snapshot.modules.iter().find(|m| m.info.id == "lead")).unwrap();
+        assert_eq!(lead.info.module_type, "oscillator", "cables kept: {keep}");
+        assert_eq!(
+            reloaded.get_control("lead", "frequency").unwrap(),
+            ControlValue::Number(330.0)
+        );
+        assert_eq!(snapshot.connections.len(), usize::from(keep));
+        assert_eq!(peak(&pump.left(20)) > 0.1, keep, "cables kept: {keep}");
+        running.stop();
+        reloaded.stop();
+    }
 }
 
 #[test]
