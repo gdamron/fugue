@@ -25,6 +25,22 @@ thread_local! {
 /// Allocations [`foreign_frees`] can tell apart.
 const OWN_CAPACITY: usize = 64;
 
+/// Sets a thread's flag until dropped, a panic included.
+struct Flagged(&'static std::thread::LocalKey<Cell<bool>>);
+
+impl Flagged {
+    fn set(flag: &'static std::thread::LocalKey<Cell<bool>>) -> Self {
+        flag.with(|flag| flag.set(true));
+        Self(flag)
+    }
+}
+
+impl Drop for Flagged {
+    fn drop(&mut self) {
+        self.0.with(|flag| flag.set(false));
+    }
+}
+
 fn note(counter: &'static std::thread::LocalKey<Cell<usize>>) {
     if TRACKING.try_with(Cell::get).unwrap_or(false) {
         let _ = counter.try_with(|count| count.set(count.get() + 1));
@@ -105,9 +121,9 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 pub(crate) fn allocator_events<R>(f: impl FnOnce() -> R) -> (R, usize, usize) {
     ALLOCS.with(|count| count.set(0));
     FREES.with(|count| count.set(0));
-    TRACKING.with(|tracking| tracking.set(true));
+    let tracking = Flagged::set(&TRACKING);
     let result = f();
-    TRACKING.with(|tracking| tracking.set(false));
+    drop(tracking);
     (result, ALLOCS.with(Cell::get), FREES.with(Cell::get))
 }
 
@@ -122,9 +138,9 @@ pub(crate) fn allocator_events<R>(f: impl FnOnce() -> R) -> (R, usize, usize) {
 pub(crate) fn foreign_frees<R>(f: impl FnOnce() -> R) -> (R, usize) {
     OWN_COUNT.with(|count| count.set(0));
     FOREIGN.with(|foreign| foreign.set(0));
-    WATCHING.with(|watching| watching.set(true));
+    let watching = Flagged::set(&WATCHING);
     let result = f();
-    WATCHING.with(|watching| watching.set(false));
+    drop(watching);
     let own = OWN_COUNT.with(Cell::get);
     assert!(
         own <= OWN_CAPACITY,

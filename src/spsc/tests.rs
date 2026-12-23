@@ -3,42 +3,63 @@
 //! releases its slot exactly once even when it unwinds.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
 use super::{Consumer, Producer, Ring};
 use crate::alloc_counter::allocator_events;
+use crate::test_support::ledger::Ledger;
 
-/// Records which thread drops each [`Tracked`] value, in order.
-#[derive(Clone, Default)]
-struct Ledger(Arc<Mutex<Vec<(usize, ThreadId)>>>);
-
-impl Ledger {
-    fn value(&self, id: usize) -> Tracked {
-        Tracked {
-            id,
-            ledger: self.clone(),
-        }
-    }
-
-    fn drops(&self) -> Vec<(usize, ThreadId)> {
-        self.0.lock().unwrap().clone()
-    }
-
-    fn dropped_ids(&self) -> Vec<usize> {
-        self.drops().into_iter().map(|(id, _)| id).collect()
-    }
+/// Pushes `values` in order from one thread while another takes them with
+/// `pop`, handing `check` each and how many came before it, until none is
+/// left. Returns the popping thread. Either side failing ends the other.
+fn transfer<T: Send>(
+    mut producer: Producer<T>,
+    values: impl Iterator<Item = T> + Send,
+    mut pop: impl FnMut() -> Option<T> + Send,
+    mut check: impl FnMut(usize, T) + Send,
+) -> ThreadId {
+    let popping = AtomicBool::new(true);
+    thread::scope(|scope| {
+        let popping = &popping;
+        let pushing = scope.spawn(move || {
+            for mut value in values {
+                while let Err(back) = producer.push(value) {
+                    if !popping.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    value = back;
+                    thread::yield_now();
+                }
+            }
+        });
+        let popper = scope.spawn(move || {
+            let _done = OnDrop(|| popping.store(false, Ordering::Relaxed));
+            let mut taken = 0;
+            loop {
+                // Read before the pop, so a last value is never missed.
+                let pushed = pushing.is_finished();
+                match pop() {
+                    Some(value) => {
+                        check(taken, value);
+                        taken += 1;
+                    }
+                    None if pushed => return thread::current().id(),
+                    None => thread::yield_now(),
+                }
+            }
+        });
+        popper.join().unwrap()
+    })
 }
 
-struct Tracked {
-    id: usize,
-    ledger: Ledger,
-}
+/// Runs its closure when dropped, on a panic too.
+struct OnDrop<F: Fn()>(F);
 
-impl Drop for Tracked {
+impl<F: Fn()> Drop for OnDrop<F> {
     fn drop(&mut self) {
-        let dropper = thread::current().id();
-        self.ledger.0.lock().unwrap().push((self.id, dropper));
+        (self.0)();
     }
 }
 
@@ -47,34 +68,16 @@ fn moves_every_value_once_in_order_across_threads() {
     const COUNT: usize = if cfg!(miri) { 200 } else { 20_000 };
     let ledger = Ledger::default();
     let ring = Ring::with_capacity(4);
-    let mut producer = Producer::claim(Arc::clone(&ring));
-    let consumer = thread::scope(|scope| {
-        scope.spawn(|| {
-            for id in 0..COUNT {
-                let mut value = ledger.value(id);
-                while let Err(back) = producer.push(value) {
-                    value = back;
-                    thread::yield_now();
-                }
-            }
-        });
-        scope
-            .spawn(|| {
-                let mut next = 0;
-                while next < COUNT {
-                    match ring.pop() {
-                        Some(value) => {
-                            assert_eq!(value.id, next);
-                            next += 1;
-                        }
-                        None => thread::yield_now(),
-                    }
-                }
-                thread::current().id()
-            })
-            .join()
-            .unwrap()
-    });
+    let producer = Producer::claim(Arc::clone(&ring));
+    let values = (0..COUNT).map(|id| ledger.value(id));
+    let consumer = transfer(
+        producer,
+        values,
+        || ring.pop(),
+        |n, value| {
+            assert_eq!(value.id, n);
+        },
+    );
     assert!(ring.pop().is_none());
     let drops = ledger.drops();
     assert_eq!(drops.len(), COUNT);
@@ -166,31 +169,19 @@ fn a_pop_that_unwinds_releases_its_slot_once() {
 fn a_claimed_consumer_moves_every_value_once_in_order_across_threads() {
     const COUNT: usize = if cfg!(miri) { 200 } else { 20_000 };
     let ring = Ring::with_capacity(4);
-    let mut producer = Producer::claim(Arc::clone(&ring));
+    let producer = Producer::claim(Arc::clone(&ring));
     let mut consumer = Consumer::claim(Arc::clone(&ring));
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            for id in 0..COUNT {
-                let mut value = id;
-                while let Err(back) = producer.push(value) {
-                    value = back;
-                    thread::yield_now();
-                }
-            }
-        });
-        scope.spawn(|| {
-            let mut next = 0;
-            while next < COUNT {
-                match consumer.pop() {
-                    Some(value) => {
-                        assert_eq!(value, next);
-                        next += 1;
-                    }
-                    None => thread::yield_now(),
-                }
-            }
-        });
-    });
+    let mut taken = 0;
+    transfer(
+        producer,
+        0..COUNT,
+        || consumer.pop(),
+        |n, value| {
+            assert_eq!(value, n);
+            taken += 1;
+        },
+    );
+    assert_eq!(taken, COUNT);
     assert_eq!(consumer.pop(), None);
 }
 
