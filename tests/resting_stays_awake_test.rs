@@ -7,11 +7,12 @@
 #[path = "support/resting.rs"]
 mod resting;
 
-use fugue::{InputBounds, Invention, ModuleRegistry, Skip, Unbounded};
+use fugue::{InputBounds, ModuleRegistry, Skip, Unbounded};
 use serde_json::{json, Value};
 
 use resting::{
-    assert_same, block_at, blocks_rested, engine, render, render_with, tone, wire, BLOCK, RATE,
+    assert_same, block_at, blocks_rested, engine, piece, render, render_with, tone, wire, BLOCK,
+    RATE,
 };
 
 /// How long each piece renders.
@@ -63,36 +64,10 @@ fn beside(modules: Vec<Value>, wires: &[(&str, &str)]) -> Value {
     voice(modules, &all)
 }
 
-/// Four voices of `voice`, a 0.2 s note every two seconds.
-fn piece(voice: Value) -> Invention {
-    let mut pattern = vec![json!({ "note": null }); 8];
-    pattern[0] = json!({ "note": 0 });
-    let pitched = voice["inputs"].as_array().unwrap().len() > 1;
-    let mut connections = vec![
-        wire("clock.beat_x2", "seq.clock"),
-        wire("seq.gate", "voices.gate"),
-        wire("voices.audio", "dac.audio_left"),
-    ];
-    if pitched {
-        connections.push(wire("seq.frequency", "voices.frequency"));
-    }
-    let piece = json!({ "version": "1.0.0",
-        "developments": [{ "name": "held", "definition": voice }],
-        "modules": [
-            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
-            { "id": "seq", "type": "step_sequencer", "config": { "root_note": 60,
-                "step_count": 8, "gate_length": 0.4, "pattern": pattern } },
-            { "id": "voices", "type": "held", "config": { "voice_count": 4 } },
-            { "id": "dac", "type": "dac" }
-        ],
-        "connections": connections });
-    Invention::from_json(&piece.to_string()).unwrap()
-}
-
 /// `voice` sounds above `floor`, never rests, and renders the same
 /// resting on and off.
 fn stays_awake(name: &str, voice: Value, floor: f32) {
-    let piece = piece(voice);
+    let piece = piece(voice, 2, &[0]);
     let (off, _) = render(&piece, false, SECONDS);
     let (on, rested) = render(&piece, true, SECONDS);
     assert!(off.iter().any(|&x| x.abs() > floor), "{name} sounds");
@@ -194,7 +169,7 @@ fn an_engine_never_told_rests_sample_and_oscillator_voices() {
     );
     let sine = beside(vec![], &[]);
     for (name, voice) in [("sample", sampled), ("oscillator", sine)] {
-        let piece = piece(voice);
+        let piece = piece(voice, 2, &[0]);
         let (untold, rested) = render_with(engine(), &piece, SECONDS);
         let (off, _) = render(&piece, false, SECONDS);
         assert!(
