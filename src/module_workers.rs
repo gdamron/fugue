@@ -1,6 +1,6 @@
 //! The background threads that serve modules, one for each module id.
 
-use std::collections::HashMap;
+use std::collections::hash_map::{Entry, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
@@ -32,11 +32,16 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
         module_id: String,
         run: impl FnOnce(Receiver<Command>) + Send + 'static,
     ) {
-        self.stop(&module_id);
-        let (commands, received) = mpsc::channel();
-        let thread = thread::spawn(move || run(received));
-        let worker = Worker { commands, thread };
-        self.workers.lock().unwrap().insert(module_id, worker);
+        loop {
+            self.stop(&module_id);
+            // Another start may have taken the place meanwhile.
+            if let Entry::Vacant(place) = self.workers.lock().unwrap().entry(module_id.clone()) {
+                let (commands, received) = mpsc::channel();
+                let thread = thread::spawn(move || run(received));
+                place.insert(Worker { commands, thread });
+                return;
+            }
+        }
     }
 
     /// Sends `command` to `module_id`'s worker, if it has one.
@@ -67,5 +72,44 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
     #[cfg(test)]
     pub(crate) fn running(&self) -> usize {
         self.workers.lock().unwrap().len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::test_support::WAIT_TIMEOUT;
+
+    #[test]
+    fn a_worker_started_while_another_start_waits_ends_before_it_is_replaced() {
+        let workers = ModuleWorkers::<Infallible>::default();
+        let id = || "module".to_string();
+        let (ending, ended) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        workers.start(id(), move |stopped| {
+            let _ = stopped.recv();
+            ending.send(()).unwrap();
+            let _ = released.recv();
+        });
+        let (starting, started) = mpsc::channel();
+        let (overlapping, overlap) = mpsc::channel();
+        thread::scope(|scope| {
+            // Waits for the first worker to end.
+            scope.spawn(|| workers.start(id(), move |_| starting.send(()).unwrap()));
+            ended.recv_timeout(WAIT_TIMEOUT).unwrap();
+            workers.start(id(), move |stopped| {
+                let _ = stopped.recv();
+                // Long enough for a worker running beside this one to say so.
+                let beside = started.recv_timeout(Duration::from_millis(200));
+                overlapping.send(beside.is_ok()).unwrap();
+            });
+            drop(release);
+        });
+        assert_eq!(overlap.recv_timeout(WAIT_TIMEOUT), Ok(false));
+        workers.stop_all();
+        assert_eq!(workers.running(), 0);
     }
 }
