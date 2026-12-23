@@ -1,86 +1,28 @@
-//! A note preview lists what the piece plays live: the notes a threaded
-//! backend's audio thread reports through `take_notes`, drained as the
-//! daemon's `get_notes` drains them, are the preview's notes for the same
-//! bars, frame for frame.
+//! A note preview lists what the piece plays live: the notes its audio
+//! callback reports through `take_notes`, drained as the daemon's `get_notes`
+//! drains them, are the preview's notes for the same bars, frame for frame.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+#[path = "support/pump.rs"]
+mod pump;
 
-use fugue::{AudioBackend, InventionBuilder, NoteChange, NotePreview};
+use fugue::{InventionBuilder, NoteChange, NotePreview};
 use serde_json::Value;
 
-const SAMPLE_RATE: u32 = 44_100;
+use pump::{BLOCK, RATE as SAMPLE_RATE};
 
-/// A device stand-in rendering 64-frame blocks on its own thread, up to
-/// the frames the test allows, so the note ring never overflows between
-/// two drains.
-struct Device {
-    allowed: Arc<AtomicU64>,
-    rendered: Arc<AtomicU64>,
-    running: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl AudioBackend for Device {
-    fn sample_rate(&self) -> u32 {
-        SAMPLE_RATE
-    }
-
-    fn start(
-        &mut self,
-        mut render: Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let (allowed, rendered, running) = (
-            self.allowed.clone(),
-            self.rendered.clone(),
-            self.running.clone(),
-        );
-        running.store(true, Ordering::SeqCst);
-        self.worker = Some(thread::spawn(move || {
-            let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
-            while running.load(Ordering::SeqCst) {
-                if rendered.load(Ordering::SeqCst) + 64 <= allowed.load(Ordering::SeqCst) {
-                    render(&mut left, &mut right);
-                    rendered.fetch_add(64, Ordering::SeqCst);
-                } else {
-                    thread::sleep(Duration::from_micros(200));
-                }
-            }
-        }));
-        Ok(())
-    }
-
-    fn stop(&mut self) {
-        self.running.store(false, Ordering::SeqCst);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-/// The notes a live run of `document` plays in its first `frames` frames,
+/// The notes a live run of `document` plays in at least its first `frames` frames,
 /// as `take_notes` pairs them: each note once, with its end when it ended.
 fn live_notes(document: &str, seed: u64, frames: u64) -> Vec<NoteChange> {
-    // The device renders whole blocks.
-    let frames = frames.div_ceil(64) * 64;
     let invention = serde_json::from_str(document).unwrap();
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
         .with_seed(seed)
         .build(invention)
         .unwrap();
-    let allowed = Arc::new(AtomicU64::new(0));
-    let rendered = Arc::new(AtomicU64::new(0));
-    let device = Device {
-        allowed: allowed.clone(),
-        rendered: rendered.clone(),
-        running: Arc::new(AtomicBool::new(false)),
-        worker: None,
-    };
-    let running = runtime.start_without_hosts(device).unwrap();
+    let (running, pump) = pump::start(runtime);
     let mut notes: Vec<NoteChange> = Vec::new();
-    let drain = |notes: &mut Vec<NoteChange>| {
+    // Drained every 64 blocks, so the note ring never overflows.
+    for _ in 0..frames.div_ceil(64 * BLOCK as u64) {
+        pump.render(64);
         let changes = running.take_notes();
         assert_eq!(changes.missed, 0, "the live ring overflowed");
         for change in changes.notes {
@@ -92,16 +34,7 @@ fn live_notes(document: &str, seed: u64, frames: u64) -> Vec<NoteChange> {
                 None => notes.push(change),
             }
         }
-    };
-    while rendered.load(Ordering::SeqCst) < frames {
-        let next = (allowed.load(Ordering::SeqCst) + 4096).min(frames);
-        allowed.store(next, Ordering::SeqCst);
-        while rendered.load(Ordering::SeqCst) + 64 <= next {
-            thread::sleep(Duration::from_micros(200));
-        }
-        drain(&mut notes);
     }
-    drain(&mut notes);
     running.stop();
     notes
 }
