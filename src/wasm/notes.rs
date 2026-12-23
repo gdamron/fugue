@@ -6,7 +6,7 @@
 use js_sys::Float64Array;
 use wasm_bindgen::prelude::*;
 
-use super::WasmFugueEngine;
+use super::{js_error, to_json, WasmFugueEngine};
 use crate::{PlayedNotes, NOTE_WORDS_LEN};
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -87,6 +87,7 @@ impl WasmPlayedNotes {
     }
 
     #[wasm_bindgen(js_name = namesKnown)]
+    /// How many ids it has been given names for.
     pub fn names_known(&self) -> usize {
         self.inner.names_known()
     }
@@ -101,9 +102,7 @@ impl WasmPlayedNotes {
     /// Takes one drain's words. Throws, taking nothing, on words it cannot
     /// read or that name ids it has no names for.
     pub fn feed(&mut self, words: &[f64]) -> Result<(), JsValue> {
-        self.inner
-            .feed(words)
-            .map_err(|error| JsValue::from_str(&error))
+        self.inner.feed(words).map_err(js_error)
     }
 
     /// One module's notes changed after `after` (none or 0: every one
@@ -117,6 +116,6 @@ impl WasmPlayedNotes {
     ) -> Result<String, JsValue> {
         let after = after.map(|after| after.max(0.0) as u64);
         let page = self.inner.page(module_id, after, sample_rate);
-        serde_json::to_string(&page).map_err(|error| JsValue::from_str(&error.to_string()))
+        to_json(&page)
     }
 }

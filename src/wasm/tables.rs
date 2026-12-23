@@ -8,7 +8,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::WasmFugueEngine;
+use super::{js_error, WasmFugueEngine};
 use crate::lookup_tables;
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -41,7 +41,7 @@ impl WasmFugueEngine {
     /// are not as many as the tables take. The values are copied into this
     /// instance's memory once, and the largest table keeps that copy.
     pub fn provide_tables(values: Vec<f32>) -> Result<(), JsValue> {
-        lookup_tables::provide(values).map_err(|err| JsValue::from_str(&err.to_string()))
+        lookup_tables::provide(values).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = readyTables)]

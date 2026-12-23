@@ -5,8 +5,8 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::{rpc_error_value, WasmFugueEngine};
-use crate::rpc::{RpcCommand, RpcError, RpcErrorCode, RuntimeRevision};
+use super::{invalid, rpc_error_value, WasmFugueEngine};
+use crate::rpc::{RpcCommand, RpcError, RuntimeRevision};
 use crate::ControlWrite;
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -71,8 +71,4 @@ impl WasmFugueEngine {
         (current.check(expected.as_ref()))
             .map_err(|conflict| rpc_error_value(&RpcError::revision_conflict(conflict)))
     }
-}
-
-fn invalid(message: String) -> JsValue {
-    rpc_error_value(&RpcError::new(RpcErrorCode::InvalidRequest, message))
 }
