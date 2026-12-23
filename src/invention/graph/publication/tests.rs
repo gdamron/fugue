@@ -431,6 +431,42 @@ fn a_fallback_install_keeps_inputs_only_when_its_remap_vouches_for_them() {
 }
 
 #[test]
+fn a_payload_for_a_kept_module_that_is_not_running_goes_back_unfreed() {
+    let ghost = || {
+        let mut next = publication(
+            vec![
+                ("ghost", Next::Survivor("oscillator")),
+                ("dac", Next::Survivor("dac")),
+            ],
+            vec![],
+        );
+        let payload = Payload::owned(Box::new([0.0f32; 16]));
+        let control = crate::control_request::ControlIndex(0);
+        next.handovers
+            .push(Handover::with_requests(0, control, payload));
+        next
+    };
+    let waits = |next: &Publication| {
+        let handover = &next.handovers[0];
+        handover.payload.is_some() && handover.replaced.is_none()
+    };
+
+    // The handover alone: the block that installs it recompiles, which
+    // touches the allocator of itself.
+    let mut graph = base_graph();
+    let mut next = ghost();
+    let ((), allocs, frees) = allocator_events(|| graph.hand_over_with_requests(&mut next));
+    assert_eq!((allocs, frees), (0, 0));
+    assert!(waits(&next));
+
+    // Through that block, it comes back in the retired publication.
+    let ends = link(&mut graph, 4);
+    ends.publish(ghost());
+    render(&mut graph, 1);
+    assert!(waits(&ends.retired.pop().unwrap()));
+}
+
+#[test]
 fn queued_input_writes_reach_the_module() {
     let mut graph = base_graph();
     let mut ends = link(&mut graph, 4);
