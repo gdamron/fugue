@@ -1,5 +1,5 @@
-//! Captures a best-effort build fingerprint (git commit + working-tree
-//! dirtiness) for the runtime daemon identity handshake.
+//! Captures a best-effort build fingerprint (git commit + whether the
+//! sources differ from it) for the runtime daemon identity handshake.
 //!
 //! The fingerprint lets a connecting client tell a stale daemon apart from a
 //! matching one even when the wire schema is unchanged — the exact footgun where
@@ -16,17 +16,26 @@
 
 use std::process::Command;
 
+/// What is compiled into the library: what the dirtiness is that of.
+const SOURCES: [&str; 4] = ["src", "wit", "Cargo.toml", "build.rs"];
+
 fn main() {
-    // Re-run whenever HEAD moves so a fresh commit refreshes the fingerprint.
-    println!("cargo:rerun-if-changed=../.git/HEAD");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    for path in SOURCES {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    // A checkout moves HEAD; a commit on a branch, only HEAD's log. Asked of
+    // git, as a worktree keeps its own.
+    for name in ["HEAD", "logs/HEAD"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
 
     if let Some(sha) = git(&["rev-parse", "--short=12", "HEAD"]) {
         println!("cargo:rustc-env=FUGUE_GIT_SHA={sha}");
     }
-    // Cargo marks a git dependency's checkout complete with an untracked
-    // `.cargo-ok`; counting it would report every dependent build as dirty.
-    if let Some(status) = git(&["status", "--porcelain", "--", ":(exclude).cargo-ok"]) {
+    let status = [&["status", "--porcelain", "--"][..], &SOURCES].concat();
+    if let Some(status) = git(&status) {
         let dirty = if status.is_empty() { "0" } else { "1" };
         println!("cargo:rustc-env=FUGUE_GIT_DIRTY={dirty}");
     }
