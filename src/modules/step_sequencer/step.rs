@@ -63,7 +63,7 @@ impl GraceChain {
 }
 
 /// A single step in the sequencer pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     /// Note offset from root_note. None = rest (no note).
     pub note: Option<i8>,

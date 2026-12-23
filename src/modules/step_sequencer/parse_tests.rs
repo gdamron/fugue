@@ -140,8 +140,8 @@ fn pattern_numbers_are_refused_with_their_path() {
 fn pattern_reads_as_an_array_or_as_the_json_text_of_one() {
     let array = pattern_of(serde_json::json!({ "pattern": [{ "note": 0 }, null, 7] })).unwrap();
     let text = pattern_of(serde_json::json!({ "pattern": r#"[{"note": 0}, null, 7]"# })).unwrap();
-    assert_eq!(format!("{array:?}"), format!("{text:?}"));
-    assert_eq!(array.len(), 3);
+    assert_eq!(array, [Step::note(0), Step::rest(), Step::note(7)]);
+    assert_eq!(array, text);
 }
 
 #[test]
