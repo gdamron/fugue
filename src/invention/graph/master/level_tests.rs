@@ -14,10 +14,13 @@ fn drain(observers: &MasterObservers) -> MasterLevels {
 }
 
 /// Observing is the audio thread's work: no allocation or free, and no
-/// lock, so a sampler holding the drain lock cannot hold it up.
+/// lock, so a sampler holding the drain lock cannot hold it up, nor a
+/// spectrum reader that never reads.
 #[test]
 fn observing_neither_allocates_nor_waits_for_the_sampler() {
     let observers = MasterObservers::live();
+    #[cfg(feature = "spectrogram")]
+    let _reader = observers.spectrum.as_ref().unwrap().reader();
     let block = vec![0.5f32; FRAMES];
     let held = observers.levels.drain.lock().unwrap();
     let ((), allocs, frees) =
@@ -158,4 +161,47 @@ fn draining_on_the_audio_thread_is_refused() {
     let observers = MasterObservers::live();
     let _audio_thread = crate::audio_thread::AudioThreadScope::enter();
     drain(&observers);
+}
+
+/// Prints what the observers cost the audio thread a block, idle and with a
+/// spectrum reader attached that never reads: the writer keeps overwriting.
+///
+/// ```text
+/// cargo test --release --lib observing_costs -- --ignored --nocapture
+/// ```
+///
+/// Each figure is the cheapest of many short batches, so a batch a loaded
+/// machine preempted does not count against the observers.
+#[test]
+#[ignore = "a measurement to read, not a check"]
+fn observing_costs() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const BATCHES: u32 = 200;
+    const BLOCKS_PER_BATCH: u32 = 100;
+    let left: Vec<f32> = (0..FRAMES).map(|i| (i as f32 * 0.01).sin()).collect();
+    let right: Vec<f32> = (0..FRAMES).map(|i| (i as f32 * 0.013).cos()).collect();
+    let per_block = |observers: &MasterObservers| {
+        (0..BATCHES)
+            .map(|_| {
+                let start = Instant::now();
+                for _ in 0..BLOCKS_PER_BATCH {
+                    observe(observers, black_box(&left), black_box(&right), 0);
+                }
+                start.elapsed() / BLOCKS_PER_BATCH
+            })
+            .min()
+            .unwrap()
+    };
+
+    let observers = MasterObservers::live();
+    let idle = per_block(&observers);
+    eprintln!("master observers, a {FRAMES}-frame block: idle {idle:?}");
+    #[cfg(feature = "spectrogram")]
+    {
+        let _reader = observers.spectrum.as_ref().unwrap().reader();
+        let read = per_block(&observers);
+        eprintln!("with a spectrum reader {read:?}");
+    }
 }

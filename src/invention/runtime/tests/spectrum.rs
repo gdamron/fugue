@@ -1,10 +1,11 @@
 //! The master spectrum tap, end to end through a running invention.
 
 use super::*;
+use crate::invention::manual_backend::{start_manual, Pump};
 use crate::rpc::{SpectrogramEncoding, SpectrogramMagnitudes};
 use crate::spectrum::{SpectrumAnalyzer, SpectrumConfig};
 
-fn running_sine() -> RunningInvention {
+fn running_sine() -> (RunningInvention, Pump) {
     let invention = Invention::from_json(
         r#"{
             "version": "1.0.0",
@@ -19,14 +20,12 @@ fn running_sine() -> RunningInvention {
     )
     .unwrap();
     let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    runtime
-        .start_with_backend(TickBackend::new(48_000))
-        .unwrap()
+    start_manual(runtime)
 }
 
 #[test]
 fn spectrum_reader_hears_the_master_output() {
-    let running = running_sine();
+    let (running, pump) = running_sine();
     assert!(
         !running.spectrum_collecting(),
         "collection stays off until asked for"
@@ -38,19 +37,13 @@ fn spectrum_reader_hears_the_master_output() {
         "a reader turns collection on"
     );
 
+    let played = pump.render(16);
     let mut out = vec![0.0; 4_096];
-    let mut loudest = 0.0f32;
-    for _ in 0..40 {
-        thread::sleep(Duration::from_millis(25));
-        let read = reader.read(&mut out);
-        loudest = out[..read.count]
-            .iter()
-            .fold(loudest, |peak, sample| peak.max(sample.abs()));
-        if loudest > 0.1 {
-            break;
-        }
-    }
-    assert!(loudest > 0.1, "the tap carried only {loudest} of a sine");
+    let read = reader.read(&mut out);
+    let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    assert_eq!(read.count, played.len());
+    assert!(peak(&played) > 0.1);
+    assert_eq!(peak(&out[..read.count]), peak(&played));
 
     drop(reader);
     assert!(
@@ -62,7 +55,7 @@ fn spectrum_reader_hears_the_master_output() {
 
 #[test]
 fn an_analyser_finds_the_tone_in_the_master_output() {
-    let running = running_sine();
+    let (running, pump) = running_sine();
     let config = SpectrumConfig {
         fft_size: 2048,
         hop_size: 1024,
@@ -73,15 +66,12 @@ fn an_analyser_finds_the_tone_in_the_master_output() {
     let mut analyzer =
         SpectrumAnalyzer::new(running.spectrum_reader(), 48_000, "master:1", config).unwrap();
 
-    // Let the audio worker render enough blocks to fill several frames.
+    // Enough blocks to fill several frames.
     let mut tile = None;
-    for _ in 0..40 {
-        thread::sleep(Duration::from_millis(25));
+    for _ in 0..16 {
+        pump.render(16);
         while let Some(next) = analyzer.poll() {
             tile = Some(next);
-        }
-        if tile.is_some() {
-            break;
         }
     }
     let tile = tile.expect("the analyser should have produced a tile");
