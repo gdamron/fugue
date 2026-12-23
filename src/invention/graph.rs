@@ -41,6 +41,7 @@ mod onsets;
 mod pause;
 mod process;
 mod publication;
+mod ramps;
 mod releases;
 mod requests;
 pub(crate) mod scc;

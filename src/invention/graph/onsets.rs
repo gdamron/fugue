@@ -17,7 +17,7 @@
 //! playing and ending one never allocates; a cable past them steps.
 
 use super::cables::{moved_to, Fresh, Previous};
-use super::releases::RELEASE_SECONDS;
+use super::ramps::RELEASE_SECONDS;
 use super::SignalGraph;
 use indexmap::IndexMap;
 
