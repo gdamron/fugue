@@ -460,6 +460,8 @@ mod remap_tests;
 #[cfg(test)]
 mod retarget_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timed_batch_write_tests;
