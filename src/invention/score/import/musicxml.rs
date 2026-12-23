@@ -80,10 +80,13 @@ pub struct ConvertReport {
 }
 
 /// The most steps an imported score may hold, its cells and pedal lanes
-/// together: some 1300 quarter notes of 32 lanes on a grid of 32nd
-/// triplets. A step takes up to about 700 bytes once the score is JSON, so
-/// without a limit a small file could ask for more memory than a host has.
-pub const MAX_SCORE_STEPS: usize = 1_000_000;
+/// together. One grid serves the whole piece, so ordinary music asks for
+/// many: 40 bars of piano that mix triplets, quintuplets, septuplets and
+/// 32nds over 8 lanes need over a million. A step takes a few tens of bytes
+/// here, some hundreds of megabytes at the limit; written as JSON it takes
+/// far more, which is for the caller to weigh. Without a limit a small file
+/// could ask for more memory than any host has.
+pub const MAX_SCORE_STEPS: usize = 16_000_000;
 
 /// Converts a MusicXML string into a validated-shape [`Score`].
 pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
@@ -223,7 +226,9 @@ impl Grid {
     /// How many steps `time` spans.
     fn steps_in(&self, time: Rat) -> Result<usize, String> {
         let steps = time.div_exact(self.step);
-        steps.map(|steps| steps as usize).ok_or_else(|| {
+        // More than a `usize` holds is more than any limit on it allows.
+        let count = |steps| usize::try_from(steps).unwrap_or(usize::MAX);
+        steps.map(count).ok_or_else(|| {
             let (num, den) = (time.num(), time.den());
             format!("internal: {num}/{den} quarter notes is off the rhythm grid")
         })
