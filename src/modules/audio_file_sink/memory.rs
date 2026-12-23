@@ -2,8 +2,63 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+use super::{MONITOR, SOFT_CLIP, TYPE_ID};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
+
 const WAV_HEADER_LEN: usize = 44;
 const WAV_FRAME_BYTES: usize = 8;
+/// A WAV file says its length in 32 bits, 36 bytes of its header included.
+const WAV_MAX_FRAMES: usize = (u32::MAX as usize - 36) / WAV_FRAME_BYTES;
+
+pub(super) const MAX_FRAMES: ConfigKey = ConfigKey::int::<usize>("max_frames");
+pub(super) const MAX_DURATION: ConfigKey = ConfigKey::float("max_duration");
+
+/// The sink's config, checked without allocating its buffer.
+pub(super) struct MemorySinkConfig {
+    pub(super) max_frames: usize,
+    pub(super) soft_clip: bool,
+    pub(super) monitor: bool,
+}
+
+impl MemorySinkConfig {
+    pub(super) fn read(
+        config: &serde_json::Value,
+        sample_rate: u32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let reader = ConfigReader::new(TYPE_ID, config);
+        Ok(Self {
+            max_frames: max_frames(&reader, sample_rate)?,
+            soft_clip: or_warn(reader.boolean(&SOFT_CLIP)).unwrap_or(true),
+            monitor: or_warn(reader.boolean(&MONITOR)).unwrap_or(false),
+        })
+    }
+}
+
+/// The longest recording the config allows, in frames; refused past what a
+/// WAV file can say it holds.
+fn max_frames(
+    reader: &ConfigReader,
+    sample_rate: u32,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (key, frames) = if let Some(max_frames) = reader.int::<usize>(&MAX_FRAMES)? {
+        (MAX_FRAMES, max_frames)
+    } else if let Some(max_duration) = reader.float(&MAX_DURATION)? {
+        let frames = f64::from(max_duration) * f64::from(sample_rate);
+        (MAX_DURATION, frames.ceil() as usize)
+    } else {
+        let missing = "audio_file_sink on wasm requires config.max_frames or config.max_duration";
+        return Err(missing.into());
+    };
+    match frames {
+        0 => Err(format!("audio_file_sink {} must be greater than zero", key.key).into()),
+        1..=WAV_MAX_FRAMES => Ok(frames),
+        _ => Err(format!(
+            "audio_file_sink {} is longer than a WAV file holds",
+            key.key
+        )
+        .into()),
+    }
+}
 
 /// The recording, written by the sink and read through its handle.
 pub(super) struct MemoryRecording {
@@ -17,14 +72,19 @@ pub(super) struct MemoryRecording {
 }
 
 impl MemoryRecording {
-    /// Room for `max_frames` frames, which must be more than zero.
+    /// Room for `max_frames` frames, which must be more than zero and fit in
+    /// memory.
     pub(super) fn new(max_frames: usize, sample_rate: u32) -> Result<Self, String> {
         if max_frames == 0 {
             return Err("audio_file_sink max_frames must be greater than zero".into());
         }
-        let samples = (0..max_frames.saturating_mul(2)).map(|_| AtomicU32::new(0));
+        let count = max_frames.saturating_mul(2);
+        let mut samples = Vec::new();
+        (samples.try_reserve_exact(count))
+            .map_err(|_| format!("audio_file_sink has no memory for {max_frames} frames"))?;
+        samples.extend((0..count).map(|_| AtomicU32::new(0)));
         Ok(Self {
-            samples: samples.collect(),
+            samples: samples.into_boxed_slice(),
             sample_rate,
             stopping: AtomicBool::new(false),
             finalized: AtomicBool::new(false),
@@ -106,7 +166,32 @@ fn wav_header(sample_rate: u32, data_bytes: usize) -> [u8; WAV_HEADER_LEN] {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn a_recording_longer_than_can_be_held_is_refused() {
+        let read = |config| MemorySinkConfig::read(&config, 48_000);
+        let config = read(json!({ "max_duration": 0.5, "monitor": true })).unwrap();
+        assert_eq!(
+            (config.max_frames, config.soft_clip, config.monitor),
+            (24_000, true, true)
+        );
+        assert_eq!(read(json!({ "max_frames": 7 })).unwrap().max_frames, 7);
+        for (key, value) in [
+            ("max_duration", json!(1e30)),
+            ("max_frames", json!(1_u64 << 40)),
+        ] {
+            for refused in [value, json!(0)] {
+                let error = read(json!({ key: refused })).err().unwrap().to_string();
+                assert!(error.contains(key), "{error}");
+            }
+        }
+        assert!(read(json!({ "max_duration": -1 })).is_err());
+        assert!(read(json!({})).is_err());
+        assert!(MemoryRecording::new(usize::MAX, 48_000).is_err());
+    }
 
     #[test]
     fn a_finished_recording_reads_as_a_stereo_float_wav() {

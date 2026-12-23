@@ -51,7 +51,7 @@ impl ModuleFactory for AudioFileSinkFactory {
         #[cfg(not(target_arch = "wasm32"))]
         native::FileSinkConfig::read(config)?;
         #[cfg(target_arch = "wasm32")]
-        wasm::MemorySinkConfig::read(config, _sample_rate)?;
+        memory::MemorySinkConfig::read(config, _sample_rate)?;
         Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
@@ -63,7 +63,7 @@ impl ModuleFactory for AudioFileSinkFactory {
         #[cfg(not(target_arch = "wasm32"))]
         return const { &[native::BUFFER_FRAMES, native::PATH, SOFT_CLIP, MONITOR] };
         #[cfg(target_arch = "wasm32")]
-        return const { &[wasm::MAX_FRAMES, wasm::MAX_DURATION, SOFT_CLIP, MONITOR] };
+        return const { &[memory::MAX_FRAMES, memory::MAX_DURATION, SOFT_CLIP, MONITOR] };
     }
 
     fn build(

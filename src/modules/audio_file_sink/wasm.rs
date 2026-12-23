@@ -7,36 +7,11 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::memory::MemoryRecording;
-use super::{AudioFileSink, AudioFileSinkHandle, MONITOR, SOFT_CLIP, TYPE_ID};
-use crate::module_config::{or_warn, ConfigKey, ConfigReader};
-
-pub(super) const MAX_FRAMES: ConfigKey = ConfigKey::int::<usize>("max_frames");
-pub(super) const MAX_DURATION: ConfigKey = ConfigKey::float("max_duration");
+use super::memory::{MemoryRecording, MemorySinkConfig};
+use super::{AudioFileSink, AudioFileSinkHandle};
 
 /// Shared handle type used by [`AudioFileSink`] on wasm targets.
 pub(super) type SharedHandle = Arc<MemoryRecording>;
-
-/// The sink's config, checked without allocating its buffer.
-pub(super) struct MemorySinkConfig {
-    max_frames: usize,
-    soft_clip: bool,
-    monitor: bool,
-}
-
-impl MemorySinkConfig {
-    pub(super) fn read(
-        config: &serde_json::Value,
-        sample_rate: u32,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let reader = ConfigReader::new(TYPE_ID, config);
-        Ok(Self {
-            max_frames: max_frames(&reader, sample_rate)?,
-            soft_clip: or_warn(reader.boolean(&SOFT_CLIP)).unwrap_or(true),
-            monitor: or_warn(reader.boolean(&MONITOR)).unwrap_or(false),
-        })
-    }
-}
 
 /// Builds the module from its config.
 pub(super) fn build(
@@ -52,31 +27,10 @@ pub(super) fn build(
     )
 }
 
-/// The longest recording the config allows, in frames.
-fn max_frames(
-    reader: &ConfigReader,
-    sample_rate: u32,
-) -> Result<usize, Box<dyn std::error::Error>> {
-    if let Some(max_frames) = reader.int::<usize>(&MAX_FRAMES)? {
-        if max_frames > 0 {
-            return Ok(max_frames);
-        }
-        return Err("audio_file_sink max_frames must be greater than zero".into());
-    }
-
-    if let Some(max_duration) = reader.float(&MAX_DURATION)? {
-        if max_duration > 0.0 {
-            return Ok((f64::from(max_duration) * f64::from(sample_rate)).ceil() as usize);
-        }
-        return Err("audio_file_sink max_duration must be greater than zero".into());
-    }
-
-    Err("audio_file_sink on wasm requires config.max_frames or config.max_duration".into())
-}
-
 impl AudioFileSink {
     /// A sink recording up to `max_frames` frames in memory, and the handle
-    /// that reads them. Refuses a `max_frames` of zero.
+    /// that reads them. Refuses a `max_frames` of zero, or past what memory
+    /// holds.
     pub fn new_wasm(
         sample_rate: u32,
         soft_clip: bool,
