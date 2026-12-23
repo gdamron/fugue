@@ -3,7 +3,7 @@
 //! An edit that patches a sounding source into an audio input would step
 //! what its module hears, from what the input carried to that plus the new
 //! cable's signal: a click. So the graph ramps each such cable in, alone,
-//! from silence over [`RELEASE_SECONDS`]: the input hears the routes it
+//! from silence over ten milliseconds: the input hears the routes it
 //! had, and the new cable scaled by a gain rising linearly from 0 to 1. A
 //! cable the same edit unpatches from such a port falls the same way, its
 //! source still playing, so a swap or a module inserted into a chain
@@ -17,7 +17,7 @@
 //! playing and ending one never allocates; a cable past them steps.
 
 use super::cables::{moved_to, Fresh, Previous};
-use super::ramps::RELEASE_SECONDS;
+use super::ramps::{progress, ramp_frames, Slots, DEFAULT_FRAMES};
 use super::SignalGraph;
 use indexmap::IndexMap;
 
@@ -29,9 +29,6 @@ const MAX_ONSETS: usize = 64;
 /// The most ports unpatched where their module plays the departure, at
 /// one sample.
 const MAX_DEPARTED: usize = 16;
-
-/// The ramp's length before a sample rate is known: 10 ms at 48 kHz.
-const DEFAULT_FRAMES: u64 = 480;
 
 /// One cable ramping into or out of one input.
 #[derive(Clone, Copy, Default)]
@@ -56,8 +53,7 @@ impl Onset {
     /// already taken at its first sample, at its end from its last on.
     #[inline]
     fn gain(&self, sample: u64, frames: u64) -> f32 {
-        let taken = (sample.saturating_sub(self.start) + 1).min(frames);
-        let risen = taken as f32 / frames as f32;
+        let risen = progress(self.start, sample, frames);
         if self.falling {
             self.level * (1.0 - risen)
         } else {
@@ -78,25 +74,21 @@ impl Onset {
 
 /// The cables ramping into a graph's inputs.
 pub(crate) struct Onsets {
-    slots: [Onset; MAX_ONSETS],
-    len: usize,
+    slots: Slots<Onset, MAX_ONSETS>,
     frames: u64,
     /// The ports (module, port) unpatched at sample `departed_at` whose
     /// module plays the departure itself (an input without a rest, see
     /// [`crate::Module::input_rest`]).
-    departed: [(usize, usize); MAX_DEPARTED],
-    departed_len: usize,
+    departed: Slots<(usize, usize), MAX_DEPARTED>,
     departed_at: u64,
 }
 
 impl Default for Onsets {
     fn default() -> Self {
         Self {
-            slots: [Onset::default(); MAX_ONSETS],
-            len: 0,
+            slots: Slots::default(),
             frames: DEFAULT_FRAMES,
-            departed: [(0, 0); MAX_DEPARTED],
-            departed_len: 0,
+            departed: Slots::default(),
             departed_at: 0,
         }
     }
@@ -105,18 +97,18 @@ impl Default for Onsets {
 impl Onsets {
     /// Times onsets for `sample_rate`, as releases are.
     pub(super) fn set_sample_rate(&mut self, sample_rate: u32) {
-        self.frames = ((sample_rate as f32 * RELEASE_SECONDS) as u64).max(1);
+        self.frames = ramp_frames(sample_rate);
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.len == 0
+        self.slots.is_empty()
     }
 
     /// Starts ramping the cable from `source` into `port` of `module` at
     /// sample `now`, or reports there is no room.
     fn begin(&mut self, module: usize, port: usize, source: (usize, usize), now: u64) -> bool {
-        self.push(Onset {
+        self.slots.push(Onset {
             module,
             port,
             source,
@@ -137,7 +129,7 @@ impl Onsets {
         level: f32,
         now: u64,
     ) -> bool {
-        self.push(Onset {
+        self.slots.push(Onset {
             module,
             port,
             source,
@@ -146,15 +138,6 @@ impl Onsets {
             falling: true,
             level,
         })
-    }
-
-    fn push(&mut self, onset: Onset) -> bool {
-        if self.len == MAX_ONSETS {
-            return false;
-        }
-        self.slots[self.len] = onset;
-        self.len += 1;
-        true
     }
 
     /// Ends the ramp of one cable from `source` (in the order the onset's
@@ -178,22 +161,14 @@ impl Onsets {
         now: u64,
         also: impl Fn(&Onset) -> bool,
     ) -> f32 {
-        let found = (0..self.len).find(|&i| {
-            let onset = self.slots[i];
+        let found = self.slots.take_first(|onset| {
             !onset.falling
                 && onset.module == module
                 && onset.port == port
                 && onset.source == source
-                && also(&onset)
+                && also(onset)
         });
-        match found {
-            Some(i) => {
-                let heard = self.slots[i].heard(now, self.frames);
-                self.swap_remove(i);
-                heard
-            }
-            None => 1.0,
-        }
+        found.map_or(1.0, |onset| onset.heard(now, self.frames))
     }
 
     /// Forgets every ramp into or out of `port` of `module`, returning what
@@ -207,18 +182,13 @@ impl Onsets {
         now: u64,
     ) -> f32 {
         let mut falling = 0.0;
-        let mut i = 0;
-        while i < self.len {
-            let onset = self.slots[i];
-            if onset.module == module && onset.port == port {
-                if onset.falling {
-                    falling += carried(carry, onset.source) * onset.heard(now, self.frames);
-                }
-                self.swap_remove(i);
-            } else {
-                i += 1;
+        self.slots.retain_mut(|onset| {
+            let kept = onset.module != module || onset.port != port;
+            if !kept && onset.falling {
+                falling += carried(carry, onset.source) * onset.heard(now, self.frames);
             }
-        }
+            kept
+        });
         falling
     }
 
@@ -226,13 +196,10 @@ impl Onsets {
     /// module plays the departure. Past the room, it is not noted.
     pub(super) fn depart(&mut self, module: usize, port: usize, now: u64) {
         if now != self.departed_at {
-            self.departed_len = 0;
+            self.departed.clear();
             self.departed_at = now;
         }
-        if self.departed_len < MAX_DEPARTED {
-            self.departed[self.departed_len] = (module, port);
-            self.departed_len += 1;
-        }
+        self.departed.push((module, port));
     }
 
     /// Whether `port` of `module` was unpatched at sample `now`, nothing
@@ -240,69 +207,40 @@ impl Onsets {
     /// again, the module carries on from where it was, as if never
     /// unpatched, so a ramp from silence would dip.
     fn departed(&self, module: usize, port: usize, now: u64) -> bool {
-        now == self.departed_at && self.departed[..self.departed_len].contains(&(module, port))
+        now == self.departed_at && self.departed.contains(&(module, port))
     }
 
     /// Moves every onset to its module's index in a new module order,
     /// dropping those of modules `new_of` does not carry over. Their
     /// sources stay in the old order until [`Self::remap_sources`].
     pub(super) fn remap_modules(&mut self, new_of: impl Fn(usize) -> Option<usize>) {
-        let mut d = 0;
-        while d < self.departed_len {
-            match new_of(self.departed[d].0) {
-                Some(new) => {
-                    self.departed[d].0 = new;
-                    d += 1;
-                }
-                None => {
-                    self.departed_len -= 1;
-                    self.departed[d] = self.departed[self.departed_len];
-                }
-            }
-        }
-        let mut i = 0;
-        while i < self.len {
-            match new_of(self.slots[i].module) {
-                Some(new) => {
-                    self.slots[i].module = new;
-                    self.slots[i].current = false;
-                    i += 1;
-                }
-                None => self.swap_remove(i),
-            }
-        }
+        let moved = |module: &mut usize| new_of(*module).map(|new| *module = new).is_some();
+        self.departed.retain_mut(|(module, _)| moved(module));
+        self.slots.retain_mut(|onset| {
+            onset.current = false;
+            moved(&mut onset.module)
+        });
     }
 
     /// Moves each onset's source to where `source_of` puts it, dropping
     /// those whose source is gone.
     pub(super) fn remap_sources(&mut self, source_of: impl Fn(usize) -> Option<usize>) {
-        let mut i = 0;
-        while i < self.len {
-            let onset = &mut self.slots[i];
-            if onset.current {
-                i += 1;
-                continue;
+        self.slots.retain_mut(|onset| {
+            if !onset.current {
+                let Some(from) = source_of(onset.source.0) else {
+                    return false;
+                };
+                onset.source.0 = from;
+                onset.current = true;
             }
-            match source_of(onset.source.0) {
-                Some(from) => {
-                    onset.source.0 = from;
-                    onset.current = true;
-                    i += 1;
-                }
-                None => self.swap_remove(i),
-            }
-        }
+            true
+        });
     }
 
     /// Forgets every onset.
     pub(super) fn clear(&mut self) {
-        self.len = 0;
-        self.departed_len = 0;
-    }
-
-    fn swap_remove(&mut self, i: usize) {
-        self.len -= 1;
-        self.slots[i] = self.slots[self.len];
+        self.slots.clear();
+        self.departed.clear();
     }
 }
 
@@ -332,8 +270,7 @@ impl SignalGraph {
     ) {
         let now = self.current_sample;
         let mut i = 0;
-        while i < self.onsets.len {
-            let onset = self.onsets.slots[i];
+        while let Some(&onset) = self.onsets.slots.get(i) {
             let source = match retired {
                 Some(retired) => moved_to(retired, &self.modules, onset.source.0),
                 None => Some(onset.source.0),
@@ -362,11 +299,11 @@ impl SignalGraph {
                 continue;
             }
             if !onset.falling {
-                self.onsets.swap_remove(i);
+                self.onsets.slots.swap_remove(i);
                 continue;
             }
             let from = carried(carry, onset.source) * onset.heard(now, self.onsets.frames);
-            self.onsets.swap_remove(i);
+            self.onsets.slots.swap_remove(i);
             self.glide_out(onset.module, onset.port, from);
         }
     }
@@ -419,12 +356,12 @@ impl SignalGraph {
     pub(super) fn play_onsets(&mut self, module: usize, from: usize, frames: usize) {
         let first = self.segment.start + from as u64;
         let length = self.onsets.frames;
-        let (slots, len) = (&self.onsets.slots, self.onsets.len);
+        let slots = &self.onsets.slots[..];
         let ours = |j: usize, port: usize| slots[j].module == module && slots[j].port == port;
         let Some((_, inst)) = self.modules.get_index_mut(module) else {
             return;
         };
-        for i in 0..len {
+        for i in 0..slots.len() {
             let port = slots[i].port;
             // Each port once, from its first ramp.
             if slots[i].module != module || (0..i).any(|j| ours(j, port)) {
@@ -434,7 +371,7 @@ impl SignalGraph {
             for (k, x) in input[..frames].iter_mut().enumerate() {
                 let sample = first + k as u64;
                 let mut ramps = 0.0;
-                for onset in slots[i..len]
+                for onset in slots[i..]
                     .iter()
                     .filter(|o| o.module == module && o.port == port)
                 {
@@ -455,15 +392,8 @@ impl SignalGraph {
 
     /// Ends each ramp that has played out by the end of the block.
     pub(super) fn finish_onsets(&mut self) {
-        let mut i = 0;
-        while i < self.onsets.len {
-            let onset = self.onsets.slots[i];
-            if self.current_sample >= onset.start + self.onsets.frames {
-                self.onsets.swap_remove(i);
-            } else {
-                i += 1;
-            }
-        }
+        let (now, frames) = (self.current_sample, self.onsets.frames);
+        (self.onsets.slots).retain_mut(|onset| now < onset.start + frames);
     }
 }
 

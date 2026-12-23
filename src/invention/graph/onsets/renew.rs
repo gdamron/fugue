@@ -14,7 +14,7 @@
 use super::super::cables::Previous;
 use super::super::SignalGraph;
 use super::order::reads_alongside;
-use super::{Onsets, MAX_ONSETS};
+use super::Onsets;
 
 impl SignalGraph {
     /// Whether a cable patched into input `port` of module `mi` now ramps
@@ -54,7 +54,11 @@ impl SignalGraph {
                 new.from_module,
                 mi,
             );
-            if old.delayed || !alongside || !self.onsets.has_room() || !self.releases.has_room() {
+            if old.delayed
+                || !alongside
+                || !self.onsets.slots.has_room()
+                || !self.releases.has_room()
+            {
                 continue;
             }
             // A cable still ramping in was heard only in part. The ramps
@@ -71,11 +75,6 @@ impl SignalGraph {
 }
 
 impl Onsets {
-    /// Whether another onset would find a slot.
-    fn has_room(&self) -> bool {
-        self.len < MAX_ONSETS
-    }
-
     /// [`Self::take`], of a cable that ramped in before the install now
     /// running, whose source still indexes the retired order.
     fn take_retired(

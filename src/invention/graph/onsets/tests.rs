@@ -1,38 +1,21 @@
 //! A cable patched into an audio input ramps in over ten milliseconds
 //! rather than stepping in; one into a gate, a clock or a pitch takes at
-//! once, as before.
+//! once.
 
 use serde_json::{json, Value};
 
 use super::order::ahead_in;
 use super::{Onsets, MAX_ONSETS};
 use crate::invention::graph::chunks::Chunks;
+use crate::invention::graph::ramps::test_support::{
+    assert_ramps, engine, largest_step, near, render, still, RAMP,
+};
 use crate::invention::graph::ProcessGroup;
 use crate::rpc::StructuralEdit;
 use crate::RenderEngine;
 
 mod catalog;
 mod rebuilt;
-
-/// Ten milliseconds at the tests' 48 kHz.
-const RAMP: usize = 480;
-
-/// A still square wave: a constant 1 for the first seconds.
-fn still(id: &str) -> Value {
-    json!({ "id": id, "type": "oscillator",
-            "config": { "frequency": 0.001, "waveform": "square" } })
-}
-
-/// `modules` and `connections` with a dac, in blocks of 128 frames.
-fn engine(modules: Value, connections: Value) -> RenderEngine {
-    let mut modules = modules.as_array().unwrap().clone();
-    modules.push(json!({ "id": "dac", "type": "dac", "config": { "soft_clip": false } }));
-    let invention = json!({ "version": "1.0.0", "modules": modules, "connections": connections });
-    let mut engine = RenderEngine::new(48_000);
-    engine.set_block_size(128);
-    engine.load_json(&invention.to_string()).unwrap();
-    engine
-}
 
 /// Still squares `a` and `b` (1), with vca `half` holding `a` at 0.5 and
 /// vca `cv` holding `b` at 0.25, and only `half` heard: the dac plays 0.5.
@@ -49,50 +32,10 @@ fn two_sources() -> RenderEngine {
     )
 }
 
-/// The left channel of the next `frames` frames.
-fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
-    let mut out = vec![0.0; frames * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out.chunks(2).map(|frame| frame[0]).collect()
-}
-
 /// Applies `edits` as one change, as an `apply_edits` batch does.
 fn edit(engine: &RenderEngine, edits: Value) {
     let edits: Vec<StructuralEdit> = serde_json::from_value(edits).unwrap();
     engine.apply_edits(&edits).unwrap();
-}
-
-/// The largest change from one frame to the next, `before` the first.
-fn largest_step(before: f32, out: &[f32]) -> f32 {
-    let mut last = before;
-    let mut largest = 0.0f32;
-    for &x in out {
-        largest = largest.max((x - last).abs());
-        last = x;
-    }
-    largest
-}
-
-/// Whether `x` is `to`, but for rounding: a still square plays 1 less an
-/// ulp.
-fn near(x: f32, to: f32) -> bool {
-    (x - to).abs() < 1e-6
-}
-
-/// `out` moves evenly from `from` to `to` over the ramp, and stays.
-fn assert_ramps(from: f32, to: f32, out: &[f32]) {
-    let even = (to - from).abs() / RAMP as f32;
-    let largest = largest_step(from, out);
-    assert!(largest <= even * 1.01, "largest step {largest} past {even}");
-    let half = (from + to) / 2.0;
-    assert!(
-        (out[RAMP / 2 - 1] - half).abs() < 0.01,
-        "no ramp: {:?}",
-        &out[..4]
-    );
-    for (i, &x) in out.iter().enumerate().skip(RAMP - 1) {
-        assert!(near(x, to), "frame {i}: {x}, not at {to}");
-    }
 }
 
 #[test]
@@ -152,6 +95,7 @@ fn a_cable_unpatched_as_it_ramps_in_glides_out_from_where_it_was() {
     render(&mut engine, 1_024);
     engine.connect("a", "audio", "dac", "audio").unwrap();
     let mut out = render(&mut engine, 256);
+    assert!(near(out[255], 256.0 / RAMP as f32), "{}", out[255]);
     engine.disconnect("a", "audio", "dac", "audio").unwrap();
     out.extend(render(&mut engine, 2_048));
     assert!(largest_step(0.0, &out) <= 1.0 / RAMP as f32 * 1.01);
@@ -164,6 +108,7 @@ fn a_source_removed_as_it_ramps_in_glides_out_from_where_it_was() {
     render(&mut engine, 1_024);
     engine.connect("cv", "audio", "dac", "audio").unwrap();
     let mut out = render(&mut engine, 256);
+    assert!(near(out[255], 0.5 + 0.25 * 256.0 / RAMP as f32));
     engine.remove_module("cv").unwrap();
     out.extend(render(&mut engine, 2_048));
     assert!(largest_step(0.5, &out) <= 0.25 / RAMP as f32 * 1.01);
