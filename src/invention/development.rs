@@ -1,9 +1,7 @@
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::factory::GraphModule;
 use crate::invention::graph::RoutingConnection;
-use crate::invention::runtime::{
-    validate_input_port, validate_output_port, ControlSurfaceInstance, InventionRuntime,
-};
+use crate::invention::runtime::{ControlSurfaceInstance, InventionRuntime};
 use crate::payload::{Payload, Retired};
 use crate::{ControlMeta, ControlSurface, ControlValue, Invention, Module, MAX_BLOCK};
 use indexmap::IndexMap;
@@ -42,6 +40,7 @@ mod described;
 mod entries;
 #[cfg(test)]
 mod exact_tests;
+mod external_ports;
 mod factory;
 mod fan_out;
 #[cfg(test)]
@@ -106,12 +105,13 @@ mod voices_tests;
 
 use compiled_graph::{
     enclosure_of, module_indexes_slice, routes_of, unique_port_names, CompiledDevelopmentGraph,
-    ExternalInputRoute, ExternalOutputRoute, Grouping,
+    ExternalOutputRoute, Grouping,
 };
 use control_surface::DevelopmentControlSurface;
 use declared_controls::{enclose, DevelopmentControls};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use described::exposed_controls;
+use external_ports::{external_inputs, external_outputs};
 pub(crate) use factory::DevelopmentFactory;
 use listing::Started;
 use retarget::{apply_reordered, InnerOrder};
@@ -156,29 +156,8 @@ impl DevelopmentModule {
         definition: &Invention,
         started: &Started,
     ) -> Result<(Self, Arc<dyn ControlSurface + Send + Sync>), Box<dyn std::error::Error>> {
-        for input in &definition.inputs {
-            let module = runtime
-                .modules
-                .get(&input.to)
-                .ok_or_else(|| format!("Unknown input target module: {}", input.to))?;
-            validate_input_port(module, &input.to_port)?;
-        }
-
-        for output in &definition.outputs {
-            let module = runtime
-                .modules
-                .get(&output.from)
-                .ok_or_else(|| format!("Unknown output source module: {}", output.from))?;
-            validate_output_port(module, &output.from_port)?;
-        }
-
         let input_ports = unique_port_names(definition.inputs.iter().map(|entry| &entry.name));
         let output_ports = unique_port_names(definition.outputs.iter().map(|entry| &entry.name));
-
-        let mut route_indexes: HashMap<&str, usize> = HashMap::new();
-        for (index, name) in input_ports.iter().enumerate() {
-            route_indexes.insert(*name, index);
-        }
 
         // Take ownership before building the index map to avoid a borrow
         // of the IndexMap that outlives the consumption point.
@@ -188,6 +167,10 @@ impl DevelopmentModule {
             .enumerate()
             .map(|(i, (id, _))| (id.clone(), i))
             .collect();
+
+        let input_routes =
+            external_inputs(definition, &input_ports, &module_list, &module_indexes)?;
+        let outputs = external_outputs(definition, &output_ports, &module_list, &module_indexes)?;
 
         let surfaces = runtime.control_surfaces.lock().unwrap().clone();
         enclose(&surfaces, &mut module_list);
@@ -229,55 +212,6 @@ impl DevelopmentModule {
             order,
             started,
         )?);
-
-        let mut input_routes: Vec<Vec<ExternalInputRoute>> =
-            (0..input_ports.len()).map(|_| Vec::new()).collect();
-        for input in &definition.inputs {
-            let index = *route_indexes
-                .get(input.name.as_str())
-                .ok_or_else(|| format!("Unknown development input: {}", input.name))?;
-            let module_index = *module_indexes
-                .get(input.to.as_str())
-                .ok_or_else(|| format!("Unknown input target module: {}", input.to))?;
-            let port_index = module_list
-                .get(module_index)
-                .and_then(|(_, m)| m.module().input_port_index(input.to_port.as_str()))
-                .ok_or_else(|| {
-                    format!(
-                        "Unknown input port '{}' on module '{}'",
-                        input.to_port, input.to
-                    )
-                })?;
-            input_routes[index].push(ExternalInputRoute {
-                module_index,
-                port_index,
-            });
-        }
-
-        let outputs = definition
-            .outputs
-            .iter()
-            .enumerate()
-            .map(|(index, output)| {
-                let module_index = *module_indexes
-                    .get(output.from.as_str())
-                    .ok_or_else(|| format!("Unknown output source module: {}", output.from))?;
-                let port_index = module_list
-                    .get(module_index)
-                    .and_then(|(_, m)| m.module().output_port_index(output.from_port.as_str()))
-                    .ok_or_else(|| {
-                        format!(
-                            "Unknown output port '{}' on module '{}'",
-                            output.from_port, output.from
-                        )
-                    })?;
-                Ok(ExternalOutputRoute {
-                    name: output_ports[index],
-                    module_index,
-                    port_index,
-                })
-            })
-            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
 
         let enclosure = Arc::new(enclosure_of(
             &module_list,
