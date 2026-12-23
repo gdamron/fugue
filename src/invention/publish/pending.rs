@@ -128,6 +128,20 @@ pub(crate) struct Authoring {
     pub(crate) chained: bool,
 }
 
+impl Authoring {
+    /// Whether timed edit `edit`, being adopted, leaves the write alone: it
+    /// was kept over the edit's own, or made once the edit had landed.
+    pub(super) fn safe_from(&self, edit: Option<RequestId>) -> bool {
+        edit.is_some() && self.safe == edit
+    }
+
+    /// Whether a commit, `adopting` that timed edit if any, orders the
+    /// write against its own by a fence (see `authored::Fence`).
+    pub(super) fn fenced(&self, adopting: Option<RequestId>) -> bool {
+        !self.timed && !self.safe_from(adopting)
+    }
+}
+
 /// What the retained document takes from the outcomes, in the order the
 /// audio thread reported them (see `LiveGraph::catch_up`).
 #[derive(Debug)]
@@ -141,6 +155,32 @@ pub(crate) enum DocumentStep {
     /// A timed edit settled, to be adopted first if it landed: an
     /// authored write applied after it applied to the graph it built.
     Timed,
+}
+
+impl DocumentStep {
+    /// The authored write to record: its module, control and value.
+    pub(super) fn authored(&self) -> Option<(&str, &str, &Authoring)> {
+        match self {
+            Self::Authored {
+                module_id,
+                key,
+                authoring,
+            } => Some((module_id, key, authoring)),
+            Self::Timed => None,
+        }
+    }
+
+    /// [`Self::authored`], to change what is recorded.
+    pub(super) fn authored_mut(&mut self) -> Option<(&str, &str, &mut Authoring)> {
+        match self {
+            Self::Authored {
+                module_id,
+                key,
+                authoring,
+            } => Some((module_id, key, authoring)),
+            Self::Timed => None,
+        }
+    }
 }
 
 /// Submitted writes, oldest first, until their outcome arrives, and the

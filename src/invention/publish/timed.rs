@@ -361,12 +361,10 @@ pub(super) fn adopt_into(
     };
     // The edit's document was planned without the authored writes not yet
     // recorded; those it replaced are forgotten.
-    let fence = authored::Fence::open(pending, mirrors.state, (later, Some(id)));
+    let fence = authored::Fence::open(pending, mirrors.state, Some(id), later);
     let route = |id: &str| port.to(id);
     let committed = mirrors.commit(publisher.mirror(), published, route, false, retain);
-    let discarded = committed.discarded();
-    let replaced = (&*discarded, &*chained);
-    fence.close((pending, mirrors.state), replaced, (later, Some(id)));
+    fence.close(&committed.discarded(), &chained, later);
     publisher.ledger().adopted(id, committed);
 }
 
