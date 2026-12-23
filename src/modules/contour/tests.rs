@@ -122,14 +122,16 @@ fn worst_step(outputs: &[Vec<f32>; 4]) -> f32 {
 /// cycle's own slope, on either side of it, takes it.
 #[test]
 fn a_change_of_choice_crossfades() {
-    for (control, from, position) in [
-        ("mode", "looping", 0.0),
-        ("range", "control", 1.0),
-        ("range", "audio", 0.0),
-        ("output_mode", "phase", 1.0),
-        ("output_mode", "amplitude", 2.0),
+    for (control, from, position, range) in [
+        ("mode", "looping", 0.0, "control"),
+        ("mode", "looping", 0.0, "audio"),
+        ("range", "control", 1.0, "control"),
+        ("range", "audio", 0.0, "control"),
+        ("output_mode", "phase", 1.0, "control"),
+        ("output_mode", "amplitude", 2.0, "control"),
     ] {
         let mut config = serde_json::json!({ "frequency": 200.0, "shift": 0.9 });
+        config["range"] = range.into();
         config[control] = from.into();
         let mut m = contour(config);
         run_all(m.as_mut(), 960);
