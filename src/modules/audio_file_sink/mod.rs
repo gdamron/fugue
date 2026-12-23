@@ -20,6 +20,8 @@ use crate::modules::dac::{finite_or_silence, soft_clip};
 use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
 use crate::{Module, SinkModule, MAX_BLOCK};
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +34,8 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 use wasm::SharedHandle;
 
+/// Builds `audio_file_sink` modules, each with an [`AudioFileSinkHandle`] as
+/// its `handle`.
 pub struct AudioFileSinkFactory;
 
 const TYPE_ID: &str = "audio_file_sink";
@@ -103,6 +107,7 @@ impl ModuleFactory for AudioFileSinkFactory {
     }
 }
 
+/// Records the audio it is sent, and optionally plays it on too.
 pub struct AudioFileSink {
     inputs: StereoSinkInputs,
     outputs: StereoSinkOutputs,
@@ -118,12 +123,16 @@ pub struct AudioFileSink {
     non_finite_samples: u64,
 }
 
+/// How much of the audio a recording holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct AudioFileSinkStats {
+    /// Frames in the recording.
     pub frames_written: usize,
+    /// Frames that reached the sink and were lost.
     pub frames_dropped: usize,
 }
 
+/// Ends a sink's recording, and reports on it, from a control thread.
 #[derive(Clone)]
 pub struct AudioFileSinkHandle {
     shared: SharedHandle,
@@ -151,11 +160,13 @@ impl AudioFileSink {
         (sink, handle)
     }
 
+    /// The same sink, sending what it records on to the output if `monitor`.
     pub fn with_monitor(mut self, monitor: bool) -> Self {
         self.monitor = monitor;
         self
     }
 
+    /// The same sink, soft-clipping what it records if `soft_clip`.
     pub fn with_soft_clip(mut self, soft_clip: bool) -> Self {
         self.soft_clip = soft_clip;
         self
@@ -252,6 +263,7 @@ impl AudioFileSinkHandle {
         self.shared.error()
     }
 
+    /// The recording's stats so far.
     pub fn stats(&self) -> AudioFileSinkStats {
         AudioFileSinkStats {
             frames_written: self.shared.frames_written(),
