@@ -113,6 +113,10 @@ pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
         ));
     }
 
+    if parts.iter().all(|part| part.voices.is_empty()) {
+        return Err("MusicXML document has no pitched notes".to_string());
+    }
+
     let grid = Grid::of(&parts)?;
     report.measures = first.capacities.len();
     report.steps_per_cell = grid.steps;
