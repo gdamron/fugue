@@ -116,6 +116,10 @@ fn open_session(
             // Dropping a child leaves it running beside the next session's.
             let _ = child.kill();
             let _ = child.wait();
+            // What it last said is kept before the failure is told.
+            if let Some(reader) = stderr_reader {
+                let _ = reader.join();
+            }
             Err(err)
         }
     }
@@ -310,6 +314,23 @@ mod tests {
                 "ffmpeg did not connect raw audio/video inputs in time"
             );
             assert!(!is_running(id));
+        }
+
+        #[test]
+        fn what_a_command_that_never_opens_its_inputs_says_is_all_kept() {
+            let mut child = Command::new("sh");
+            child.args(["-c", "echo no such codec >&2; exec sleep 3600"]);
+            let child = child.stderr(Stdio::piped()).spawn().unwrap();
+            let shared = FfmpegStreamBackend::new(fake_config(8), false).unwrap();
+            let (audio, _) = listen("audio").unwrap();
+            let (video, _) = listen("video").unwrap();
+            let limits = Limits {
+                connect: Duration::ZERO,
+                exit: NEVER,
+            };
+            assert!(open_session(shared.clone(), child, [&audio, &video], limits).is_err());
+            // The reader, which holds the stream too, has ended.
+            assert_eq!(Arc::strong_count(&shared), 1);
         }
 
         #[test]
