@@ -9,9 +9,9 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
-use super::change::{commit_mirrors, prepare_offline, OfflinePrepared};
+use super::change::{commit_offline, prepare_offline, OfflinePrepared};
 use super::offline_chain::{resolve_offline_chain, submit_offline_chain, OfflineChained};
 use super::rebind::Packed;
 use super::timed::{edit_when, refuse_followed};
@@ -44,7 +44,7 @@ pub(crate) struct OfflineAdoption {
     /// The change, its publication queued.
     prepared: PreparedChange,
     /// The modules running as it was prepared, in order.
-    previous: Vec<String>,
+    previous: IndexSet<String>,
     /// The schedules it hands surviving schedulers, recorded once adopted,
     /// and what a schedule write would race (see [`Self::races`]).
     packed: Packed,
@@ -62,7 +62,7 @@ impl OfflineAdoption {
     /// or rebuilds it, as a write to its control `key` meets it (see
     /// `Publisher::timed_replaces`).
     pub(crate) fn touches(&self, module_id: &str, key: &str) -> Option<Touched> {
-        if !self.previous.iter().any(|id| id == module_id) {
+        if !self.previous.contains(module_id) {
             return None;
         }
         if let Some(module) = self.prepared.built.get(module_id) {
@@ -311,15 +311,8 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     for schedule in packed.written {
         schedule.record();
     }
-    let mut committed = commit_mirrors(
-        graph,
-        (&previous, retain.is_some()),
-        prepared,
-        (&surfaces, &ports, &state),
-    );
-    if let Some(retain) = retain {
-        retain(&mut state.lock().unwrap());
-    }
+    let mirrors = (&surfaces, &*ports, &*state);
+    let mut committed = commit_offline(graph, previous, prepared, mirrors, retain);
     let built = std::mem::take(&mut committed.handles);
     if let Some(handles) = handles.upgrade() {
         let mut handles = handles.lock().unwrap();

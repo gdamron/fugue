@@ -45,6 +45,7 @@ mod commit;
 mod contested;
 mod count_only;
 mod held;
+mod mirrors;
 mod offline_chain;
 mod offline_timed;
 mod pending;
@@ -74,10 +75,10 @@ pub(crate) use change::{
     edit_offline, edit_offline_adopting, kept_by_swap, BuiltModule, GraphChange, PreparedChange,
     SurfaceMap, TopologyMirror,
 };
-pub(crate) use commit::Committed;
-use commit::{connection_info, Mirrors};
 pub(crate) use contested::Contested;
 pub(crate) use count_only::count_only_swap;
+pub(crate) use mirrors::Committed;
+use mirrors::Mirrors;
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
     adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline,

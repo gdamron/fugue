@@ -193,7 +193,7 @@ impl Publisher {
         Some(Adopted {
             id: waiting.id,
             published: Published {
-                previous,
+                previous: previous.modules.into_keys().collect(),
                 built: waiting.built,
             },
             retain: waiting.retain,

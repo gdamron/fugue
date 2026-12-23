@@ -361,11 +361,12 @@ pub(super) fn adopt_into(
     };
     // The edit's document was planned without the authored writes not yet
     // recorded; those it replaced are forgotten.
-    let fence = authored::Fence::open(pending, mirrors.2, (later, Some(id)));
-    let committed = LiveGraph::commit_mirrors(mirrors, publisher, published, &port, retain);
+    let fence = authored::Fence::open(pending, mirrors.state, (later, Some(id)));
+    let route = |id: &str| port.to(id);
+    let committed = mirrors.commit(publisher.mirror(), published, route, false, retain);
     let discarded = committed.discarded();
     let replaced = (&*discarded, &*chained);
-    fence.close((pending, mirrors.2), replaced, (later, Some(id)));
+    fence.close((pending, mirrors.state), replaced, (later, Some(id)));
     publisher.ledger().adopted(id, committed);
 }
 
@@ -477,7 +478,12 @@ impl Adopter {
         let ports = self.ports.upgrade();
         let state = self.state.upgrade();
         if let (Some(surfaces), Some(ports), Some(state)) = (surfaces, ports, state) {
-            authored::catch_up(&mut publisher, &pending, (&surfaces, &ports, &state));
+            let mirrors = Mirrors {
+                surfaces: &surfaces,
+                ports: &ports,
+                state: &state,
+            };
+            authored::catch_up(&mut publisher, &pending, mirrors);
         }
     }
 }

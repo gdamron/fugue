@@ -72,7 +72,7 @@ fn a_landed_edit_is_adopted_and_until_then_the_publisher_stays_put() {
     assert_eq!(rig.module_ids(), ["osc1", "dac"]);
     let mut publisher = rig.live.publisher().lock().unwrap();
     let adopted = publisher.adopt().expect("landed");
-    assert!(adopted.published.previous.modules.contains_key("osc2"));
+    assert!(adopted.published.previous.contains("osc2"));
     assert!(!publisher.mirror().modules.contains_key("osc2"));
     assert_eq!(publisher.generation(), generation + 1);
     assert!(!publisher.timed_waiting());

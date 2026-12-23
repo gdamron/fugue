@@ -66,8 +66,7 @@ impl LiveGraph {
     /// Catches the retained document up with the audio thread, under the
     /// publisher (see the module docs).
     pub(super) fn catch_up(&self, publisher: &mut Publisher) {
-        let mirrors = (&*self.control_surfaces, &*self.module_ports, &*self.state);
-        catch_up(publisher, &self.pending, mirrors);
+        catch_up(publisher, &self.pending, self.mirrors());
     }
 
     /// Readies the timed edit waiting, if any, for an authored write to
@@ -165,7 +164,7 @@ pub(super) fn catch_up(
                 module_id,
                 key,
                 authoring,
-            } => record(publisher, mirrors.2, (&module_id, &key), &authoring),
+            } => record(publisher, mirrors.state, (&module_id, &key), &authoring),
             DocumentStep::Timed => adopt_into(publisher, (pending, mirrors), &mut steps),
         }
     }

@@ -1,6 +1,6 @@
 //! The single control-thread publisher of a live graph's topology.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -430,7 +430,7 @@ impl Publisher {
         let Some(mut publication) = prepared.publication.take() else {
             // An empty change publishes nothing.
             return Ok(Published {
-                previous: self.mirror.clone(),
+                previous: self.mirror.modules.keys().cloned().collect(),
                 built: prepared.built,
             });
         };
@@ -456,7 +456,7 @@ impl Publisher {
         let previous = std::mem::replace(&mut self.mirror, prepared.mirror);
         self.taps.close_gone(&self.mirror);
         Ok(Published {
-            previous,
+            previous: previous.modules.into_keys().collect(),
             built: prepared.built,
         })
     }
@@ -493,10 +493,11 @@ pub(crate) struct LinkEnds {
     pub(crate) taps: Arc<TapRegistry>,
 }
 
-/// What a publication replaced, for committing the runtime's other mirrors.
+/// What a publication replaced, for committing the runtime's mirrors (see
+/// `Mirrors::commit`).
 pub(crate) struct Published {
-    /// The mirror before this publication.
-    pub(crate) previous: TopologyMirror,
+    /// The modules running before it, in order.
+    pub(crate) previous: IndexSet<String>,
     /// The modules the change built (instances moved to the audio thread).
     pub(crate) built: IndexMap<String, BuiltModule>,
 }
