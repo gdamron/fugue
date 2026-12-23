@@ -4,29 +4,13 @@
 use crate::quantize::{in_scale, midi_of};
 use crate::rig::*;
 use fugue::RenderEngine;
-use std::path::PathBuf;
 
-fn temp_wav(level: f32, frames: usize) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("fugue-chance-e2e-{nanos}-{level}.wav"));
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer
-            .write_sample((level * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path
-}
+#[path = "../support/signal.rs"]
+mod signal;
+#[path = "../support/wav.rs"]
+mod wav;
+
+use signal::peak;
 
 fn kit_invention(kick: &std::path::Path, chance: serde_json::Value, gate: &str) -> String {
     serde_json::json!({
@@ -57,13 +41,11 @@ fn render(json: &str, frames: usize) -> Vec<f32> {
     out
 }
 
-fn peak(samples: &[f32]) -> f32 {
-    samples.iter().fold(0.0f32, |acc, s| acc.max(s.abs()))
-}
-
 #[test]
 fn chance_gates_trigger_a_sample_kit_through_the_graph() {
-    let kick = temp_wav(0.5, 256);
+    let dir = tempfile::tempdir().unwrap();
+    let kick = dir.path().join("kick.wav");
+    wav::write(&kick, std::iter::repeat_n(0.5, 256));
 
     // bias 1: gate_1 fires on every clock, so the kit sounds on the first beat.
     let json = kit_invention(
@@ -100,8 +82,6 @@ fn chance_gates_trigger_a_sample_kit_through_the_graph() {
         (other - 0.5).abs() < 2e-3,
         "gate_2 should play at bias 0, peak was {other}"
     );
-
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
