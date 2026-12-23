@@ -20,7 +20,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
@@ -51,7 +51,7 @@ impl LiveGraph {
         let deadline = std::time::Instant::now() + bound;
         loop {
             self.adopt_landed();
-            let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            let pending = PendingLog::lock(&self.pending);
             if !pending.authoring() {
                 return true;
             }
@@ -153,7 +153,7 @@ pub(super) fn catch_up(
     mirrors: Mirrors<'_>,
 ) {
     let mut steps = {
-        let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = PendingLog::lock(pending);
         // The audio thread's outcomes for timed edits first, so an edit it
         // refused waits no longer, whenever its publication is freed.
         sync_ledger(publisher, &mut pending);
@@ -192,8 +192,7 @@ impl Fence {
         state: &Mutex<RuntimeState>,
         (later, except): (&VecDeque<DocumentStep>, Option<RequestId>),
     ) -> Self {
-        let mut keys =
-            (pending.lock().unwrap_or_else(PoisonError::into_inner)).authored_keys(except);
+        let mut keys = PendingLog::lock(pending).authored_keys(except);
         keys.extend(later.iter().filter_map(|step| match step {
             DocumentStep::Authored {
                 module_id,
@@ -256,11 +255,10 @@ impl Fence {
             } => safe(authoring) || !is_replaced(module_id, key, authoring),
             DocumentStep::Timed => true,
         });
-        (pending.lock().unwrap_or_else(PoisonError::into_inner))
-            .forget_authored(is_replaced, except);
+        PendingLog::lock(pending).forget_authored(is_replaced, except);
         // Those kept, with the commit's writes each would hide, read with
         // the log unlocked (the state is locked first elsewhere).
-        let kept = (pending.lock().unwrap_or_else(PoisonError::into_inner)).authored_keys(except);
+        let kept = PendingLog::lock(pending).authored_keys(except);
         let follows: Vec<_> = {
             let state = state.lock().unwrap();
             let earlier = |(module_id, key): &(String, String)| {
@@ -305,7 +303,7 @@ impl Fence {
                 }
             }
         }
-        (pending.lock().unwrap_or_else(PoisonError::into_inner)).follow_authored(follows, except);
+        PendingLog::lock(pending).follow_authored(follows, except);
     }
 }
 

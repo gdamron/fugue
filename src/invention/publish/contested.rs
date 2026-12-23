@@ -8,9 +8,7 @@
 //! What each records is read under the publisher, as the commit lands,
 //! so no timed write recorded after it can be taken for the commit's.
 
-use std::sync::PoisonError;
-
-use super::{Authoring, LiveGraph};
+use super::{Authoring, LiveGraph, PendingLog};
 use crate::invention::authored_document;
 use crate::invention::reload::scalar_control_value;
 
@@ -35,8 +33,7 @@ impl LiveGraph {
     /// the commit has recorded its document.
     pub(crate) fn contested(&self, stopped: &[String], writes: &[(String, String)]) -> Contested {
         // The log first, then the state: never both at once.
-        let modules =
-            (self.pending.lock().unwrap_or_else(PoisonError::into_inner)).timed_authored_modules();
+        let modules = PendingLog::lock(&self.pending).timed_authored_modules();
         let contested = |(module_id, _): &&(String, String)| {
             modules.contains(module_id) && !stopped.contains(module_id)
         };

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::publisher::RetireRing;
+use super::publisher::{Publisher, RetireRing, RETIRE_CAPACITY};
 use crate::payload::RetireQueue;
 
 /// How often the reclaimer thread frees retired publications.
@@ -54,6 +54,28 @@ impl Reclaimer {
     /// without one, control-thread changes and writes free them.
     pub(crate) fn threaded(&self) -> bool {
         self.threaded.load(Ordering::Relaxed)
+    }
+
+    /// Whether one more edit on `publisher`'s graph could stall, for its
+    /// caller to refuse (`QueueFull`, to retry) or put off. Edits queue
+    /// rather than fold, and each install retires a publication onto a ring
+    /// only a reclaim empties; with no thread, only changes and control
+    /// writes reclaim. So a burst of edits beyond what the ring and the
+    /// audio side's one held retirement take would leave the last of them,
+    /// and every request behind it, queued until some later change. Payload
+    /// retirements ahead of an edit are not counted: they still wait for
+    /// the next change's or write's reclaim.
+    ///
+    /// False once the audio side is gone, so publishing refuses with
+    /// `AudioThreadStopped` rather than have its caller retry for ever.
+    /// Reads counters only: what a reclaim frees must not drop under the
+    /// publisher's lock, so every commit reclaims just before it takes it.
+    pub(super) fn backlogged(&self, publisher: &Publisher) -> bool {
+        if self.threaded() || !publisher.audio_alive() {
+            return false;
+        }
+        let unfreed = publisher.generation() - self.freed();
+        unfreed > RETIRE_CAPACITY as u64
     }
 
     /// Frees every publication retired so far and returns how many. Each

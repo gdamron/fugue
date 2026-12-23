@@ -148,13 +148,6 @@ fn change_against(
     change
 }
 
-/// Whether more publications than the retire ring holds wait to be freed
-/// (see [`LiveGraph::backlogged`]).
-fn backlogged(publisher: &Publisher, reclaimer: &Reclaimer) -> bool {
-    let unfreed = publisher.generation() - reclaimer.freed();
-    unfreed > publisher::RETIRE_CAPACITY as u64
-}
-
 impl LiveGraph {
     /// Links `graph`, which is about to move to the audio thread, to a new
     /// publisher keeping the given runtime mirrors, with edits building
@@ -263,22 +256,6 @@ impl LiveGraph {
     /// Frees retired publications now, on the calling thread.
     pub(crate) fn reclaim(&self) -> usize {
         self.reclaimer.reclaim()
-    }
-
-    /// Whether one more edit could stall without a reclaimer thread. Edits
-    /// queue rather than fold, and each install retires a publication onto
-    /// a ring only a reclaim empties; with no thread, only changes and
-    /// control writes reclaim. So a burst of edits beyond what the ring and
-    /// the audio side's one held retirement take would leave the last of
-    /// them, and every request behind it, queued until some later change.
-    /// Refusing it instead (`QueueFull`, to retry) keeps every queued edit
-    /// installable as far as publication retirements go; payload
-    /// retirements ahead of an edit still wait for the next change's or
-    /// write's reclaim without a thread. Reads counters only: every commit
-    /// reclaims just before it locks the publisher, since what a reclaim
-    /// frees must not drop under the lock.
-    fn backlogged(&self, publisher: &Publisher) -> bool {
-        backlogged(publisher, &self.reclaimer)
     }
 
     /// Serializes authored writes, each held from making the write to
@@ -393,7 +370,7 @@ impl LiveGraph {
     /// first, each with its request. Reads return applied values; this is
     /// what is still pending.
     pub(crate) fn pending_requests(&self) -> Vec<(RequestId, PendingWrite)> {
-        self.pending.lock().unwrap().pending()
+        PendingLog::lock(&self.pending).pending()
     }
 
     /// [`Self::pending_requests`]' writes alone.
@@ -409,7 +386,7 @@ impl LiveGraph {
     // (`Self::progress`) or for announcements.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_outcomes(&self) -> (Vec<(RequestId, Outcome)>, u64) {
-        self.pending.lock().unwrap().take_outcomes()
+        PendingLog::lock(&self.pending).take_outcomes()
     }
 
     /// The session's log of applied control requests (see
@@ -417,7 +394,7 @@ impl LiveGraph {
     /// played at.
     pub(crate) fn request_log(&self) -> crate::RequestLog {
         let block_size = self.publisher.lock().unwrap().block_size();
-        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = PendingLog::lock(&self.pending);
         crate::RequestLog {
             block_size,
             ..pending.request_log()
@@ -427,10 +404,7 @@ impl LiveGraph {
     /// Counts a write that reached the graph without a request, so a
     /// replay of the log cannot reproduce it.
     pub(crate) fn note_unlogged(&self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .unlogged();
+        PendingLog::lock(&self.pending).unlogged();
     }
 
     /// The request queue declared surfaces submit to, for any module.

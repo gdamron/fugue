@@ -4,13 +4,13 @@
 use indexmap::IndexMap;
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
 use super::tests;
 use super::{
-    authored, publisher, rebind, CancelCause, Contested, GraphChange, LiveGraph, PreparedChange,
-    Publisher, Refused,
+    authored, publisher, rebind, CancelCause, Contested, GraphChange, LiveGraph, PendingLog,
+    PreparedChange, Publisher, Refused,
 };
 use crate::invention::declared::RequestPort;
 use crate::invention::graph::RoutingConnection;
@@ -187,10 +187,7 @@ impl LiveGraph {
         // Every commit counts, even one that publishes nothing (a reload or
         // an edit batch that only writes controls): conservative. Under the
         // publisher, as a write records itself (publisher, then the log).
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .edited();
+        PendingLog::lock(&self.pending).edited();
         if prepared.is_empty() {
             let Some(retain) = retain else {
                 drop(publisher);
@@ -218,9 +215,7 @@ impl LiveGraph {
                 ..Committed::default()
             });
         }
-        // Once the audio side is gone, `publish` refuses with
-        // `AudioThreadStopped` rather than a `QueueFull` to retry forever.
-        if !self.reclaimer.threaded() && publisher.audio_alive() && self.backlogged(&publisher) {
+        if self.reclaimer.backlogged(&publisher) {
             drop(publisher);
             drop(prepared);
             return Err(GraphCommandError::QueueFull);

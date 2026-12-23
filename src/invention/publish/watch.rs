@@ -14,7 +14,7 @@
 use std::any::Any;
 
 use super::change::{SurfaceMap, TopologyMirror};
-use super::{LiveGraph, PendingWrite, PreparedChange, Publisher};
+use super::{LiveGraph, PendingLog, PendingWrite, PreparedChange, Publisher};
 use crate::control_request::{Condition, Edge, Predicate, Request, RequestId, RequestValue, When};
 use crate::invention::declared::DeclaredSurface;
 use crate::invention::runtime::GraphCommandError;
@@ -127,7 +127,7 @@ impl LiveGraph {
 
         // Recorded as a declared surface records its writes (see
         // `invention::declared`): the log locked before the submission.
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = PendingLog::lock(&self.pending);
         pending.settle();
         let queue_full = |_| GraphCommandError::QueueFull;
         let id = self.requests.submit(request).map_err(queue_full)?;
@@ -170,11 +170,11 @@ impl LiveGraph {
         if waits || prepared.is_empty() || prepared.mirror.targets != publisher.mirror().targets {
             return Box::new(prepared);
         }
-        if !self.reclaimer.threaded() && publisher.audio_alive() && self.backlogged(publisher) {
+        if self.reclaimer.backlogged(publisher) {
             return Box::new(prepared);
         }
         // Under the publisher, as a commit records itself.
-        self.pending.lock().unwrap().edited();
+        PendingLog::lock(&self.pending).edited();
         match publisher.publish(prepared) {
             Ok(published) => {
                 debug_assert!(published.built.is_empty(), "an order builds nothing");

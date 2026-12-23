@@ -365,6 +365,17 @@ impl Publisher {
         self.closed = true;
     }
 
+    /// Stamps `publication`, which leaves the topology as `next`, as the
+    /// one to install after the current generation. Edits install in queue
+    /// order, so the mirror is the order the audio thread will be running
+    /// when it installs this one.
+    fn stamp(&self, publication: &mut Publication, next: &TopologyMirror) {
+        publication.map_survivors(self.mirror.modules.keys().map(String::as_str));
+        publication.generation = self.generation + 1;
+        publication.note_taps = Some(self.note_keys.taps(next));
+        publication.tap_keys = Some(next.instance_keys());
+    }
+
     /// Publishes a prepared change and returns the mirror it replaced.
     ///
     /// The publication goes to the audio thread as an edit request
@@ -423,12 +434,7 @@ impl Publisher {
                 built: prepared.built,
             });
         };
-        // Edits install in queue order, so the mirror is the order the
-        // audio thread will be running when it installs this one.
-        publication.map_survivors(self.mirror.modules.keys().map(String::as_str));
-        publication.generation = self.generation + 1;
-        publication.note_taps = Some(self.note_keys.taps(&prepared.mirror));
-        publication.tap_keys = Some(prepared.mirror.instance_keys());
+        self.stamp(&mut publication, &prepared.mirror);
         // Every request and input write tagged with the current generation
         // was queued under this lock, so before this push, whose release
         // the audio thread's pop acquires.

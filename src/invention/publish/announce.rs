@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use super::pending::Announcement;
-use super::LiveGraph;
+use super::{LiveGraph, PendingLog};
 use crate::control_request::{Outcome, RequestId};
 
 /// How far a submitted request got.
@@ -25,13 +25,13 @@ impl LiveGraph {
     /// Each front door's write that applied since the last call, oldest
     /// first.
     pub(crate) fn take_announcements(&self) -> VecDeque<Announcement> {
-        self.pending.lock().unwrap().take_announcements()
+        PendingLog::lock(&self.pending).take_announcements()
     }
 
     /// Refuses every write still waiting, once the audio thread is gone
-    /// (see [`PendingLog::abandon`](super::pending::PendingLog::abandon)).
+    /// (see [`PendingLog::abandon`]).
     pub(crate) fn abandon_writes(&self) {
-        self.pending.lock().unwrap().abandon();
+        PendingLog::lock(&self.pending).abandon();
     }
 
     /// Whether the audio thread has installed publication `generation`.
@@ -41,7 +41,7 @@ impl LiveGraph {
 
     /// How far request `id` got.
     pub(crate) fn progress(&self, id: RequestId) -> Progress {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = PendingLog::lock(&self.pending);
         match pending.outcome_of(id) {
             Some(outcome) => Progress::Settled(outcome),
             None if pending.waiting(id) => Progress::Waiting,
@@ -52,17 +52,17 @@ impl LiveGraph {
     /// Makes room to hold the outcomes of a batch of `writes` a reply
     /// awaits, before it is submitted.
     pub(crate) fn hold_room(&self, writes: usize) {
-        self.pending.lock().unwrap().hold_room(writes);
+        PendingLog::lock(&self.pending).hold_room(writes);
     }
 
     /// Lets go of the held outcomes of `ids`, whose reply is built.
     pub(crate) fn release(&self, ids: &[RequestId]) {
-        self.pending.lock().unwrap().release(ids);
+        PendingLog::lock(&self.pending).release(ids);
     }
 
     /// How many outcomes are held for replies.
     #[cfg(test)]
     pub(crate) fn held(&self) -> usize {
-        self.pending.lock().unwrap().held()
+        PendingLog::lock(&self.pending).held()
     }
 }

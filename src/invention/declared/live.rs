@@ -133,7 +133,7 @@ impl DeclaredSurface {
         };
         // The log is locked before anything is submitted, the copy included,
         // so neither's outcome can be received before the write is recorded.
-        let mut pending = port.pending.lock().unwrap();
+        let mut pending = PendingLog::lock(&port.pending);
         pending.settle();
         let beat = match options.time {
             Some(time) => place_in_time(port, (publisher, &mut pending), &mut request, time)?,
