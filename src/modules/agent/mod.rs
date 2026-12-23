@@ -32,6 +32,36 @@
 //! A live write to `system_prompt` replaces the definition's prompt until
 //! the next reload, which restores it. It is not recorded in the document,
 //! which cannot hold an inline prompt beside its definition.
+//!
+//! # Backends
+//!
+//! `backend` names what answers a request:
+//!
+//! - `local:claude` and `local:codex` run that program; `local:auto`, the
+//!   default, runs the first of them that answers `--version`.
+//! - `local_command` runs `command` with `args`, an array of text, and sends
+//!   it the request as JSON on its standard input.
+//! - `openai` and `anthropic` ask that service, with the key in
+//!   `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`; `provider_api` asks the one
+//!   `provider` names. `max_tokens` limits an `anthropic` answer.
+//! - `test:` and any name answers with `test_response`, or with the request.
+//!
+//! # Structured keys
+//!
+//! - `context`: an array of what each request tells of the piece. Each has a
+//!   `name`, the module it is `from`, and a `source`: `config` (all of it, or
+//!   what is at `path`), `control` (the one at `key`) or `controls` (those
+//!   that `keys` list, where `degree.*` matches every degree).
+//! - `response`: its `format` is `text` (the default), `raw_json`, or `json`
+//!   for an object of `kind`, `summary`, `payload`, `confidence` and
+//!   `warnings`. With `json`, a `schema_ref` of `fugue.step_pattern.v1` also
+//!   checks `payload.pattern`.
+//! - `apply`: an array of the controls a JSON answer writes. Each takes the
+//!   value at the path `from` to the `control` of the module `to`, read as
+//!   `type`: `string` (the default), `number` (held within `min` and `max`),
+//!   `bool` or `json_string`. If any is refused, none is written.
+//! - `history_limits`: the `max_turns` and `max_chars` of earlier requests
+//!   and answers sent with each request.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -157,8 +187,8 @@ impl ModuleFactory for AgentFactory {
 }
 
 fn parse_config(config: &serde_json::Value) -> Result<AgentConfig, Box<dyn std::error::Error>> {
-    // Telemetry is the worker's to write, never authored. `history` was the
-    // history settings' key before they became `history_limits`.
+    // Telemetry is the worker's to write, never authored. `history` is
+    // telemetry too, and easily taken for the settings, `history_limits`.
     let keys = config
         .as_object()
         .into_iter()

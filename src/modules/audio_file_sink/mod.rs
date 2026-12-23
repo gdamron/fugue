@@ -4,8 +4,9 @@
 //! backend is platform-specific and lives in `native` (background writer
 //! thread + filesystem, WAV/FLAC) or `wasm` (synchronous in-memory WAV).
 //! Both expose the same small interface on their shared state — `activate`,
-//! `push`, `is_stopping`, `stop`, `finish`, `frames_written`,
-//! `frames_dropped` — so the code here never branches on the target.
+//! `push`, `is_stopping`, `stop`, `finish`, `error`, `frames_written`,
+//! `frames_dropped` — so the sink and its handle never branch on the target;
+//! only the factory does, for the config each backend reads.
 //!
 //! The native backend creates its file only once the sink first processes
 //! audio, so a sink built and dropped without playing (a document or edit

@@ -15,8 +15,9 @@ use crate::ControlValue;
 pub(crate) struct Queued {
     pub(crate) safe: Option<RequestId>,
     /// The request the write was submitted as, whose outcome says when it
-    /// applied; `None` when it applied as it was made (building, offline,
-    /// an undeclared control) or travels in a publication, which reports none.
+    /// applied; `None` when it applied as it was made (building, untimed
+    /// offline, an undeclared control) or travels in a publication, which
+    /// reports none.
     pub(crate) id: Option<RequestId>,
     /// An offline write that lost to a higher-ranked write at the same
     /// sample, so nothing was applied (see `control_request::hold`).
@@ -42,8 +43,8 @@ pub(crate) struct WriteOptions<'a> {
     /// A reply awaits its outcome (see `PendingWrite::awaited`).
     pub(crate) awaited: bool,
     /// When it applies, if not as soon as the audio thread takes it: a
-    /// timed write, which only a live graph's declared, value or payload
-    /// control takes (see `publish::timed_write`).
+    /// timed write, which only a declared control takes, live (see
+    /// `publish::timed_write`) or offline (see `offline_timed`).
     pub(crate) time: Option<WriteTime<'a>>,
     /// The sample an offline payload write was due at, which it holds
     /// from when earlier than now, as a request applied late does: a
