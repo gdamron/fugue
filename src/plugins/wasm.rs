@@ -166,7 +166,7 @@ impl WasmModule {
         manifest: &PackageManifest,
     ) -> Result<Self, Box<dyn Error>> {
         let engine = component_engine()?;
-        let component = cache::component(&engine, wasm_path, &cache::dir()?)?;
+        let component = cache::component(&engine, wasm_path, cache::dir())?;
         let guest = world::check_world(&engine, &component)?;
         let export = |name: &str| {
             component
