@@ -12,7 +12,7 @@ use super::*;
 use crate::control_request::{BeatSpec, Outcome, RequestId, Source};
 use crate::invention::declared::WriteOptions;
 use crate::invention::orchestration::ControlAck;
-use crate::invention::publish::WriteTime;
+use crate::invention::publish::{EditTime, WriteTime};
 use crate::test_support::host_dial::{HostDialFactory, HOST_DIAL};
 use crate::{ControlValue, ControlWriteIntent};
 
@@ -170,4 +170,28 @@ fn a_write_after_another_on_a_feedback_loop_lands_that_many_samples_after_it() {
     let landed = outcomes(&mut rig);
     let applied = Outcome::Applied { at: start + 311 };
     assert!(landed.contains(&(id(&second), applied)), "{landed:?}");
+}
+
+/// A batch is checked against the graph playing: a timed edit landed and
+/// not yet adopted is adopted first, so a clock it added can be counted on
+/// and one it removed cannot.
+#[test]
+fn a_batch_is_checked_against_the_graph_a_timed_edit_just_landed() {
+    let mut rig = beat_rig(120.0);
+    let mut change = rig.live.begin();
+    change.remove("clock");
+    let metronome = rig.build("metronome", "clock", serde_json::json!({}));
+    change.upsert("metronome", metronome);
+    let prepared = change.prepare().unwrap();
+    let time = EditTime::AfterSamples(10);
+    rig.live.commit_when(prepared, time, None, |_| {}).unwrap();
+    rig.render(1);
+
+    let on = |clock| {
+        let spec = BeatSpec::Bar;
+        let clock = Some(clock);
+        (0, "dial", WriteTime::Beat { clock, spec }, false)
+    };
+    assert_eq!(rig.live.check_write_times(&[on("metronome")]), Ok(()));
+    assert!(rig.live.check_write_times(&[on("clock")]).is_err());
 }
