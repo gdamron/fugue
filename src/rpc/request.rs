@@ -55,6 +55,7 @@ pub struct RpcRequest {
 }
 
 impl RpcRequest {
+    /// An unconditional request to run `command`.
     pub fn new(command: RpcCommand) -> Self {
         Self {
             schema_version: RPC_SCHEMA_VERSION,
@@ -66,6 +67,7 @@ impl RpcRequest {
         }
     }
 
+    /// Sets the id the response echoes.
     pub fn with_request_id(mut self, request_id: impl Into<String>) -> Self {
         self.request_id = Some(request_id.into());
         self

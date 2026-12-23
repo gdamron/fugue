@@ -1,10 +1,8 @@
 //! Mutation recovery after a lost response, a timeout, or a daemon restart.
 //!
-//! A client that loses its connection between sending an edit and reading the
-//! reply cannot tell whether the edit landed. Resending blindly can apply a
-//! structural edit twice, or deliver an edit meant for one runtime to the
-//! replacement daemon that took its place. This module defines the bounded
-//! contract that removes that guesswork.
+//! A client that loses its connection before the reply cannot tell whether its
+//! edit landed, and resending blindly could apply it twice, or to the daemon
+//! that replaced the one it was meant for. Tickets settle both.
 //!
 //! # Tickets
 //!
@@ -67,16 +65,13 @@
 //!
 //! In practice a retry expires only when more than
 //! [`MUTATION_LEDGER_CAPACITY`] ticketed edits ran between the ticket's
-//! `issued_at` and its retry. Commands refused before they ran (a stale
-//! precondition, a replaced session, an expired ticket) are not recorded:
-//! resending them is refused the same way again.
+//! `issued_at` and its retry. Commands refused before they ran are not
+//! recorded: resending them is refused the same way again.
 //!
-//! A ticket expires by its `issued_at`, not by when it was sent. A client that
-//! mints from a revision it saw long ago, while peers ran more than a ledger's
-//! worth of edits, can have a ticket refused as expired on its **first**
-//! send. Only the client knows that send was the first. When it was, nothing
-//! with that ticket ran, so the client may mint a new ticket from the
-//! refusal's revision and send the command once more.
+//! A ticket minted from a revision seen long ago can be refused as expired on
+//! its **first** send. Only the client knows that send was the first; nothing
+//! with that ticket ran, so it may mint a new ticket from the refusal's
+//! revision and send the command once more.
 //!
 //! # Re-reading after an unknown outcome
 //!
@@ -97,14 +92,11 @@
 //! - Everything else is never resent automatically. That covers performance
 //!   control writes, package installs, and shutdown.
 //!
-//! Performance control writes are left to the caller because only the caller
-//! knows what a value means. An adapter holding an absolute continuous value
-//! (a fader position) may send its latest value again after confirming, from
-//! a fresh handshake, that the daemon session is unchanged. A discrete trigger
-//! (a note, a restart, a toggle standing in for a button press) is never
-//! replayed automatically, because firing it twice is audible. Neither is
-//! replayed into a replacement daemon: the gesture belonged to a runtime that
-//! no longer exists.
+//! Only the caller knows what a performed value means. An adapter holding an
+//! absolute continuous value (a fader position) may send its latest value again
+//! after confirming, from a fresh handshake, that the daemon session is
+//! unchanged. A discrete trigger (a note, a restart) is never replayed, because
+//! firing it twice is audible.
 
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};

@@ -1,7 +1,7 @@
 //! Typed runtime RPC schema shared by Fugue clients.
 //!
-//! This module defines the JSON payloads used by future daemon transports. It
-//! intentionally contains no socket, WebSocket, or MCP server implementation.
+//! The JSON payloads clients and a daemon exchange, and the rules both follow.
+//! The transports that carry them belong to the hosts.
 
 mod authored_snapshot;
 mod control_timing;
@@ -125,6 +125,7 @@ pub use timed::{EditTiming, EditWhen, RequestLanding, RequestState, RequestStatu
 /// Current runtime RPC schema version.
 pub const RPC_SCHEMA_VERSION: u32 = 1;
 
+/// Refuses a client speaking another [`RPC_SCHEMA_VERSION`].
 pub fn validate_schema_version(schema_version: u32) -> Result<(), RpcError> {
     if schema_version == RPC_SCHEMA_VERSION {
         Ok(())
@@ -132,18 +133,20 @@ pub fn validate_schema_version(schema_version: u32) -> Result<(), RpcError> {
         Err(RpcError::new(
             RpcErrorCode::IncompatibleSchemaVersion,
             format!(
-                "incompatible RPC schema version: client sent {}, server requires {}",
-                schema_version, RPC_SCHEMA_VERSION
+                "incompatible RPC schema version: client sent {schema_version}, \
+                 server requires {RPC_SCHEMA_VERSION}"
             ),
         ))
     }
 }
 
+/// The JSON Schema of the wire format.
 #[cfg(feature = "rpc-schema")]
 pub mod schema {
     use super::{RpcEvent, RpcRequest, RpcResponse};
     use schemars::{schema_for, Schema};
 
+    /// One schema covering requests, responses and events.
     pub fn runtime_rpc_schema() -> Schema {
         schema_for!((RpcRequest, RpcResponse, RpcEvent))
     }

@@ -27,6 +27,7 @@ pub struct RpcResponse {
 }
 
 impl RpcResponse {
+    /// A reply carrying `payload`, before its revision is stamped.
     pub fn ok(request_id: Option<String>, payload: RpcResponsePayload) -> Self {
         Self {
             schema_version: RPC_SCHEMA_VERSION,
@@ -36,6 +37,7 @@ impl RpcResponse {
         }
     }
 
+    /// A reply refusing the request.
     pub fn error(request_id: Option<String>, error: RpcError) -> Self {
         Self::ok(request_id, RpcResponsePayload::Error(error))
     }
