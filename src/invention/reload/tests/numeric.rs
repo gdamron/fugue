@@ -36,14 +36,13 @@ fn plan(module_type: &str, previous: Value, new: Value) -> ReloadPlan {
         &[],
         &new,
         &HashSet::new(),
-        |module_type| {
-            let keys = registry.config_keys(module_type);
-            (keys, registry.reload_keys(module_type))
+        &ModuleFacts {
+            config_keys: &|module_type| {
+                let keys = registry.config_keys(module_type);
+                (keys, registry.reload_keys(module_type))
+            },
+            ..facts(&|_, _| true)
         },
-        |_, _| None,
-        |_, _| false,
-        |_, _| true,
-        None,
     )
     .unwrap()
 }

@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 
 use crate::invention::authored_document::{self, forget_replaced};
 use crate::invention::edits::EditedCandidate;
-use crate::invention::reload::{plan_reload, ReloadPlan};
+use crate::invention::reload::{plan_reload, ModuleFacts, ReloadPlan};
 use crate::invention::state::{RuntimeModuleInfo, RuntimeState};
 use crate::module_config::replaced_by;
 use crate::rpc::{RpcError, RpcErrorCode};
@@ -88,17 +88,19 @@ pub(crate) fn plan_edits(
         &state.connections,
         &candidate.document,
         &HashSet::new(),
-        |module_type| {
-            let keys = registry.config_keys(module_type);
-            (keys, registry.reload_keys(module_type))
+        &ModuleFacts {
+            config_keys: &|module_type| {
+                let keys = registry.config_keys(module_type);
+                (keys, registry.reload_keys(module_type))
+            },
+            control_kind: &|_, _| None,
+            // A batch's event writes fire without landing in the document.
+            is_event: &|_, _| false,
+            has_control: &|module_id, key| written.contains(&(module_id, key)),
+            // The candidate states every write the document records, and a
+            // batch removes no key from a module it keeps.
+            implicit: None,
         },
-        |_, _| None,
-        // A batch's event writes fire without landing in the document.
-        |_, _| false,
-        |module_id, key| written.contains(&(module_id, key)),
-        // The candidate states every write the document records, and a
-        // batch removes no key from a module it keeps.
-        None,
     )
     .map_err(|error| {
         RpcError::new(
