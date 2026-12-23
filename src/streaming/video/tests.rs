@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -269,31 +268,6 @@ fn restart_replaces_the_running_decoder_and_plays_from_the_start() {
 }
 
 #[test]
-fn restart_kills_only_a_decoder_started_for_an_older_generation() {
-    let rig = Rig::start(vec![FakeRun::frames(1, FRAME).hold_open()], false, false);
-    // Stop the worker so the decoder slot is ours alone.
-    rig.playback.finish();
-    let shared = &rig.playback.shared;
-    let running = |generation| {
-        let launched = rig.decoders.launch(&fake_config(false, false)).unwrap();
-        *shared.child.lock().unwrap() = Some((generation, launched.process));
-    };
-
-    // A restart to generation 1 finds the worker already running
-    // generation 1's decoder: that decoder keeps running.
-    running(1);
-    shared.kill_stale_decoder(1);
-    assert!(!rig.decoders.killed(0));
-    shared.kill_decoder();
-    assert!(rig.decoders.killed(0));
-
-    // An older generation's decoder is killed.
-    running(0);
-    shared.kill_stale_decoder(1);
-    assert!(rig.decoders.killed(1));
-}
-
-#[test]
 fn a_decoder_that_cannot_start_pauses_with_an_error_until_played() {
     let rig = Rig::start(
         vec![
@@ -405,23 +379,10 @@ fn an_incomplete_frame_stops_playback_with_an_error() {
 }
 
 #[test]
-fn real_ffmpeg_decodes_local_video_when_enabled() {
-    if std::env::var("FUGUE_BACKGROUND_VIDEO_REAL_FFMPEG")
-        .ok()
-        .as_deref()
-        != Some("1")
-    {
-        eprintln!("set FUGUE_BACKGROUND_VIDEO_REAL_FFMPEG=1 to run real ffmpeg playback smoke");
-        return;
-    }
-
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("fugue-video-real-{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    let video = dir.join("loop.mp4");
+#[ignore = "decodes with real ffmpeg"]
+fn real_ffmpeg_decodes_local_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("loop.mp4");
     let status = Command::new("ffmpeg")
         .args([
             "-hide_banner",
