@@ -64,6 +64,24 @@ fn render_engine_reset_restores_state() {
 }
 
 #[test]
+fn reset_loads_the_last_invention_loaded_however_it_was_loaded() {
+    let mut engine = RenderEngine::new(48_000);
+    assert!(engine.reset().is_err(), "nothing is loaded");
+
+    engine.load_json(SIMPLE_INVENTION).unwrap();
+    let mut other = crate::Invention::from_json(SIMPLE_INVENTION).unwrap();
+    other.modules[0].config["frequency"] = 220.0.into();
+    engine.load_invention(other).unwrap();
+    engine
+        .set_control("osc", "frequency", ControlValue::Number(330.0))
+        .unwrap();
+    engine.reset().unwrap();
+
+    let frequency = engine.get_control("osc", "frequency").unwrap();
+    assert_eq!(frequency, ControlValue::Number(220.0));
+}
+
+#[test]
 fn render_engine_supports_runtime_graph_mutation() {
     let mut engine = RenderEngine::new(48_000);
     engine

@@ -36,7 +36,8 @@ pub trait OrchestrationRuntime {
     ) -> Result<Vec<(String, Vec<ControlMeta>)>, GraphCommandError>;
     /// Reads a control value from a specific module.
     fn get_control(&self, module_id: &str, key: &str) -> Result<ControlValue, GraphCommandError>;
-    /// Updates a control value on a specific module.
+    /// Updates a control value on a specific module as an authoring change,
+    /// recorded in the retained document.
     fn set_control(
         &self,
         module_id: &str,
@@ -46,19 +47,13 @@ pub trait OrchestrationRuntime {
 
     /// Updates a control value, recording it in the retained document only
     /// when the write is meant as the module's new starting state.
-    ///
-    /// Defaults to [`Self::set_control`] — authoring — for runtimes with no
-    /// concurrent clients to conflict with, notably offline render.
     fn set_control_with_intent(
         &self,
         module_id: &str,
         key: &str,
         value: ControlValue,
         intent: ControlWriteIntent,
-    ) -> Result<(), GraphCommandError> {
-        let _ = intent;
-        self.set_control(module_id, key, value)
-    }
+    ) -> Result<(), GraphCommandError>;
 
     /// Applies a batch of control writes in order within one call, so a
     /// multi-control conducting gesture lands together rather than smeared
@@ -205,3 +200,6 @@ impl RuntimeSnapshot {
         self.state.lock().unwrap().document()
     }
 }
+
+#[cfg(test)]
+mod tests;
