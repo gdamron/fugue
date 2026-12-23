@@ -132,10 +132,6 @@ const WRITES_A_SURFACE: &[(&str, &str)] = &[
         "modules/step_sequencer/factory.rs",
         "configuring the module as it builds",
     ),
-    (
-        "scripting/native/js_interop.rs",
-        "the script runtime's own status report",
-    ),
 ];
 
 /// Every `.rs` file under `dir`, but tests.

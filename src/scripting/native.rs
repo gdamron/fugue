@@ -7,14 +7,14 @@ use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, Source};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
-use crate::module_workers::{ModuleWorkers, Stopped};
-use crate::ControlValue;
+use crate::module_workers::{module_controls, ModuleWorkers, Stopped};
+use crate::modules::CodeControls;
 
 mod graph_api;
 mod js_interop;
 
 use graph_api::install_api;
-use js_interop::{call_hook, clear_error, set_error, set_status};
+use js_interop::call_hook;
 
 /// Fastest rate the host ticks a code module, matching the control's editor
 /// range. A declared `tick_rate` above this is stored as written, but the host
@@ -62,8 +62,11 @@ impl ScriptManager {
             return;
         }
         let RuntimeModuleInfo { id, config, .. } = module;
+        let Some(controls) = module_controls::<CodeControls>(&controller, &id) else {
+            return;
+        };
         self.hosts.start(id.clone(), move |commands, stopped| {
-            run_host(id, config, controller, commands, stopped);
+            run_host(id, controls, config, controller, commands, stopped);
         });
     }
 
@@ -91,36 +94,37 @@ impl ScriptManager {
 
 /// Serves one `code` module: starts its script, then ticks it at its
 /// `tick_rate` until `commands` disconnects.
+///
+/// It reads and writes the `controls` of the module it was started for, never
+/// those now under its id.
 fn run_host(
     module_id: String,
+    controls: CodeControls,
     config: serde_json::Value,
     controller: RuntimeController,
     commands: Receiver<Reset>,
     stopped: Stopped,
 ) {
-    set_status(&controller, &module_id, "starting");
-    clear_error(&controller, &module_id);
+    let set_error = |error: String| {
+        controls.set_status("error");
+        controls.set_last_error(error);
+    };
+    controls.set_status("starting");
+    controls.set_last_error("");
 
     let mut context = Context::default();
     if let Err(err) = start_script(&module_id, &config, &controller, &stopped, &mut context) {
         match stopped.is_set() {
-            true => set_status(&controller, &module_id, "stopped"),
-            false => set_error(&controller, &module_id, &err),
+            true => controls.set_status("stopped"),
+            false => set_error(err),
         }
         return;
     }
-    set_status(&controller, &module_id, "running");
+    controls.set_status("running");
 
     loop {
-        let enabled = matches!(
-            controller.snapshot.get_control(&module_id, "enabled"),
-            Ok(ControlValue::Bool(true))
-        );
-        let tick_rate = match controller.snapshot.get_control(&module_id, "tick_rate") {
-            Ok(ControlValue::Number(value)) => value.max(0.0),
-            _ => 0.0,
-        };
-        let ticking = enabled && tick_rate > 0.0;
+        let tick_rate = controls.tick_rate();
+        let ticking = controls.enabled() && tick_rate > 0.0;
         let timeout = if ticking {
             tick_period(tick_rate)
         } else {
@@ -129,18 +133,18 @@ fn run_host(
 
         let hook = match commands.recv_timeout(timeout) {
             Ok(Reset) => {
-                clear_error(&controller, &module_id);
+                controls.set_last_error("");
                 "reset"
             }
             Err(RecvTimeoutError::Timeout) if ticking => "tick",
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
-                set_status(&controller, &module_id, "stopped");
+                controls.set_status("stopped");
                 return;
             }
         };
         match call_hook(hook, &mut context) {
-            Err(err) if !stopped.is_set() => set_error(&controller, &module_id, &err),
+            Err(err) if !stopped.is_set() => set_error(err),
             _ => {}
         }
     }
@@ -173,6 +177,9 @@ fn start_script(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod host_tests;
 
 #[cfg(test)]
 mod tests {

@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::invention::RuntimeController;
+
 /// One worker thread for each module, reached by `Command`s. A worker stops
 /// when its receiver disconnects. Dropping this tells every worker to stop
 /// and waits for none.
@@ -18,6 +20,18 @@ struct Worker<Command> {
     commands: Sender<Command>,
     stopped: Stopped,
     thread: JoinHandle<()>,
+}
+
+/// The controls of the module now under `module_id`, when it has a `Controls`.
+/// A worker keeps those of the module it is started for: the id may be
+/// another module's before the worker ends.
+pub(crate) fn module_controls<Controls: Clone + 'static>(
+    controller: &RuntimeController,
+    module_id: &str,
+) -> Option<Controls> {
+    let surfaces = controller.snapshot.control_surfaces.lock().unwrap();
+    let controls = surfaces.get(module_id)?.as_any()?;
+    controls.downcast_ref::<Controls>().cloned()
 }
 
 /// Whether a worker has been told to stop, for one busy with something else
