@@ -123,6 +123,29 @@ fn a_declared_minimum_core_alone_leaves_instances_untouched() {
     assert_eq!(report.unchanged, 4);
 }
 
+/// A development's words about itself are not heard: editing them must not
+/// restart the notes of the instances playing it.
+#[test]
+fn a_definitions_title_and_description_alone_leave_instances_untouched() {
+    let mut running = start(DEV_BASE);
+    let described = DEV_BASE.replacen(
+        "\"definition\": {",
+        r#""definition": { "title": "Soft voice", "description": "A plain sine.","#,
+        1,
+    );
+    let document = doc(&described);
+    let definition = document.developments[0].definition.as_deref().unwrap();
+    assert_eq!(definition.title.as_deref(), Some("Soft voice"));
+
+    let report = running.reload(document).expect("diff applies");
+    assert!(report.swapped.is_empty(), "{:?}", report.swapped);
+    assert_eq!(report.unchanged, 4);
+    // The new words are kept all the same.
+    let kept = running.document().unwrap();
+    let definition = kept.developments[0].definition.as_deref().unwrap();
+    assert_eq!(definition.description.as_deref(), Some("A plain sine."));
+}
+
 #[test]
 fn changed_development_types_are_transitive() {
     let inner = |frequency: f64| {
