@@ -1,13 +1,9 @@
-//! "Steady-state output of every filter type is unchanged except for the
-//! cutoff correction." With no type switch, low-cutoff renders match
-//! references computed here to within -90 dBFS: the trapezoidal SVF with
-//! the exact tan for lowpass / highpass / bandpass (which the old
-//! approximation also matched below ~4 kHz), and the RBJ cookbook biquads
-//! for the EQ types, which the cutoff fix must not touch at any frequency.
+//! With no type switch, low-cutoff renders match references computed here to
+//! within -90 dBFS: the trapezoidal SVF with the exact tan for lowpass,
+//! highpass and bandpass, and the RBJ cookbook biquads for the EQ types.
 //! The 24 dB slope is not a plain cascade of the reference stage, so it is
-//! held to samples captured on main (well below the -90 dBFS tolerance, the
-//! old and exact tan agree at these cutoffs, and libm differences across
-//! platforms are far smaller still).
+//! held to recorded samples (libm differences across platforms are far
+//! below the tolerance).
 
 // These checks are written `!(measured <= limit)` on purpose: a NaN
 // measurement must count as a miss, which `measured > limit` would let pass.
@@ -123,7 +119,7 @@ fn type_written_before_audio_lands_at_once() {
 }
 
 /// (filter_type, cutoff, resonance, samples 600 + 1200·i of the 24 dB
-/// render of `input(48_000)`), captured on main before the change.
+/// render of `input(48_000)`), recorded.
 const SLOPE_24: [(&str, f64, f64, [f32; 8]); 12] = [
     (
         "lowpass",
@@ -321,7 +317,7 @@ fn slope_24db_at_low_cutoffs_renders_as_on_main() {
             let diff = (got[at] - want).abs();
             if !(diff <= MINUS_90_DBFS) {
                 misses.push(format!(
-                    "{config} sample {at}: {} vs {want} on main",
+                    "{config} sample {at}: {} vs {want} recorded",
                     got[at]
                 ));
             }

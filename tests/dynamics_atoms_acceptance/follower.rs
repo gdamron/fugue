@@ -1,6 +1,5 @@
 //! The `follower` atom: a stereo-linked peak detector with a sidechain.
 
-use super::rig::*;
 use super::*;
 
 /// The settled envelope of constant inputs, after 2 s.

@@ -1,6 +1,5 @@
 //! The gain recovers with `release` after a peak has passed.
 
-use super::rig::*;
 use super::*;
 
 /// Gain (output over delayed input, on a quiet DC level) after a 50 ms burst

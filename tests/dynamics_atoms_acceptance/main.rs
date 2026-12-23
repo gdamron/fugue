@@ -7,21 +7,23 @@
 //! controls `threshold`, `ratio`, `knee`). They drive only the public API
 //! (`ModuleRegistry`, `GraphModule`, `Module`).
 //!
-//! Criteria: the static curve is within 0.1 dB of the design at threshold
-//! -20, ratio 4, knee 0 and 6, from -40 to 0 dBFS; attack and release (time
-//! to 63%) within 10%; `gain` at 0 dB is a bit-identical passthrough, +6.0206
-//! dB is x2 within 1e-4, `decibels_mod` sums with `decibels` (times its
-//! depth), `invert` flips the sign; controls are declared.
+//! `gain_curve`: the static curve against its design. `follower`: attack and
+//! release times, the highpass and non-finite input. `gain`: how
+//! `decibels_mod` adds up, and changes without a click.
 //!
 //! Assumptions beyond the spec are marked "Assumption" in the doc comment of
 //! the test that makes them. Run with `cargo test --release --test
 //! dynamics_atoms_acceptance`.
 
-mod rig;
+#[path = "../support/signal.rs"]
+mod signal;
+#[path = "../support/unit.rs"]
+mod unit;
 
 mod follower;
 mod gain;
 mod gain_curve;
 
-pub use fugue::{GraphModule, Module, ModuleRegistry};
 pub use serde_json::{json, Value};
+pub use signal::{max_step, peak};
+pub use unit::*;

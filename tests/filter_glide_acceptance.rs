@@ -11,146 +11,28 @@
 //! 2. A live write arrives within about 5-10 ms.
 //! 3. Writes made before the filter has processed any audio land at once:
 //!    bit-identical to a filter built at the written value.
-//! 4. A filter whose controls are never written live renders bit-exactly as
-//!    before the change (hashes captured on the previous main).
+//! 4. A filter whose controls are never written live renders bit for bit as
+//!    the recorded hashes say.
 //! 5. Audio-rate modulation through the `cutoff` input is not smoothed.
 //!
 //! Run with `cargo test --release --test filter_glide_acceptance`.
 
-use fugue::{ControlValue, GraphModule, ModuleRegistry, RenderEngine};
+use fugue::{ControlValue, RenderEngine};
 use serde_json::{json, Value};
 
+#[path = "support/filter_rig.rs"]
+mod filter_rig;
+#[path = "support/signal.rs"]
+mod signal;
+
+use filter_rig::*;
+use signal::*;
+
 const SR: u32 = 48_000;
-const BLOCK: usize = 128;
 /// Samples in one millisecond.
 const MS: usize = SR as usize / 1000;
 /// A 1 kHz sine at 48 kHz peaks at sample 12 of every 48-sample period.
 const PEAK_OFFSET: usize = 12;
-
-/// The `filter` module built through the public registry, ports by name.
-struct Filter {
-    module: GraphModule,
-    audio: usize,
-    cutoff: usize,
-}
-
-fn filter(config: Value) -> Filter {
-    let built = ModuleRegistry::default()
-        .build("filter", SR, &config)
-        .unwrap_or_else(|err| panic!("filter builds with {config}: {err}"));
-    let module = built.module;
-    let port = |name: &str| {
-        module
-            .module()
-            .input_port_index(name)
-            .unwrap_or_else(|| panic!("filter has an input named {name}"))
-    };
-    let (audio, cutoff) = (port("audio"), port("cutoff"));
-    assert_eq!(module.module().output_port_index("audio"), Some(0));
-    let mut f = Filter {
-        module,
-        audio,
-        cutoff,
-    };
-    f.module.module_mut().set_input_connected(audio, true);
-    f
-}
-
-/// A live write: (frame before which it is made, control key, value).
-type Write = (usize, &'static str, f32);
-
-impl Filter {
-    fn set(&mut self, key: &str, value: f32) {
-        (self.module.module_mut().set_control(key, value))
-            .unwrap_or_else(|err| panic!("filter accepts {key} = {value}: {err}"));
-    }
-
-    /// Renders `input` in blocks of at most `BLOCK`, split so that each write
-    /// in `writes` is made exactly before its frame. When `cutoff_in` is
-    /// given, the `cutoff` input is connected and fed it sample by sample.
-    fn run_with(&mut self, input: &[f32], writes: &[Write], cutoff_in: Option<&[f32]>) -> Vec<f32> {
-        if cutoff_in.is_some() {
-            let idx = self.cutoff;
-            self.module.module_mut().set_input_connected(idx, true);
-        }
-        let mut out = Vec::with_capacity(input.len());
-        let mut pos = 0;
-        while pos < input.len() {
-            for &(at, key, value) in writes {
-                if at == pos {
-                    self.set(key, value);
-                }
-            }
-            let next_write = writes
-                .iter()
-                .map(|w| w.0)
-                .filter(|&at| at > pos)
-                .min()
-                .unwrap_or(usize::MAX);
-            let end = (pos + BLOCK).min(input.len()).min(next_write);
-            let n = end - pos;
-            let (audio, cutoff) = (self.audio, self.cutoff);
-            let m = self.module.module_mut();
-            m.input_block_mut(audio)[..n].copy_from_slice(&input[pos..end]);
-            if let Some(c) = cutoff_in {
-                m.input_block_mut(cutoff)[..n].copy_from_slice(&c[pos..end]);
-            }
-            m.process(n);
-            out.extend_from_slice(&m.output_block(0)[..n]);
-            pos = end;
-        }
-        out
-    }
-
-    fn run(&mut self, input: &[f32], writes: &[Write]) -> Vec<f32> {
-        self.run_with(input, writes, None)
-    }
-}
-
-fn sine(len: usize, freq: f64, amp: f32) -> Vec<f32> {
-    let w = std::f64::consts::TAU * freq / f64::from(SR);
-    (0..len)
-        .map(|n| amp * (w * n as f64).sin() as f32)
-        .collect()
-}
-
-/// Deterministic white noise in [-amp, amp).
-fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
-    let mut s = seed;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            ((s as f32 / u32::MAX as f32) * 2.0 - 1.0) * amp
-        })
-        .collect()
-}
-
-/// Largest sample-to-sample step.
-fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
-}
-
-fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
-fn max_diff(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
-}
-
-/// FNV-1a over the samples' bit patterns.
-fn hash(x: &[f32]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for v in x {
-        for byte in v.to_bits().to_le_bytes() {
-            h ^= u64::from(byte);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    h
-}
 
 /// The 1 kHz, 0.5-amplitude test sine, one second plus `extra` long.
 fn test_sine(extra: usize) -> Vec<f32> {
@@ -288,6 +170,22 @@ fn closing_cutoff_write_arrives_within_10_ms() {
     );
 }
 
+/// The cutoff is well above the sine, so what is timed is the write's glide
+/// and not the resonance ringing up.
+#[test]
+fn a_resonance_write_arrives_within_10_ms() {
+    let config = |resonance: f32| json!({ "filter_type": "lowpass", "cutoff": 3000.0, "resonance": resonance });
+    for (from, to) in [(0.0, 0.9), (0.9, 0.0)] {
+        assert_arrives(
+            &format!("resonance {from} -> {to}"),
+            config(from),
+            "resonance",
+            to,
+            config(to),
+        );
+    }
+}
+
 /// The same through the live front door: 10 ms after the write, the level
 /// heard matches the steady level at the new cutoff.
 #[test]
@@ -307,6 +205,17 @@ fn engine_cutoff_write_arrives_within_10_ms() {
 
 // ---------------------------------------------------------------- criterion 3
 
+#[test]
+fn writes_before_any_audio_land_at_once() {
+    let input = test_sine(0);
+    for (key, value) in [("cutoff", 5000.0), ("resonance", 0.9)] {
+        let mut config = json!({ "filter_type": "lowpass", "cutoff": 20.0, "resonance": 0.0 });
+        let got = filter(config.clone()).run(&input, &[(0, key, value)]);
+        config[key] = json!(value);
+        assert!(got == filter(config).run(&input, &[]), "{key} glided");
+    }
+}
+
 /// Same through the engine: a write before the first render.
 #[test]
 fn engine_write_before_first_render_lands_at_once() {
@@ -325,10 +234,10 @@ fn engine_write_before_first_render_lands_at_once() {
 
 // ---------------------------------------------------------------- criterion 4
 
-/// Never-written filters render bit-exactly as on the previous main.
-/// Hashes are FNV-1a of the output's f32 bits, captured on that commit.
+/// The recorded hashes are of a filter without glides, so a glide that
+/// touches a filter never written to fails here.
 #[test]
-fn unwritten_filters_render_as_before() {
+fn unwritten_filters_render_as_recorded() {
     let input = noise(SR as usize / 2, 0.5, 3);
     let cases: [(&str, Value, u64); 5] = [
         (
@@ -384,6 +293,24 @@ const REF_BANDPASS: u64 = 0xb1585a71e86af1f8;
 const REF_OPEN: u64 = 0x0eac78cd0edae9d7;
 const REF_DEFAULTS: u64 = 0x235b54ae4a43ec15;
 const REF_SWEEP: u64 = 0x009604a71d9202ee;
+
+// ---------------------------------------------------------------- criterion 5
+
+/// A glide would leave the filter mostly closed for the first millisecond
+/// after the step.
+#[test]
+fn a_step_of_the_cutoff_input_is_not_smoothed() {
+    let input = test_sine(0);
+    let at = SR as usize / 2 + PEAK_OFFSET;
+    let steps: Vec<f32> = (0..input.len())
+        .map(|n| if n < at { 20.0 } else { 20_000.0 })
+        .collect();
+    let mut f = filter(json!({ "filter_type": "lowpass", "resonance": 0.0 }));
+    let out = f.run_with(&input, &[], Some(&steps));
+    assert!(peak(&out[at - MS..at]) < 0.05, "closed until the step");
+    let diff = max_diff(&out[at + 4..at + MS], &input[at + 4..at + MS]);
+    assert!(diff < 0.1, "open within 4 samples of the step: {diff}");
+}
 
 // ---------------------------------------------------------------- engine rig
 
