@@ -4,9 +4,10 @@
 //! [`DecoderLauncher`] seam, so tests can feed it frames from memory.
 
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use super::playback::VideoPlaybackConfig;
+use crate::streaming::FfmpegCommandSpec;
 
 /// Starts one decode pass over the configured video.
 pub(crate) trait DecoderLauncher: Send + Sync {
@@ -35,10 +36,8 @@ pub(crate) struct FfmpegDecoderLauncher;
 
 impl DecoderLauncher for FfmpegDecoderLauncher {
     fn launch(&self, config: &VideoPlaybackConfig) -> Result<LaunchedDecoder, String> {
-        let spec = FfmpegVideoCommandSpec::new(config);
-        let mut child = Command::new(&spec.program)
-            .args(&spec.args)
-            .stdin(Stdio::null())
+        let spec = FfmpegCommandSpec::decoding(config);
+        let mut child = (spec.command())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -69,14 +68,9 @@ impl DecoderProcess for Child {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct FfmpegVideoCommandSpec {
-    pub(super) program: String,
-    pub(super) args: Vec<String>,
-}
-
-impl FfmpegVideoCommandSpec {
-    pub(super) fn new(config: &VideoPlaybackConfig) -> Self {
+impl FfmpegCommandSpec {
+    /// ffmpeg writing the video's frames to stdout as raw RGBA.
+    pub(super) fn decoding(config: &VideoPlaybackConfig) -> Self {
         let filter = format!(
             "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black,fps={}",
             config.width, config.height, config.width, config.height, config.fps

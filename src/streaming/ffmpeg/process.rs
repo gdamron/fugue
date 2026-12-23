@@ -3,14 +3,14 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, Stdio};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::command::FfmpegCommandSpec;
 use super::worker::{EncoderSession, SessionOutcome, SessionStarter};
 use super::{redact_stream_url, FfmpegStreamBackend};
+use crate::streaming::FfmpegCommandSpec;
 
 /// Starts each session as an ffmpeg process.
 pub(super) struct ProcessStarter;
@@ -66,9 +66,7 @@ fn start_session(shared: Arc<FfmpegStreamBackend>) -> Result<FfmpegSession, Stri
         video_port,
     );
 
-    let mut child = Command::new(&spec.program)
-        .args(&spec.args)
-        .stdin(Stdio::null())
+    let mut child = (spec.command())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
