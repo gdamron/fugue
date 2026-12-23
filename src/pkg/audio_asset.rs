@@ -110,11 +110,21 @@ mod fs_ops {
     /// otherwise `~/.fugue/packs` (the same location `fyug install` stages
     /// packages into).
     pub fn default_packages_dir() -> Result<PathBuf, String> {
-        if let Some(dir) = std::env::var_os("FUGUE_PACKS_DIR") {
+        #[cfg(test)]
+        return Ok(super::test_packs_dir::get());
+        #[cfg(not(test))]
+        packages_dir_from(|name| std::env::var_os(name))
+    }
+
+    /// [`default_packages_dir`] in the environment `var` reads.
+    pub(super) fn packages_dir_from(
+        var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Result<PathBuf, String> {
+        if let Some(dir) = var("FUGUE_PACKS_DIR") {
             return Ok(PathBuf::from(dir));
         }
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
+        var("HOME")
+            .or_else(|| var("USERPROFILE"))
             .map(|home| PathBuf::from(home).join(".fugue").join("packs"))
             .ok_or_else(|| "Could not determine home directory for package cache".to_string())
     }
@@ -276,28 +286,40 @@ mod tests {
     }
 }
 
-/// Test-only helper: point `FUGUE_PACKS_DIR` (the [`default_packages_dir`]
-/// override) at a temp cache for the duration of `body`, serialized across
-/// the whole test binary because the environment is process-global.
+/// The package cache a unit test sees: its own thread's, so tests run in
+/// parallel without sharing one, and never the one in the user's home.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn with_packs_dir(packs: &std::path::Path, body: impl FnOnce()) {
-    use std::sync::{Mutex, OnceLock};
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _guard = LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let previous = std::env::var_os("FUGUE_PACKS_DIR");
-    std::env::set_var("FUGUE_PACKS_DIR", packs);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-    match previous {
-        Some(value) => std::env::set_var("FUGUE_PACKS_DIR", value),
-        None => std::env::remove_var("FUGUE_PACKS_DIR"),
+mod test_packs_dir {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
+
+    /// The dir [`with_packs_dir`] set on this thread, else one that does not
+    /// exist.
+    pub(super) fn get() -> PathBuf {
+        DIR.with(|dir| dir.borrow().clone())
+            .unwrap_or_else(|| std::env::temp_dir().join("fugue-tests-no-packages"))
+    }
+
+    /// Runs `body` with `packs` as this thread's
+    /// [`default_packages_dir`](super::default_packages_dir).
+    pub(crate) fn with_packs_dir(packs: &Path, body: impl FnOnce()) {
+        struct Restore(Option<PathBuf>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                DIR.with(|dir| *dir.borrow_mut() = self.0.take());
+            }
+        }
+        let _restore = Restore(DIR.with(|dir| dir.borrow_mut().replace(packs.to_path_buf())));
+        body();
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use test_packs_dir::with_packs_dir;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod fs_tests {
@@ -316,6 +338,24 @@ mod fs_tests {
 
     fn parse(raw: &str) -> PackageAudioRef {
         PackageAudioRef::parse(raw).unwrap()
+    }
+
+    #[test]
+    fn the_cache_is_the_dir_the_environment_names_else_the_one_in_the_home_dir() {
+        let dir = |vars: &[(&str, &str)]| {
+            fs_ops::packages_dir_from(|name| {
+                let (_, value) = vars.iter().find(|(var, _)| *var == name)?;
+                Some(value.into())
+            })
+        };
+        let in_home = Path::new("home").join(".fugue").join("packs");
+        assert_eq!(
+            dir(&[("FUGUE_PACKS_DIR", "packs"), ("HOME", "home")]).unwrap(),
+            Path::new("packs")
+        );
+        assert_eq!(dir(&[("HOME", "home")]).unwrap(), in_home);
+        assert_eq!(dir(&[("USERPROFILE", "home")]).unwrap(), in_home);
+        assert!(dir(&[]).is_err());
     }
 
     #[test]

@@ -51,7 +51,6 @@ pub(super) fn peak(block: &[f32]) -> f32 {
 
 #[test]
 fn a_definition_edit_keeps_the_held_note_and_the_documents_values() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
     let (mut running, pump) = start_manual(runtime);
     pump.render(2);
@@ -98,7 +97,6 @@ fn a_definition_edit_keeps_the_held_note_and_the_documents_values() {
 
 #[test]
 fn a_definition_edit_that_changes_every_inner_module_starts_fresh() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
     let (mut running, pump) = start_manual(runtime);
     pump.render(2);
@@ -176,7 +174,6 @@ fn held(definition: &serde_json::Value, edited: Option<serde_json::Value>) -> Ve
 
 #[test]
 fn a_changed_inner_mixer_glides_to_its_new_level_without_sounding_twice() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let alone = held(&mixed(1.0), None);
     let edited = held(&mixed(1.0), Some(mixed(0.5)));
     let edit = 400 * 64;
@@ -204,7 +201,6 @@ fn a_changed_inner_mixer_glides_to_its_new_level_without_sounding_twice() {
 
 #[test]
 fn an_instance_playing_voices_keeps_its_notes_through_an_edit() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let eight = |reuse: bool| serde_json::json!({ "voice_count": 8, "reuse_pitch": reuse });
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&pad(), eight(false)))
@@ -281,7 +277,6 @@ pub(super) fn shrunk_then(then: &[(serde_json::Value, serde_json::Value)]) -> Ve
 
 #[test]
 fn voices_ringing_out_fade_at_an_edit_landing_with_the_shrink() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let two = serde_json::json!({ "voice_count": 2 });
     let ringing = shrunk_then(&[]);
     let edited = shrunk_then(&[(spare(), two)]);

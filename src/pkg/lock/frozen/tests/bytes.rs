@@ -108,8 +108,15 @@ fn a_candidate_governs_only_the_thread_building_it() {
         govern_here(None, || {
             assert_eq!(version(&packs), "1.1.0", "the candidate is ungoverned");
             // The session's other threads, its scripts, keep its lock.
-            let session = std::thread::scope(|scope| scope.spawn(|| version(&packs)).join());
-            assert_eq!(session.unwrap(), "1.0.0");
+            let session = test_session::current();
+            let script = std::thread::scope(|scope| {
+                let script = scope.spawn(|| {
+                    test_session::join(session);
+                    version(&packs)
+                });
+                script.join().unwrap()
+            });
+            assert_eq!(script, "1.0.0");
         });
         assert_eq!(version(&packs), "1.0.0");
     });

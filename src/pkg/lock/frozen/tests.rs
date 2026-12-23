@@ -2,6 +2,7 @@
 //! lockfile never verified (see `AUDIT.md` of the frozen-lock fix): each
 //! fails with resolution left to the loaders' own version choices.
 
+use super::super::governing::*;
 use super::*;
 use crate::invention::audio_assets::{resolve_audio_assets, Declarations};
 use crate::modules::sample_loading::resolve_source;

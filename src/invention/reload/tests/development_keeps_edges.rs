@@ -41,7 +41,6 @@ fn rises(heard: &[f32]) -> usize {
 
 #[test]
 fn an_edit_to_a_development_declared_inside_reaches_it() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&tone_inside(220.0), json!({})))
         .unwrap();
@@ -85,7 +84,6 @@ fn through_a_mixer(master: f64) -> Invention {
 
 #[test]
 fn a_lone_changed_mixer_glides_to_its_new_level() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(through_a_mixer(1.0))
         .unwrap();
@@ -109,7 +107,6 @@ fn a_lone_changed_mixer_glides_to_its_new_level() {
 
 #[test]
 fn voices_ringing_out_ring_on_when_only_the_voices_config_changed() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let ringing = shrunk_then(&[]);
     // The voices' own config changes (to the value they hold), beside
     // `reuse_pitch`: each voice rebuilds, of the same definition.
@@ -124,7 +121,6 @@ fn voices_ringing_out_ring_on_when_only_the_voices_config_changed() {
 
 #[test]
 fn three_edits_in_one_block_fade_the_voices_ringing_out_once() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let two = json!({ "voice_count": 2 });
     let one = json!({ "voice_count": 1 });
     let edited = shrunk_then(&[(spare(), two.clone())]);
@@ -140,7 +136,6 @@ fn three_edits_in_one_block_fade_the_voices_ringing_out_once() {
 
 #[test]
 fn voices_that_can_never_rest_after_an_edit_fade_those_ringing_out() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     // A mixer feeding itself: a loop, so the voices can never rest.
     let mut looped = pad();
     looped["modules"].as_array_mut().unwrap().push(json!({
@@ -198,7 +193,6 @@ fn layered(spares: usize) -> Value {
 
 #[test]
 fn a_name_reaching_two_envelopes_returns_each_to_its_own_value() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&layered(1), json!({})))
         .unwrap();

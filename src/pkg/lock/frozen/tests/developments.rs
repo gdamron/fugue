@@ -168,8 +168,6 @@ fn with_packages(body: impl FnOnce(&Path, &Path, &Path)) {
     tone(&packs, "2.0.0", 240.0);
     let locked = lock(tmp.path(), &packs, &[(KIT, "1.0.0"), (TONE, "1.0.0")]);
     let lockfile = locked.path().to_path_buf();
-    // A governed reload makes its lock the session's: `with_governing`
-    // serializes that and gives the previous one back.
     with_packs_dir(&packs, || {
         with_governing(locked, || body(tmp.path(), &packs, &lockfile))
     });

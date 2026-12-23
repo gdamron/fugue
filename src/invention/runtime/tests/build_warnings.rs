@@ -46,7 +46,6 @@ fn assert_names_the_note(warnings: &[String], id: &str) {
 
 #[test]
 fn an_added_or_swapped_module_returns_what_its_build_set_aside() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (running, pump) = start();
     let added = running.add_module("bass", "seq", &refused()).unwrap();
     assert_names_the_note(added.warnings(), "bass");
@@ -68,7 +67,6 @@ fn an_added_or_swapped_module_returns_what_its_build_set_aside() {
 
 #[test]
 fn an_edit_batch_reports_what_its_builds_set_aside() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let batch = [StructuralEdit::AddModule {
         id: "bass".into(),
         module_type: "seq".into(),
