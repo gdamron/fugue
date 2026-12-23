@@ -315,4 +315,56 @@ mod tests {
         // Only an enclosed clock anywhere: an unconnected module reports it.
         assert_eq!(found[1], Context::Enclosed { development: 0 });
     }
+    #[test]
+    fn a_walk_crosses_a_development_by_the_ports_that_connect_inside() {
+        // Inside: input 0 feeds 0, which feeds 1, output 0; 2 is output 1
+        // and nothing feeds it.
+        let inner = [Flow::Plain, Flow::Plain, Flow::Plain];
+        let outputs = [Some((1, 0)), Some((2, 0)), None];
+        let crossed = enclosure(&inner, &[link(0, 1)], &[(0, 0, 0)], outputs.into_iter());
+        assert!(!crossed.clock);
+        let reached: Vec<_> = crossed.outputs.iter().map(|out| &out.inputs[..]).collect();
+        assert_eq!(reached, [&[(0, 1)][..], &[], &[]]);
+
+        // Nested in another whose only port on each side is its port 0.
+        let nested = [Flow::Development(Arc::new(crossed))];
+        let ports = [Some((0, 0))].into_iter();
+        let outer = Arc::new(enclosure(&nested, &[], &[(0, 0, 0)], ports));
+        assert_eq!(outer.outputs[0].inputs, [(0, 1)]);
+
+        // Clock 1 drives 3 through the development; clock 0, first in
+        // order, reaches it by a longer way.
+        let flows = [
+            Flow::Clock,
+            Flow::Clock,
+            Flow::Development(outer),
+            Flow::Plain,
+            Flow::Plain,
+            Flow::Plain,
+            Flow::Plain,
+        ];
+        let links = [
+            link(1, 2),
+            link(2, 3),
+            link(0, 4),
+            link(4, 5),
+            link(5, 6),
+            link(6, 3),
+        ];
+        // In to the development, its one connection inside, and out again.
+        let (clock, distance) = (1, 3);
+        let found = contexts(&flows, &links);
+        assert_eq!(found[3], Context::Connected { clock, distance });
+    }
+
+    #[test]
+    fn a_clock_inside_a_development_is_found_at_its_distance() {
+        // Inside, clock 0 feeds 1, output 0; 2, output 1, is fed by none.
+        let inner = [Flow::Clock, Flow::Plain, Flow::Plain];
+        let outputs = [Some((1, 0)), Some((2, 0))].into_iter();
+        let holds = enclosure(&inner, &[link(0, 1)], &[], outputs);
+        assert!(holds.clock);
+        let distances: Vec<_> = holds.outputs.iter().map(|out| out.clock).collect();
+        assert_eq!(distances, [Some(1), None]);
+    }
 }

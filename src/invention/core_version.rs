@@ -264,6 +264,28 @@ mod tests {
     }
 
     #[test]
+    fn each_field_that_maps_or_describes_a_control_needs_the_core_that_reads_it() {
+        for field in [
+            r#""target_range": { "min": 200, "max": 8000 }"#,
+            r#""description": "How bright it is.""#,
+            r#""unit": "Hz""#,
+            r#""scale": "log""#,
+        ] {
+            let json = format!(
+                r#"{{"modules":[],"connections":[],"controls":[
+                {{"name":"rate","module":"lfo","control":"frequency",{field}}}]}}"#
+            );
+            let document = Invention::from_json(&json).unwrap();
+            let maps = Some(CoreVersion::DEVELOPMENT_CONTROL_MAPS);
+            assert_eq!(document.features_minimum_core(), maps, "{field}");
+        }
+        let plain = r#"{"modules":[],"connections":[],"controls":[
+            {"name":"rate","module":"lfo","control":"frequency"}]}"#;
+        let plain = Invention::from_json(plain).unwrap();
+        assert_eq!(plain.features_minimum_core(), None);
+    }
+
+    #[test]
     fn an_inline_definition_raises_its_parent() {
         let json = r#"{"modules":[],"connections":[],"developments":[{"name":"kit",
             "definition":{"modules":[],"connections":[],"controls":[
