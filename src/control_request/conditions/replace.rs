@@ -36,11 +36,17 @@ use crate::control_request::hold::Rank;
 use crate::control_request::outcome::{Outcome, Outcomes};
 use crate::control_request::pending::expired;
 use crate::control_request::pending::PendingStore;
-use crate::control_request::request::{Request, RequestValue};
+use crate::control_request::request::{ControlTarget, Request, RequestValue};
 
 /// Whether `request` may replace a waiting request, or be replaced.
 fn plain(request: &Request) -> bool {
     !request.event && matches!(request.value, RequestValue::Value(_))
+}
+
+/// Whether `entry` may be replaced by a request to `target` as it arrives.
+fn replaceable(entry: &Entry, target: &ControlTarget) -> bool {
+    let request = &entry.request;
+    !entry.broken && plain(request) && request.expires.is_none() && request.target == *target
 }
 
 fn only_applied(condition: &Condition) -> bool {
@@ -66,11 +72,7 @@ impl Conditions {
         }
         if let Some(edit) = condition.kept_over() {
             let copy = |entry: &Entry| {
-                !entry.broken
-                    && plain(&entry.request)
-                    && entry.request.expires.is_none()
-                    && entry.request.target == request.target
-                    && entry.condition.kept_over() == Some(edit)
+                replaceable(entry, &request.target) && entry.condition.kept_over() == Some(edit)
             };
             // Its parts wait on another write: it leaves, and the new copy
             // waits from the end, so in receipt order.
@@ -80,13 +82,8 @@ impl Conditions {
             }
             return Some(request);
         }
-        let same = |entry: &Entry| {
-            !entry.broken
-                && plain(&entry.request)
-                && entry.request.expires.is_none()
-                && entry.request.target == request.target
-                && entry.condition == condition
-        };
+        let same =
+            |entry: &Entry| replaceable(entry, &request.target) && entry.condition == condition;
         let Some(i) = self.entries.iter().position(same) else {
             return Some(request);
         };
