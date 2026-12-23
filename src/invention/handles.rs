@@ -37,18 +37,35 @@ impl std::fmt::Debug for InventionHandles {
 
 pub struct InventionHandles {
     handles: HashMap<String, Arc<dyn Any + Send + Sync>>,
+    warnings: Vec<String>,
 }
 
 impl InventionHandles {
     /// Creates a new InventionHandles from a map of handles.
     pub(crate) fn new(handles: HashMap<String, Arc<dyn Any + Send + Sync>>) -> Self {
-        Self { handles }
+        Self::with_warnings(handles, Vec::new())
+    }
+
+    /// [`Self::new`] for modules whose build set `warnings` aside.
+    pub(crate) fn with_warnings(
+        handles: HashMap<String, Arc<dyn Any + Send + Sync>>,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self { handles, warnings }
     }
 
     pub(crate) fn empty() -> Self {
-        Self {
-            handles: HashMap::new(),
-        }
+        Self::new(HashMap::new())
+    }
+
+    /// What building the modules of a live edit set aside so they still
+    /// play (a starting value a development's control refuses, say), each
+    /// naming its module. Empty for a load, whose own warnings
+    /// [`RunningInvention::load_warnings`] has.
+    ///
+    /// [`RunningInvention::load_warnings`]: crate::RunningInvention::load_warnings
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Get a handle by flat key, downcasting to the expected type.
@@ -147,6 +164,7 @@ impl InventionHandles {
     /// If both sets contain the same key, the value from `other` wins.
     pub fn merge(&mut self, other: InventionHandles) {
         self.handles.extend(other.handles);
+        self.warnings.extend(other.warnings);
     }
 
     pub(crate) fn remove_prefix(&mut self, prefix: &str) {

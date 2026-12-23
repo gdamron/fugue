@@ -165,6 +165,7 @@ impl RunningInvention {
         let mut report = report_for(&plan, batch.edit_count);
         report.swapped = batch.candidate.swaps.clone();
         report.carried = committed.carried.clone();
+        report.warnings = committed.warnings.clone();
         // Every write, in batch order, so each lands on the module as the
         // writes before it left it, as they were checked. Each control is
         // then settled by its last write: an earlier failure a later write
@@ -312,5 +313,6 @@ pub(crate) fn report_for(plan: &ReloadPlan, edit_count: usize) -> ApplyEditsRepo
         connections_added: plan.added_connections.len(),
         connections_removed: plan.removed_connections.len(),
         untouched: plan.unchanged.len(),
+        warnings: Vec::new(),
     }
 }

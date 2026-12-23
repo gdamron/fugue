@@ -149,6 +149,7 @@ fn edits_applied_response_is_compact_and_flat() {
         connections_added: 1,
         connections_removed: 0,
         untouched: 2,
+        warnings: vec![],
     };
     let response = RpcResponse::ok(Some("r".into()), RpcResponsePayload::EditsApplied(report))
         .with_revision(revision("s1", 5));

@@ -135,6 +135,6 @@ impl RunningInvention {
                 }
             }
         }
-        InventionHandles::new(committed.handles)
+        InventionHandles::with_warnings(committed.handles, committed.warnings)
     }
 }
