@@ -1,3 +1,5 @@
+//! What a sample pack's manifest must say to be accepted.
+
 use std::path::PathBuf;
 
 use fugue::pkg::sample_pack::{parse_path, parse_str, validate};

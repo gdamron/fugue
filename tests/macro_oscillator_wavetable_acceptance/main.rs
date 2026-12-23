@@ -3,16 +3,11 @@
 //! They drive only the public API (`ModuleRegistry`, `GraphModule`, `Module`,
 //! `RenderEngine`) and measure what is heard.
 //!
-//! The module gains models a few at a time across parallel work, so the
-//! `wavetable` position is looked up by name in the `model` control's options.
-//! Until the model exists the tests fail with "model option `wavetable`
-//! missing".
-//!
 //! Criteria covered (IDs appear in the doc comment of each test):
 //! - A1 model order; A2 in tune; A3 bounded; A4 click-free morphing;
 //!   A5 band-limited; A6 `aux` is 5-bit; A7 example invention.
-//! - A8 (level 0 silences every model) is already covered for every model by
-//!   the frozen `macro_oscillator_acceptance` suite and is not repeated.
+//! - A8 (level 0 silences every model) is covered for every model by the
+//!   `macro_oscillator_acceptance` suite.
 //! - B1 chords wavetable half in tune and audible; B2 chords morph sweep is
 //!   click-free; B3 the chords halves sound different.
 //! - Bank layout (spec preamble): `timbre` = 1 is the brightest column of every

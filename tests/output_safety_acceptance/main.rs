@@ -4,8 +4,8 @@
 //!
 //! Criteria:
 //! - a NaN or +/-inf sample on either DAC input channel is written as 0.0
-//!   (the mono `audio` input feeds both channels), live and offline, while
-//!   finite samples are untouched (`dac_direct`, `live`, `offline`);
+//!   (the mono `audio` input feeds both channels), while finite samples are
+//!   untouched (`dac_direct`, `live`);
 //! - the DAC counts replaced samples per channel, the count shows in
 //!   `MasterLevels`/`MeterReading` as a running total, and is serialized
 //!   only when nonzero (`dac_direct`, `live`);

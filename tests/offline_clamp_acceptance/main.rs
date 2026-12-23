@@ -15,12 +15,9 @@
 //! - an invention that stays within the clamp's range renders bit for bit as
 //!   it did before the clamp existed (`identity`);
 //! - offline output equals the live device's for the same input: the same
-//!   clamp, and non-finite samples are silence and counted (`device_parity`);
-//! - the peak meter still reports the pre-clamp peak, as it does live
-//!   (`meter`).
-//!
-//! The offline engine exposes no meter, so the meter is read on the live
-//! path, headless through a capturing backend.
+//!   clamp, and non-finite samples are silence (`device_parity`);
+//! - an offline render leaves the live peak meter's reading as it was
+//!   (`meter`). What the meters read is `meters_acceptance`'s to check.
 //!
 //! Run with `cargo test --release --test offline_clamp_acceptance` (add
 //! `--features ffi` to include the C interface tests).

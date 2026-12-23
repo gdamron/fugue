@@ -23,7 +23,8 @@
 
 use fugue::rpc::{ClockSummary, ControlTiming, ControlWhen, EditWhen};
 use fugue::{
-    ControlValue, ControlWrite, ControlWriteIntent, Invention, ModuleRegistry, RunningInvention,
+    ControlValue, ControlWrite, ControlWriteIntent, Invention, ModuleRegistry, RenderEngine,
+    RunningInvention,
 };
 use serde_json::{json, Value};
 
@@ -333,6 +334,22 @@ fn a_meter_that_is_not_a_whole_number_is_refused() {
     assert_eq!(rig.reading(), (2, 1, 4));
 }
 
+#[test]
+fn a_document_with_a_meter_that_is_not_a_whole_number_of_0_to_32_is_refused() {
+    let loads = |meter: &Value| {
+        let doc = document(json!({ "beats_per_bar": meter }));
+        let mut engine = RenderEngine::new(RATE);
+        engine
+            .load_json(&doc.to_string())
+            .map_err(|e| e.to_string())
+    };
+    loads(&json!(32)).unwrap();
+    for meter in [json!(-1), json!(33), json!(3.5), json!("4"), json!(true)] {
+        let refusal = loads(&meter).expect_err("refused");
+        assert!(refusal.contains("beats_per_bar"), "{meter}: {refusal}");
+    }
+}
+
 // -- changing the meter ------------------------------------------------------
 
 /// "Setting a meter on a clock that has none takes effect at once, counting
@@ -386,6 +403,21 @@ fn a_changed_meter_is_adopted_at_the_next_bar_line_and_bars_keep_their_numbers()
     ];
     assert_eq!(got, expected);
     assert_eq!(rig.number("beats_per_bar"), 3.0);
+}
+
+#[test]
+fn of_two_meters_written_within_a_bar_the_last_is_adopted() {
+    let rig = Rig::start(json!({ "beats_per_bar": 4 }));
+    rig.run_to(5.5);
+    rig.set("beats_per_bar", 3.0);
+    rig.run_to(6.5);
+    rig.set("beats_per_bar", 5.0);
+    rig.run_to(7.5);
+    assert_eq!(rig.reading(), (2, 4, 4), "bar 2 plays out on 4 beats");
+    rig.run_to(12.5);
+    assert_eq!(rig.reading(), (3, 5, 5), "bar 3 lasts 5 beats");
+    rig.run_to(13.5);
+    assert_eq!(rig.reading(), (4, 1, 5));
 }
 
 #[test]

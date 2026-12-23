@@ -1,6 +1,5 @@
-//! Criterion: the peak meter still reports the pre-clamp peak, as it does
-//! live. The offline engine has no meter, so this reads the live master
-//! meter, headless through a capturing backend.
+//! Criterion: an offline render leaves the live peak meter's reading as it
+//! was.
 
 use super::support::*;
 

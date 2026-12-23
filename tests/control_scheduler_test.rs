@@ -297,8 +297,7 @@ fn schedules_splice_in_via_assets() {
 }
 
 #[test]
-fn default_config_builds_and_curated_example_plays() {
-    // No config at all (the shape `describe_module_types` builds with).
+fn without_config_the_schedule_is_empty() {
     let mut engine = RenderEngine::new(48_000);
     engine
         .load_json(
@@ -316,9 +315,11 @@ fn default_config_builds_and_curated_example_plays() {
         engine.get_control("sched", "schedule").unwrap(),
         ControlValue::String("[]".to_string())
     );
+}
 
-    // The curated example loads, sounds, and lands its tempo change
-    // (120 -> 90 BPM at step 24, i.e. 12 seconds in).
+/// The example's tempo changes from 120 to 90 BPM at step 24, 12 seconds in.
+#[test]
+fn the_example_sounds_and_lands_its_tempo_change() {
     let invention = Invention::from_file("examples/control_scheduler.json").unwrap();
     let mut engine = RenderEngine::new(48_000);
     engine.load_invention(invention).unwrap();
