@@ -6,6 +6,7 @@
 use crate::control_request::{RtValue, When};
 use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::publish::EditTime;
+use crate::invention::render::test_support::loaded;
 use crate::rpc::{EditWhen, StructuralEdit};
 use crate::{LoggedEditOutcome, LoggedWhen, RequestLog};
 
@@ -134,4 +135,21 @@ fn a_replayed_session_lands_its_timed_edits_on_the_same_samples() {
     // The edits are heard: without them the render parts at the swap.
     let (_, loaded) = offline(DOC, None, &played);
     assert_eq!(first_difference(&played, &loaded), Some(SWAP_AT as usize));
+}
+
+#[test]
+fn a_log_whose_edits_are_out_of_order_or_do_not_build_is_refused() {
+    let (log, _) = live_session();
+    let refused = |log: &RequestLog| loaded(DOC).replay(log).unwrap_err().to_string();
+    let mut unsorted = log.clone();
+    unsorted.timed_edits.swap(0, 1);
+    let error = refused(&unsorted);
+    assert!(
+        error.contains("timed edit 2 is out of time order"),
+        "{error}"
+    );
+    let mut unknown = log;
+    unknown.timed_edits[1].built[0].module_type = "no_such_type".into();
+    let error = refused(&unknown);
+    assert!(error.contains("timed edit 2 cannot build"), "{error}");
 }
