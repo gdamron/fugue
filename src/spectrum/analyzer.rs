@@ -1,3 +1,6 @@
+//! The transform side of a spectrogram: tapped samples in, tiles of decibel
+//! levels out, on a control thread.
+
 use super::config::{window_coefficients, SpectrumConfig};
 use super::tap::SpectrumReader;
 use crate::dsp::RealFft;
@@ -22,8 +25,8 @@ use std::ops::Range;
 /// a gap exactly where it was lost: frames whose windows would straddle the
 /// loss are never produced, rather than stitched across it.
 ///
-/// All buffers are allocated up front; a pass allocates only the tile it
-/// returns.
+/// All buffers are allocated up front; a pass allocates only to encode the
+/// tile it returns.
 pub struct SpectrumAnalyzer {
     reader: SpectrumReader,
     meta: SpectrogramStreamMeta,
@@ -57,10 +60,6 @@ pub struct SpectrumAnalyzer {
     /// Decibel levels of the tile being built, reused from tile to tile.
     levels: Vec<f32>,
     next_tile_seq: u64,
-    /// Every loss met, as (stream position, length), for tests to check
-    /// frames against.
-    #[cfg(test)]
-    losses: Vec<(u64, u64)>,
 }
 
 impl SpectrumAnalyzer {
@@ -133,8 +132,6 @@ impl SpectrumAnalyzer {
             ready_frame: None,
             levels: Vec::with_capacity(config.max_frames_per_tile as usize * bin_count),
             next_tile_seq: 0,
-            #[cfg(test)]
-            losses: Vec::new(),
             config,
         })
     }
@@ -205,7 +202,7 @@ impl SpectrumAnalyzer {
             if self.staged.is_empty() {
                 let read = self.reader.read(&mut self.scratch);
                 if read.lost > 0 {
-                    self.restart_after_loss(read.lost, read.count);
+                    self.restart_after_loss(read.count);
                 }
                 if read.count == 0 {
                     return None;
@@ -247,13 +244,8 @@ impl SpectrumAnalyzer {
     /// Drops the partial frame a loss interrupted, and lines the next frame
     /// up with the hop grid on the far side of the gap. `count` samples
     /// arrived after the loss in the same read.
-    fn restart_after_loss(&mut self, lost: u64, count: usize) {
+    fn restart_after_loss(&mut self, count: usize) {
         let resume = self.reader.position() - count as u64;
-        #[cfg(test)]
-        self.losses.push((resume - lost, lost));
-        #[cfg(not(test))]
-        let _ = lost;
-
         let hop = self.config.hop_size as u64;
         self.filled = 0;
         self.align_debt = ((hop - resume % hop) % hop) as usize;

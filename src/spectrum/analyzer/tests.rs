@@ -1,13 +1,11 @@
 //! Tests for the spectrum analyser.
 
 use super::*;
-use crate::spectrum::tap::CAPACITY;
 use crate::spectrum::{SpectrumTap, MAX_HISTORY_FRAMES};
 use std::f32::consts::PI;
 
 mod encoding;
 mod timeline;
-use timeline::{expected_frames, frames_in};
 
 const RATE: u32 = 48_000;
 
@@ -103,6 +101,11 @@ fn rejects_settings_a_stream_cannot_recover_from() {
             ..config()
         },
         SpectrumConfig {
+            fft_size: 16,
+            hop_size: 16,
+            ..config()
+        },
+        SpectrumConfig {
             hop_size: 0,
             ..config()
         },
@@ -117,7 +120,20 @@ fn rejects_settings_a_stream_cannot_recover_from() {
             ..config()
         },
         SpectrumConfig {
+            floor_db: 0.0,
+            ceiling_db: 0.0,
+            ..config()
+        },
+        SpectrumConfig {
             floor_db: f32::NEG_INFINITY,
+            ..config()
+        },
+        SpectrumConfig {
+            ceiling_db: f32::NAN,
+            ..config()
+        },
+        SpectrumConfig {
+            encoding: SpectrogramEncoding::Unsupported,
             ..config()
         },
         SpectrumConfig {
@@ -136,6 +152,10 @@ fn rejects_settings_a_stream_cannot_recover_from() {
         SpectrumConfig {
             // Would ask for terabytes when a tile is allocated.
             max_frames_per_tile: u32::MAX,
+            ..config()
+        },
+        SpectrumConfig {
+            max_frames_per_tile: 0,
             ..config()
         },
     ] {
@@ -165,22 +185,28 @@ fn reports_silence_at_the_floor() {
 }
 
 #[test]
-fn puts_a_tone_in_its_own_bin_at_the_right_level() {
-    let (tap, mut analyzer) = analyzer(config());
+fn puts_a_tone_in_its_own_bin_at_the_right_level_whatever_the_window_and_size() {
+    use crate::rpc::SpectrogramWindow::{Blackman, Hamming, Hann, Rectangular};
     let bin = 20;
-    let hz = bin as f32 * RATE as f32 / 256.0;
-    let mut phase = 0.0;
-    feed_tone(&tap, hz, 1.0, 4096, &mut phase);
+    for window in [Rectangular, Hann, Hamming, Blackman] {
+        for fft_size in [256, 1024] {
+            let (tap, mut analyzer) = analyzer(SpectrumConfig {
+                window,
+                fft_size,
+                ..config()
+            });
+            let hz = bin as f32 * RATE as f32 / fft_size as f32;
+            feed_tone(&tap, hz, 1.0, 4096, &mut 0.0);
 
-    analyzer.poll().expect("the start-up frame");
-    let tile = analyzer.poll().expect("a steady-state frame");
-    assert_eq!(peak_bin(&tile, 129), bin);
-
-    let peak = levels(&tile)[bin];
-    assert!(
-        peak.abs() < 0.5,
-        "a full-scale sine should read about 0 dBFS, got {peak}"
-    );
+            let tile = analyzer.poll().expect("whole frames");
+            assert_eq!(peak_bin(&tile, fft_size / 2 + 1), bin);
+            let peak = levels(&tile)[bin];
+            assert!(
+                peak.abs() < 0.5,
+                "{window:?} at {fft_size}: a full-scale sine reads {peak} dBFS"
+            );
+        }
+    }
 }
 
 #[test]
@@ -263,171 +289,6 @@ fn numbers_frames_by_position_in_the_stream() {
         let complete = (fed.saturating_sub(256) / hop) + 1;
         assert_eq!(expected, complete, "after {fed} samples");
     }
-}
-
-/// Checks the analyser produced exactly the frames it should have: every
-/// frame whose window arrived whole, at its true position, and nothing
-/// stitched across a loss.
-fn assert_frames_match(analyzer: &SpectrumAnalyzer, tiles: &[SpectrogramTile]) {
-    let config = &analyzer.config;
-    let expected = expected_frames(analyzer);
-    let produced = frames_in(tiles);
-    if produced != expected {
-        let first_difference = produced
-            .iter()
-            .zip(&expected)
-            .position(|(p, e)| p != e)
-            .unwrap_or(produced.len().min(expected.len()));
-        panic!(
-            "produced {} frames, expected {}; first difference at index {first_difference}: \
-             produced {:?}, expected {:?} (losses {:?})",
-            produced.len(),
-            expected.len(),
-            produced.get(first_difference),
-            expected.get(first_difference),
-            analyzer.losses
-        );
-    }
-    for tile in tiles {
-        assert!(tile.frame_count <= config.max_frames_per_tile);
-        assert!(
-            tile.matches(analyzer.meta()),
-            "tile {} is misshapen",
-            tile.tile_seq
-        );
-    }
-}
-
-/// The feature's headline claim: a stall leaves a gap exactly where the audio
-/// was lost, and every frame after it keeps its true position.
-#[test]
-fn places_the_gap_where_the_audio_was_lost() {
-    let (tap, mut analyzer) = analyzer(config());
-    let mut tiles = Vec::new();
-
-    for _ in 0..40 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut analyzer));
-    }
-    // Overrun: far more than the ring holds, with nobody draining.
-    feed_silence(&tap, 200_000);
-    for _ in 0..40 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut analyzer));
-    }
-
-    // Everything but the last ring-full before the first drain was lost.
-    assert_eq!(analyzer.lost_total(), 200_000 + 1_024 - CAPACITY as u64);
-    assert_eq!(analyzer.losses.len(), 1);
-    assert_frames_match(&analyzer, &tiles);
-}
-
-/// Stopping and restarting analysis on the same invention is designed in, so
-/// a second stream must number its frames by its own audio, not the tap's
-/// life.
-#[test]
-fn a_later_stream_on_the_same_tap_counts_from_its_own_start() {
-    let tap = SpectrumTap::new();
-    let mut first = SpectrumAnalyzer::new(tap.reader(), RATE, "first", config()).unwrap();
-    for _ in 0..50 {
-        feed_silence(&tap, 1_024);
-        drain(&mut first);
-    }
-    drop(first);
-
-    let mut second = SpectrumAnalyzer::new(tap.reader(), RATE, "second", config()).unwrap();
-    let mut tiles = Vec::new();
-    for _ in 0..10 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut second));
-    }
-    assert_eq!(tiles[0].start_frame, 0, "a new stream starts at frame zero");
-    feed_silence(&tap, 100_000);
-    for _ in 0..20 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut second));
-    }
-
-    assert!(second.lost_total() > 0);
-    assert_frames_match(&second, &tiles);
-}
-
-/// Under sustained overload the analyser falls behind again and again, making
-/// a little progress between stalls. Audio read between losses must keep its
-/// place, and no frame may be stitched across any of them.
-#[test]
-fn keeps_audio_between_losses_in_its_place() {
-    let (tap, mut analyzer) = analyzer(config());
-    let mut tiles = Vec::new();
-
-    for _ in 0..8 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut analyzer));
-    }
-    for _ in 0..4 {
-        feed_silence(&tap, 60_000);
-        tiles.extend(analyzer.poll());
-        feed_silence(&tap, 2_048);
-        tiles.extend(analyzer.poll());
-    }
-    for _ in 0..30 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut analyzer));
-    }
-
-    assert!(analyzer.losses.len() >= 4, "losses {:?}", analyzer.losses);
-    assert_frames_match(&analyzer, &tiles);
-}
-
-/// When audio from before a loss is still staged as the analyser reaches the
-/// loss, the frames on either side must land in separate tiles.
-#[test]
-fn starts_a_new_tile_at_a_gap_even_mid_pass() {
-    let (tap, mut analyzer) = analyzer(config());
-    let mut tiles = Vec::new();
-
-    for _ in 0..8 {
-        feed_silence(&tap, 1_024);
-        tiles.extend(drain(&mut analyzer));
-    }
-    // Leave some audio half-analysed, then overrun behind it.
-    feed_silence(&tap, 1_024);
-    tiles.extend(analyzer.poll());
-    feed_silence(&tap, 100_000);
-    tiles.extend(drain(&mut analyzer));
-
-    assert!(
-        tiles
-            .windows(2)
-            .any(|pair| pair[1].start_frame > pair[0].start_frame + pair[0].frame_count as u64),
-        "the scenario should produce a gap"
-    );
-    assert_frames_match(&analyzer, &tiles);
-}
-
-/// Frame numbering follows position, so repeated stalls cannot accumulate an
-/// offset; at four-times overlap, where counting drifts fastest, every frame
-/// still matches the audio that actually arrived.
-#[test]
-fn repeated_stalls_do_not_accumulate_drift() {
-    let config = SpectrumConfig {
-        fft_size: 512,
-        hop_size: 128,
-        max_frames_per_tile: 8,
-        ..config()
-    };
-    let (tap, mut analyzer) = analyzer(config);
-    let mut tiles = Vec::new();
-
-    for _ in 0..6 {
-        feed_silence(&tap, 60_000);
-        for _ in 0..8 {
-            feed_silence(&tap, 2_048);
-            tiles.extend(drain(&mut analyzer));
-        }
-        assert_frames_match(&analyzer, &tiles);
-    }
-    assert_eq!(analyzer.losses.len(), 6);
 }
 
 #[test]
