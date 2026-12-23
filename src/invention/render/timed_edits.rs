@@ -14,6 +14,7 @@
 use std::collections::VecDeque;
 
 use super::batch::{batch_refusal, built_ids, check_names, BatchRun};
+use super::batch_writes::CheckedBatch;
 use super::RenderEngine;
 use crate::audio_thread::ControlLock;
 use crate::control_request::RequestId;
@@ -70,7 +71,7 @@ impl RenderEngine {
         check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
         let checked = self.checked_batch(edits, false)?;
-        let candidate = checked.as_ref().map(|checked| &checked.candidate);
+        let candidate = checked.as_ref().map(CheckedBatch::candidate);
         let built = self.build_added(edits, candidate)?;
         let writes = candidate.map_or_else(Vec::new, |c| kept_writes(edits, c));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);

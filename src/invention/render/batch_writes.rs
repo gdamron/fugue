@@ -38,6 +38,7 @@ use crate::rpc::{
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RenderEditsReport {
+    /// What the daemon's report says of the same batch.
     #[serde(flatten)]
     pub batch: ApplyEditsReport,
     /// The config of each module a `set_control` wrote, once, in
@@ -51,35 +52,32 @@ pub struct RenderEditsReport {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AuthoredConfig {
+    /// The module's id.
     pub module_id: String,
+    /// Its whole config, as a document's `config` holds it.
     pub config: serde_json::Value,
 }
 
 /// A batch checked as the daemon checks it, with its control writes.
-pub(super) struct CheckedBatch {
-    pub(super) candidate: EditedCandidate,
-    /// For a batch of `set_control` edits alone, unplanned: the view of the
-    /// retained document its check read (see [`writes_view`]), as it was
-    /// before the batch. The candidate is that view edited, not the whole
-    /// document, so the commit makes the writes in the retained document
-    /// itself, and a write that fails as it is made takes back what this
-    /// view held for its control.
-    pub(super) writes_view: Option<Invention>,
+pub(super) enum CheckedBatch {
+    /// Checked on a copy of the whole retained document, now edited.
+    Whole(EditedCandidate),
+    /// A batch of `set_control` edits alone, unplanned, checked on a view of
+    /// the retained document (see [`writes_view`]).
+    Writes {
+        /// The view, edited: never to be retained or planned from.
+        candidate: EditedCandidate,
+        /// The view before the batch, which holds what a write that fails as
+        /// it is made takes back.
+        before: Box<Invention>,
+    },
 }
 
 impl CheckedBatch {
-    /// The candidate, holding the whole edited document: never one checked
-    /// on a view, which only a batch of `set_control` edits alone, unplanned,
-    /// is, and which is neither planned nor retained.
-    pub(super) fn whole(&self) -> &EditedCandidate {
-        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
-        &self.candidate
-    }
-
-    /// [`Self::whole`], taken.
-    pub(super) fn into_whole(self) -> EditedCandidate {
-        debug_assert!(self.writes_view.is_none(), "a writes view is not whole");
-        self.candidate
+    pub(super) fn candidate(&self) -> &EditedCandidate {
+        match self {
+            Self::Whole(candidate) | Self::Writes { candidate, .. } => candidate,
+        }
     }
 }
 
@@ -120,9 +118,12 @@ impl RenderEngine {
             )
         })?;
         let candidate = check_offline(&document, edits, self.facts_with(developments))?;
-        Ok(Some(CheckedBatch {
-            candidate,
-            writes_view: writes_only.then_some(document),
+        Ok(Some(match writes_only {
+            true => CheckedBatch::Writes {
+                candidate,
+                before: Box::new(document),
+            },
+            false => CheckedBatch::Whole(candidate),
         }))
     }
 
@@ -148,80 +149,111 @@ impl RenderEngine {
     /// the daemon's commit does: the candidate becomes the retained
     /// document, and each module that survived the change is written, in
     /// batch order, unrecorded unless `contested` says a timed authored
-    /// write contests it. Modules the batch added, swapped or rebuilt were built
-    /// with their writes, but for those `carried`, which took over the
-    /// running instance and are written as survivors are. A write that
+    /// write contests it. Modules the batch added, swapped or rebuilt were
+    /// built with their writes, but for those `carried`, which took over
+    /// the running instance and are written as survivors are. A write that
     /// fails as it is made is reported, and the document takes back what it
     /// held for the control.
-    ///
-    /// A batch checked on a view of the document (see
-    /// [`CheckedBatch::writes_view`]) is recorded in the retained document
-    /// itself, under the same lock, as the candidate recorded it: each
-    /// write that is not an event, in batch order. Reading under that lock
-    /// sees the document before the batch or after it, never part way.
     pub(super) fn commit_writes(
         &self,
         edits: &[StructuralEdit],
-        (checked, carried): (CheckedBatch, &[String]),
+        checked: CheckedBatch,
+        carried: &[String],
         contested: &Contested,
     ) -> RenderEditsReport {
-        let CheckedBatch {
-            candidate,
-            writes_view,
-        } = checked;
         let mut built = built_ids(edits);
         built.retain(|id| !carried.iter().any(|carried| carried == id));
-        let previous = {
-            let mut state = self.state.lock().unwrap();
-            for write in candidate.control_writes.iter().map(|c| &c.write) {
-                if !built.contains(write.module_id.as_str()) {
-                    state.write_stored_control(&write.module_id, &write.key, &write.value);
-                }
+        let (candidate, previous) = self.record_batch(checked, &built);
+        let failures = self.make_writes(&candidate, &built, contested);
+        self.report_writes(&candidate, &failures, &previous)
+    }
+
+    /// Records the batch's writes in the modules' stored configs and the
+    /// retained document, which the candidate becomes. Returns the candidate
+    /// and what the document held before.
+    ///
+    /// A batch checked on a view of the document is recorded in the retained
+    /// document itself, as the candidate recorded it in the view. All of it
+    /// is under one lock, so a reader sees the document before the batch or
+    /// after it, never part way.
+    fn record_batch(
+        &self,
+        checked: CheckedBatch,
+        built: &HashSet<&str>,
+    ) -> (EditedCandidate, Option<Invention>) {
+        let mut state = self.state.lock().unwrap();
+        for write in checked.candidate().control_writes.iter().map(|c| &c.write) {
+            if !built.contains(write.module_id.as_str()) {
+                state.write_stored_control(&write.module_id, &write.key, &write.value);
             }
-            let previous = match writes_view {
-                Some(view) => {
-                    if let Some(document) = state.document.as_mut() {
-                        self.record_writes(document, &candidate);
-                    }
-                    Some(view)
+        }
+        let (candidate, previous) = match checked {
+            CheckedBatch::Writes { candidate, before } => {
+                if let Some(document) = state.document.as_mut() {
+                    self.record_writes(document, &candidate);
                 }
-                None => state.document.replace(candidate.document.clone()),
-            };
-            // A swapped module's document entry is the swap's config, which
-            // lacks the batch's writes kept across the swap.
-            let kept_across = (candidate.control_writes.iter())
-                .filter(|c| candidate.kept_across_swap(c))
-                .map(|c| &c.write);
-            for write in kept_across {
-                state.document_write_control(&write.module_id, &write.key, &write.value);
-                // Its stored config too, so a later reload compares with
-                // what it plays (a survivor's was written above).
-                if built.contains(write.module_id.as_str()) {
-                    state.write_stored_control(&write.module_id, &write.key, &write.value);
-                }
+                (candidate, Some(*before))
             }
-            previous
+            CheckedBatch::Whole(candidate) => {
+                let previous = state.document.replace(candidate.document.clone());
+                (candidate, previous)
+            }
         };
+        // A swapped module's document entry is the swap's config, which
+        // lacks the batch's writes kept across the swap.
+        let kept_across = (candidate.control_writes.iter())
+            .filter(|c| candidate.kept_across_swap(c))
+            .map(|c| &c.write);
+        for write in kept_across {
+            state.document_write_control(&write.module_id, &write.key, &write.value);
+            // Its stored config too, so a later reload compares with what
+            // it plays (a survivor's was written above).
+            if built.contains(write.module_id.as_str()) {
+                state.write_stored_control(&write.module_id, &write.key, &write.value);
+            }
+        }
+        (candidate, previous)
+    }
+
+    /// Makes the candidate's writes to the modules not `built` by the batch,
+    /// in batch order. Returns why each control's last write failed, if it
+    /// did: an earlier failure a later write made good is not one.
+    fn make_writes<'a>(
+        &self,
+        candidate: &'a EditedCandidate,
+        built: &HashSet<&str>,
+        contested: &Contested,
+    ) -> HashMap<(&'a str, &'a str), String> {
         let snapshot = self.snapshot();
         let source_path = candidate.document.source_path.as_deref();
-        // Each control is settled by its last write: an earlier failure a
-        // later write made good is not a failure.
-        let mut last: HashMap<(&str, &str), Option<String>> = HashMap::new();
+        let mut failures = HashMap::new();
         for written in &candidate.control_writes {
-            let write = &written.write;
-            if built.contains(write.module_id.as_str()) {
+            let control = (written.write.module_id.as_str(), written.write.key.as_str());
+            if built.contains(control.0) {
                 continue;
             }
-            let asset = (write.key.as_str(), written.asset);
-            let load = audio_assets::resolve_checked_asset_write(source_path, asset, &write.value);
-            let control = (write.module_id.as_str(), write.key.as_str());
-            let made = snapshot.set_control_committed(control, load, contested);
-            let outcome = made.err().map(|error| match error {
-                GraphCommandError::ControlError(message) => message,
-                other => other.to_string(),
-            });
-            last.insert((write.module_id.as_str(), write.key.as_str()), outcome);
+            let asset = (control.1, written.asset);
+            let value = &written.write.value;
+            let load = audio_assets::resolve_checked_asset_write(source_path, asset, value);
+            match snapshot.set_control_committed(control, load, contested) {
+                Ok(_) => failures.remove(&control),
+                Err(GraphCommandError::ControlError(message)) => failures.insert(control, message),
+                Err(error) => failures.insert(control, error.to_string()),
+            };
         }
+        failures
+    }
+
+    /// Reports each control the batch wrote, with the configs of the modules
+    /// written. A control whose last write is among `failures` takes back in
+    /// the document what `previous`, the document before the batch, held.
+    fn report_writes(
+        &self,
+        candidate: &EditedCandidate,
+        failures: &HashMap<(&str, &str), String>,
+        previous: &Option<Invention>,
+    ) -> RenderEditsReport {
+        let snapshot = self.snapshot();
         let mut report = RenderEditsReport::default();
         let mut modules: Vec<&str> = Vec::new();
         for written in candidate.final_writes() {
@@ -230,18 +262,16 @@ impl RenderEngine {
             if !modules.contains(&control.0) {
                 modules.push(control.0);
             }
-            let Some(Some(mut error)) = last.get(&control).cloned() else {
-                let named = WrittenControl::new(&write.module_id, &write.key);
-                report
-                    .batch
-                    .controls_written
-                    .push(named.clamped(written.clamped));
+            let Some(error) = failures.get(&control) else {
+                let named = WrittenControl::new(control.0, control.1).clamped(written.clamped);
+                report.batch.controls_written.push(named);
                 continue;
             };
             if let Ok(actual) = snapshot.get_control(control.0, control.1) {
                 let mut state = self.state.lock().unwrap();
                 state.restore_authored_control(previous.as_ref(), control, &actual);
             }
+            let mut error = error.clone();
             truncate_on_char_boundary(&mut error, MODULE_ERROR_BYTES);
             report.batch.controls_failed.push(ControlWriteFailure {
                 edit_index: written.edit_index,
@@ -252,15 +282,16 @@ impl RenderEngine {
         }
         let state = self.state.lock().unwrap();
         let document = state.document.as_ref();
-        for module_id in modules {
-            let spec = document.and_then(|d| d.modules.iter().find(|spec| spec.id == module_id));
-            if let Some(spec) = spec {
-                report.configs.push(AuthoredConfig {
-                    module_id: module_id.to_string(),
-                    config: spec.config.clone(),
-                });
-            }
-        }
+        let written = modules.iter().filter_map(|id| {
+            let modules = &document?.modules;
+            modules.iter().find(|spec| spec.id == *id)
+        });
+        report.configs = written
+            .map(|spec| AuthoredConfig {
+                module_id: spec.id.clone(),
+                config: spec.config.clone(),
+            })
+            .collect();
         report
     }
 
