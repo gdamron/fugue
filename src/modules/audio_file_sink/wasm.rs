@@ -9,7 +9,7 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::{AudioFileSink, AudioFileSinkHandle, TYPE_ID};
+use super::{AudioFileSink, AudioFileSinkHandle, MONITOR, SOFT_CLIP, TYPE_ID};
 use crate::module_config::{ConfigKey, ConfigReader};
 
 const WAV_HEADER_LEN: usize = 44;
@@ -20,29 +20,46 @@ pub(super) const MAX_DURATION: ConfigKey = ConfigKey::float("max_duration");
 /// Shared handle type used by [`AudioFileSink`] on wasm targets.
 pub(super) type SharedHandle = Arc<WasmAudioFileSinkShared>;
 
-/// Parses the wasm sink configuration and constructs the module.
+/// The sink's config, checked without allocating its buffer.
+pub(super) struct MemorySinkConfig {
+    max_frames: usize,
+    soft_clip: bool,
+    monitor: bool,
+}
+
+impl MemorySinkConfig {
+    pub(super) fn read(
+        config: &serde_json::Value,
+        sample_rate: u32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let reader = ConfigReader::new(TYPE_ID, config);
+        Ok(Self {
+            max_frames: max_frames(&reader, sample_rate)?,
+            soft_clip: reader.boolean(&SOFT_CLIP)?.unwrap_or(true),
+            monitor: reader.boolean(&MONITOR)?.unwrap_or(false),
+        })
+    }
+}
+
+/// Builds the module from its config.
 pub(super) fn build(
     config: &serde_json::Value,
     sample_rate: u32,
 ) -> Result<(AudioFileSink, AudioFileSinkHandle), Box<dyn std::error::Error>> {
-    let soft_clip = config
-        .get("soft_clip")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(true);
-    let monitor = config
-        .get("monitor")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-    let max_frames = max_frames(config, sample_rate)?;
-
-    AudioFileSink::new_wasm(sample_rate, soft_clip, monitor, max_frames)
+    let config = MemorySinkConfig::read(config, sample_rate)?;
+    AudioFileSink::new_wasm(
+        sample_rate,
+        config.soft_clip,
+        config.monitor,
+        config.max_frames,
+    )
 }
 
-pub(super) fn max_frames(
-    config: &serde_json::Value,
+/// The longest recording the config allows, in frames.
+fn max_frames(
+    reader: &ConfigReader,
     sample_rate: u32,
 ) -> Result<usize, Box<dyn std::error::Error>> {
-    let reader = ConfigReader::new(TYPE_ID, config);
     if let Some(max_frames) = reader.int::<usize>(&MAX_FRAMES)? {
         if max_frames > 0 {
             return Ok(max_frames);
