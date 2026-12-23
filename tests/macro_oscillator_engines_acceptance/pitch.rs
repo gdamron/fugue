@@ -27,42 +27,6 @@ fn welch_span(hz: f32) -> f64 {
 /// Frames in one Welch window (1.37 s), a power of two for the FFT.
 const WELCH_WINDOW: usize = 1 << 16;
 
-/// In-place radix-2 FFT of `re + i im`; `re.len()` is `WELCH_WINDOW`.
-fn fft(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let twiddles: Vec<(f64, f64)> = (0..n / 2)
-        .map(|k| (std::f64::consts::TAU * k as f64 / n as f64).sin_cos())
-        .map(|(s, c)| (c, -s))
-        .collect();
-    let mut len = 2;
-    while len <= n {
-        let step = n / len;
-        for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (wr, wi) = twiddles[k * step];
-                let (a, b) = (start + k, start + k + len / 2);
-                let (xr, xi) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
-                (re[b], im[b]) = (re[a] - xr, im[a] - xi);
-                (re[a], im[a]) = (re[a] + xr, im[a] + xi);
-            }
-        }
-        len <<= 1;
-    }
-}
-
 /// Power spectrum of `x` summed (not divided; only its shape is read) over
 /// Hann windows of `WELCH_WINDOW` frames that overlap by half. Two windows go
 /// through one FFT (one in the real part, one in the imaginary part); the
