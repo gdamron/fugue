@@ -2,7 +2,7 @@
 //! restarting what survives, or is refused with nothing changed, naming the
 //! edit that failed.
 
-use super::test_support::{edits, loaded};
+use super::test_support::{edits, loaded, render_frames};
 use super::RenderEngine;
 use crate::rpc::{EditFailureReason, EditOp};
 
@@ -25,12 +25,6 @@ fn shape(engine: &RenderEngine) -> (Vec<String>, Vec<String>) {
     let mut connections = connections;
     connections.sort();
     (modules, connections)
-}
-
-fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
 }
 
 const ADD_VOICE: &str = r#"[
@@ -57,27 +51,33 @@ fn survivors_keep_playing_through_an_edit() {
     // before and after the edits is the same, sample for sample.
     let mut kept = loaded(DOCUMENT);
     let mut edited = loaded(DOCUMENT);
-    let before = render(&mut kept, FRAMES);
-    assert_eq!(render(&mut edited, FRAMES), before);
+    let before = render_frames(&mut kept, FRAMES);
+    assert_eq!(render_frames(&mut edited, FRAMES), before);
     edited.apply_edits(&edits(ADD_VOICE)).unwrap();
     let removed = r#"[{"op":"remove_module","id":"osc2"}]"#;
     edited.apply_edits(&edits(removed)).unwrap();
-    assert_eq!(render(&mut edited, FRAMES), render(&mut kept, FRAMES));
+    assert_eq!(
+        render_frames(&mut edited, FRAMES),
+        render_frames(&mut kept, FRAMES)
+    );
 }
 
 #[test]
 fn survivors_keep_playing_through_one_batch_that_adds_and_removes() {
     let mut kept = loaded(DOCUMENT);
     let mut edited = loaded(DOCUMENT);
-    render(&mut kept, FRAMES);
-    render(&mut edited, FRAMES);
+    render_frames(&mut kept, FRAMES);
+    render_frames(&mut edited, FRAMES);
     let batch = r#"[
         {"op":"add_module","id":"osc2","module_type":"oscillator"},
         {"op":"connect","from":"osc2","from_port":"audio","to":"mix","to_port":"audio.1"},
         {"op":"remove_module","id":"osc2"}]"#;
     edited.apply_edits(&edits(batch)).unwrap();
     assert_eq!(shape(&edited), shape(&kept));
-    assert_eq!(render(&mut edited, FRAMES), render(&mut kept, FRAMES));
+    assert_eq!(
+        render_frames(&mut edited, FRAMES),
+        render_frames(&mut kept, FRAMES)
+    );
 }
 
 #[test]
@@ -106,7 +106,10 @@ fn a_batch_whose_last_edit_fails_changes_nothing() {
     );
     assert_eq!(shape(&engine), before);
     // And the sound is as it was.
-    assert_eq!(render(&mut engine, 4800), render(&mut reference, 4800));
+    assert_eq!(
+        render_frames(&mut engine, 4800),
+        render_frames(&mut reference, 4800)
+    );
 }
 
 #[test]
@@ -244,7 +247,10 @@ fn a_batch_refused_after_every_edit_applied_changes_nothing() {
         error.message
     );
     assert_eq!(shape(&engine), before);
-    assert_eq!(render(&mut engine, FRAMES), render(&mut reference, FRAMES));
+    assert_eq!(
+        render_frames(&mut engine, FRAMES),
+        render_frames(&mut reference, FRAMES)
+    );
 }
 
 #[test]

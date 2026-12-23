@@ -3,7 +3,7 @@
 //! new instance, and removing one they still target is refused with
 //! nothing changed.
 
-use super::test_support::scheduled;
+use super::test_support::{first_difference, scheduled};
 use super::RenderEngine;
 use crate::control_request::CURSOR_CAPACITY;
 use crate::ControlValue;
@@ -48,10 +48,7 @@ fn a_schedule_reaches_the_module_that_replaces_its_target_offline() {
         let (kept, _) = render(fillers, false);
         let (replaced, level) = render(fillers, true);
         assert_eq!(level, 0.5, "{fillers} fillers");
-        let first = kept
-            .iter()
-            .zip(&replaced)
-            .position(|(a, b)| a.to_bits() != b.to_bits());
+        let first = first_difference(&kept, &replaced);
         assert_eq!(first, None, "{fillers} fillers");
     }
 }

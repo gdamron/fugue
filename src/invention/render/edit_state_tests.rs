@@ -2,10 +2,8 @@
 //! edit leaves alone stays sample-identical to an unedited twin, and a
 //! schedule resolved before the edit is refused as stale.
 
-use super::RenderEngine;
+use super::test_support::{first_difference, loaded, render};
 use crate::modules::ControlSchedulerControls;
-
-const RATE: u32 = 48_000;
 
 /// A sustained FM feedback loop (`osc1` <-> `osc2`) into the dac, behind an
 /// unrelated `lfo` that feeds nothing audible, so removing it shifts every
@@ -29,27 +27,14 @@ const LOOP: &str = r#"{
     ]
 }"#;
 
-fn engine() -> RenderEngine {
-    let mut engine = RenderEngine::new(RATE);
-    engine.load_json(LOOP).unwrap();
-    engine
-}
-
-fn render(engine: &mut RenderEngine, blocks: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; 2 * 64 * blocks];
-    engine.render_interleaved(&mut out).unwrap();
-    out
-}
-
 #[track_caller]
 fn assert_identical(edited: &[f32], twin: &[f32], label: &str) {
-    let first = (0..edited.len()).find(|&i| edited[i].to_bits() != twin[i].to_bits());
-    assert_eq!(first, None, "{label}");
+    assert_eq!(first_difference(edited, twin), None, "{label}");
 }
 
 #[test]
 fn an_offline_edit_outside_a_feedback_loop_leaves_it_sample_identical() {
-    let (mut edited, mut twin) = (engine(), engine());
+    let (mut edited, mut twin) = (loaded(LOOP), loaded(LOOP));
     assert_identical(
         &render(&mut edited, 5),
         &render(&mut twin, 5),
@@ -85,7 +70,7 @@ fn an_offline_edit_outside_a_feedback_loop_leaves_it_sample_identical() {
 #[test]
 fn a_schedule_resolved_before_an_offline_edit_is_refused_as_stale() {
     use crate::invention::declared::{Checked, STALE};
-    let mut engine = engine();
+    let mut engine = loaded(LOOP);
     render(&mut engine, 1);
     let surface = engine.control_surfaces.lock().unwrap()["sched"].clone();
     let controls = surface.as_any().unwrap();

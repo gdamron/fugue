@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::test_support::{edits, loaded};
 use crate::alloc_counter::allocator_events;
+use crate::test_support::sampler::wav;
 use crate::ControlValue;
 
 const DOCUMENT: &str = r#"{"version":"1.0.0","title":"Writes","modules":[
@@ -78,19 +79,7 @@ fn a_refused_writes_only_batch_is_refused_as_the_whole_check_refuses_it() {
 #[test]
 fn a_write_that_fails_when_made_keeps_what_the_document_held() {
     let dir = tempfile::tempdir().unwrap();
-    let sample = dir.path().join("kick.wav");
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&sample, spec).unwrap();
-    for _ in 0..480 {
-        writer.write_sample(i16::MAX / 2).unwrap();
-    }
-    writer.finalize().unwrap();
-    let sample = sample.to_string_lossy().into_owned();
+    let sample = wav(dir.path(), "kick.wav", 480);
     let document = json!({"version":"1.0.0","modules":[
         {"id":"m","type":"sample_kit","config":{"samples":[{"key":36,"asset":sample}]}},
         {"id":"mix","type":"mixer","config":{"channel_count":1,"master":0.8}},

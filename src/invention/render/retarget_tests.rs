@@ -3,7 +3,7 @@
 //! matches the document loaded with the new schedule, after an offline
 //! structural edit too.
 
-use super::test_support::scheduled;
+use super::test_support::{first_difference, scheduled};
 use super::RenderEngine;
 use crate::control_request::CURSOR_CAPACITY;
 use crate::ControlValue;
@@ -45,10 +45,7 @@ fn an_offline_retarget_plays_as_loaded() {
     ] {
         let loaded = render(&scheduled(97.0, fillers, TEMPO), None, edited);
         let written = render(&scheduled(97.0, fillers, LEVEL), Some(TEMPO), edited);
-        let first = loaded
-            .iter()
-            .zip(&written)
-            .position(|(a, b)| a.to_bits() != b.to_bits());
+        let first = first_difference(&loaded, &written);
         assert_eq!(first, None, "{fillers} fillers, edited first: {edited}");
     }
 }

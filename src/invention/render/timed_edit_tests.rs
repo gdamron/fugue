@@ -6,71 +6,14 @@
 //! and kept through a pause; only one waits at a time; and the render
 //! lands it without allocating.
 
-use super::test_support::edits;
-use super::timed_write_tests::{
-    beat_sample, daemon_render, engine, render, AFTER, BLOCK, DOCUMENT, LEAD_IN, RATE,
+use super::test_support::{
+    daemon, daemon_render, edits, engine, first_difference, next_bar, render, unnumbered, whens,
+    ADD, AFTER, BLOCK, LEAD_IN, SWAP,
 };
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
-use crate::invention::manual_backend::{start_manual, Pump};
-use crate::rpc::{EditWhen, RequestState, RequestStatus};
-use crate::RunningInvention;
-use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder};
-
-pub(super) fn daemon() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    start_manual(runtime)
-}
-
-/// Swaps the sine for a square at the same pitch.
-pub(super) const SWAP: &str = r#"[{"op":"swap_module","id":"osc","module_type":"oscillator",
-    "config":{"waveform":"square","frequency":220.0}}]"#;
-/// Adds a second voice an octave down, wired to the output.
-pub(super) const ADD: &str = r#"[
-    {"op":"add_module","id":"low","module_type":"oscillator","config":{"frequency":110.0}},
-    {"op":"connect","from":"low","from_port":"audio","to":"dac","to_port":"audio"}
-]"#;
-
-pub(super) fn next_bar() -> EditWhen {
-    EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
-    }
-}
-
-/// Each kind of time, and the sample it lands on where that is plain.
-pub(super) fn whens() -> [(EditWhen, Option<u64>); 5] {
-    let now = (LEAD_IN * BLOCK) as u64;
-    [
-        (EditWhen::AtSample { sample: now + 1000 }, Some(now + 1000)),
-        (EditWhen::AfterSamples { samples: 777 }, None),
-        (
-            EditWhen::AfterBeats {
-                beats: 1.0,
-                clock: None,
-            },
-            None,
-        ),
-        (
-            EditWhen::NextBeat {
-                every: 2.0,
-                offset: 0.0,
-                clock: Some("clock".into()),
-            },
-            Some(beat_sample(2.0)),
-        ),
-        (next_bar(), Some(beat_sample(4.0))),
-    ]
-}
-
-/// The status without its id: the daemon also numbers its writes.
-pub(super) fn unnumbered(status: RequestStatus) -> RequestStatus {
-    RequestStatus {
-        id: String::new(),
-        ..status
-    }
-}
+use crate::rpc::{EditWhen, RequestState};
+use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 #[test]
 fn a_timed_batch_lands_on_the_daemons_sample_with_its_status() {
@@ -102,8 +45,8 @@ fn a_timed_batch_lands_on_the_daemons_sample_with_its_status() {
             let mut twin = self::engine();
             render(&mut twin, LEAD_IN);
             let unedited = render(&mut twin, AFTER);
-            let first = (0..output.len()).find(|&i| output[i] != unedited[i]);
-            let first = first.map(|i| (LEAD_IN * BLOCK + i / 2) as u64);
+            let first =
+                first_difference(&output, &unedited).map(|at| (LEAD_IN * BLOCK + at) as u64);
             assert!(first.is_some_and(|first| first >= landed), "{when:?}");
             assert!(first.is_some_and(|first| first <= landed + 1), "{when:?}");
         }

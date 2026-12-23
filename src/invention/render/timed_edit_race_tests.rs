@@ -4,9 +4,10 @@
 //! ttl running out, a schedule write racing it, and many cancelled in a
 //! row.
 
-use super::test_support::{edits, recorded};
-use super::timed_edit_tests::{daemon, next_bar, unnumbered, ADD, SWAP};
-use super::timed_write_tests::{daemon_render, engine, render, AFTER, BLOCK, DOCUMENT, LEAD_IN};
+use super::test_support::{
+    daemon, daemon_of, daemon_render, edits, engine, loaded, next_bar, recorded, render,
+    unnumbered, ADD, AFTER, BLOCK, CLOCKED_SINE, LEAD_IN, SWAP,
+};
 use super::RenderEngine;
 use crate::rpc::{ControlTiming, ControlWhen, EditWhen, RequestState};
 use crate::{ControlValue, ControlWrite, ControlWriteIntent};
@@ -31,7 +32,7 @@ fn a_load_right_after_it_lands_adopts_it_and_the_new_piece_takes_writes() {
         .apply_edits_at(&edits(ADD), &next_bar(), None)
         .unwrap();
     render(&mut engine, AFTER);
-    engine.load_json(DOCUMENT).unwrap();
+    engine.load_json(CLOCKED_SINE).unwrap();
     let changes = engine.take_request_changes();
     let last = changes.iter().rev().find(|c| c.id == queued.id).unwrap();
     assert_eq!(last.state, RequestState::Adopted, "{changes:?}");
@@ -150,7 +151,7 @@ fn edits_cancelled_in_a_row_each_give_their_room_back() {
     }
 }
 
-/// A clock stepping a scheduler that retunes the oscillator, as `DOCUMENT`
+/// A clock stepping a scheduler that retunes the oscillator, as [`CLOCKED_SINE`]
 /// plays it otherwise.
 const SCHEDULED: &str = r#"{
     "version": "1.0.0",
@@ -172,13 +173,8 @@ const SCHEDULED: &str = r#"{
 /// it, as on the daemon, and the new schedule plays.
 #[test]
 fn a_schedule_written_while_it_waits_cancels_it_as_the_daemons_is() {
-    let invention = crate::Invention::from_json(SCHEDULED).unwrap();
-    let rate = super::timed_write_tests::RATE;
-    let (runtime, _) = crate::InventionBuilder::new(rate).build(invention).unwrap();
-    let (mut running, pump) = crate::invention::manual_backend::start_manual(runtime);
-    let mut engine = RenderEngine::new(rate);
-    engine.set_block_size(BLOCK);
-    engine.load_json(SCHEDULED).unwrap();
+    let (mut running, pump) = daemon_of(SCHEDULED);
+    let mut engine = loaded(SCHEDULED);
     render(&mut engine, LEAD_IN);
     daemon_render(&pump, LEAD_IN);
 
