@@ -1,6 +1,7 @@
 use super::splice::with_layout;
 use super::*;
 use crate::invention::layout::Position;
+use std::path::PathBuf;
 
 fn layout(modules: &[(&str, f64, f64)]) -> Layout {
     let mut layout = Layout::default();
@@ -159,18 +160,4 @@ fn a_file_saved_by_another_writer_before_the_rename_is_not_replaced() {
         1,
         "nothing left beside it"
     );
-}
-
-#[test]
-fn replacements_of_one_file_never_share_a_staging_file() {
-    let (dir, path, _) = file(PLACED);
-    let first = beside(&path);
-    assert_ne!(first, beside(&path));
-    // A staging file already there (another replacement's) is left alone.
-    let taken = beside(&path);
-    fs::write(&taken, "another replacement").unwrap();
-    assert!(replace(&path, PLACED, "arranged").unwrap());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "arranged");
-    assert_eq!(fs::read_to_string(&taken).unwrap(), "another replacement");
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }

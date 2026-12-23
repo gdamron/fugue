@@ -11,12 +11,11 @@
 //! on the calling control thread.
 
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use super::layout::Layout;
 use super::reload::inline_definition_mut;
+use super::staged_file::StagedFile;
 use crate::Invention;
 
 mod splice;
@@ -142,41 +141,24 @@ fn without_source(document: &Invention) -> Invention {
     document
 }
 
-/// A development file's new text, written and synced beside it in its own
-/// directory with its permissions, waiting to be renamed over it. Dropped
-/// without being placed, the staged file is removed.
+/// A development file's new text, staged beside it (see [`StagedFile`])
+/// with what the file held at the time.
 pub(crate) struct Staged {
-    path: PathBuf,
-    beside: PathBuf,
-    /// What the file held when it was staged.
+    file: StagedFile,
     was: String,
-    placed: bool,
 }
 
 impl Staged {
     fn new(path: &Path, was: String, text: &str) -> std::io::Result<Staged> {
-        let permissions = fs::metadata(path)?.permissions();
-        let beside = beside(path);
-        // Made here or not at all, so the file removed on drop is this
-        // one's own.
-        let mut file = (fs::OpenOptions::new().write(true).create_new(true)).open(&beside)?;
-        let staged = Staged {
-            path: path.to_owned(),
-            beside,
-            was,
-            placed: false,
-        };
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::set_permissions(&staged.beside, permissions)?;
-        Ok(staged)
+        let file = StagedFile::new(path, text.as_bytes())?;
+        Ok(Staged { file, was })
     }
 
     /// Renames the staged text over the file, in one rename, unless the
     /// file no longer holds what it held when staged: another writer saved
     /// it meanwhile, and it is refused as changed on disk.
     pub(crate) fn place(self) -> Result<(), NotWritten> {
-        let path = self.path.clone();
+        let path = self.file.path().to_owned();
         match self.rename() {
             Ok(true) => Ok(()),
             Ok(false) => Err(changed(&path)),
@@ -187,21 +169,12 @@ impl Staged {
     /// `false`, with nothing replaced, when the file changed since it was
     /// staged. (No portable rename compares first, so a save in the moment
     /// between this read and the rename is still lost.)
-    fn rename(mut self) -> std::io::Result<bool> {
-        if fs::read_to_string(&self.path)? != self.was {
+    fn rename(self) -> std::io::Result<bool> {
+        if fs::read_to_string(self.file.path())? != self.was {
             return Ok(false);
         }
-        fs::rename(&self.beside, &self.path)?;
-        self.placed = true;
+        self.file.place()?;
         Ok(true)
-    }
-}
-
-impl Drop for Staged {
-    fn drop(&mut self) {
-        if !self.placed {
-            let _ = fs::remove_file(&self.beside);
-        }
     }
 }
 
@@ -211,22 +184,6 @@ impl Drop for Staged {
 #[cfg(test)]
 fn replace(path: &Path, was: &str, text: &str) -> std::io::Result<bool> {
     Staged::new(path, was.to_string(), text)?.rename()
-}
-
-/// A hidden file name beside `path`, unique to this replacement: the
-/// process and a count, so replacements of one file never share one.
-fn beside(path: &Path) -> PathBuf {
-    static MADE: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    let name = format!(
-        ".{}.{}.{}.arranging",
-        name.unwrap_or_default(),
-        std::process::id(),
-        MADE.fetch_add(1, Ordering::Relaxed)
-    );
-    path.with_file_name(name)
 }
 
 #[cfg(test)]
