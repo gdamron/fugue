@@ -346,10 +346,7 @@ impl Staged {
             control,
             value: decode(slot.value.load(Relaxed)),
             id: RequestId(slot.id.load(Relaxed)),
-            outcome: match due < at {
-                true => Outcome::AppliedLate { at, due },
-                false => Outcome::Applied { at },
-            },
+            outcome: Outcome::applied(at, due),
             timed: slot.timed.load(Relaxed),
             hold: slot.hold.load(Relaxed),
             prev: slot.prev.load(Relaxed),

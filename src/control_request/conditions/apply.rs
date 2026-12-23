@@ -54,7 +54,9 @@ impl Conditions {
             let i = match self.give_way(i, at, pending) {
                 Some(Survivor::Entry(now)) => now,
                 Some(Survivor::Pending(request, due)) => {
-                    apply_pending(request, due, at, host, &mut pending.outcomes);
+                    // A write the pending store held, in the place of the
+                    // one here it outranked.
+                    apply(request, due, at, host, &mut pending.outcomes);
                     continue;
                 }
                 None => continue,
@@ -65,28 +67,7 @@ impl Conditions {
                 self.settle(request, Refusal::Expired.into(), outcomes);
                 continue;
             }
-            let standing = Standing::of(&request, due);
-            let fires = request.fires();
-            let Request {
-                target, value, id, ..
-            } = request;
-            let payload = value.is_payload();
-            outcomes.applying(Applying {
-                id,
-                timed: true,
-                at,
-                due,
-            });
-            let outcome = match host.apply(&target, standing, value, outcomes) {
-                Ok(()) if due < at => Outcome::AppliedLate { at, due },
-                Ok(()) => Outcome::Applied { at },
-                Err(outcome) => outcome,
-            };
-            // A late event finishes as it applies, as the pending store's.
-            if fires && matches!(outcome, Outcome::AppliedLate { .. }) {
-                host.finish_events();
-            }
-            outcomes.record(id, payload, outcome, true);
+            apply(request, due, at, host, outcomes);
             self.slots.release();
         }
         (self.entries.iter())
@@ -160,10 +141,9 @@ fn catch_up(
     }
 }
 
-/// Applies `request`, a plain write the pending store held for sample
-/// `due`, at `at` in the place of a write here it outranked, settling it
-/// as the pending store would.
-fn apply_pending(
+/// Applies `request`, due at `due`, at `at`, and settles it as the pending
+/// store would.
+fn apply(
     request: Request,
     due: u64,
     at: u64,
@@ -171,17 +151,19 @@ fn apply_pending(
     outcomes: &mut Outcomes,
 ) {
     let standing = Standing::of(&request, due);
-    let timed = request.when != When::Now;
+    let (fires, timed) = (request.fires(), request.when != When::Now);
     let Request {
         target, value, id, ..
     } = request;
-    outcomes.applying(Applying { id, timed, at, due });
-    let outcome = match host.apply(&target, standing, value, outcomes) {
-        Ok(()) if due < at => Outcome::AppliedLate { at, due },
-        Ok(()) => Outcome::Applied { at },
-        Err(outcome) => outcome,
-    };
-    outcomes.record(id, false, outcome, timed);
+    let payload = value.is_payload();
+    let outcome = outcomes.apply(Applying { id, timed, at, due }, |outcomes| {
+        host.apply(&target, standing, value, outcomes)
+    });
+    // A late event finishes as it applies, as the pending store's.
+    if fires && matches!(outcome, Outcome::AppliedLate { .. }) {
+        host.finish_events();
+    }
+    outcomes.record(id, payload, outcome, timed);
 }
 
 #[cfg(test)]

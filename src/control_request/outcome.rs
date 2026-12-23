@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::chains::{Chains, RECENT};
 use super::event::EventCounter;
 use super::request::{Request, RequestId, RequestValue, When};
-use super::staged::Staging;
+use super::staged::{Applying, Staging};
 use crate::payload::{Retirer, MAX_RETIRES_PER_REQUEST};
 use crate::spsc::{Producer, Ring};
 
@@ -69,6 +69,28 @@ pub(crate) enum Outcome {
     /// (see `control_request::hold`).
     Overridden,
     Refused(Refusal),
+}
+
+impl Outcome {
+    /// What a request due at `due` that applied at `at` reports: late when
+    /// its sample had passed.
+    #[inline]
+    pub(super) fn applied(at: u64, due: u64) -> Self {
+        if due < at {
+            Self::AppliedLate { at, due }
+        } else {
+            Self::Applied { at }
+        }
+    }
+
+    /// The sample it applied at, if it did.
+    #[inline]
+    pub(super) fn applied_at(self) -> Option<u64> {
+        match self {
+            Self::Applied { at } | Self::AppliedLate { at, .. } => Some(at),
+            _ => None,
+        }
+    }
 }
 
 impl From<Refusal> for Outcome {
@@ -241,6 +263,21 @@ impl Outcomes {
     pub(crate) fn reserve(&mut self, request: &Request) {
         if request.value.is_payload() {
             self.reserved += MAX_RETIRES_PER_REQUEST;
+        }
+    }
+
+    /// Applies the request `applying` names with `apply`, which may stage
+    /// its write, and returns what it reports.
+    #[inline]
+    pub(super) fn apply(
+        &mut self,
+        applying: Applying,
+        apply: impl FnOnce(&mut Self) -> Result<(), Outcome>,
+    ) -> Outcome {
+        self.applying(applying);
+        match apply(self) {
+            Ok(()) => Outcome::applied(applying.at, applying.due),
+            Err(outcome) => outcome,
         }
     }
 

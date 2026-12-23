@@ -41,24 +41,19 @@ impl Watches {
             unreachable!("only a ramp starts one");
         };
         let target = watch.request.target;
-        let standing = Standing::of(&watch.request, due);
-        let result = match (host.current(&target), standing) {
-            (Some(from), Some(_)) if from.is_finite() => {
+        let from = host.current(&target).filter(|from| from.is_finite());
+        let started = from.zip(Standing::of(&watch.request, due));
+        let applying = super::on_beat(watch.request.id, due, now);
+        let outcome = match started {
+            Some((from, standing)) => outcomes.apply(applying, |outcomes| {
                 let value = RequestValue::Value(RtValue::F32(from));
-                outcomes.applying(super::on_beat(watch.request.id, due, now));
-                host.apply(&target, standing, value, outcomes)
-                    .map(|()| from)
-            }
-            _ => Err(Outcome::Refused(Refusal::Unsupported)),
+                host.apply(&target, Some(standing), value, outcomes)
+            }),
+            None => Outcome::Refused(Refusal::Unsupported),
         };
-        let outcome = match result {
-            Ok(_) if due < now => Outcome::AppliedLate { at: now, due },
-            Ok(_) => Outcome::Applied { at: now },
-            Err(outcome) => outcome,
-        };
-        let latched = (due == now && result.is_err()).then_some(now);
-        outcomes.record_on_beat(watch.request.id, false, outcome, latched, true);
-        let (Ok(from), Some(standing)) = (result, standing) else {
+        let latched = super::latched(applying, outcome);
+        outcomes.record_on_beat(applying.id, false, outcome, latched, true);
+        let Some((from, standing)) = started.filter(|_| outcome.applied_at().is_some()) else {
             return;
         };
         let begun = host

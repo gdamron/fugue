@@ -162,11 +162,12 @@ impl PendingStore {
     /// its caller finishes it ([`crate::Module::finish_events`]) and calls
     /// again, so nothing applied after it, by this drain or the next,
     /// reaches back to it, as on every other path.
-    /// Hands `apply` its
-    /// [`Standing`] (none for an event) and settling each applied, or as
-    /// `apply` decides, or refused [`Refusal::Expired`] without
-    /// calling `apply` when `now` is past its `expires` sample. Held
-    /// entries stay. Compacts in place: allocation- and free-free.
+    ///
+    /// `apply` is handed each entry's target, [`Standing`] (none for an
+    /// event) and value. The entry settles applied, or as the `Err` it
+    /// returns says. One past its `expires` sample is refused
+    /// ([`Refusal::Expired`]) without a call. Held entries stay. Compacts
+    /// in place: allocation- and free-free.
     ///
     /// `apply` owns the value it is handed. A payload it either keeps or
     /// retires, applied or refused, retiring at most
@@ -261,19 +262,16 @@ impl PendingStore {
             } = request;
             let payload = value.is_payload();
             let timed = when != When::Now;
-            outcomes.applying(Applying {
+            let applying = Applying {
                 id,
                 timed,
                 at: now,
                 due,
-            });
-            let outcome = match apply(&target, standing, value, outcomes) {
-                Ok(()) if due < now => Outcome::AppliedLate { at: now, due },
-                Ok(()) => Outcome::Applied { at: now },
-                Err(outcome) => outcome,
             };
-            applied_any |= matches!(outcome, Outcome::Applied { .. })
-                || matches!(outcome, Outcome::AppliedLate { .. });
+            let outcome = outcomes.apply(applying, |outcomes| {
+                apply(&target, standing, value, outcomes)
+            });
+            applied_any |= outcome.applied_at().is_some();
             outcomes.record(id, payload, outcome, timed);
             if one && applied_any {
                 break;
