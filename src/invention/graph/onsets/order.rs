@@ -25,9 +25,9 @@ pub(super) fn ahead_in(group: &ProcessGroup, a: usize, b: usize) -> bool {
     let Some(chunks) = &group.chunks else {
         return first(&group.members) == Some(a);
     };
-    let cut = |m: usize| chunks.cuts.iter().position(|&c| c == m);
+    let cut = |m: usize| chunks.cuts.iter().find(|cut| cut.module == m);
     match (cut(a), cut(b)) {
-        (_, Some(k)) => !chunks.emit_reads.get(k).copied().unwrap_or(true),
+        (_, Some(b)) => !b.emit_reads,
         (Some(_), None) => true,
         (None, None) => first(&chunks.rest) == Some(a),
     }
@@ -53,8 +53,9 @@ pub(super) fn reads_alongside(
 impl Onsets {
     /// Ramps the cable from `source`, just unpatched from input `port` of
     /// module `mi`, out from `level` of it at sample `now`, by the process
-    /// groups (see [`runs_ahead`]), or reports that it cannot: nothing has played
-    /// yet, the source no longer runs ahead of `mi`, or there is no room.
+    /// groups (see [`runs_ahead`]), or reports that it cannot: nothing has
+    /// played yet, the source no longer runs ahead of `mi`, or there is no
+    /// room.
     pub(in crate::invention::graph) fn ramp_out(
         &mut self,
         (groups, group_of): (&[ProcessGroup], &[usize]),

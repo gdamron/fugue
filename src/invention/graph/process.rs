@@ -2,6 +2,7 @@
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
+use super::chunks::Chunks;
 use super::conditions::Segment;
 use super::SignalGraph;
 use crate::audio_thread::AudioThreadScope;
@@ -243,44 +244,30 @@ impl SignalGraph {
     /// inside the group reads the same chunk, so the loop is exactly as
     /// long as its delays.
     fn process_chunked_group(&mut self, group: usize, frames: usize) {
-        let Some(chunk) = self.topology.process_groups[group]
-            .chunks
-            .as_ref()
-            .map(|c| c.frames)
-        else {
-            return;
-        };
+        let plan = self.chunks(group);
+        let (chunk, cuts, rest) = (plan.frames, plan.cuts.len(), plan.rest.len());
         let mut from = 0;
         while from < frames {
             let to = (from + chunk).min(frames);
             let n = to - from;
-            let cut_count = self.topology.process_groups[group]
-                .chunks
-                .as_ref()
-                .map_or(0, |c| c.cuts.len());
-            for c in 0..cut_count {
-                let module_idx = self.chunk_member(group, c, true);
-                if self.emit_reads(group, c) {
-                    self.gather_inputs(module_idx, from, n);
+            for c in 0..cuts {
+                let cut = self.chunks(group).cuts[c];
+                if cut.emit_reads {
+                    self.gather_inputs(cut.module, from, n);
                 }
-                self.flush_staged_on(module_idx);
-                if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
+                self.flush_staged_on(cut.module);
+                if let Some((_, inst)) = self.modules.get_index_mut(cut.module) {
                     let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
                     take_automation(inst.module_mut());
                     inst.module_mut().emit(n);
                 }
-                self.store_outputs(module_idx, from, n);
+                self.store_outputs(cut.module, from, n);
             }
-            let rest_count = self.topology.process_groups[group]
-                .chunks
-                .as_ref()
-                .map_or(0, |c| c.rest.len());
-            for r in 0..rest_count {
-                let module_idx = self.chunk_member(group, r, false);
-                self.process_span(module_idx, from, to);
+            for r in 0..rest {
+                self.process_span(self.chunks(group).rest[r], from, to);
             }
-            for c in 0..cut_count {
-                let module_idx = self.chunk_member(group, c, true);
+            for c in 0..cuts {
+                let module_idx = self.chunks(group).cuts[c].module;
                 self.gather_inputs(module_idx, from, n);
                 if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
                     inst.module_mut().absorb(n);
@@ -290,23 +277,10 @@ impl SignalGraph {
         }
     }
 
-    /// Whether the `k`th cut of chunked group `group` reads an input as it
-    /// emits, which is then gathered first.
-    fn emit_reads(&self, group: usize, k: usize) -> bool {
-        let chunks = self.topology.process_groups[group].chunks.as_ref();
-        chunks
-            .and_then(|c| c.emit_reads.get(k))
-            .copied()
-            .unwrap_or(true)
-    }
-
-    /// The `k`th cut (`cut`) or other member of chunked group `group`.
-    fn chunk_member(&self, group: usize, k: usize, cut: bool) -> usize {
-        let chunks = self.topology.process_groups[group].chunks.as_ref();
-        chunks
-            .and_then(|c| if cut { c.cuts.get(k) } else { c.rest.get(k) })
-            .copied()
-            .unwrap_or(usize::MAX)
+    /// The plan of `group`, one that runs in chunks.
+    #[inline]
+    fn chunks(&self, group: usize) -> &Chunks {
+        (self.topology.process_groups[group].chunks.as_ref()).expect("a group planned in chunks")
     }
 
     /// Fills module `module_idx`'s connected inputs with frames
@@ -372,22 +346,20 @@ impl SignalGraph {
     /// [`Self::process_chunked_group`] would, a frame at a time as
     /// [`Self::process_feedback_group`] does, without its spans' overhead.
     fn process_unit_chunks(&mut self, group: usize, frames: usize) {
-        let (cuts, rest) = self.topology.process_groups[group]
-            .chunks
-            .as_ref()
-            .map_or((0, 0), |c| (c.cuts.len(), c.rest.len()));
+        let plan = self.chunks(group);
+        let (cuts, rest) = (plan.cuts.len(), plan.rest.len());
         for s in 0..frames {
             let _frame_zero = FrameScope::frame(s);
             for c in 0..cuts {
-                let module_idx = self.chunk_member(group, c, true);
-                self.step(module_idx, s, Step::Emit(self.emit_reads(group, c)), false);
+                let cut = self.chunks(group).cuts[c];
+                self.step(cut.module, s, Step::Emit(cut.emit_reads), false);
             }
             for r in 0..rest {
-                let module_idx = self.chunk_member(group, r, false);
+                let module_idx = self.chunks(group).rest[r];
                 self.step(module_idx, s, Step::Process, false);
             }
             for c in 0..cuts {
-                let module_idx = self.chunk_member(group, c, true);
+                let module_idx = self.chunks(group).cuts[c].module;
                 self.step(module_idx, s, Step::Absorb, false);
             }
         }

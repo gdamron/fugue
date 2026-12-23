@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::order::ahead_in;
 use super::{Onsets, MAX_ONSETS};
-use crate::invention::graph::chunks::Chunks;
+use crate::invention::graph::chunks::{Chunks, Cut};
 use crate::invention::graph::ramps::test_support::{
     assert_ramps, engine, largest_step, near, render, still, RAMP,
 };
@@ -179,8 +179,10 @@ fn group(cut: bool, emit_reads: bool) -> ProcessGroup {
         feedback: true,
         chunks: cut.then(|| Chunks {
             frames: 48,
-            cuts: vec![3],
-            emit_reads: vec![emit_reads],
+            cuts: vec![Cut {
+                module: 3,
+                emit_reads,
+            }],
             // The rest's own order, unlike the members'.
             rest: vec![2, 1],
         }),

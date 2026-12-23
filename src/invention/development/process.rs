@@ -197,30 +197,34 @@ fn run_chunked_group(
     let Some(chunk) = graph.groups[group].chunks.as_ref().map(|c| c.frames) else {
         return;
     };
-    let member = |graph: &CompiledDevelopmentGraph, k: usize, cut: bool| {
-        let chunks = graph.groups[group].chunks.as_ref()?;
-        let m = if cut {
-            chunks.cuts.get(k)
-        } else {
-            chunks.rest.get(k)
-        };
-        Some((
-            *m?,
-            !cut || chunks.emit_reads.get(k).copied().unwrap_or(true),
-        ))
-    };
     let mut from = 0;
     while from < frames {
         let n = chunk.min(frames - from);
         for pass in [Pass::Emit, Pass::Process, Pass::Absorb] {
-            let cut = pass != Pass::Process;
             let mut k = 0;
-            while let Some((m, gathers)) = member(graph, k, cut) {
+            while let Some((m, gathers)) = chunk_member(graph, group, pass, k) {
                 run_span(graph, inputs, m, from, n, pass, gathers);
                 k += 1;
             }
         }
         from += n;
+    }
+}
+
+/// The `k`th member of chunked group `group` that `pass` runs, and whether
+/// it gathers its inputs if it emits.
+#[inline]
+fn chunk_member(
+    graph: &CompiledDevelopmentGraph,
+    group: usize,
+    pass: Pass,
+    k: usize,
+) -> Option<(usize, bool)> {
+    let chunks = graph.groups[group].chunks.as_ref()?;
+    if pass == Pass::Process {
+        chunks.rest.get(k).map(|&m| (m, true))
+    } else {
+        chunks.cuts.get(k).map(|cut| (cut.module, cut.emit_reads))
     }
 }
 
@@ -256,18 +260,6 @@ fn run_unit_chunks(
         .chunks
         .as_ref()
         .map_or((0, 0), |c| (c.cuts.len(), c.rest.len()));
-    let member = |graph: &CompiledDevelopmentGraph, k: usize, cut: bool| {
-        let chunks = graph.groups[group].chunks.as_ref()?;
-        let m = if cut {
-            chunks.cuts.get(k)
-        } else {
-            chunks.rest.get(k)
-        };
-        Some((
-            *m?,
-            !cut || chunks.emit_reads.get(k).copied().unwrap_or(true),
-        ))
-    };
     for s in 0..frames {
         let _frame_zero = FrameScope::frame(s);
         for (pass, count) in [
@@ -276,7 +268,7 @@ fn run_unit_chunks(
             (Pass::Absorb, cuts),
         ] {
             for k in 0..count {
-                if let Some((m, gathers)) = member(graph, k, pass != Pass::Process) {
+                if let Some((m, gathers)) = chunk_member(graph, group, pass, k) {
                     run_frame(graph, inputs, m, s, pass, false, gathers);
                 }
             }

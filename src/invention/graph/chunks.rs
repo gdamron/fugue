@@ -69,14 +69,20 @@ pub(crate) struct Chunks {
     pub(crate) frames: usize,
     /// The members declaring a cut, in member order: they emit before the
     /// rest of the chunk and absorb after it.
-    pub(crate) cuts: Vec<usize>,
-    /// For each cut, whether anything feeds an input it reads as it emits
-    /// (from outside the group): only then are its inputs gathered for
-    /// `emit` as well as for `absorb`.
-    pub(crate) emit_reads: Vec<bool>,
+    pub(crate) cuts: Vec<Cut>,
     /// The other members, in an order where each follows every member it
     /// reads, once the routes into the cuts are left out.
     pub(crate) rest: Vec<usize>,
+}
+
+/// A member of a feedback group that declares a cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cut {
+    pub(crate) module: usize,
+    /// Whether anything feeds an input it reads as it emits (from outside
+    /// the group): only then are its inputs gathered for `emit` as well as
+    /// for `absorb`.
+    pub(crate) emit_reads: bool,
 }
 
 /// An edge between two modules, by index: a route into input port
@@ -121,10 +127,10 @@ pub(crate) fn plan_groups(
     }
     for (group, edges) in groups.iter_mut().zip(&inner) {
         if group.feedback {
-            group.chunks = plan(&group.members, edges, &cut_of).map(|mut chunks| {
-                chunks.emit_reads = chunks.cuts.iter().map(|&m| emit_reads[m]).collect();
-                chunks
-            });
+            group.chunks = plan(&group.members, edges, &cut_of);
+            for cut in group.chunks.iter_mut().flat_map(|c| &mut c.cuts) {
+                cut.emit_reads = emit_reads[cut.module];
+            }
         }
     }
 }
@@ -177,19 +183,15 @@ fn plan(
             }
         }
     }
-    let cuts: Vec<usize> = members
-        .iter()
-        .zip(&cuts)
-        .filter_map(|(&m, cut)| cut.map(|_| m))
+    let cuts = (members.iter().zip(&cuts))
+        .filter(|(_, cut)| cut.is_some())
+        .map(|(&module, _)| Cut {
+            module,
+            // Until `plan_groups` knows its inputs.
+            emit_reads: true,
+        })
         .collect();
-    // Every cut gathers for emit until `plan_groups` knows its inputs.
-    let emit_reads = vec![true; cuts.len()];
-    Some(Chunks {
-        frames,
-        cuts,
-        emit_reads,
-        rest,
-    })
+    Some(Chunks { frames, cuts, rest })
 }
 
 #[cfg(test)]
