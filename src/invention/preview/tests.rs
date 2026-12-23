@@ -188,8 +188,8 @@ fn refuses_a_range_too_late_to_count_and_a_clock_that_never_moves() {
 
 #[test]
 fn a_document_read_from_a_file_finds_its_assets_beside_it() {
-    let dir = std::env::temp_dir().join(format!("preview-assets-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
     let pattern = serde_json::json!({ "pattern": [{ "note": 0 }, { "note": null }, { "note": 7 }, { "note": null }] });
     std::fs::write(dir.join("bass.json"), pattern.to_string()).unwrap();
     let mut document: serde_json::Value = serde_json::from_str(&bass(120.0)).unwrap();
@@ -210,5 +210,4 @@ fn a_document_read_from_a_file_finds_its_assets_beside_it() {
     );
     // Without the file's place the asset is not found.
     assert!(NotePreview::new(&document.to_string(), r#"{"bars":2}"#, 44_100).is_err());
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -4,10 +4,11 @@
 
 use crate::{DevelopmentSpec, Invention};
 
-/// Module types that draw on a random stream.
+/// Module types that play differently each time unless given a seed.
 const CHANCE_TYPES: [&str; 3] = ["chance", "melody", "noise"];
 
-/// Module types whose script or agent a preview never starts.
+/// Module types whose script or agent a preview never starts. A host starts
+/// them by these names, so no factory declares it.
 const HOSTED_TYPES: [&str; 2] = ["code", "agent"];
 
 /// A module found in the document, by the id it has as built: an inner
@@ -75,6 +76,18 @@ fn visit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_module_that_seeds_itself_afresh_is_a_chance_type() {
+        let registry = crate::ModuleRegistry::default();
+        // Unseeded, the granular module always starts from the same seed.
+        let mut seeded: Vec<_> = (registry.types())
+            .filter(|id| registry.config_keys(id).iter().any(|key| key.key == "seed"))
+            .filter(|id| *id != "granular")
+            .collect();
+        seeded.sort_unstable();
+        assert_eq!(seeded, CHANCE_TYPES);
+    }
 
     #[test]
     fn finds_chance_and_hosted_modules_inside_developments() {

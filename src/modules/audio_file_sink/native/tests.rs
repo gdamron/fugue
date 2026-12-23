@@ -125,19 +125,47 @@ fn read_only_writer() -> FileWriter {
     FileWriter::Wav(WavWriter::new(buffer, spec).unwrap())
 }
 
+/// A path made read-only until dropped, or `None` where this user writes
+/// anything.
+#[cfg(unix)]
+struct ReadOnly<'a>(&'a Path, std::fs::Permissions);
+
+#[cfg(unix)]
+impl<'a> ReadOnly<'a> {
+    fn make(path: &'a Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        let before = std::fs::metadata(path).unwrap().permissions();
+        let mode = before.mode() & !0o222;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let made = Self(path, before);
+        let writable = match path.is_dir() {
+            true => std::fs::write(path.join("probe"), b"").is_ok(),
+            false => std::fs::OpenOptions::new().write(true).open(path).is_ok(),
+        };
+        (!writable).then_some(made)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnly<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(self.0, self.1.clone());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_created_is_reported_through_the_handle() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     let (mut sink, handle) = wav_sink(&path, 64);
     // The folder stops taking new files after the sink was built.
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let Some(_read_only) = ReadOnly::make(dir.path()) else {
+        return;
+    };
     sink.process(8);
     drop(sink);
     handle.finish();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let error = handle.error().expect("the file could not be created");
     assert!(error.contains("nothing was recorded"), "{error}");
     assert!(!path.exists());
@@ -146,11 +174,12 @@ fn a_file_that_cannot_be_created_is_reported_through_the_handle() {
 #[cfg(unix)]
 #[test]
 fn an_existing_file_that_cannot_be_written_is_refused_when_built() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     std::fs::write(&path, b"kept").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let Some(_read_only) = ReadOnly::make(&path) else {
+        return;
+    };
     let built = AudioFileSink::new(path.clone(), OutputFormat::Wav, 48_000, true, false, 64);
     assert!(built.is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"kept");
