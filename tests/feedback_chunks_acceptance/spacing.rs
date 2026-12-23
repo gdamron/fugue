@@ -61,8 +61,8 @@ fn ping_pong_at_375_ms_repeats_every_18000_samples() {
     ];
     for cfg in configs {
         let (left, right) = offline(&ping_pong(cfg.clone(), 0.8), 200_000, 64);
-        let mut edges = rising_edges(&left, EDGE);
-        edges.extend(rising_edges(&right, EDGE));
+        let mut edges = rises_past(&left, EDGE);
+        edges.extend(rises_past(&right, EDGE));
         edges.sort_unstable();
         let start = edges[0];
         assert!(edges.len() >= 10, "{cfg}: edges at {edges:?}");

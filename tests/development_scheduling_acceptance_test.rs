@@ -5,8 +5,11 @@
 //! the acyclic members run a whole block at a time.
 
 mod development_scheduling_support;
+#[path = "support/document.rs"]
+mod document;
 
 use development_scheduling_support::*;
+use document::conn;
 use fugue::{Invention, ModuleRegistry};
 use serde_json::{json, Value};
 
@@ -15,10 +18,6 @@ const FRAMES: usize = 6144;
 fn osc(id: &str, freq: f64, depth: f64) -> Value {
     json!({ "id": id, "type": "oscillator",
             "config": { "waveform": "sine", "frequency": freq, "frequency_mod_depth": depth } })
-}
-
-fn conn(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
 }
 
 fn dac() -> Value {

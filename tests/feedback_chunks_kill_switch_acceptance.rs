@@ -43,8 +43,8 @@ fn ping_pong_gap() -> usize {
         .wire("a", "audio", "dac", "audio_left")
         .wire("b", "audio", "dac", "audio_right");
     let (left, right) = offline(&doc, 120_000, 64);
-    let mut edges = rising_edges(&left, EDGE);
-    edges.extend(rising_edges(&right, EDGE));
+    let mut edges = rises_past(&left, EDGE);
+    edges.extend(rises_past(&right, EDGE));
     edges.sort_unstable();
     // Gate, A, B, A: the second A repeat is one whole loop after the first.
     edges[3] - edges[1]

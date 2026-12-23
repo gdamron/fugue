@@ -6,7 +6,18 @@
 use fugue::RenderEngine;
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
+#[path = "../support/offline.rs"]
+mod offline;
+#[path = "../support/signal.rs"]
+mod signal;
+
+use offline::interleaved;
+#[allow(unused_imports)] // One suite builds its engines itself.
+pub use offline::{engine, RATE};
+use signal::max_diff;
+#[allow(unused_imports)] // The inspection suite measures no level.
+pub use signal::peak;
+
 /// The largest difference two renders may have to sound the same: -120 dBFS.
 pub const SAME: f32 = 1.0e-6;
 
@@ -123,39 +134,18 @@ pub fn strikes_hand_wired(voices: usize, config: Value) -> Value {
     piece_by_hand(strikes(), voices, config, &[])
 }
 
-pub fn engine(document: &Value) -> RenderEngine {
-    let mut engine = RenderEngine::new(RATE);
-    engine
-        .load_json(&document.to_string())
-        .unwrap_or_else(|error| panic!("loads: {error}"));
-    engine
-}
-
 /// `seconds` of interleaved stereo.
 pub fn render(engine: &mut RenderEngine, seconds: f32) -> Vec<f32> {
-    let mut out = vec![0.0; (seconds * RATE as f32) as usize * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
-}
-
-pub fn peak(samples: &[f32]) -> f32 {
-    samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
-}
-
-fn difference(a: &[f32], b: &[f32]) -> f32 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0, |peak, (a, b)| peak.max((a - b).abs()))
+    interleaved(engine, (seconds * RATE as f32) as usize)
 }
 
 pub fn assert_matches(a: &[f32], b: &[f32]) {
-    let peak = difference(a, b);
+    let peak = max_diff(a, b);
     assert!(peak < SAME, "the renders differ by a peak of {peak}");
 }
 
 pub fn differs(a: &[f32], b: &[f32]) -> bool {
-    difference(a, b) > 1.0e-3
+    max_diff(a, b) > 1.0e-3
 }
 
 /// Whether `text` names a module the voices' wrapper makes.

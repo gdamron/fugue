@@ -54,6 +54,27 @@ pub fn max_diff(a: &[f32], b: &[f32]) -> f32 {
     largest(a.iter().zip(b).map(|(x, y)| (x - y).abs()))
 }
 
+/// The samples where `x` rises past `level`; the first counts when it starts
+/// above.
+pub fn rises_past(x: &[f32], level: f32) -> Vec<usize> {
+    (0..x.len())
+        .filter(|&i| x[i] > level && (i == 0 || x[i - 1] <= level))
+        .collect()
+}
+
+/// The samples where the gate `x` goes high.
+pub fn rises(x: &[f32]) -> Vec<usize> {
+    rises_past(x, 0.5)
+}
+
+/// The positions in `range` where `x` crosses zero upward, interpolated.
+pub fn upward_crossings(x: &[f32], range: std::ops::Range<usize>) -> Vec<f64> {
+    (range.start.max(1)..range.end.min(x.len()))
+        .filter(|&i| x[i - 1] < 0.0 && x[i] >= 0.0)
+        .map(|i| i as f64 - 1.0 + f64::from(-x[i - 1]) / f64::from(x[i] - x[i - 1]))
+        .collect()
+}
+
 /// The samples' bits folded into one FNV-1a hash.
 pub fn hash(x: &[f32]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

@@ -9,6 +9,11 @@
 
 use fugue::{ControlValue, RenderEngine};
 
+#[path = "support/signal.rs"]
+mod signal;
+
+use signal::rises;
+
 /// Renders `frames` frames one block at a time and returns the left channel,
 /// which the inventions below drive directly with the clock's beat gate.
 fn render_gate(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
@@ -23,20 +28,6 @@ fn render_gate(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
         }
     }
     output
-}
-
-/// Frame indices where the gate rises (low → high), treating the pre-roll as
-/// low so an initial high frame counts as an edge.
-fn rising_edges(gate: &[f32]) -> Vec<usize> {
-    let mut edges = Vec::new();
-    let mut prev = 0.0f32;
-    for (frame, &value) in gate.iter().enumerate() {
-        if prev <= 0.5 && value > 0.5 {
-            edges.push(frame);
-        }
-        prev = value;
-    }
-    edges
 }
 
 /// A clock whose tempo map (spliced as a control_scheduler `tempo_map`) starts
@@ -78,7 +69,7 @@ fn tempo_map_beat_edges_are_phase_continuous_across_the_change() {
     engine.set_block_size(1);
 
     let gate = render_gate(&mut engine, 800);
-    let edges = rising_edges(&gate);
+    let edges = rises(&gate);
 
     // Before the change, four beats at 128 samples/beat: frames 0, 127, 255,
     // 383 (the first period is one sample short because the clock
@@ -169,7 +160,7 @@ fn tempo_map_ramp_slows_smoothly_ritardando() {
     engine.set_block_size(64);
 
     let gate = render_gate(&mut engine, 48_000 * 5);
-    let edges = rising_edges(&gate);
+    let edges = rises(&gate);
     let spacings: Vec<i64> = edges
         .windows(2)
         .map(|w| w[1] as i64 - w[0] as i64)

@@ -5,6 +5,11 @@
 use fugue::Invention;
 use serde_json::{json, Value};
 
+#[path = "../support/document.rs"]
+mod document;
+
+use document::conn as wire;
+
 /// The core the tests run against.
 pub const RUNNING: &str = env!("CARGO_PKG_VERSION");
 
@@ -29,10 +34,6 @@ pub fn running() -> (u64, u64, u64) {
 }
 
 // -- documents -------------------------------------------------------------------
-
-fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
 
 /// A sine oscillator into the dac, with no versioned feature.
 pub fn plain() -> Value {

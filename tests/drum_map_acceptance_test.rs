@@ -11,6 +11,11 @@
 use fugue::{ControlValue, RenderEngine};
 use serde_json::{json, Value};
 
+#[path = "support/signal.rs"]
+mod signal;
+
+use signal::rises;
+
 const SAMPLE_RATE: u32 = 48_000;
 /// 120 BPM, a 16th note is a quarter of a beat: 0.125 s (the clock's edges
 /// are within a sample of this spacing, so tests read the real edges).
@@ -88,20 +93,6 @@ fn render(
                     .unwrap_or_else(|e| panic!("set_control {key}: {e}"));
             }
         }
-    }
-    out
-}
-
-/// Sample indices where the signal crosses 0.5 upward (a hit at sample 0
-/// counts as a rise from silence).
-fn rises(signal: &[f32]) -> Vec<usize> {
-    let mut prev = 0.0f32;
-    let mut out = vec![];
-    for (i, &v) in signal.iter().enumerate() {
-        if prev <= 0.5 && v > 0.5 {
-            out.push(i);
-        }
-        prev = v;
     }
     out
 }

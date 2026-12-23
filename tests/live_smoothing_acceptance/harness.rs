@@ -5,9 +5,12 @@ use serde_json::{json, Value};
 
 #[path = "../support/either_way.rs"]
 mod either_way;
+#[path = "../support/signal.rs"]
+pub mod signal;
 
 use either_way::parse;
 pub use either_way::{Mode, Rig, BLOCK, RATE};
+pub use signal::{peak as max_abs, upward_crossings};
 
 /// Samples in 1 ms.
 pub const MS: usize = RATE as usize / 1000;
@@ -110,20 +113,13 @@ pub fn render_offline(doc: &Value, frames: usize) -> Vec<f32> {
 
 /// The largest |y[i] - y[i-1]| for i in `from..to`.
 pub fn max_step(y: &[f32], from: usize, to: usize) -> f32 {
-    (from.max(1)..to.min(y.len()))
-        .map(|i| (y[i] - y[i - 1]).abs())
-        .fold(0.0, f32::max)
-}
-
-pub fn max_abs(y: &[f32]) -> f32 {
-    y.iter().fold(0.0, |m, v| m.max(v.abs()))
+    signal::max_step(&y[from.max(1) - 1..to.min(y.len())])
 }
 
 /// The largest |a[i] - b[i]| for i in `from..to`.
 pub fn max_difference(a: &[f32], b: &[f32], from: usize, to: usize) -> f32 {
-    (from..to.min(a.len()).min(b.len()))
-        .map(|i| (a[i] - b[i]).abs())
-        .fold(0.0, f32::max)
+    let to = to.min(a.len()).min(b.len());
+    signal::max_diff(&a[from..to], &b[from..to])
 }
 
 /// Whether the 20 ms after `edit_at` step no more than `limit` times the

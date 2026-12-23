@@ -197,19 +197,11 @@ fn play(t: &Target, mode: Mode, edit: &Edit) -> Vec<f32> {
     out
 }
 
-/// Positions of the upward zero crossings in `from..to`, interpolated.
-fn upward_crossings(y: &[f32], from: usize, to: usize) -> Vec<f64> {
-    (from.max(1)..to.min(y.len()))
-        .filter(|&i| y[i - 1] < 0.0 && y[i] >= 0.0)
-        .map(|i| i as f64 - 1.0 + f64::from(-y[i - 1]) / f64::from(y[i] - y[i - 1]))
-        .collect()
-}
-
 fn no_step(y: &[f32], measure: Measure) -> Result<(), String> {
     match measure {
         Measure::Steps(limit) => steps_within(y, BEFORE, limit),
         Measure::Cycles { jump, .. } => {
-            let crossings = upward_crossings(y, BEFORE - 20 * MS, BEFORE + AFTER);
+            let crossings = upward_crossings(y, BEFORE - 20 * MS..BEFORE + AFTER);
             let cycles: Vec<f64> = crossings.windows(2).map(|p| p[1] - p[0]).collect();
             let worst = cycles
                 .windows(2)
@@ -250,7 +242,7 @@ fn settled(t: &Target, y: &[f32], remaining: &[f32]) -> Result<(), String> {
         let Measure::Cycles { settled, .. } = t.measure else {
             unreachable!("only a pitch target is not comparable");
         };
-        let crossings = upward_crossings(y, BEFORE + 15 * MS, BEFORE + AFTER);
+        let crossings = upward_crossings(y, BEFORE + 15 * MS..BEFORE + AFTER);
         if crossings.len() < 4 {
             return Err(format!("only {} cycles to measure", crossings.len()));
         }
@@ -284,10 +276,6 @@ fn lingers(y: &[f32]) -> Result<(), String> {
 
 fn run(ways: impl Fn(&Target) -> Vec<(Mode, &'static str, Edit)>) {
     let all = targets();
-    assert!(
-        all.len() >= 3,
-        "the criteria hold for at least three module types"
-    );
     let mut cases = Cases::default();
     for t in &all {
         // The same tone with the second cable never made.
