@@ -1,49 +1,33 @@
 //! Replaying a live session's request log in an offline render.
 //!
-//! Each logged request applies at its recorded sample, by splitting the
-//! render there, exactly as the live drain split the block it applied in,
-//! and through the same apply a live request takes (automation still
-//! waiting first, then the module's declared control). A request that
-//! applied on its clock's beat latches the clock first, as the live watch
-//! did, so a tempo it changes there takes effect from the same sample. A
-//! watch refused or overridden on its beat, a timed edit's among them,
-//! latched its clock live too: the log records each such latch, and the
-//! replay splits the render there and latches the clock after the requests
-//! logged before it, so a tempo written to that clock later in the sample
-//! takes effect from the next one, as it did live.
-//! Replay is by sample:
-//! a render of the invention as loaded, at the session's sample rate and
-//! block grid, then reproduces what played (see
-//! [`RequestLog::is_exact`](crate::RequestLog::is_exact)). A log entry's
-//! musical time is kept for the record; replaying against a changed tempo
-//! by beats is not done here.
+//! A render of the invention as loaded, at the session's sample rate and
+//! block grid, reproduces what played (see
+//! [`RequestLog::is_exact`](crate::RequestLog::is_exact)). Replay is by
+//! sample: an entry's musical time is kept for the record, and replaying
+//! against a changed tempo by beats is not done here.
+//!
+//! At each sample, in the order live did it:
+//!
+//! - **Latches.** A request that applied on its clock's beat latches the
+//!   clock first, so a tempo it changes there takes effect from the same
+//!   sample. A watch refused or overridden on its beat latched its clock
+//!   too, and the log records each (see [`latches`]).
+//! - **Requests.** The render splits where each applied, and applies it as
+//!   the live drain does: automation still waiting first, then the declared
+//!   control. A payload (a step sequencer's `pattern`) is written again as
+//!   its text through its control's front door, off the graph's lock,
+//!   before the requests logged after it (see [`payloads`]).
+//! - **Timed edits.** One that landed lands after every request logged at
+//!   or before its sample; one refused live is left out (see [`edits`]).
+//!   Requests after it resolve against the graph it left, and one naming a
+//!   control not declared there is counted refused.
 //!
 //! A replayed request holds its control above automation as it did live
-//! (`crate::control_request::hold`), from the sample it was due at, so a
-//! scheduler entry is held off, or not, as it was. The log does not keep a
-//! request's tier: every tier above automation holds against it alike, a
-//! request that lost to a higher rank never applied, so is not logged, and
-//! an automation-tier request (which takes a control back from a hold) is
-//! counted unlogged, not replayed as a hold.
-//!
-//! A logged payload write (a step sequencer's `pattern`) is written again
-//! as its text through its control's front door, off the graph's lock, as
-//! a front door writes an offline render: its codec builds the payload on
-//! the control thread, and the render's graph keeps it at once, before the
-//! requests logged after it. It holds its control from the sample it was
-//! due at, as a scalar does.
-//!
-//! A timed edit that landed lands on the same sample, after every request
-//! logged at or before it, as the live landing came after every request due
-//! at its segment start; the render makes it through the offline edit path
-//! (see `editing`), as a timed edit lands live: what it displaces plays
-//! first, and one taken on its clock's beat latches the clock where live
-//! did, before the requests after it. One refused live is left out, but
-//! for the latch it made if it was refused on its beat. Every latch at a
-//! sample comes before an edit landing there, as the live watches pass
-//! before the landing. Requests after an edit
-//! resolve against the graph it left: one naming a control not declared
-//! there is counted refused.
+//! (`crate::control_request::hold`), from the sample it was due at. The log
+//! does not keep a request's tier, and need not: every tier above automation
+//! holds against it alike, a request that lost to a higher rank never
+//! applied, so is not logged, and an automation-tier request (which takes a
+//! control back from a hold) is counted unlogged, not replayed as a hold.
 
 use indexmap::IndexMap;
 
@@ -62,7 +46,7 @@ pub(super) use edits::DueEdit;
 struct Due {
     sample: u64,
     /// The sample it was due at, which its hold counts from.
-    due: u64,
+    holds_from: u64,
     module_id: String,
     key: String,
     /// Resolved against the graph as it will be when the request is due:
@@ -94,6 +78,14 @@ impl From<&LoggedValue> for DueValue {
             LoggedValue::Text(ref text) => Self::Payload(text.clone()),
         }
     }
+}
+
+/// A logged payload to write again (see [`Replay::take_payload`]).
+struct DuePayload {
+    module_id: String,
+    key: String,
+    text: String,
+    holds_from: u64,
 }
 
 /// What a render does next while it replays.
@@ -155,7 +147,7 @@ impl Replay {
                 };
                 Due {
                     sample: request.sample,
-                    due: request.due.unwrap_or(request.sample).min(request.sample),
+                    holds_from: request.due.unwrap_or(request.sample).min(request.sample),
                     module_id: request.module_id.clone(),
                     key: request.key.clone(),
                     control: None,
@@ -228,8 +220,7 @@ impl Replay {
         }
     }
 
-    /// The next timed edit, now due, to land; afterwards the requests up to
-    /// the one after it resolve against `surfaces` as it left them.
+    /// The next timed edit, now due, to land; [`Self::landed`] follows it.
     pub(super) fn take_edit(&mut self) -> Option<DueEdit> {
         let edit = self.edits.get_mut(self.next_edit)?;
         self.next_edit += 1;
@@ -244,23 +235,26 @@ impl Replay {
     }
 
     /// The payload write [`Self::apply_due`] stopped at, its clock already
-    /// latched: its module, control and text, for the render to write
-    /// through the control's front door, and the sample it was due at,
-    /// which it holds from.
-    pub(super) fn take_payload(&mut self) -> Option<(String, String, String, u64)> {
+    /// latched, for the render to write through its control's front door.
+    fn take_payload(&mut self) -> Option<DuePayload> {
         let due = self.due.get_mut(self.next)?;
         let DueValue::Payload(text) = &mut due.value else {
             return None;
         };
         let text = std::mem::take(text);
         self.next += 1;
-        Some((due.module_id.clone(), due.key.clone(), text, due.due))
+        Some(DuePayload {
+            module_id: due.module_id.clone(),
+            key: due.key.clone(),
+            text,
+            holds_from: due.holds_from,
+        })
     }
 
     /// Fails naming the first clock a logged beat names that keeps no beat
-    /// timeline in `graph`: its latch would silently do nothing.
-    /// Only those resolved yet, and the latches made before the first
-    /// timed edit lands: a later one may name a clock an edit adds.
+    /// timeline in `graph`: its latch would silently do nothing. Only those
+    /// resolved yet, and the latches made before the first timed edit lands:
+    /// a later one may name a clock an edit adds.
     pub(super) fn check_clocks(&self, graph: &mut SignalGraph) -> Result<(), String> {
         let resolved = &self.due[..self.resolved];
         let first = self.edits.first().map(|edit| edit.sample);
@@ -297,16 +291,17 @@ impl Replay {
                 // Written off the graph's lock (see `take_payload`).
                 DueValue::Payload(_) => return Next::Payload,
             };
-            let applied = due
-                .control
-                .map(|control| graph.apply_control_due(&due.module_id, control, value, due.due));
+            let applied = due.control.map(|control| {
+                graph.apply_control_due(&due.module_id, control, value, due.holds_from)
+            });
             // A development's undeclared aliases took the value as live wrote
             // it, unlogged (the log is not exact); one refusing it counts.
             let follow =
                 |surface: &ControlSurfaceInstance| surface.follow_declared(&due.key, value).is_ok();
             let event = |control| graph.is_event(&due.module_id, control);
-            let fired =
-                matches!(applied, Some(Ok(_))) && due.due < now && due.control.is_some_and(event);
+            let fired = matches!(applied, Some(Ok(_)))
+                && due.holds_from < now
+                && due.control.is_some_and(event);
             if !matches!(applied, Some(Ok(_))) || !due.follow.as_ref().is_none_or(follow) {
                 self.refused += 1;
             }

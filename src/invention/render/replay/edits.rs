@@ -17,8 +17,8 @@ pub(in crate::invention::render) struct DueEdit {
 }
 
 /// The timed edits in `log` that landed, their modules built from
-/// `registry` and set as the batch that built them set them. Fails naming the first out of time order, or the first
-/// module that does not build.
+/// `registry` and set as the batch that built them set them. Fails naming
+/// the first out of time order, or the first module that does not build.
 pub(super) fn build(
     log: &RequestLog,
     registry: &ModuleRegistry,
@@ -74,13 +74,12 @@ pub(super) fn build(
 impl RenderEngine {
     /// Lands `edit` on the render's graph as one offline change, as a timed
     /// edit lands live (what it displaces plays first; see
-    /// `SignalGraph::install_offline`): the
-    /// modules it removed go, those it built replace theirs in place or
-    /// join after the rest, and the connections are then exactly those it
-    /// left, in order. Afterwards the requests before the next edit
-    /// resolve against the graph it leaves. One the render refuses (a
-    /// schedule that no longer resolves, a port missing) is counted
-    /// refused, as a request is.
+    /// `SignalGraph::install_offline`): the modules it removed go, those it
+    /// built replace theirs in place or join after the rest, and the
+    /// connections are then exactly those it left, in order. Afterwards the
+    /// requests before the next edit resolve against the graph it leaves.
+    /// One the render refuses (a schedule that no longer resolves, a port
+    /// missing) is counted refused, as a request is.
     pub(in crate::invention::render) fn land_replayed(&mut self, edit: DueEdit) {
         let landed = self.loaded().cloned().and_then(|graph| {
             self.edit_landing(&graph, true, |change| {
