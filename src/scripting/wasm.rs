@@ -5,6 +5,7 @@
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
 
+/// The native manager's counterpart on wasm: every method does nothing.
 // Braces, not a unit struct, so `ScriptManager::default()` reads the same as
 // the native manager's constructor at its call sites.
 #[derive(Default)]

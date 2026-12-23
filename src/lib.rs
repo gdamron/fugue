@@ -22,6 +22,8 @@ pub(crate) mod interface_naming;
 pub mod invention;
 pub mod lookup_tables;
 pub mod module_config;
+#[cfg(not(target_arch = "wasm32"))]
+mod module_workers;
 pub mod modules;
 pub mod music;
 pub(crate) mod payload;
