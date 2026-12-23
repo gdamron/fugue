@@ -118,7 +118,9 @@ impl RtmpSinkConfig {
         sample_rate: u32,
     ) -> Result<Self, Refused> {
         let config = &ConfigReader::new(module_type, config);
-        let url = (config.text(&URL)?).ok_or_else(|| refusal(config, "requires config.url"))?;
+        // Refused without the value, which may hold the stream key.
+        let url = (config.text(&URL)).map_err(|_| refusal(config, "config 'url' expects text"))?;
+        let url = url.ok_or_else(|| refusal(config, "requires config.url"))?;
         let (width, height) = dimensions(config)?;
         Ok(Self {
             ffmpeg_path: text_or(config, &FFMPEG_PATH, "ffmpeg"),
@@ -344,6 +346,15 @@ mod tests {
                 assert!(error.starts_with(&expected), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn a_mistyped_url_is_refused_without_its_stream_key() {
+        let config = json!({ "url": ["rtmp://example.test/live/secret"] });
+        assert_eq!(
+            read(&config).unwrap_err().to_string(),
+            "rtmp_sink config 'url' expects text"
+        );
     }
 
     #[test]
