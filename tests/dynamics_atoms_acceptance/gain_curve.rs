@@ -1,6 +1,5 @@
 //! The `gain_curve` atom: a compressor's static curve in the log domain.
 
-use super::rig::*;
 use super::*;
 
 /// The pinned design: the gain change in dB for an input level `x` dB.

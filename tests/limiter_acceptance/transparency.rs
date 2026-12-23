@@ -1,7 +1,6 @@
 //! Criterion: "below threshold, output equals the input delayed by exactly
 //! the stated lookahead in samples"; the gain is shared by both sides.
 
-use super::rig::*;
 use super::*;
 
 /// Asserts `out` is `input` delayed by exactly `delay` samples, bit for bit,

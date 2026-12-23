@@ -5,18 +5,18 @@
 //! `lookahead` s rounded to whole samples). They drive only the public API
 //! (`ModuleRegistry`, `GraphModule`, `Module`).
 //!
-//! Criteria: no sample exceeds the ceiling on +12 dB noise and sine bursts;
-//! below the ceiling the output is the input delayed by exactly the lookahead
-//! in samples; gain reduction is readable as the `reduction` control.
+//! `transparency`: below the ceiling the output is the input delayed by
+//! exactly the lookahead. `reduction`: how much and how fast it reduces.
 //!
 //! Assumptions beyond the spec are marked "Assumption" in the doc comment of
 //! the test that makes them. Run with `cargo test --release --test
 //! limiter_acceptance`.
 
-mod rig;
+#[path = "../support/unit.rs"]
+mod unit;
 
 mod reduction;
 mod transparency;
 
-pub use fugue::{GraphModule, Module, ModuleRegistry};
-pub use serde_json::{json, Value};
+pub use serde_json::json;
+pub use unit::*;

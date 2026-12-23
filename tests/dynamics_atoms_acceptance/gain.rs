@@ -1,6 +1,5 @@
 //! The `gain` atom: mono gain in dB.
 
-use super::rig::*;
 use super::*;
 
 /// Asserts every output over input (where the input is not tiny) is within

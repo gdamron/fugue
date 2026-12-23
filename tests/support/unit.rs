@@ -1,7 +1,11 @@
-//! Shared rig: a module built through the public registry, driven block by
-//! block with named inputs, plus signal helpers.
+//! A module built by name through the public registry and driven block by
+//! block with named inputs, and input signals as functions of the frame.
 
-use super::*;
+// Each test binary includes this file and uses only part of it.
+#![allow(dead_code)]
+
+use fugue::{GraphModule, Module, ModuleRegistry};
+use serde_json::Value;
 
 pub const SR: u32 = 48_000;
 
@@ -32,6 +36,11 @@ pub fn build(ty: &str, config: Value) -> Unit {
 impl Unit {
     pub fn m(&self) -> &dyn Module {
         self.module.module()
+    }
+
+    pub fn set(&mut self, key: &str, value: f32) {
+        (self.module.module_mut().set_control(key, value))
+            .unwrap_or_else(|err| panic!("{key} accepts {value}: {err}"));
     }
 
     /// Renders `frames` frames; only the listed inputs are connected. Returns
