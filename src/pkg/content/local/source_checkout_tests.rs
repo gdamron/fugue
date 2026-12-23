@@ -1,13 +1,9 @@
 //! A pack repository's source checkout (`<packs>/<id>/fugue.pkg.json`) used
 //! as the package cache: exact pins still hold, and identity is unchanged.
 
+use super::test_support::{roots, write_json as write};
 use super::*;
 use serde_json::json;
-
-fn write(path: &Path, value: &serde_json::Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
-}
 
 fn voice() -> serde_json::Value {
     json!({"title":"Piano", "modules":[{"id":"osc", "type":"oscillator"}], "connections":[], "outputs":[{"name":"audio", "from":"osc", "from_port":"audio"}]})
@@ -16,11 +12,7 @@ fn voice() -> serde_json::Value {
 /// A checkout with a piano development at 2026.10.2 and a starter invention
 /// that pins `pin` and refers to the piano at `reference_version`.
 fn checkout(pin: &str, reference_version: &str) -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
+    let (temp, roots) = roots();
     let piano = roots.packages.join("fugue.instruments.piano");
     write(
         &piano.join("fugue.pkg.json"),

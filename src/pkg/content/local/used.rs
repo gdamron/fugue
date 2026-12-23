@@ -133,22 +133,9 @@ fn collect_refs(value: &serde_json::Value, used: &mut BTreeSet<String>) -> Optio
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{roots, write_json as write};
     use super::*;
     use serde_json::json;
-
-    fn roots() -> (tempfile::TempDir, ContentRoots) {
-        let temp = tempfile::tempdir().unwrap();
-        let roots = ContentRoots {
-            packages: temp.path().join("packs"),
-            workspace: temp.path().join("inventions"),
-        };
-        (temp, roots)
-    }
-
-    fn write(path: &Path, value: &serde_json::Value) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
-    }
 
     fn invention(value: serde_json::Value, source: &Path) -> Invention {
         let mut invention: Invention = serde_json::from_value(value).unwrap();
@@ -221,7 +208,7 @@ mod tests {
     }
 
     /// A development document exposing its sample player's `asset` as
-    /// `sample`, as Codex's repro does.
+    /// `sample`.
     fn drums(nested: serde_json::Value) -> serde_json::Value {
         json!({"modules": [{"id": "s", "type": "sample_player", "config": {}}, nested],
             "connections": [], "controls": [{"name": "sample", "module": "s", "control": "asset"}]})

@@ -1,20 +1,9 @@
+use super::test_support::{roots, write_json as write};
 use super::*;
 use serde_json::json;
 
-fn roots() -> (tempfile::TempDir, ContentRoots) {
-    let temp = tempfile::tempdir().unwrap();
-    let roots = ContentRoots {
-        packages: temp.path().join("packs"),
-        workspace: temp.path().join("inventions"),
-    };
-    (temp, roots)
-}
 fn voice() -> serde_json::Value {
     json!({"title":"Shared voice", "modules":[{"id":"osc", "type":"oscillator"}], "connections":[], "outputs":[{"name":"audio", "from":"osc", "from_port":"audio"}]})
-}
-fn write(path: &Path, value: &serde_json::Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
 }
 fn package(
     roots: &ContentRoots,
