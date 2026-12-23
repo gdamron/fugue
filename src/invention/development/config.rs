@@ -17,7 +17,8 @@ use crate::{ControlSurface, ControlValue};
 /// start: returned as a load warning each. A payload key in `folded`,
 /// whose value the build already started its inner modules at, is not
 /// written again while its control reads back that value: written again,
-/// it would only be prepared again (its sample loaded twice, say).
+/// it would only be prepared again (its sample loaded twice, say). One a
+/// write refuses though the build took it stays as the build left it.
 pub(super) fn apply_development_config(
     name: &str,
     config: &serde_json::Value,
@@ -87,7 +88,10 @@ pub(super) fn apply_development_config(
                 if !is_listed && declaration.is_none() {
                     return Err(format!("Development '{}' config: {}", name, error).into());
                 }
-                if declaration.is_some_and(|found| found.decl.read_at_build) {
+                if declaration
+                    .as_ref()
+                    .is_some_and(|found| found.decl.read_at_build)
+                {
                     return Err(format!(
                         "development '{name}' control '{key}' refused its starting value {} \
                          ({error}); it is read as the instance is built, so it cannot start \
@@ -95,6 +99,14 @@ pub(super) fn apply_development_config(
                         map[key.as_str()]
                     )
                     .into());
+                }
+                // Its inner modules were built with this payload, and said
+                // what of it they set aside: the first steps of a long
+                // pattern play, though a write of it is refused.
+                if folded.contains(key)
+                    && declaration.is_some_and(|found| found.decl.kind == DeclKind::Payload)
+                {
+                    continue;
                 }
                 refused.push(load_warnings::Warning {
                     modules: Vec::new(),
