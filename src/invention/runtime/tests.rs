@@ -35,8 +35,8 @@ struct TickBackend {
     sample_rate: u32,
     stop: Arc<AtomicBool>,
     diagnostics: Arc<AudioDiagnostics>,
-    /// The buffer period its diagnostics report, in nanoseconds.
-    period_ns: u64,
+    /// The time between blocks, which it reports as its buffer's.
+    period: Duration,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -46,15 +46,14 @@ impl TickBackend {
             sample_rate,
             stop: Arc::new(AtomicBool::new(false)),
             diagnostics: Arc::new(AudioDiagnostics::new()),
-            period_ns: 1_333_333,
+            period: Duration::from_millis(2),
             worker: None,
         }
     }
 
-    /// The same, reporting a buffer period of `period`.
-    fn reporting_period(self, period: Duration) -> Self {
-        let period_ns = period.as_nanos() as u64;
-        Self { period_ns, ..self }
+    /// The same, a block every `period`.
+    fn every(self, period: Duration) -> Self {
+        Self { period, ..self }
     }
 }
 
@@ -68,7 +67,7 @@ impl AudioBackend for TickBackend {
         mut render: Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let stop = self.stop.clone();
-        let (diagnostics, period_ns) = (self.diagnostics.clone(), self.period_ns);
+        let (diagnostics, period) = (self.diagnostics.clone(), self.period);
         self.worker = Some(thread::spawn(move || {
             let mut left = [0.0f32; 64];
             let mut right = [0.0f32; 64];
@@ -77,8 +76,8 @@ impl AudioBackend for TickBackend {
                 diagnostics.record_callback_at(started);
                 render(&mut left, &mut right);
                 let callback_ns = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-                diagnostics.record_callback(callback_ns, period_ns);
-                thread::sleep(Duration::from_millis(2));
+                diagnostics.record_callback(callback_ns, period.as_nanos() as u64);
+                thread::sleep(period);
             }
         }));
         Ok(())
