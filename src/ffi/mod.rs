@@ -76,7 +76,7 @@ unsafe fn set_control(
     with_engine(engine, |engine| {
         let module_id = read_cstr(module_id, "module_id")?;
         let key = read_cstr(key, "key")?;
-        engine.set_control(module_id, key, value()?)?;
+        engine.perform_control(module_id, key, value()?)?;
         Ok(1)
     })
 }

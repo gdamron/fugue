@@ -103,7 +103,7 @@ fn an_offline_write_refuses_a_fraction_an_f32_rounds_whole() {
     engine.load_json(SEQUENCER).unwrap();
     for text in FRACTIONS {
         for value in written(text) {
-            let refused = engine.set_control("seq", "root_note", value.clone());
+            let refused = engine.perform_control("seq", "root_note", value.clone());
             refused_as_fraction(refused.unwrap_err(), &value);
         }
     }
@@ -112,7 +112,7 @@ fn an_offline_write_refuses_a_fraction_an_f32_rounds_whole() {
         ControlValue::Number(48.0)
     );
     engine
-        .set_control("seq", "root_note", written("61")[1].clone())
+        .perform_control("seq", "root_note", written("61")[1].clone())
         .unwrap();
     assert_eq!(
         engine.get_control("seq", "root_note").unwrap(),

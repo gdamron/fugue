@@ -108,7 +108,7 @@ impl WasmFugueEngine {
         value: f32,
     ) -> Result<(), JsValue> {
         self.inner
-            .set_control(module_id, key, ControlValue::Number(value))
+            .perform_control(module_id, key, ControlValue::Number(value))
             .map_err(js_error)
     }
 
@@ -116,7 +116,7 @@ impl WasmFugueEngine {
     /// Sets a boolean control value.
     pub fn set_control_bool(&self, module_id: &str, key: &str, value: bool) -> Result<(), JsValue> {
         self.inner
-            .set_control(module_id, key, ControlValue::Bool(value))
+            .perform_control(module_id, key, ControlValue::Bool(value))
             .map_err(js_error)
     }
 
@@ -129,7 +129,7 @@ impl WasmFugueEngine {
         value: &str,
     ) -> Result<(), JsValue> {
         self.inner
-            .set_control(module_id, key, ControlValue::String(value.to_string()))
+            .perform_control(module_id, key, ControlValue::String(value.to_string()))
             .map_err(js_error)
     }
 

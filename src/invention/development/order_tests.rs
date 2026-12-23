@@ -128,7 +128,7 @@ fn render(doc: &str, write: Option<&str>) -> Vec<f32> {
     engine.render_interleaved(&mut out).unwrap();
     if let Some(schedule) = write {
         let schedule = ControlValue::String(schedule.into());
-        engine.set_control("p", "schedule", schedule).unwrap();
+        engine.perform_control("p", "schedule", schedule).unwrap();
     }
     let mut rest = vec![0.0f32; RATE as usize * 8];
     engine.render_interleaved(&mut rest).unwrap();
@@ -194,7 +194,7 @@ fn a_losing_offline_write_restores(doc: &str, overtaken: bool) {
     engine.load_json(doc).unwrap();
     let mut out = vec![0.0f32; RATE as usize * 2];
     engine.render_interleaved(&mut out).unwrap();
-    engine.set_control("p", "schedule", NEW.into()).unwrap();
+    engine.perform_control("p", "schedule", NEW.into()).unwrap();
     let script = WriteOptions::performed(Source::Script);
     let perform = crate::ControlWriteIntent::Perform;
     let write = || {

@@ -117,7 +117,7 @@ fn replacing_a_schedulers_clock_leaves_it_unclocked() {
     );
     assert!(clocked(&engine.list_connections()));
     engine
-        .set_control("sched", "schedule", elsewhere.clone())
+        .perform_control("sched", "schedule", elsewhere.clone())
         .unwrap();
     engine.add_module("clock", "oscillator", &osc).unwrap();
     assert!(!clocked(&engine.list_connections()));
@@ -130,7 +130,9 @@ fn replacing_a_schedulers_clock_leaves_it_unclocked() {
     engine.load_invention(document(feeding)).unwrap();
     let controller = engine.controller().unwrap();
     assert!(controller.add_module("clock", "oscillator", &osc).is_err());
-    engine.set_control("sched", "schedule", elsewhere).unwrap();
+    engine
+        .perform_control("sched", "schedule", elsewhere)
+        .unwrap();
     controller.add_module("clock", "oscillator", &osc).unwrap();
     controller
         .connect("lfo", "unipolar", "dac", "audio_left")

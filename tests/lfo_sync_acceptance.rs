@@ -286,7 +286,7 @@ fn a_live_division_change_keeps_the_output_continuous() {
         ("quarter_note", 48_000),
     ] {
         engine
-            .set_control("wave", "division", ControlValue::from(division))
+            .perform_control("wave", "division", ControlValue::from(division))
             .expect("division accepts the note value");
         let mut buf = vec![0.0f32; frames * 2];
         engine.render_interleaved(&mut buf).expect("renders");

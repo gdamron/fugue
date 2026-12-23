@@ -33,7 +33,7 @@ fn render_engine_renders_interleaved_audio() {
     let mut engine = RenderEngine::new(48_000);
     engine.load_json(SIMPLE_INVENTION).unwrap();
     engine
-        .set_control("vca", "level", ControlValue::Number(0.5))
+        .perform_control("vca", "level", ControlValue::Number(0.5))
         .unwrap();
 
     let mut output = [0.0f32; 16];
@@ -48,14 +48,14 @@ fn render_engine_reset_restores_state() {
     let mut engine = RenderEngine::new(48_000);
     engine.load_json(SIMPLE_INVENTION).unwrap();
     engine
-        .set_control("vca", "level", ControlValue::Number(0.0))
+        .perform_control("vca", "level", ControlValue::Number(0.0))
         .unwrap();
 
     let mut silent = [0.0f32; 8];
     engine.render_interleaved(&mut silent).unwrap();
 
     engine
-        .set_control("vca", "level", ControlValue::Number(0.8))
+        .perform_control("vca", "level", ControlValue::Number(0.8))
         .unwrap();
     engine.reset().unwrap();
 
@@ -73,7 +73,7 @@ fn reset_loads_the_last_invention_loaded_however_it_was_loaded() {
     other.modules[0].config["frequency"] = 220.0.into();
     engine.load_invention(other).unwrap();
     engine
-        .set_control("osc", "frequency", ControlValue::Number(330.0))
+        .perform_control("osc", "frequency", ControlValue::Number(330.0))
         .unwrap();
     engine.reset().unwrap();
 
@@ -109,7 +109,7 @@ fn render_engine_supports_runtime_graph_mutation() {
     engine.connect("osc", "audio", "vca", "audio").unwrap();
     engine.connect("vca", "audio", "dac", "audio").unwrap();
     engine
-        .set_control("vca", "level", ControlValue::Number(0.5))
+        .perform_control("vca", "level", ControlValue::Number(0.5))
         .unwrap();
 
     assert_eq!(engine.list_modules().len(), 3);
@@ -463,7 +463,7 @@ fn render_engine_set_control_refuses_non_finite_numbers() {
         ControlValue::String("1e39".to_string()),
     ] {
         let error = engine
-            .set_control("osc", "frequency", value.clone())
+            .perform_control("osc", "frequency", value.clone())
             .unwrap_err();
         assert!(
             error
@@ -497,7 +497,7 @@ fn an_offline_pattern_write_applies_at_once() {
         engine.render_interleaved(&mut first).unwrap();
         if let Some(pattern) = write {
             engine
-                .set_control("seq", "pattern", pattern.into())
+                .perform_control("seq", "pattern", pattern.into())
                 .unwrap();
             assert_eq!(
                 engine.get_control("seq", "pattern").unwrap(),

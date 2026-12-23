@@ -89,7 +89,7 @@ fn render(
         if let Some((_, controls)) = edit {
             for (key, value) in controls {
                 engine
-                    .set_control("drums", key, ControlValue::Number(*value))
+                    .perform_control("drums", key, ControlValue::Number(*value))
                     .unwrap_or_else(|e| panic!("set_control {key}: {e}"));
             }
         }

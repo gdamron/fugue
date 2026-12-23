@@ -213,7 +213,7 @@ fn schedule_can_be_replaced_during_playback() {
     // Replace the configured cut at step 2, before it fires, with one at
     // step 4.
     engine
-        .set_control(
+        .perform_control(
             "sched",
             "schedule",
             ControlValue::String(
@@ -233,7 +233,7 @@ fn schedule_can_be_replaced_during_playback() {
 
     // A schedule that fails to resolve is rejected and leaves the old one.
     let err = engine
-        .set_control(
+        .perform_control(
             "sched",
             "schedule",
             ControlValue::String(

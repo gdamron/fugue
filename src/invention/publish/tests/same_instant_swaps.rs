@@ -66,12 +66,12 @@ fn offline(json: &str, before: &Writes, writes: &Writes) -> Vec<f32> {
     let mut block = [0.0f32; 128];
     let mut heard = Vec::new();
     for (key, value) in before {
-        engine.set_control("m", key, value.clone()).unwrap();
+        engine.perform_control("m", key, value.clone()).unwrap();
     }
     for at in 0..2 {
         if at == 1 {
             for (key, value) in writes {
-                engine.set_control("m", key, value.clone()).unwrap();
+                engine.perform_control("m", key, value.clone()).unwrap();
             }
         }
         engine.render_interleaved(&mut block).unwrap();
@@ -166,10 +166,10 @@ fn a_swap_after_a_play_has_sounded_waits_for_the_next_play() {
         .load_invention(Invention::from_json(&json).unwrap())
         .unwrap();
     let mut block = [0.0f32; 128];
-    engine.set_control("m", "play", 36.0.into()).unwrap();
+    engine.perform_control("m", "play", 36.0.into()).unwrap();
     engine.render_interleaved(&mut block).unwrap();
     engine
-        .set_control("m", "asset.0", quiet.as_str().into())
+        .perform_control("m", "asset.0", quiet.as_str().into())
         .unwrap();
     engine.render_interleaved(&mut block).unwrap();
     assert!(

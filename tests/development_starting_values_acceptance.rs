@@ -246,7 +246,7 @@ fn an_out_of_range_integer_starts_at_the_value_a_live_write_holds_it_at() {
 
     let written = offline::engine(&level_decibels_polyphony(json!({})));
     written
-        .set_control("lead", "polyphony", ControlValue::Number(9.0))
+        .perform_control("lead", "polyphony", ControlValue::Number(9.0))
         .unwrap();
     assert_eq!(number(&written, "lead", "polyphony"), 4.0);
     assert_eq!(number(&started, "lead", "polyphony"), 4.0);

@@ -36,6 +36,6 @@ fn controls_start_from_config_and_can_be_written_live() {
     assert_eq!(get("glide"), ControlValue::from("crossfade"));
     assert_eq!(get("hold"), ControlValue::Bool(true));
     assert!(engine
-        .set_control("d", "division", ControlValue::from("no_such_note"))
+        .perform_control("d", "division", ControlValue::from("no_such_note"))
         .is_err());
 }

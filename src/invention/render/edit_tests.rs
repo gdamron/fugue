@@ -105,7 +105,9 @@ fn removing_a_scheduled_target_offline_is_refused_with_nothing_changed() {
     assert_eq!(level(&engine), 0.5);
     // With a schedule that no longer targets it, the mixer goes.
     let schedule = ControlValue::String("[]".into());
-    engine.set_control("sched", "schedule", schedule).unwrap();
+    engine
+        .perform_control("sched", "schedule", schedule)
+        .unwrap();
     engine.remove_module("mix").unwrap();
     assert_eq!(engine.list_modules().len(), modules.len() - 1);
     assert_eq!(engine.list_connections().len(), connections.len() - 2);

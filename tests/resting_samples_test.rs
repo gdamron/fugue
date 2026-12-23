@@ -144,7 +144,7 @@ fn render_chained(resting: bool) -> (Vec<f32>, usize) {
     let (mut out, mut rested) = (Vec::new(), 0);
     let mut block = [0.0f32; BLOCK * 2];
     for b in 0..60 {
-        let write = |name: &str, value| engine.set_control("v", name, value).unwrap();
+        let write = |name: &str, value| engine.perform_control("v", name, value).unwrap();
         // A two-frame sample over two blocks, then over one frame.
         if b == FIRST {
             write("speed", ControlValue::Number(2.0 / (2 * BLOCK) as f32));

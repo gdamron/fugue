@@ -362,25 +362,6 @@ impl RenderEngine {
             .unwrap_or(crate::DEFAULT_BLOCK_SIZE)
     }
 
-    /// Sets a runtime control on a module as a live front door does (see
-    /// [`RuntimeSnapshot::set_control_with_intent`]): a performed gesture,
-    /// coerced to the control's declared kind, refused when it is a number
-    /// that is not finite, announced, and never recorded in the document.
-    /// [`OrchestrationRuntime::set_control`], the trait's method of the same
-    /// name, records it.
-    ///
-    /// [`OrchestrationRuntime::set_control`]: crate::OrchestrationRuntime::set_control
-    pub fn set_control(
-        &self,
-        module_id: &str,
-        key: &str,
-        value: ControlValue,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let perform = crate::ControlWriteIntent::Perform;
-        (self.snapshot()).set_control_with_intent(module_id, key, value, perform)?;
-        Ok(())
-    }
-
     /// Gets a runtime control on a module.
     pub fn get_control(
         &self,

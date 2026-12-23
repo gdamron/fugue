@@ -15,7 +15,7 @@ fn render_engine_full_snapshot_includes_ports_and_control_values() {
     let mut engine = crate::RenderEngine::new(44_100);
     engine.load_json(json).unwrap();
     engine
-        .set_control("osc", "frequency", ControlValue::Number(880.0))
+        .perform_control("osc", "frequency", ControlValue::Number(880.0))
         .unwrap();
 
     let snapshot = engine.full_snapshot();
