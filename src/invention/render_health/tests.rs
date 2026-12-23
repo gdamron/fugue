@@ -242,6 +242,19 @@ fn a_load_starts_an_engines_windows_over() {
     );
 }
 
+/// Only the host can tell a late render: the status counts each it notes,
+/// until the next load.
+#[test]
+fn late_renders_a_host_notes_count_until_the_next_load() {
+    let mut engine = engine(quiet(), true);
+    let late = |engine: &RenderEngine| engine.status().render.unwrap().late_renders;
+    engine.record_late_render();
+    engine.record_late_render();
+    assert_eq!(late(&engine), 2);
+    engine.load_invention(quiet()).unwrap();
+    assert_eq!(late(&engine), 0);
+}
+
 /// A hook no spin can reach (an infinite share, from any setter) is off:
 /// the render returns instead of spinning forever.
 #[test]

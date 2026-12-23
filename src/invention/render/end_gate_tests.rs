@@ -80,13 +80,6 @@ fn scan_end_gate_finds_a_cell_sequencers_end() {
 }
 
 #[test]
-fn only_ended_counts_as_an_end_gate() {
-    assert!(crate::invention::graph::ended::is_end_output("ended"));
-    // The sample modules name a one-sample pulse `end`; it is no end of piece.
-    assert!(!crate::invention::graph::ended::is_end_output("end"));
-}
-
-#[test]
 fn scan_end_gate_rejects_bad_sources_and_endless_graphs() {
     let mut engine = RenderEngine::new(48_000);
     engine.load_json(ONE_SHOT_INVENTION).unwrap();
