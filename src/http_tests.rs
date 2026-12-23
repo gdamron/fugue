@@ -164,7 +164,7 @@ fn a_redirect_that_names_no_location_is_the_answer() {
 fn the_shared_agent_bounds_every_stall() {
     let timeouts = agent().config().timeouts();
     assert_eq!(timeouts.connect, Some(CONNECT_TIMEOUT));
-    assert_eq!(timeouts.recv_response, Some(RECV_RESPONSE_TIMEOUT));
+    assert_eq!(timeouts.recv_response, Some(REPLY_TIMEOUT));
     assert_eq!(timeouts.global, Some(GLOBAL_TIMEOUT));
 }
 
@@ -196,7 +196,7 @@ fn redirect_hops_share_one_budget() {
             let _ = stream.get_mut().write_all(&redirect("/next"));
         }
     });
-    let agent = build_agent(RECV_RESPONSE_TIMEOUT, Duration::from_millis(500));
+    let agent = build_agent(REPLY_TIMEOUT, Duration::from_millis(500));
     assert_timed_out(&url, &get_with(&agent, &url).unwrap_err());
 }
 

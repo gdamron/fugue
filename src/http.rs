@@ -28,7 +28,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait for the response headers once the request is sent. Sized
 /// for a non-streaming LLM reply, the slowest legitimate caller; the
 /// Anthropic and OpenAI SDKs default to the same 10 minutes.
-const RECV_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Longest a whole call may take, body included, so a download that stalls
 /// part-way fails instead of blocking forever. Sized for a large sample
@@ -40,7 +40,7 @@ const MAX_REDIRECTS: usize = 5;
 /// The process-wide agent; its connection pool is shared by every caller.
 fn agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
-    AGENT.get_or_init(|| build_agent(RECV_RESPONSE_TIMEOUT, GLOBAL_TIMEOUT))
+    AGENT.get_or_init(|| build_agent(REPLY_TIMEOUT, GLOBAL_TIMEOUT))
 }
 
 fn build_agent(recv_response: Duration, global: Duration) -> Agent {

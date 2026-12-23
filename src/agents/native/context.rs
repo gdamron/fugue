@@ -24,7 +24,6 @@ pub(super) fn build_request_packet(
     config: &Value,
     controller: &RuntimeController,
     history: &[Value],
-    limits: &HistoryLimits,
 ) -> Result<Value, String> {
     let prompt = get_string(controller, module_id, "prompt")
         .or_else(|| string_config(config, "prompt"))
@@ -38,7 +37,7 @@ pub(super) fn build_request_packet(
         "system": system,
         "task": prompt,
         "context": build_context(config, controller)?,
-        "history": history_for_prompt(history, limits),
+        "history": history,
         "response": config.get("response").cloned().unwrap_or(Value::Null)
     });
 
@@ -163,41 +162,15 @@ pub(super) fn history_limits(config: &Value) -> HistoryLimits {
     }
 }
 
-fn history_for_prompt(history: &[Value], limits: &HistoryLimits) -> Value {
-    let mut items: Vec<Value> = history
-        .iter()
-        .rev()
-        .take(limits.max_turns)
-        .cloned()
-        .collect();
-    items.reverse();
-    Value::Array(items)
-}
-
 /// Drops the oldest entries until `history` is within `limits`.
 pub(super) fn trim_history(history: &mut Vec<Value>, limits: &HistoryLimits) {
-    while history.len() > limits.max_turns {
-        history.remove(0);
-    }
-    while Value::Array(history.clone()).to_string().len() > limits.max_chars && !history.is_empty()
-    {
+    let over = history.len().saturating_sub(limits.max_turns);
+    history.drain(..over);
+    while !history.is_empty() && json!(history).to_string().len() > limits.max_chars {
         history.remove(0);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::{json, Value};
-
-    #[test]
-    fn a_history_limit_reads_a_whole_number_however_it_is_spelled() {
-        let turns = |value: Value| {
-            super::history_limits(&json!({ "history_limits": { "max_turns": value } })).max_turns
-        };
-        assert_eq!(turns(json!(2)), 2);
-        assert_eq!(turns(json!(2.0)), 2);
-        // No whole number: the default.
-        assert_eq!(turns(json!(2.5)), 6);
-        assert_eq!(turns(json!("2")), 6);
-    }
-}
+#[path = "context_tests.rs"]
+mod tests;

@@ -8,7 +8,11 @@ fn controls() -> AgentControls {
 fn telemetry_is_read_only_through_set_control() {
     let controls = controls();
     let surfaces = ControlSurfaceMap::default();
-    for key in TELEMETRY {
+    let telemetry = (controls.controls().into_iter())
+        .map(|meta| meta.key)
+        .filter(|key| is_telemetry(key));
+    for key in telemetry {
+        let key = key.as_str();
         let value = match controls.get_control(key).unwrap() {
             ControlValue::Number(_) => ControlValue::Number(7.0),
             _ => ControlValue::String("written".into()),
@@ -34,8 +38,7 @@ fn telemetry_is_read_only_through_set_control() {
 fn telemetry_is_listed_read_only() {
     for meta in controls().controls() {
         let key = meta.key.as_str();
-        let read_only = TELEMETRY.contains(&key) || READ_ONLY.contains(&key);
-        assert_eq!(meta.read_only, read_only, "{}", meta.key);
+        assert_eq!(meta.read_only, controls().refuses_writes(key), "{key}");
     }
 }
 

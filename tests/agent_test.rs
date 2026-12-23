@@ -477,3 +477,27 @@ fn a_trigger_written_before_the_agent_starts_is_served() {
     settle_at(&running, 1.0);
     running.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn stopping_kills_a_local_command_that_never_exits() {
+    let document = serde_json::json!({
+        "version": "1.0.0",
+        "modules": [{
+            "id": "agent",
+            "type": "agent",
+            "config": { "backend": "local_command", "command": "sleep", "args": ["600"] },
+        }, { "id": "dac", "type": "dac" }],
+        "connections": []
+    });
+    let invention = Invention::from_json(&document.to_string()).unwrap();
+    let (runtime, handles) = InventionBuilder::new(48_000).build(invention).unwrap();
+    let running = runtime
+        .start_with_backend(NullAudioBackend::new(48_000))
+        .unwrap();
+    let agent: AgentControls = handles.get("agent.controls").unwrap();
+    agent.increment_trigger();
+    wait_for_status(&running, "requesting");
+    // Waits for the worker, which waits for its command.
+    running.stop();
+}

@@ -1,3 +1,6 @@
+//! The workers that answer `agent` modules' requests: each builds a packet
+//! from the running invention, asks a backend, and applies what it answers.
+
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -155,8 +158,14 @@ fn run_host(
         last_request_at = Some(Instant::now());
 
         let config = with_definition_model(&config, &current);
-        if let Err(error) = service_request(&module_id, &config, &controller, &mut history, stubbed)
-        {
+        if let Err(error) = service_request(
+            &module_id,
+            &config,
+            &controller,
+            &mut history,
+            stubbed,
+            &stopped,
+        ) {
             eprintln!("[agent:{}] error: {}", module_id, error);
             set_string(&controller, &module_id, "status", "error");
             set_string(&controller, &module_id, "last_error", &error);
@@ -200,13 +209,13 @@ fn service_request(
     controller: &RuntimeController,
     history: &mut Vec<Value>,
     stubbed: bool,
+    stopped: &Receiver<Infallible>,
 ) -> Result<(), String> {
     set_string(controller, module_id, "status", "building_context");
     set_string(controller, module_id, "last_error", "");
     set_string(controller, module_id, "last_apply_error", "");
 
-    let limits = history_limits(config);
-    let packet = build_request_packet(module_id, config, controller, history, &limits)?;
+    let packet = build_request_packet(module_id, config, controller, history)?;
 
     set_string(controller, module_id, "status", "requesting");
     let backend = get_string(controller, module_id, "backend")
@@ -215,7 +224,7 @@ fn service_request(
     eprintln!("[agent:{}] requesting via backend '{}'", module_id, backend);
     let result = match stubbed {
         true => stubbed_backend(&backend)?,
-        false => call_backend(&backend, config, &packet)?,
+        false => call_backend(&backend, config, &packet, stopped)?,
     };
 
     set_string(controller, module_id, "status", "parsing");
@@ -255,7 +264,7 @@ fn service_request(
         }
     });
     history.push(entry);
-    trim_history(history, &limits);
+    trim_history(history, &history_limits(config));
     set_string(
         controller,
         module_id,
