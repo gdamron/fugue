@@ -8,6 +8,7 @@ use super::dynamics::{collect_dynamics, DynamicEvent};
 use super::lanes::NoteEvent;
 use super::pedal::{collect_pedal, PedalEvent};
 use super::tempo::{has_gradual_tempo_text, tempo_from};
+use super::times::{within_piece, Times, MAX_DIVISIONS};
 use super::{child_text, read_time_signature, ConvertReport};
 use crate::invention::TimeSignature;
 use crate::music::{Note, Rat};
@@ -35,13 +36,18 @@ pub(super) struct PartEvents {
 }
 
 /// Reads one part, its measures in order.
-pub(super) fn read_part(part: Node, report: &mut ConvertReport) -> Result<PartEvents, String> {
+pub(super) fn read_part(
+    part: Node,
+    times: &mut Times,
+    report: &mut ConvertReport,
+) -> Result<PartEvents, String> {
     let start = Rat::new(0, 1);
     let mut reader = PartReader {
         events: PartEvents {
             id: part.attribute("id").unwrap_or("?").to_string(),
             ..PartEvents::default()
         },
+        times,
         report,
         pending_graces: BTreeMap::new(),
         divisions: 1,
@@ -63,6 +69,7 @@ pub(super) fn read_part(part: Node, report: &mut ConvertReport) -> Result<PartEv
 /// What reading a part carries from element to element.
 struct PartReader<'r> {
     events: PartEvents,
+    times: &'r mut Times,
     report: &'r mut ConvertReport,
     /// Grace notes awaiting the next pitched note in their voice.
     pending_graces: BTreeMap<VoiceKey, Vec<i64>>,
@@ -111,6 +118,9 @@ impl PartReader<'_> {
             if self.divisions <= 0 {
                 return Err("<divisions> must be positive".to_string());
             }
+            if self.divisions > MAX_DIVISIONS {
+                return Err(format!("<divisions> is above {MAX_DIVISIONS}"));
+            }
         }
         let time = element.children().find(|n| n.has_tag_name("time"));
         let Some(next) = time.and_then(read_time_signature) else {
@@ -132,6 +142,7 @@ impl PartReader<'_> {
         if to.is_negative() {
             return Err("<backup> moved the cursor before the barline".to_string());
         }
+        within_piece(self.measure_start + to)?;
         self.cursor = to;
         self.high_water = self.high_water.max(to);
         Ok(())
@@ -225,10 +236,10 @@ impl PartReader<'_> {
         let capacity = if implicit {
             self.high_water
         } else {
-            Rat::new(
+            self.times.quarters(
                 i64::from(signature.beats_per_measure) * 4,
                 i64::from(signature.beat_unit),
-            )
+            )?
         };
         if self.high_water > capacity {
             return Err(format!(
@@ -239,12 +250,12 @@ impl PartReader<'_> {
         if !capacity.is_positive() {
             return Err("empty implicit measure".to_string());
         }
-        self.measure_start = self.measure_start + capacity;
+        self.measure_start = within_piece(self.measure_start + capacity)?;
         self.events.capacities.push(capacity);
         Ok(())
     }
 
-    fn duration(&self, element: Node) -> Result<Rat, String> {
+    fn duration(&mut self, element: Node) -> Result<Rat, String> {
         let text = child_text(element, "duration")
             .ok_or_else(|| format!("<{}> is missing <duration>", element.tag_name().name()))?;
         let value = text
@@ -253,7 +264,7 @@ impl PartReader<'_> {
         if value < 0 {
             return Err("negative <duration>".to_string());
         }
-        Ok(Rat::new(value, self.divisions))
+        self.times.quarters(value, self.divisions)
     }
 
     fn finish(self) -> PartEvents {
