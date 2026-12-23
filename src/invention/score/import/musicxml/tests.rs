@@ -1,4 +1,5 @@
 use super::*;
+use crate::invention::score::TempoPoint;
 
 /// Wraps measures for one part in a minimal partwise document.
 fn doc(measures: &str) -> String {
