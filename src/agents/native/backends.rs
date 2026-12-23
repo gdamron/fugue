@@ -8,7 +8,7 @@ use crate::module_workers::Stopped;
 mod command;
 mod watched;
 
-use command::{command_available, run_command};
+use command::{check_available, run_command};
 
 /// A backend's answer, and who gave it.
 #[derive(Clone, Debug)]
@@ -108,24 +108,23 @@ fn call_local_harness_backend(
     stopped: &Stopped,
 ) -> Result<BackendResult, String> {
     if harness_name == "auto" {
+        let mut tried = Vec::new();
         for harness in local_harnesses().iter().copied() {
-            if command_available(harness.command, stopped)? {
-                eprintln!("[agent] auto-selected harness '{}'", harness.name);
-                return call_local_harness(harness, config, packet, stopped);
+            match check_available(harness.command, stopped) {
+                Ok(()) => {
+                    eprintln!("[agent] auto-selected harness '{}'", harness.name);
+                    return call_local_harness(harness, config, packet, stopped);
+                }
+                Err(why) if stopped.is_set() => return Err(why),
+                Err(why) => {
+                    eprintln!("[agent] harness '{}' unavailable ({why})", harness.name);
+                    tried.push(format!("{}: {why}", harness.name));
+                }
             }
-            eprintln!(
-                "[agent] harness '{}' unavailable (command '{}' not found)",
-                harness.name, harness.command
-            );
         }
-        let tried = local_harnesses()
-            .iter()
-            .map(|harness| harness.name)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let tried = tried.join(", ");
         return Err(format!(
-            "no supported local agent command found (tried {})",
-            tried
+            "no supported local agent command found (tried {tried})"
         ));
     }
 
@@ -134,12 +133,10 @@ fn call_local_harness_backend(
         .copied()
         .find(|harness| harness.name == harness_name)
         .ok_or_else(|| format!("unknown local agent harness '{}'", harness_name))?;
-    if !command_available(harness.command, stopped)? {
-        return Err(format!(
-            "local agent harness '{}' is not available (missing command '{}')",
-            harness.name, harness.command
-        ));
-    }
+    check_available(harness.command, stopped).map_err(|why| {
+        let name = harness.name;
+        format!("local agent harness '{name}' is not available ({why})")
+    })?;
     call_local_harness(harness, config, packet, stopped)
 }
 

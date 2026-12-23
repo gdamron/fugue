@@ -24,28 +24,33 @@ pub(super) fn run_command(
     run_within(command, args, stdin_payload, stopped, REPLY_TIMEOUT)
 }
 
-/// Whether `command` runs, by asking its version; an error once `stopped` is
-/// set.
-pub(super) fn command_available(command: &str, stopped: &Stopped) -> Result<bool, String> {
-    let succeeds = exits_well(command, &["--version"], stopped);
+/// Refuses a `command` that does not run, saying why, by asking its version.
+pub(super) fn check_available(command: &str, stopped: &Stopped) -> Result<(), String> {
+    check_runs(command, &["--version"], VERSION_TIMEOUT, stopped)?;
     match stopped.is_set() {
         true => Err(format!("{command} was stopped")),
-        false => Ok(succeeds),
+        false => Ok(()),
     }
 }
 
-/// Whether `command` exits with success in time. Nothing reads what it
-/// prints, so nothing waits for what it leaves running.
-fn exits_well(command: &str, args: &[&str], stopped: &Stopped) -> bool {
+/// Refuses a `command` that does not exit with success within `limit`.
+/// Nothing reads what it prints, so nothing waits for what it leaves running.
+fn check_runs(
+    command: &str,
+    args: &[&str],
+    limit: Duration,
+    stopped: &Stopped,
+) -> Result<(), String> {
     let mut probe = Command::new(command);
     (probe.args(args))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    Watched::start(&mut probe).is_ok_and(|mut probe| {
-        let ended = wait(command, &mut probe, VERSION_TIMEOUT, stopped, || true);
-        ended.is_ok_and(|status| status.success())
-    })
+    let missing = || format!("missing command '{command}'");
+    let mut probe = Watched::start(&mut probe).map_err(|_| missing())?;
+    let shown = format!("'{command} {}'", args.join(" "));
+    let status = wait(&shown, &mut probe, limit, stopped, || true)?;
+    status.success().then_some(()).ok_or_else(missing)
 }
 
 fn run_within(
@@ -227,13 +232,23 @@ mod tests {
         let files = tempfile::tempdir().unwrap();
         let ready = files.path().join("ready");
         let running = Stopped::default();
-        let args = ["-c", START_SLEEP, ready.to_str().unwrap()];
-        assert!(exits_well("sh", &args, &running));
+        let runs = |args: &[&str]| check_runs("sh", args, VERSION_TIMEOUT, &running);
+        assert_eq!(runs(&["-c", START_SLEEP, ready.to_str().unwrap()]), Ok(()));
         assert!(Program::written_to(&ready).is_running());
-        assert!(!exits_well("sh", &["-c", "exit 1"], &running));
+        assert!(runs(&["-c", "exit 1"]).is_err());
+    }
+
+    #[test]
+    fn a_command_that_is_missing_and_one_that_is_slow_are_told_apart() {
+        let running = Stopped::default();
         assert_eq!(
-            command_available("fugue-no-such-command", &running),
-            Ok(false)
+            check_available("fugue-no-such-command", &running).unwrap_err(),
+            "missing command 'fugue-no-such-command'"
+        );
+        let limit = Duration::from_millis(20);
+        assert_eq!(
+            check_runs("sleep", &["600"], limit, &running).unwrap_err(),
+            "'sleep 600' did not finish in 20ms"
         );
     }
 }
