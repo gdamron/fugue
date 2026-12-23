@@ -22,9 +22,6 @@ pub(crate) struct StepCue {
     pub bridges: bool,
     /// The step whose grace chain may sound at this step's tail, if any.
     pub next: Option<Step>,
-    /// Whether a gate high on the sample before this edge counts as still
-    /// high, though a reset on the edge itself has silenced it.
-    pub counts_silenced_gate: bool,
 }
 
 /// What the voice sounds for one sample.
@@ -225,9 +222,10 @@ impl StepVoice {
         // A beat may come a sample before the measured one, where a step is
         // not a whole number of samples: the chain before it has released.
         let released = self.chain_started && self.graces.ends_next();
-        let still_high = (cue.counts_silenced_gate && self.gate_was_high)
-            || self.gate.is_high()
-            || (self.graces.is_active() && !released);
+        // The note before may have sounded up to a reset, or a change of cell,
+        // on the edge itself, which has silenced it by now.
+        let still_high =
+            self.gate_was_high || self.gate.is_high() || (self.graces.is_active() && !released);
         let chain_on_beat = !step.grace.is_empty() && !self.chain_started;
         self.drop_graces();
 

@@ -43,7 +43,6 @@ impl CellSequencer {
             gate_length,
             bridges: next.as_ref().is_some_and(|next| next.held),
             next,
-            counts_silenced_gate: false,
         });
     }
 

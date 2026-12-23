@@ -238,7 +238,6 @@ impl StepSequencer {
             gate_length,
             bridges,
             next,
-            counts_silenced_gate: true,
         });
     }
 
