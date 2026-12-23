@@ -9,7 +9,7 @@ mod signal;
 #[path = "../support/stress.rs"]
 mod stress;
 
-pub use signal::{cents, max_step, peak};
+pub use signal::{cents, max_step, peak, rms};
 pub use stress::{assert_bounded, Input, Stress, Stressed};
 
 pub const SR: u32 = 48_000;
@@ -256,11 +256,6 @@ impl Stressed for Reso {
 
 pub fn seconds(s: f64) -> usize {
     (s * SRF) as usize
-}
-
-/// Root mean square of `x`.
-pub fn rms(x: &[f32]) -> f32 {
-    (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt() as f32
 }
 
 /// Hann-windowed DFT magnitude at `hz`, by complex rotation.

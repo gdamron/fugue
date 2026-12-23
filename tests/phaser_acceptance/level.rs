@@ -16,7 +16,7 @@ fn assert_level_within_three_db(name: &str, x: &[f32]) {
     let (l, r) = unit.run_mono(x);
     let folded = mono_fold(&l, &r);
     assert_finite(&folded, name);
-    let delta = db(rms(&folded) / rms(x));
+    let delta = amplitude_db(rms(&folded) / rms(x));
     assert!(
         delta.abs() <= 3.0,
         "{name}: mono fold is {delta:.2} dB against the input"

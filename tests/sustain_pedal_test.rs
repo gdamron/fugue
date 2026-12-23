@@ -13,6 +13,11 @@
 
 use fugue::RenderEngine;
 
+#[path = "support/signal.rs"]
+mod signal;
+
+use signal::rms;
+
 const SAMPLE_RATE: u32 = 44_100;
 
 /// Two-note invention. Each voice's envelope has sustain level 0 (a struck
@@ -156,11 +161,6 @@ fn goertzel(signal: &[f32], frequency: f32) -> f32 {
     let power = previous * previous + before_previous * before_previous
         - coefficient * previous * before_previous;
     (power / (signal.len() as f64 * signal.len() as f64)) as f32
-}
-
-fn rms(signal: &[f32]) -> f32 {
-    let sum: f64 = signal.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-    ((sum / signal.len() as f64) as f32).sqrt()
 }
 
 /// The pattern opens with a rest so the sequencer has measured the true step

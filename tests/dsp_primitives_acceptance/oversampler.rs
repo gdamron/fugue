@@ -1,4 +1,5 @@
-use crate::{amplitude, db, sine, AMP};
+use crate::signal::amplitude_db;
+use crate::{amplitude, sine, AMP};
 use fugue::dsp::{Factor, Oversampler};
 use fugue::MAX_BLOCK;
 
@@ -37,7 +38,7 @@ fn passband_ripple_within_0_1_db_to_18k() {
             let mut os = Oversampler::new(factor, RATE);
             let mut x = sine(f, SR, SETTLE + LEN);
             x.chunks_mut(CHUNK).for_each(|b| os.process(b, |_| {}));
-            db(amplitude(&x[SETTLE..], f, SR) / AMP)
+            amplitude_db(amplitude(&x[SETTLE..], f, SR) / AMP)
         });
         let hi = gains.iter().cloned().fold(f64::MIN, f64::max);
         let lo = gains.iter().cloned().fold(f64::MAX, f64::min);
@@ -63,7 +64,7 @@ fn upsampling_rejects_images_by_70_db() {
             // Images of an in-band tone sit at k * RATE +/- f, below the new Nyquist.
             for k in 1..=r / 2 {
                 for img in [k as f64 * SR - f, k as f64 * SR + f] {
-                    let rej = db(amplitude(y, img, hi_rate) / tone);
+                    let rej = amplitude_db(amplitude(y, img, hi_rate) / tone);
                     assert!(
                         img >= hi_rate / 2.0 || rej <= -70.0,
                         "{factor:?} {f} Hz: {img} Hz {rej} dB"
@@ -87,7 +88,7 @@ fn downsampling_rejects_foldover_by_70_db() {
             let alias = (g - (g / SR).round() * SR).abs();
             let x = sine(g, hi_rate, (SETTLE + LEN) * r);
             let y = stream(&mut Oversampler::new(factor, RATE), &x, false);
-            let rej = db(amplitude(&y[SETTLE..], alias, SR) / AMP);
+            let rej = amplitude_db(amplitude(&y[SETTLE..], alias, SR) / AMP);
             assert!(
                 rej <= -70.0,
                 "{factor:?} {g} Hz folds to {alias} Hz: {rej} dB"
@@ -108,7 +109,7 @@ fn process_shapes_at_the_high_rate() {
                 hi.iter_mut().for_each(|s| *s *= 0.5);
             })
         });
-        let half = db(amplitude(&x[SETTLE..], 1000.0, SR) / AMP);
+        let half = amplitude_db(amplitude(&x[SETTLE..], 1000.0, SR) / AMP);
         assert!((half + 6.02).abs() <= 0.2, "{factor:?}: {half} dB");
     }
 }

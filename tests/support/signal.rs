@@ -43,6 +43,16 @@ pub fn rms(x: &[f32]) -> f64 {
     (x.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
 }
 
+/// A ratio of two amplitudes, in dB.
+pub fn amplitude_db(ratio: f64) -> f64 {
+    20.0 * ratio.log10()
+}
+
+/// A ratio of two powers, in dB.
+pub fn power_db(ratio: f64) -> f64 {
+    10.0 * ratio.log10()
+}
+
 /// The largest step from one sample to the next: a click stands out in it.
 pub fn max_step(x: &[f32]) -> f32 {
     largest(x.windows(2).map(|w| (w[1] - w[0]).abs()))

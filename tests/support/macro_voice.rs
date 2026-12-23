@@ -14,7 +14,7 @@ mod signal;
 #[path = "stress.rs"]
 mod stress;
 
-pub use signal::{cents, fft, max_step, peak};
+pub use signal::{cents, fft, max_step, peak, power_db, rms};
 pub use stress::{assert_bounded, Input, Stress, Stressed};
 
 pub const SR: u32 = 48_000;
@@ -252,15 +252,6 @@ pub fn seconds(s: f64) -> usize {
     (s * SRF) as usize
 }
 
-pub fn rms(x: &[f32]) -> f32 {
-    (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
-}
-
-/// A power ratio in dB.
-pub fn db(ratio: f64) -> f64 {
-    10.0 * ratio.max(1e-300).log10()
-}
-
 /// 4-term Blackman-Harris window value at `i` of `n`.
 fn blackman_harris(i: usize, n: usize) -> f64 {
     let t = TAU * i as f64 / n as f64;
@@ -375,5 +366,5 @@ pub fn high_share_db(p: &[f64], n: usize, cut: f64) -> f64 {
             }
         }
     }
-    db(high / all.max(1e-300))
+    power_db(high / all.max(1e-300))
 }

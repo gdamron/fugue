@@ -4,6 +4,12 @@
 
 use std::f64::consts::PI;
 
+#[path = "../support/rbj.rs"]
+mod cookbook;
+
+use cookbook::coefficients;
+pub use cookbook::Kind as Eq;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Tap {
     Low,
@@ -57,51 +63,9 @@ pub fn svf(sr: u32, input: &[f32], tap: Tap, cutoff: f64, resonance: f64) -> Vec
         .collect()
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum Eq {
-    Bell,
-    LowShelf,
-    HighShelf,
-    Notch,
-}
-
 /// `input` through the RBJ cookbook biquad (Q form), direct form I in f64.
 pub fn rbj(sr: u32, input: &[f32], kind: Eq, f0: f64, db_gain: f64, q: f64) -> Vec<f32> {
-    let a = 10f64.powf(db_gain / 40.0);
-    let w0 = 2.0 * PI * f0 / f64::from(sr);
-    let (cw, alpha) = (w0.cos(), w0.sin() / (2.0 * q));
-    let sa = 2.0 * a.sqrt() * alpha;
-    let (b, d) = match kind {
-        Eq::Bell => (
-            [1.0 + alpha * a, -2.0 * cw, 1.0 - alpha * a],
-            [1.0 + alpha / a, -2.0 * cw, 1.0 - alpha / a],
-        ),
-        Eq::LowShelf => (
-            [
-                a * ((a + 1.0) - (a - 1.0) * cw + sa),
-                2.0 * a * ((a - 1.0) - (a + 1.0) * cw),
-                a * ((a + 1.0) - (a - 1.0) * cw - sa),
-            ],
-            [
-                (a + 1.0) + (a - 1.0) * cw + sa,
-                -2.0 * ((a - 1.0) + (a + 1.0) * cw),
-                (a + 1.0) + (a - 1.0) * cw - sa,
-            ],
-        ),
-        Eq::HighShelf => (
-            [
-                a * ((a + 1.0) + (a - 1.0) * cw + sa),
-                -2.0 * a * ((a - 1.0) + (a + 1.0) * cw),
-                a * ((a + 1.0) + (a - 1.0) * cw - sa),
-            ],
-            [
-                (a + 1.0) - (a - 1.0) * cw + sa,
-                2.0 * ((a - 1.0) - (a + 1.0) * cw),
-                (a + 1.0) - (a - 1.0) * cw - sa,
-            ],
-        ),
-        Eq::Notch => ([1.0, -2.0 * cw, 1.0], [1.0 + alpha, -2.0 * cw, 1.0 - alpha]),
-    };
+    let (b, d) = coefficients(sr, kind, f0, db_gain, q);
     let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
     input
         .iter()

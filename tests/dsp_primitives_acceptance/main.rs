@@ -5,8 +5,12 @@ mod dc_blocker;
 mod no_alloc;
 mod one_pole;
 mod oversampler;
+#[path = "../support/signal.rs"]
+mod signal;
 
 use std::f64::consts::TAU;
+
+use signal::amplitude_db;
 
 /// Peak amplitude of every test tone.
 pub const AMP: f64 = 0.5;
@@ -33,10 +37,6 @@ pub fn amplitude(x: &[f32], freq_hz: f64, rate: f64) -> f64 {
     2.0 * re.hypot(im) / sum
 }
 
-pub fn db(ratio: f64) -> f64 {
-    20.0 * ratio.log10()
-}
-
 /// Steady-state gain in dB of a per-sample filter at `freq_hz`: the first
 /// second is discarded, the next two are measured.
 pub fn gain_db(rate: u32, freq_hz: f64, mut filter: impl FnMut(f32) -> f32) -> f64 {
@@ -45,5 +45,5 @@ pub fn gain_db(rate: u32, freq_hz: f64, mut filter: impl FnMut(f32) -> f32) -> f
         .into_iter()
         .map(&mut filter)
         .collect();
-    db(amplitude(&out[r..], freq_hz, rate as f64) / AMP)
+    amplitude_db(amplitude(&out[r..], freq_hz, rate as f64) / AMP)
 }
