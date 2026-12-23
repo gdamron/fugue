@@ -40,6 +40,7 @@ pub enum ContentSource {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ContentEntry {
     pub id: String,
+    /// The package version, or the revision of a workspace file.
     pub version: String,
     pub kind: ContentKind,
     pub name: String,
@@ -64,6 +65,7 @@ pub struct ContentListQuery {
     pub id: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: usize,
+    /// A page's `next_cursor`; it expires when the catalog changes.
     pub cursor: Option<String>,
 }
 fn default_limit() -> usize {
@@ -96,6 +98,7 @@ pub struct ContentDetailQuery {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ContentError {
+    /// A `snake_case` name for the cause, to act on.
     pub code: String,
     pub message: String,
 }
@@ -121,10 +124,14 @@ impl std::error::Error for ContentError {}
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ContentPage {
     pub schema_version: u32,
+    /// Names the catalog as it was read: it changes when anything listed does.
     pub generation: String,
     pub items: Vec<ContentEntry>,
+    /// Pass as the next query's `cursor`; absent on the last page.
     pub next_cursor: Option<String>,
+    /// Content that was found but cannot be used, and why.
     pub diagnostics: Vec<ContentError>,
+    /// Whether more diagnostics were found than are listed.
     pub diagnostics_truncated: bool,
 }
 
