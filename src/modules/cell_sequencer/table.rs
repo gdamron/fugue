@@ -15,9 +15,7 @@ use crate::control_request::{
 use crate::payload::Payload;
 use crate::ControlValue;
 
-use super::{
-    parse_sequence_bank_json, Step, DEFAULT_GRACE_VELOCITY, DEFAULT_STEPS, MAX_SEQUENCES, MAX_STEPS,
-};
+use super::{parse_bank_json, Step, DEFAULT_GRACE_VELOCITY, DEFAULT_STEPS, MAX_CELLS, MAX_STEPS};
 use crate::modules::step_sequencer::voice_controls::{
     grace_placement_decl, mode_decl, VoiceControls, GATE_LENGTH_DECL, GRACE_DURATION_DECL,
     ROOT_NOTE_DECL,
@@ -52,7 +50,7 @@ pub(super) const SHARED: VoiceControls = VoiceControls {
     grace_placement: GRACE_PLACEMENT,
 };
 
-const LAST_CELL: i32 = MAX_SEQUENCES as i32 - 1;
+const LAST_CELL: i32 = MAX_CELLS as i32 - 1;
 
 /// The most loops `loop_count` reports exactly through a client's `f32`.
 const MAX_LOOPS: i32 = 1 << 24;
@@ -124,7 +122,7 @@ const DECLS: &[ControlDecl] = &[
         "cell_count",
         DeclKind::Integer {
             min: 0,
-            max: MAX_SEQUENCES as i32,
+            max: MAX_CELLS as i32,
         },
         RtValue::I32(0),
         "Total number of cells in the bank",
@@ -161,7 +159,7 @@ const DECLS: &[ControlDecl] = &[
         RtValue::Bool(false),
         "One cell as JSON, the same length as the cell it replaces",
     )
-    .indexed(MAX_SEQUENCES as u16)
+    .indexed(MAX_CELLS as u16)
     .part_of("cells", super::part::assemble_cell, super::part::read_cell),
 ];
 
@@ -172,7 +170,7 @@ pub(super) type Bank = Vec<Vec<Step>>;
 
 /// Builds a written `cells` bank into the payload the sequencer keeps.
 fn prepare_bank(_: &ControlContext<'_>, value: &ControlValue) -> Prepared {
-    let bank = parse_sequence_bank_json(value.as_string()?)?;
+    let bank = parse_bank_json(value.as_string()?)?;
     let shown = bank_json(&bank).into();
     Ok((Payload::new(bank), shown))
 }

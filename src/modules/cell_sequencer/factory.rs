@@ -86,25 +86,25 @@ impl ModuleFactory for CellSequencerFactory {
         let bank = parse::configured_bank(config.get("cells"))
             .map_err(|error| error.refused_by(&reader))?;
 
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        let controls = Arc::new(ControlCells::new(TABLE.defaults()));
+        let surface = DeclaredSurface::new(TABLE.clone(), controls.clone());
         if let Some(count) = reader.int::<usize>(&STEP_COUNT_KEY)? {
-            cells.publish(STEP_COUNT, RtValue::I32(count.min(MAX_STEPS) as i32));
+            controls.publish(STEP_COUNT, RtValue::I32(count.min(MAX_STEPS) as i32));
         }
         for (key, control) in [
             (WAIT_FOR_CYCLE_END_KEY, WAIT_FOR_CYCLE_END),
             (FOLLOW_CELL_LENGTH_KEY, FOLLOW_CELL_LENGTH),
         ] {
             if let Some(flag) = or_warn(reader.boolean(&key)) {
-                cells.publish(control, RtValue::Bool(flag));
+                controls.publish(control, RtValue::Bool(flag));
             }
         }
         if let Some(scale) = reader.float(&GRACE_VELOCITY_KEY)? {
-            cells.publish(GRACE_VELOCITY, RtValue::F32(scale));
+            controls.publish(GRACE_VELOCITY, RtValue::F32(scale));
         }
-        SHARED.configure(&reader, &cells, &surface)?;
+        SHARED.configure(&reader, &controls, &surface)?;
         surface.show_payload("cells", table::bank_json(&bank).into());
-        let seq = CellSequencer::with_parts(sample_rate, cells, Shared::new(bank), start_cell);
+        let seq = CellSequencer::with_parts(sample_rate, controls, Shared::new(bank), start_cell);
 
         Ok(ModuleBuildResult {
             module: GraphModule::Module(Box::new(seq)),
