@@ -1,3 +1,7 @@
+//! What a runtime knows of its graph on the control side: its modules,
+//! connections, status and the retained document that authored changes are
+//! recorded in.
+
 use std::collections::VecDeque;
 
 use indexmap::IndexMap;
@@ -37,9 +41,13 @@ pub struct RuntimeModuleInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RuntimeConnectionInfo {
+    /// The module the signal comes from.
     pub from: String,
+    /// The output it leaves by.
     pub from_port: String,
+    /// The module it goes to.
     pub to: String,
+    /// The input it arrives at.
     pub to_port: String,
 }
 
@@ -305,15 +313,6 @@ impl RuntimeState {
         }
     }
 
-    /// Records an authored control write: in the retained document, and in
-    /// the module's stored config when that config already has the key (see
-    /// [`Self::write_stored_control`]).
-    ///
-    /// Reload plans by diffing the new resolved document against the stored
-    /// configs, so a stored config that missed an authored write would make
-    /// reloading the original file see no change and keep the written value;
-    /// a write it cannot hold is noted apart for reload to restore.
-    /// A perform-intent write is never recorded, here or in the document.
     /// Whether control `key` of module `id` loads the audio it names, as
     /// the module's declaration has it: an `asset` a development exposes
     /// from a frequency does not, and its value is no path.
@@ -324,6 +323,15 @@ impl RuntimeState {
         }
     }
 
+    /// Records an authored control write: in the retained document, and in
+    /// the module's stored config when that config already has the key (see
+    /// [`Self::write_stored_control`]). A performed write is recorded in
+    /// neither.
+    ///
+    /// Reload plans by diffing the new resolved document against the stored
+    /// configs, so a stored config that missed an authored write would make
+    /// reloading the original file see no change and keep the written value;
+    /// a write it cannot hold is noted apart for reload to restore.
     pub(crate) fn record_authored_control(&mut self, id: &str, key: &str, value: &ControlValue) {
         self.authored_epoch += 1;
         (self.authored_log).push((id.to_string(), key.to_string(), value.clone()));
@@ -378,52 +386,30 @@ impl RuntimeState {
     }
 
     /// Writes an authored control value into a module's stored config only,
-    /// for a caller that records the retained document by other means.
+    /// for a caller that records the retained document by other means. Does
+    /// nothing when no module has `id`.
     ///
-    /// Only a key the stored config already contains is written. A control
-    /// key can be absent from it (a default the file omits, an indexed key
-    /// such as a mixer's `level.2` from its `levels` array), and adding one
-    /// would make reloading the original file see that key removed, which
-    /// reload can only express by rebuilding the module, resetting its phase.
-    /// Leaving the key set alone means this can never introduce a rebuild;
-    /// such a write is noted as unrecorded instead ([`WrittenSince`]), and
-    /// reloading the original restores it by a control write.
+    /// A reload diffs a document against this config, and can express a
+    /// change of a scalar it already holds as a control write, but an added
+    /// key or a changed null, array or object only by rebuilding the module,
+    /// which resets its phase. So only a scalar already stored is
+    /// overwritten. Any other write (to a default the file omits, a mixer's
+    /// `level.2`, a scheduler's array `schedule`) is noted as unrecorded
+    /// ([`WrittenSince`]) for a reload to restore. Two kinds of write are
+    /// stored all the same:
     ///
-    /// Only a scalar (a number, bool or string) is overwritten, as only a
-    /// scalar delta can reload restore through a control. A stored null,
-    /// array or object (an oscillator's `"frequency": null`, a scheduler's
-    /// array `schedule`) is left alone and the write noted, as for an
-    /// absent key: replacing it with the written scalar would make reloading
-    /// the original see a non-scalar delta, which reload can only express by
-    /// rebuilding.
+    /// - a sample's `asset.N`, in the entry it names, since a reload must
+    ///   rebuild the module to play another sample anyway;
+    /// - one replacing other keys (a melody's whole scale, see
+    ///   [`ConfigKey::replacing`](crate::module_config::ConfigKey::replacing)),
+    ///   which also removes the keys it replaced, and, until the config is
+    ///   next taken from a document, a later write to one of those keys:
+    ///   the module plays it within that whole value.
     ///
-    /// A number is compared in the control's f32 domain: a write the stored
-    /// number already holds as an f32 is left as stored, so neither a write
-    /// of 440 over an authored `440.0` nor 261.63 over `261.6300048828125`
-    /// makes the next reload see a difference in the JSON alone.
-    ///
-    /// A sample's `asset.N` is written into the entry it names, as the
-    /// document records it (see `authored_document::entry_asset_mut`), so a
-    /// reload of the saved document sees no change and keeps the module,
-    /// while a reload of a file naming another sample rebuilds it to play
-    /// that one. An asset's package ref is stored resolved, as the load
-    /// resolved it (see `audio_assets::stored_asset_write`), and so is a
-    /// relative asset path, against the invention's directory (see
-    /// `audio_assets::resolve_asset_write`): the next reload compares the
-    /// file a write names, not its spelling.
-    ///
-    /// A write replacing other keys (a melody's whole scale, see
-    /// [`ConfigKey::replacing`](crate::module_config::ConfigKey::replacing)) rewrites what the module
-    /// plays wholesale, so the stored config forgets the keys it replaced
-    /// and records it, whatever was stored; until the config is next taken
-    /// from a document, a later write to one of those keys is recorded too,
-    /// stored or not, as the module plays it within that value. Within a
-    /// whole value the document holds, such a write is recorded only when
-    /// stored, as any other is. Reloading the document saved
-    /// after it then changes nothing, and reloading the original brings
-    /// back what the write discarded: by control writes, or by a rebuild
-    /// when the original's value is not one a control takes (a scale
-    /// written as an array). Does nothing when no module has `id`.
+    /// A number the stored one already equals as an `f32` is left as
+    /// stored, so writing 440 over `440.0` makes no difference in the JSON.
+    /// An asset is stored resolved, as the load resolved it: a reload
+    /// compares the file a write names, not its spelling.
     pub(crate) fn write_stored_control(&mut self, id: &str, key: &str, value: &ControlValue) {
         let asset = self.names_audio(id, key);
         let value =

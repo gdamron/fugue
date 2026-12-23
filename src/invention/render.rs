@@ -122,6 +122,9 @@ impl RenderEngine {
         self.sample_rate
     }
 
+    /// Returns a handle that reads and writes the loaded invention's
+    /// controls and state. It shares them with the engine until the next
+    /// load, then stays on the invention it was taken from.
     pub fn snapshot(&self) -> RuntimeSnapshot {
         RuntimeSnapshot {
             state: self.state.clone(),
@@ -132,6 +135,8 @@ impl RenderEngine {
         }
     }
 
+    /// Returns a serializable copy of the graph as it is now: its modules
+    /// with their ports and control values, its connections and its status.
     pub fn full_snapshot(&self) -> crate::RuntimeFullSnapshot {
         let module_ports = self.module_ports.lock().unwrap();
         self.snapshot().full_snapshot_with_ports(&module_ports)
@@ -146,6 +151,9 @@ impl RenderEngine {
         self.snapshot().document()
     }
 
+    /// Returns a handle that edits the loaded graph, or `None` when nothing
+    /// is loaded. Like [`Self::snapshot`], it stays on the invention it was
+    /// taken from: take another after each load.
     pub fn controller(&self) -> Option<RuntimeController> {
         Some(RuntimeController {
             snapshot: self.snapshot(),
@@ -461,14 +469,17 @@ impl RenderEngine {
         Ok(control_surface.get_control(key)?)
     }
 
+    /// Lists the modules of the loaded graph.
     pub fn list_modules(&self) -> Vec<RuntimeModuleInfo> {
         self.snapshot().list_modules()
     }
 
+    /// Lists the connections of the loaded graph.
     pub fn list_connections(&self) -> Vec<RuntimeConnectionInfo> {
         self.snapshot().list_connections()
     }
 
+    /// Lists the controls of one module, or of every module that has any.
     pub fn list_controls(
         &self,
         module_id: Option<&str>,

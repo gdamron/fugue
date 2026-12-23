@@ -16,6 +16,7 @@ use super::state::{RuntimeState, RuntimeStatus};
 
 /// Type alias for module instances stored in the runtime.
 pub type ModuleInstance = GraphModule;
+/// A module's controls, shared by everything that reads or writes them.
 pub type ControlSurfaceInstance = Arc<dyn ControlSurface + Send + Sync>;
 
 pub(crate) mod acks;
@@ -339,6 +340,8 @@ impl RunningInvention {
         self.announce_applied();
     }
 
+    /// Returns a handle that reads and writes the playing graph's controls
+    /// and state, for another thread to keep.
     pub fn snapshot(&self) -> RuntimeSnapshot {
         RuntimeSnapshot {
             state: self.state.clone(),
@@ -399,6 +402,9 @@ impl RunningInvention {
             .expect("a live runtime always taps its master output")
     }
 
+    /// Returns a serializable copy of the graph as it is now: its modules
+    /// with their ports, control values and timelines, its connections and
+    /// its status.
     pub fn full_snapshot(&self) -> crate::RuntimeFullSnapshot {
         let mut timelines = self.live.timelines();
         let module_ports = self.module_ports.lock().unwrap();
@@ -417,6 +423,7 @@ impl RunningInvention {
         self.live.registry()
     }
 
+    /// Returns a handle that edits the playing graph.
     pub fn controller(&self) -> RuntimeController {
         RuntimeController {
             snapshot: self.snapshot(),

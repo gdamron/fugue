@@ -27,17 +27,17 @@ use std::sync::Arc;
 ///     println!("Available: {}", key);
 /// }
 /// ```
+pub struct InventionHandles {
+    handles: HashMap<String, Arc<dyn Any + Send + Sync>>,
+    warnings: Vec<String>,
+}
+
 impl std::fmt::Debug for InventionHandles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InventionHandles")
             .field("keys", &self.handles.keys().collect::<Vec<_>>())
             .finish()
     }
-}
-
-pub struct InventionHandles {
-    handles: HashMap<String, Arc<dyn Any + Send + Sync>>,
-    warnings: Vec<String>,
 }
 
 impl InventionHandles {

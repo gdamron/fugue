@@ -37,6 +37,7 @@ impl CoreVersion {
     /// (and `reuse_pitch` beside it).
     pub const DEVELOPMENT_VOICES: CoreVersion = CoreVersion::new(2026, 12, 0);
 
+    /// Version `year.month.patch`.
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
     }

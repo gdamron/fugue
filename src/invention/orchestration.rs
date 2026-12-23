@@ -119,7 +119,11 @@ impl ControlAck {
 /// Cloneable read-oriented view over runtime state and control surfaces.
 #[derive(Clone)]
 pub struct RuntimeSnapshot {
+    /// The modules, connections and retained document. Hold its lock only
+    /// to read it: most methods here take it.
     pub state: Arc<Mutex<RuntimeState>>,
+    /// Each module's controls, by module id. Clone a surface out before
+    /// writing it: a write may look its targets up here.
     pub control_surfaces: Arc<Mutex<IndexMap<String, ControlSurfaceInstance>>>,
     /// Where recorded control writes announce themselves; empty until a host
     /// installs a sink. Offline render runtimes leave it empty.
@@ -249,8 +253,8 @@ impl RuntimeSnapshot {
     /// Internal writes that must stay silent go around this: a reload or an
     /// `ApplyEdits` commit writes surviving modules with
     /// [`Self::set_control_transient`] (its retained document already holds
-    /// the values) and records a failed write's actual value with
-    /// `RuntimeState::record_authored_control`.
+    /// the values), and takes back a write that failed with
+    /// `RuntimeState::restore_authored_control`.
     pub fn set_control_with_intent(
         &self,
         module_id: &str,
