@@ -5,9 +5,9 @@
 //! engine's is, and the render lands it without allocating.
 
 use crate::alloc_counter::allocator_events;
-use crate::invention::render::timed_edit_tests::{daemon, next_bar, unnumbered};
-use crate::invention::render::timed_write_tests::{
-    beat_sample, daemon_render, engine, render, AFTER, BLOCK, DOCUMENT, LEAD_IN,
+use crate::invention::render::test_support::{
+    beat_sample, daemon, daemon_render, engine, next_bar, render, unnumbered, AFTER, BLOCK,
+    CLOCKED_SINE, LEAD_IN,
 };
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
@@ -15,7 +15,7 @@ use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, ReloadErr
 
 /// The piece with `edit` made to its JSON.
 fn edited(edit: impl FnOnce(&mut serde_json::Value)) -> Invention {
-    let mut document: serde_json::Value = serde_json::from_str(DOCUMENT).unwrap();
+    let mut document: serde_json::Value = serde_json::from_str(CLOCKED_SINE).unwrap();
     edit(&mut document);
     serde_json::from_value(document).unwrap()
 }
@@ -85,7 +85,7 @@ fn it_lands_on_the_bar_as_the_live_engines_does() {
         let before = engine.document();
         assert_eq!(
             before.as_ref(),
-            Some(&Invention::from_json(DOCUMENT).unwrap())
+            Some(&Invention::from_json(CLOCKED_SINE).unwrap())
         );
 
         assert_eq!(render(&mut engine, AFTER), daemon_render(&pump, AFTER));

@@ -6,9 +6,10 @@
 //! author's value plays on. The render lands such a batch without
 //! allocating.
 
-use super::test_support::{edits, recorded};
-use super::timed_edit_tests::{daemon, next_bar, unnumbered, whens, ADD, SWAP};
-use super::timed_write_tests::{daemon_render, engine, render, AFTER, BLOCK, LEAD_IN};
+use super::test_support::{
+    daemon, daemon_render, edits, engine, first_difference, next_bar, recorded, render, unnumbered,
+    whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
+};
 use crate::alloc_counter::allocator_events;
 use crate::rpc::RequestState;
 use crate::{ControlValue, ControlWrite, ControlWriteIntent};
@@ -75,8 +76,7 @@ fn its_writes_land_with_it_on_the_daemons_sample_and_are_recorded() {
         twin.apply_edits_at(&edits(ADD), &when, None).unwrap();
         let unwritten = render(&mut twin, AFTER);
         let landed = adopted.landing.sample.expect("landed on a sample");
-        let first = (0..output.len()).find(|&i| output[i] != unwritten[i]);
-        let first = first.map(|i| (LEAD_IN * BLOCK + i / 2) as u64);
+        let first = first_difference(&output, &unwritten).map(|at| (LEAD_IN * BLOCK + at) as u64);
         assert!(first.is_some_and(|first| first >= landed), "{when:?}");
         assert!(first.is_some_and(|first| first <= landed + 1), "{when:?}");
     }

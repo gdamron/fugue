@@ -8,42 +8,17 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::test_support::{edits, recorded};
+use super::test_support::{
+    self, beat_sample, daemon_render, edits, engine, first_difference, recorded, render, AFTER,
+    BLOCK, LEAD_IN,
+};
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
-use crate::control_request::Timeline;
-use crate::invention::manual_backend::{start_manual, Pump};
-use crate::modules::dac::device_sample;
-use crate::modules::Clock;
+use crate::invention::manual_backend::Pump;
 use crate::rpc::{
     ControlRequestSettled, ControlRequestState, ControlTiming, ControlWhen, ControlWriteReason,
 };
-use crate::{
-    ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder, RpcEventPayload,
-    RunningInvention,
-};
-
-pub(super) const RATE: u32 = 48_000;
-pub(super) const BLOCK: usize = 64;
-
-/// A sine under a clock keeping bars at 480 BPM: a bar every 24,000
-/// samples.
-pub(super) const DOCUMENT: &str = r#"{
-    "version": "1.0.0",
-    "modules": [
-        { "id": "clock", "type": "clock", "config": { "bpm": 480.0 } },
-        { "id": "osc", "type": "oscillator", "config": { "frequency": 220.0 } },
-        { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
-    ],
-    "connections": [
-        { "from": "osc", "from_port": "audio", "to": "dac", "to_port": "audio" }
-    ]
-}"#;
-
-/// Blocks into the first bar, where each write is made.
-pub(super) const LEAD_IN: usize = 100;
-/// Blocks rendered after it: past the second downbeat.
-pub(super) const AFTER: usize = 24_000 / BLOCK + 8;
+use crate::{ControlValue, ControlWrite, ControlWriteIntent, RpcEventPayload, RunningInvention};
 
 #[derive(Default)]
 struct Settled(Mutex<Vec<ControlRequestSettled>>);
@@ -56,35 +31,12 @@ impl crate::RpcEventSink for Settled {
     }
 }
 
+/// [`test_support::daemon`], with what its timed writes settled as.
 fn daemon() -> (RunningInvention, Pump, Arc<Settled>) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = test_support::daemon();
     let sink = Arc::new(Settled::default());
     running.set_event_sink(sink.clone());
     (running, pump, sink)
-}
-
-pub(super) fn engine() -> RenderEngine {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_block_size(BLOCK);
-    engine.load_json(DOCUMENT).unwrap();
-    engine
-}
-
-/// `blocks` blocks of the daemon's output as the device receives it.
-pub(super) fn daemon_render(pump: &Pump, blocks: usize) -> Vec<f32> {
-    let (left, right) = pump.render_stereo(blocks);
-    let frames = left.iter().zip(&right);
-    frames
-        .flat_map(|(l, r)| [device_sample(*l), device_sample(*r)])
-        .collect()
-}
-
-pub(super) fn render(engine: &mut RenderEngine, blocks: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; 2 * BLOCK * blocks];
-    engine.render_interleaved(&mut out).unwrap();
-    out
 }
 
 fn timed(intent: ControlWriteIntent, when: ControlWhen) -> ControlWrite {
@@ -96,17 +48,6 @@ fn timed(intent: ControlWriteIntent, when: ControlWhen) -> ControlWrite {
         },
         ..ControlWrite::new("osc", "frequency", ControlValue::Number(330.0))
     }
-}
-
-/// The sample the clock reaches beat `beat` on.
-pub(super) fn beat_sample(beat: f64) -> u64 {
-    let mut clock = Clock::new(RATE, 480.0);
-    (0..)
-        .find(|_| {
-            clock.tick();
-            clock.position() >= beat
-        })
-        .unwrap()
 }
 
 /// Each kind of time, and the sample it lands on where that is plain:
@@ -171,8 +112,7 @@ fn a_timed_write_lands_on_the_daemons_sample_and_settles_as_its_does() {
         let mut twin = self::engine();
         render(&mut twin, LEAD_IN);
         let unwritten = render(&mut twin, AFTER);
-        let first = (0..output.len()).find(|&i| output[i] != unwritten[i]);
-        let first = first.map(|i| (LEAD_IN * BLOCK + i / 2) as u64);
+        let first = first_difference(&output, &unwritten).map(|at| (LEAD_IN * BLOCK + at) as u64);
 
         running.announce_applied();
         let [settled] = &engine.take_settled_writes()[..] else {
@@ -452,8 +392,7 @@ fn a_write_waiting_through_an_edit_lands_on_its_module_and_sample() {
     twin.apply_edits(&edits(add)).unwrap();
     let output = render(&mut engine, 100);
     let unwritten = render(&mut twin, 100);
-    let first = (0..output.len()).find(|&i| output[i] != unwritten[i]);
-    let first = first.map(|i| (LEAD_IN * BLOCK + i / 2) as u64);
+    let first = first_difference(&output, &unwritten).map(|at| (LEAD_IN * BLOCK + at) as u64);
     assert_eq!(first, Some(landing + 1));
     let [settled] = &engine.take_settled_writes()[..] else {
         panic!("settled once");

@@ -3,19 +3,15 @@
 //! state; and a render told what another render's reload did makes the
 //! same change, or refuses with nothing changed when the two have drifted.
 
-use super::test_support::loaded;
 use std::sync::Arc;
 
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
+use super::test_support::{daemon_of, loaded, pumped, render, BLOCK};
+use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
 use crate::{
-    ControlValue, ControlWriteIntent, Invention, InventionBuilder, ReloadChange, ReloadError,
-    Reloaded, RenderEngine,
+    ControlValue, ControlWriteIntent, Invention, ReloadChange, ReloadError, Reloaded, RenderEngine,
 };
-
-/// The device's callback size, which is also the graph's block size.
-const BLOCK: usize = 64;
 
 /// Two voices, one a side, so what one plays is heard apart from the other.
 const DOC: &str = r#"{
@@ -53,17 +49,6 @@ fn doc(json: &str) -> Invention {
     Invention::from_json(json).unwrap()
 }
 
-/// `blocks` device-sized renders of `engine`, interleaved.
-fn render(engine: &mut RenderEngine, blocks: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(blocks * BLOCK * 2);
-    let mut buffer = [0.0f32; BLOCK * 2];
-    for _ in 0..blocks {
-        engine.render_interleaved(&mut buffer).unwrap();
-        out.extend_from_slice(&buffer);
-    }
-    out
-}
-
 /// One side of interleaved `frames`.
 fn side(frames: &[f32], right: bool) -> Vec<f32> {
     frames
@@ -89,13 +74,9 @@ fn largest_step(samples: &[f32]) -> f32 {
 fn a_reload_plays_as_the_live_engines_reload_plays() {
     // The live engine on a hand-driven backend, as an audio device drives
     // it; the same reloads between the same blocks.
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(DOC)).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = daemon_of(DOC);
     let mut live = Vec::new();
-    let mut play = |blocks| {
-        let (left, right) = pump.render_stereo(blocks);
-        live.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
-    };
+    let mut play = |blocks| live.extend(pumped(&pump, blocks));
     play(100);
     let live_retuned = running.reload(retuned()).unwrap();
     play(100);
@@ -261,13 +242,9 @@ fn a_reload_cancels_a_timed_edit_waiting_as_the_live_engine_does() {
         "config":{"waveform":"square","frequency":440.0}}]"#;
     let swap: Vec<StructuralEdit> = serde_json::from_str(swap).unwrap();
     let when = EditWhen::AfterSamples { samples: 4096 };
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(DOC)).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = daemon_of(DOC);
     let mut live = Vec::new();
-    let mut play = |blocks| {
-        let (left, right) = pump.render_stereo(blocks);
-        live.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
-    };
+    let mut play = |blocks| live.extend(pumped(&pump, blocks));
     play(10);
     let live_queued = running.apply_edits_at(&swap, &when, None).unwrap();
     running.reload(retuned()).unwrap();

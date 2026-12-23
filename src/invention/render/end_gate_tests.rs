@@ -2,6 +2,7 @@
 
 use super::tests::SIMPLE_INVENTION;
 use super::RenderEngine;
+use crate::test_support::sampler::wav;
 
 /// Clock at 22_500 BPM = 128 samples per beat at 48 kHz; a 4-step one_shot
 /// pattern therefore ends exactly at frame 4 * 128 = 512.
@@ -105,23 +106,14 @@ fn a_sample_players_end_pulse_is_not_a_piece_ending_gate() {
     // `sample_player` and `sample_slicer` name their one-sample pulse `end`;
     // only a latched `ended` output ends a render.
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("kick.wav");
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    (0..8).for_each(|_| writer.write_sample(1000_i16).unwrap());
-    writer.finalize().unwrap();
+    let sample = wav(dir.path(), "kick.wav", 8);
     let document = serde_json::json!({
         "version": "1.0.0",
         "modules": [
             { "id": "kick", "type": "sample_player",
-              "config": { "asset": path.to_str().unwrap(), "autoplay": true } },
+              "config": { "asset": sample, "autoplay": true } },
             { "id": "slicer", "type": "sample_slicer",
-              "config": { "asset": path.to_str().unwrap(),
+              "config": { "asset": sample,
                           "slices": [{ "start_frames": 0, "end_frames": 4 }] } },
             { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
         ],
