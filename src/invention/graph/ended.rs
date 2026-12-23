@@ -24,40 +24,52 @@ pub(crate) fn is_end_output(port: &str) -> bool {
 /// The `ended` gates of a graph's modules, and where each rose this block.
 #[derive(Debug, Default)]
 pub(crate) struct EndWatch {
-    /// Each watched module's id, index and `ended` port, as compiled.
+    gates: EndGates,
+    /// Frames processed since the block began.
+    at: usize,
+}
+
+/// The `ended` gates of a graph, and where each rose. A timed edit's are
+/// found as it is queued, so the watch takes them as the edit lands without
+/// allocating (see [`EndWatch::take_gates`]).
+#[derive(Debug, Default)]
+pub(crate) struct EndGates {
+    /// Each module's id, index and `ended` port, as compiled.
     gates: Vec<(String, usize, usize)>,
     /// Parallel to `gates`: the frame of the block the gate first went high.
     rises: Vec<Option<usize>>,
-    /// Frames processed since the block began.
-    at: usize,
+}
+
+impl EndGates {
+    /// The gates of `modules` (each id with its output ports, in module
+    /// order). Allocates.
+    pub(crate) fn of<'a, P: AsRef<str> + 'a>(
+        modules: impl Iterator<Item = (&'a String, &'a [P])>,
+    ) -> Self {
+        let gates: Vec<_> = (modules.enumerate())
+            .filter_map(|(index, (id, outputs))| {
+                let port = (outputs.iter()).position(|port| is_end_output(port.as_ref()))?;
+                Some((id.clone(), index, port))
+            })
+            .collect();
+        let rises = vec![None; gates.len()];
+        Self { gates, rises }
+    }
 }
 
 impl EndWatch {
     /// Finds the gates of `modules` again, as the topology recompiles: the
     /// modules may have changed. Allocates.
     pub(crate) fn refresh(&mut self, modules: &IndexMap<String, ModuleInstance>) {
-        let gates = modules
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (id, module))| {
-                let outputs = module.module().outputs();
-                let port = outputs.iter().position(|port| is_end_output(port))?;
-                Some((id.clone(), index, port))
-            });
-        let kept: Vec<_> = gates.collect();
-        if kept != self.gates {
-            // A gate this block already saw rise keeps its frame.
-            self.rises = kept
-                .iter()
-                .map(|(id, ..)| self.rise(id).flatten())
-                .collect();
-            self.gates = kept;
-        }
+        let modules = modules.iter();
+        self.take_gates(&mut EndGates::of(
+            modules.map(|(id, module)| (id, module.module().outputs())),
+        ));
     }
 
     /// Begins a render block.
     pub(crate) fn begin(&mut self) {
-        self.rises.fill(None);
+        self.gates.rises.fill(None);
         self.at = 0;
     }
 
@@ -65,7 +77,7 @@ impl EndWatch {
     /// graph's output copies `out_bufs` (port stride `capacity`).
     /// Allocation-free.
     pub(crate) fn record(&mut self, out_bufs: &[Vec<f32>], capacity: usize, frames: usize) {
-        for (&(_, module, port), rise) in self.gates.iter().zip(&mut self.rises) {
+        for (&(_, module, port), rise) in self.gates.gates.iter().zip(&mut self.gates.rises) {
             if rise.is_some() {
                 continue;
             }
@@ -84,47 +96,26 @@ impl EndWatch {
         self.at += frames;
     }
 
-    /// Watches the gates `next` lists from here on, as a timed edit lands
-    /// (see `offline_edits`): each gate of a module kept keeps the frame it
-    /// rose on this block. `next` is left holding the gates it replaces,
-    /// to free off the render. Allocation- and free-free.
+    /// Watches the gates `next` lists from here on: each gate of a module
+    /// kept keeps the frame it rose on this block. `next` is left holding
+    /// the gates it replaces, to free off the render. Allocation- and
+    /// free-free.
     pub(crate) fn take_gates(&mut self, next: &mut EndGates) {
         for ((id, ..), rise) in next.gates.iter().zip(&mut next.rises) {
             *rise = self.rise(id).flatten();
         }
-        std::mem::swap(&mut self.gates, &mut next.gates);
-        std::mem::swap(&mut self.rises, &mut next.rises);
+        std::mem::swap(&mut self.gates, next);
     }
 
     /// Where the `ended` gate of module `id` first went high this block
     /// (`Some(None)`: it did not), or `None` when the block did not render
     /// it. By id: an edit since may have moved the modules.
     pub(crate) fn rise(&self, id: &str) -> Option<Option<usize>> {
-        let at = self.gates.iter().position(|(module, ..)| module == id)?;
-        Some(self.rises[at])
-    }
-}
-
-/// The `ended` gates of the graph a timed edit installs, found as it is
-/// queued, so the watch takes them as the edit lands without allocating
-/// (see [`EndWatch::take_gates`]).
-#[derive(Debug, Default)]
-pub(crate) struct EndGates {
-    gates: Vec<(String, usize, usize)>,
-    rises: Vec<Option<usize>>,
-}
-
-impl EndGates {
-    /// The gates of `modules` (each id with its output ports, in module
-    /// order). Allocates.
-    pub(crate) fn of<'a>(modules: impl Iterator<Item = (&'a String, &'a [String])>) -> Self {
-        let gates: Vec<_> = (modules.enumerate())
-            .filter_map(|(index, (id, outputs))| {
-                let port = outputs.iter().position(|port| is_end_output(port))?;
-                Some((id.clone(), index, port))
-            })
-            .collect();
-        let rises = vec![None; gates.len()];
-        Self { gates, rises }
+        let at = self
+            .gates
+            .gates
+            .iter()
+            .position(|(module, ..)| module == id)?;
+        Some(self.gates.rises[at])
     }
 }

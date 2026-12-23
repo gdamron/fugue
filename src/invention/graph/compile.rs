@@ -152,8 +152,10 @@ fn control_targets(facts: &impl TopologyFacts) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// [`compile_topology`] with the ordering-only edges given (see
-/// [`CompiledTopology::ordering`]).
+/// [`compile_topology`] with the ordering-only edges given: `ordering`
+/// holds, for each module, the ids of those that run after it with no
+/// cable between them (see [`CompiledTopology::ordering`]). They order and
+/// group the modules as `edges` do, and add no route.
 fn compile_ordered(
     facts: &impl TopologyFacts,
     ordering: Vec<Vec<String>>,
@@ -164,15 +166,15 @@ fn compile_ordered(
 ) -> CompiledTopology {
     let n = facts.module_count();
 
-    // Build adjacency using module indices.
+    // Each edge with the indices of the modules it joins.
+    let joined: Vec<(usize, usize, &RoutingConnection)> = (edges.iter())
+        .filter_map(|edge| {
+            let from = facts.index_of(&edge.from_module)?;
+            Some((from, facts.index_of(&edge.to_module)?, edge))
+        })
+        .collect();
     let mut downstream: Vec<Vec<usize>> = (0..n).map(|_| Vec::new()).collect();
-    for edge in edges {
-        let Some(from_idx) = facts.index_of(&edge.from_module) else {
-            continue;
-        };
-        let Some(to_idx) = facts.index_of(&edge.to_module) else {
-            continue;
-        };
+    for &(from_idx, to_idx, _) in &joined {
         downstream[from_idx].push(to_idx);
     }
 
@@ -201,13 +203,7 @@ fn compile_ordered(
     // Per-destination compiled route lists. Resolve port names to indices
     // once here; classify back-edges for one-sample feedback delay.
     let mut compiled_routes: Vec<Vec<CompiledRoute>> = (0..n).map(|_| Vec::new()).collect();
-    for edge in edges {
-        let Some(from_idx) = facts.index_of(&edge.from_module) else {
-            continue;
-        };
-        let Some(to_idx) = facts.index_of(&edge.to_module) else {
-            continue;
-        };
+    for (from_idx, to_idx, edge) in joined {
         let Some(from_port) = facts.output_index(from_idx, &edge.from_port) else {
             continue;
         };

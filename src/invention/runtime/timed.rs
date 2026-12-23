@@ -89,6 +89,7 @@ impl RunningInvention {
     }
 }
 
+/// The request id a status or an event gives as text, if `id` is one.
 pub(crate) fn parse_id(id: &str) -> Option<RequestId> {
     id.parse().ok().map(RequestId)
 }

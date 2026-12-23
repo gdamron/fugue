@@ -144,15 +144,11 @@ impl SignalGraph {
     /// one that falls back to recompiling (which `ensure_process_order`
     /// runs afterwards; see [`SignalGraph::recompile`]).
     ///
-    /// A timed edit's bridge (see `landing`) goes back first, once the
-    /// publisher has adopted its edit and nothing is left to map through
-    /// it; until then no further edit installs, nor while it waits for
-    /// room to go back.
-    ///
-    /// An edit installs only while no retirement is held, so the audio
-    /// thread never holds more than one, and at most
-    /// [`MAX_INSTALLS_PER_BLOCK`] install per block, however fast the
-    /// reclaimer makes room; the queue behind them waits.
+    /// An edit installs only once a timed edit's bridge has gone back (see
+    /// `landing`) and while no retirement is held, so the audio thread never
+    /// holds more than one, and at most [`MAX_INSTALLS_PER_BLOCK`] install
+    /// per block, however fast the reclaimer makes room; the queue behind
+    /// them waits.
     /// Allocation-, free-, and lock-free; runs at the start of a block.
     pub(in crate::invention::graph) fn drain_link(&mut self) {
         self.with_link(Self::drain_link_with);

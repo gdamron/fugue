@@ -30,7 +30,7 @@ impl SignalGraph {
         let index = target.module_idx;
         if let (Some(standing), Some((_, instance))) = (standing, self.modules.get_index(index)) {
             if let Err(lost) = admits_hold(instance.module(), target.control, standing) {
-                if let RequestValue::Payload(payload) | RequestValue::Edit(payload) = value {
+                if let RequestValue::Payload(payload) = value {
                     retirer.retire(payload);
                 }
                 return Err(lost);

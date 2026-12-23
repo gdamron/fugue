@@ -153,6 +153,8 @@ impl Onsets {
         self.take_if(module, port, source, now, |_| true)
     }
 
+    /// [`Self::take`], of a rising onset `also` picks among those of the
+    /// cable: 1 when it picks none, as for a cable not ramping.
     fn take_if(
         &mut self,
         module: usize,
