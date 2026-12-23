@@ -36,8 +36,9 @@ use crate::invention::authored_document;
 use crate::invention::load_warnings::{self, Warning};
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::DevelopmentControl;
+use crate::module_config::ConfigKind;
 use crate::traits::exact_number::json_scalar;
-use crate::{ControlValue, Invention};
+use crate::{ControlKind, ControlValue, Invention};
 
 /// What a value folds as into one alias's module (`module`, `control`):
 /// the value to write, or `None` when that module refuses it.
@@ -313,9 +314,20 @@ fn with_starting_values(
     let mut built = definition.clone();
     let mut folded = Vec::new();
     let mut exposed = Vec::new();
-    let mut write = |alias: &DevelopmentControl, value: &ControlValue| {
-        let keys_of = |module_type: &str| factory.registry.config_keys(module_type);
-        authored_document::write_control(&mut built, &alias.module, &alias.control, value, keys_of);
+    let keys_of = |module_type: &str| factory.registry.config_keys(module_type);
+    let mut write = |alias: &DevelopmentControl, value: ControlValue| {
+        // A control reads a switch written as text; a config key does not.
+        let reached = (definition.modules.iter()).find(|spec| spec.id == alias.module);
+        let is_switch = reached.is_some_and(|spec| {
+            (keys_of(&spec.module_type).iter())
+                .any(|key| key.key == alias.control && key.kind == ConfigKind::Bool)
+        });
+        let value = match is_switch {
+            true => value.coerced_to(&ControlKind::Bool),
+            false => value,
+        };
+        let (module, control) = (&alias.module, &alias.control);
+        authored_document::write_control(&mut built, module, control, &value, keys_of);
     };
     // Each entry's value: mapped when its entry maps the control.
     let handed = |alias: &DevelopmentControl, range, value: ControlValue| match value {
@@ -348,7 +360,7 @@ fn with_starting_values(
             })
             .collect();
         for (alias, value) in folds.into_iter().flatten() {
-            write(alias, &value);
+            write(alias, value);
             if folded.last() != Some(name) {
                 folded.push(name.clone());
             }
@@ -395,7 +407,7 @@ fn with_starting_values(
             .collect();
         if let Some(folds) = folds {
             for (alias, value) in folds {
-                write(alias, &value);
+                write(alias, value);
             }
             exposed.push((name.clone(), *start));
         }

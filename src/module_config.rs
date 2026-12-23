@@ -45,8 +45,11 @@ pub(crate) mod tests;
 /// was saved with a value its module ignored.
 pub(crate) fn or_warn<T>(read: Result<Option<T>, ConfigError>) -> Option<T> {
     read.unwrap_or_else(|refusal| {
-        let message = format!("{refusal}, so it is ignored");
-        warn(Warning::new(message));
+        warn(Warning {
+            message: format!("{refusal}, so it is ignored"),
+            modules: Vec::new(),
+            refused: Some(refusal.key),
+        });
         None
     })
 }
@@ -295,6 +298,22 @@ impl<'a> ConfigReader<'a> {
                     .ok_or_else(|| self.refuse(key.key, NumberRefusal::new("true or false", value)))
             })
             .transpose()
+    }
+
+    /// [`Self::boolean`], but the text `"true"` or `"false"` reads as what it
+    /// says, as a control write reads it, with a load warning. For a key
+    /// whose default does the opposite of what such text asks.
+    pub(crate) fn switch(&self, key: &ConfigKey) -> Result<Option<bool>, ConfigError> {
+        let on = match self.get(key.key).and_then(Value::as_str).map(str::trim) {
+            Some("true") => true,
+            Some("false") => false,
+            _ => return self.boolean(key),
+        };
+        warn(Warning::new(format!(
+            "{} config '{}' is text, read as {on}; write {on} without quotes",
+            self.module_type, key.key
+        )));
+        Ok(Some(on))
     }
 
     /// Reads text key `key`, or `None` when it is absent or `null`. Any value
