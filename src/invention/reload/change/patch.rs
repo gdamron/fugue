@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::invention::format::Connection;
 use crate::{ControlValue, Invention, ModuleSpec};
@@ -39,9 +39,19 @@ pub(crate) struct DocumentPatch {
     /// The document's other fields, its modules and connections empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fields: Option<Box<Invention>>,
-    /// The file the document was read from, when that changed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The file the document was read from, when that changed: null when it
+    /// was read from none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
     source: Option<Option<PathBuf>>,
+}
+
+/// Reads a stated path, null included: serde reads a null as an absent one.
+fn stated<'de, D: Deserializer<'de>>(path: D) -> Result<Option<Option<PathBuf>>, D::Error> {
+    Option::deserialize(path).map(Some)
 }
 
 impl DocumentPatch {
@@ -53,6 +63,7 @@ impl DocumentPatch {
         let Some(old) = old else {
             return Self {
                 modules: new.modules.clone(),
+                added: ids(new),
                 order: Some(ids(new)),
                 connections: Some(new.connections.clone()),
                 fields: Some(Box::new(fields_of(new))),
@@ -270,5 +281,61 @@ fn fields_of(document: &Invention) -> Invention {
         main_clock: document.main_clock.clone(),
         shown_controls: document.shown_controls.clone(),
         source_path: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(source: Option<&str>) -> Invention {
+        let json = r#"{
+            "version": "1.0.0",
+            "title": "Two",
+            "modules": [
+                { "id": "osc", "type": "oscillator", "config": { "frequency": 220.0 } },
+                { "id": "dac", "type": "dac" }
+            ],
+            "connections": [
+                { "from": "osc", "from_port": "audio", "to": "dac", "to_port": "audio" }
+            ]
+        }"#;
+        let mut document = Invention::from_json(json).unwrap();
+        document.source_path = source.map(PathBuf::from);
+        document
+    }
+
+    /// `patch` as another engine reads it.
+    fn sent(patch: DocumentPatch) -> DocumentPatch {
+        serde_json::from_str(&serde_json::to_string(&patch).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_sent_patch_clears_sets_or_leaves_the_source_path() {
+        for (old, new) in [
+            (Some("a.json"), None),
+            (None, Some("b.json")),
+            (Some("a.json"), Some("b.json")),
+            (Some("a.json"), Some("a.json")),
+        ] {
+            let new = document(new);
+            let mut patched = Some(document(old));
+            sent(DocumentPatch::between(patched.as_ref(), &new, &[])).apply(&mut patched);
+            assert_eq!(patched, Some(new));
+        }
+    }
+
+    #[test]
+    fn a_whole_document_is_made_from_nothing_or_over_another() {
+        let new = document(Some("b.json"));
+        let mut other = document(None);
+        other.modules.remove(0);
+        other.connections.clear();
+        for mut patched in [None, Some(other)] {
+            let patch = sent(DocumentPatch::between(None, &new, &[]));
+            assert!(patch.is_whole());
+            patch.apply(&mut patched);
+            assert_eq!(patched.as_ref(), Some(&new));
+        }
     }
 }
