@@ -221,6 +221,16 @@ mod plan;
 pub(crate) mod timed;
 
 #[cfg(test)]
+impl LoadedDevelopments {
+    /// These developments, with the one named `name` as an installed
+    /// package's, without installing one.
+    pub(crate) fn with_packaged(mut self, name: &str) -> Self {
+        self.0[name].home = DevelopmentHome::Package;
+        self
+    }
+}
+
+#[cfg(test)]
 mod tests;
 
 /// How a reload governs package resolution: what its document is validated

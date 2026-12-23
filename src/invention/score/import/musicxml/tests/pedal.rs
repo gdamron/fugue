@@ -146,3 +146,27 @@ fn a_pedal_mark_between_notes_refines_the_grid() {
     assert_eq!(shape(&score.cells[0]), "0 H H H");
     assert_eq!(shape(&score.pedal[0]), ". 0 H H");
 }
+
+#[test]
+fn a_pedal_that_resumes_and_discontinues_is_down_and_up() {
+    let c = note("C", 4, None, 1, "");
+    let (down, up) = (pedal("resume"), pedal("discontinue"));
+    let line = pedal("continue");
+    let (score, report) = convert(&measure(1, 4, &format!("{c}{down}{c}{line}{c}{up}{c}")));
+    assert_eq!(shape(&score.pedal[0]), ". 0 H .");
+    assert_eq!(report.pedal_events, 2, "a drawn line is no event");
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn a_pedal_type_the_lane_does_not_model_is_skipped_with_a_warning() {
+    let content = pedal("sostenuto") + &note("C", 4, None, 4, "");
+    let (score, report) = convert(&measure(1, 4, &content));
+    assert!(score.pedal.is_empty());
+    assert_eq!(report.pedal_events, 0);
+    let warning = &report.warnings[0];
+    assert!(
+        warning.contains("measure 1") && warning.contains("'sostenuto'"),
+        "{warning}"
+    );
+}

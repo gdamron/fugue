@@ -322,3 +322,7 @@ impl Recorder {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "request_log_tests.rs"]
+mod tests;

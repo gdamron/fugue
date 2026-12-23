@@ -84,3 +84,44 @@ fn a_layout_member_this_core_does_not_know_is_ignored() {
     let document = Invention::from_json(json).unwrap();
     assert_eq!(document.layout.modules["osc"], Position { x: 1.0, y: 2.0 });
 }
+
+#[test]
+fn settling_drops_each_override_that_places_nothing_and_says_why() {
+    let voice = r#"{"modules":[{"id":"osc","type":"oscillator"}],"connections":[]}"#;
+    let mut piece = Invention::from_json(&format!(
+        r#"{{"modules":[],"connections":[],"developments":[
+            {{"name":"voice","definition":{voice}}},{{"name":"mine","definition":{voice}}}]}}"#
+    ))
+    .unwrap();
+    let loaded = LoadedDevelopments::load(&piece).unwrap();
+    let loaded = loaded.with_packaged("voice");
+    let unplaced = Position {
+        x: f64::NAN,
+        y: 0.0,
+    };
+    let dropped = [
+        ("osc", at(1.0), "names no module inside a development"),
+        ("gone/osc", at(1.0), "no longer uses a development 'gone'"),
+        ("mine/osc", at(1.0), "'mine' is no longer borrowed"),
+        ("voice/vca", at(1.0), "'voice' no longer has a module 'vca'"),
+    ];
+    for (key, position, _) in &dropped {
+        piece.layout.overrides.insert(key.to_string(), *position);
+    }
+    piece.layout.overrides.insert("voice/osc".into(), at(7.0));
+
+    let mut settled = piece.settle_overrides(&loaded);
+    assert_eq!(piece.layout.overrides.len(), 1);
+    assert_eq!(piece.layout.overrides["voice/osc"], at(7.0));
+    assert_eq!(settled.len(), dropped.len());
+    for (key, _, why) in dropped {
+        let index = settled.iter().position(|drop| drop.key == key).unwrap();
+        let message = settled.remove(index).message;
+        assert!(message.contains(key) && message.contains(why), "{message}");
+    }
+
+    piece.layout.overrides.insert("voice/osc".into(), unplaced);
+    let settled = piece.settle_overrides(&loaded);
+    assert!(piece.layout.overrides.is_empty());
+    assert!(settled[0].message.contains("not finite"));
+}

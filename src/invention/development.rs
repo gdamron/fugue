@@ -127,6 +127,8 @@ pub(crate) use factory::DevelopmentFactory;
 use listing::Started;
 use retarget::{apply_reordered, InnerOrder};
 
+/// One instance of a development: its compiled graph, and the ports, exposed
+/// controls and voices it shows the graph around it as a module.
 pub(crate) struct DevelopmentModule {
     name: String,
     input_ports: Vec<&'static str>,
