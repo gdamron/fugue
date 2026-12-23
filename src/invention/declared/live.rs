@@ -6,7 +6,7 @@ use std::sync::MutexGuard;
 use super::deliver::{Target, QUEUE_FULL, SCHEDULE_UNTIMED};
 use super::options::{Checked, Queued, Write, WriteOptions, STALE};
 use super::{DeclaredSurface, RequestPort, Route};
-use crate::control_request::{ControlTarget, Request, RequestValue, When};
+use crate::control_request::{ControlTarget, Request, RequestId, RequestValue, RtValue, When};
 use crate::invention::publish::timed_write::{self, WriteTime};
 use crate::invention::publish::{
     kept_until, Authoring, CancelCause, PendingLog, PendingWrite, Publisher, Recompile,
@@ -141,28 +141,9 @@ impl DeclaredSurface {
         };
         let (source, when, ttl) = (request.source, request.when, request.ttl);
 
-        // Never kept on a graph with no clock: there the copy's hold, at a
-        // sample that never passes, would refuse every later write to the
-        // control. The edit is cancelled instead.
-        let clocked = port.settler.is_none();
-        // A timed write is never kept: the later of it and the edit plays
-        // (see `publish::timed_write`).
-        let kept = match (raw, target.authored) {
-            _ if options.time.is_some() => None,
-            (Some(raw), Some(key)) if clocked => {
-                let control = (port.module_id.as_str(), key);
-                let write = (raw, target.event, options);
-                publisher.keep_authored(control, request.target, write, &port.requests)
-            }
-            // Any other authored write (a payload, one on a graph with no
-            // clock) queued after an edit landed follows its writes too, as
-            // one kept would.
-            _ if options.authored.is_some() => publisher.timed_landed().map(|id| (id, None)),
-            _ => None,
-        };
-        let (safe, kept) = kept.map_or((None, None), |(safe, kept)| (Some(safe), kept));
+        let (safe, kept) = keep(port, publisher, target, (request.target, raw), options);
         let submitted = match &kept {
-            Some(kept) => port.requests.submit_as(kept.write, request),
+            Some((_, id)) => port.requests.submit_as(*id, request),
             None => port.requests.submit(request),
         };
         let Ok(id) = submitted else {
@@ -170,8 +151,8 @@ impl DeclaredSurface {
             // for this write too. A write not made is not to play: its copy,
             // waiting on it, is refused at the drain's next segment start,
             // and the edit is left alone.
-            if let Some(kept) = kept {
-                port.requests.cancelled(kept.write);
+            if let Some((_, id)) = kept {
+                port.requests.cancelled(id);
             }
             return Err(QUEUE_FULL.into());
         };
@@ -200,18 +181,9 @@ impl DeclaredSurface {
                     ..authoring.clone()
                 }),
             };
-            // The copy applying, too, is this write's, though only the write
-            // is announced: the copy is the edit's.
-            if let Some(kept) = kept {
-                let copy = PendingWrite {
-                    when: safe.map_or(when, |edit| kept_until(edit, id)),
-                    announced: false,
-                    awaited: false,
-                    ..write.clone()
-                };
-                pending.submitted(kept.copy, copy);
-            }
-            pending.submitted(id, write);
+            let copy = safe.zip(kept);
+            let copy = copy.map(|(edit, (copy, _))| (copy, kept_until(edit, id)));
+            record_pending(&mut pending, id, write, copy);
         }
         Ok(Queued {
             safe,
@@ -219,6 +191,62 @@ impl DeclaredSurface {
             ..Queued::default()
         })
     }
+}
+
+/// Keeps a copy of the write of `raw` to `place` over a waiting timed edit
+/// that writes its control too. Returns the edit the write is safe from, if
+/// any (one it was kept over, or one that landed before it), and the id its
+/// copy was submitted as with the one it must be.
+fn keep(
+    port: &RequestPort,
+    publisher: &mut Publisher,
+    target: Target,
+    (place, raw): (ControlTarget, Option<RtValue>),
+    options: &WriteOptions,
+) -> (Option<RequestId>, Option<(RequestId, RequestId)>) {
+    // Never kept on a graph with no clock: there the copy's hold, at a
+    // sample that never passes, would refuse every later write to the
+    // control. The edit is cancelled instead.
+    let clocked = port.settler.is_none();
+    let kept = match (raw, target.authored) {
+        // A timed write is never kept: the later of it and the edit plays
+        // (see `publish::timed_write`).
+        _ if options.time.is_some() => None,
+        (Some(raw), Some(key)) if clocked => {
+            let control = (port.module_id.as_str(), key);
+            let write = (raw, target.event, options);
+            publisher.keep_authored(control, place, write, &port.requests)
+        }
+        // Any other authored write (a payload, one on a graph with no
+        // clock) queued after an edit landed follows its writes too, as
+        // one kept would.
+        _ if options.authored.is_some() => publisher.timed_landed().map(|id| (id, None)),
+        _ => None,
+    };
+    kept.map_or((None, None), |(safe, kept)| {
+        (Some(safe), kept.map(|kept| (kept.copy, kept.write)))
+    })
+}
+
+/// Records `write`, submitted as `id`, pending with its copy, given as its
+/// id and when it applies. The copy applying, too, is this write's, though
+/// only the write is announced: the copy is the edit's.
+fn record_pending(
+    pending: &mut PendingLog,
+    id: RequestId,
+    write: PendingWrite,
+    copy: Option<(RequestId, When)>,
+) {
+    if let Some((copy, when)) = copy {
+        let copied = PendingWrite {
+            when,
+            announced: false,
+            awaited: false,
+            ..write.clone()
+        };
+        pending.submitted(copy, copied);
+    }
+    pending.submitted(id, write);
 }
 
 /// Refuses a schedule write built against a graph that has changed since, or
