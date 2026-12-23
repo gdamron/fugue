@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, MutexGuard};
 
+use super::publisher::Published;
 #[cfg(test)]
 use super::tests;
 use super::{
@@ -109,106 +110,94 @@ impl LiveGraph {
         result
     }
 
-    /// Publishes `prepared` and commits the mirrors under `publisher`. A
-    /// stale change is refused before the empty-change shortcut, so a caller
-    /// never commits work planned against a topology that has moved.
-    /// Whatever the change or the publication leaves to free is dropped
-    /// after the guard is released.
+    /// Publishes `prepared` and commits the mirrors under `publisher`, then
+    /// releases it. A refused change, and the `retain` it never ran, drop
+    /// after that.
+    fn commit_locked(
+        &self,
+        mut publisher: MutexGuard<'_, Publisher>,
+        prepared: PreparedChange,
+        mut retain: Option<impl FnOnce(&mut RuntimeState)>,
+    ) -> Result<Committed, GraphCommandError> {
+        let publishes = !prepared.is_empty();
+        let result = self.commit_under(&mut publisher, prepared, &mut retain);
+        drop(publisher);
+        let committed = result.map_err(|refused| refused.error)?;
+        #[cfg(test)]
+        tests::after_commit();
+        if publishes {
+            self.settle();
+        }
+        Ok(committed)
+    }
+
+    /// Everything [`Self::commit_locked`] does under `publisher`. A stale
+    /// change is refused before the empty-change shortcut, so a caller
+    /// never commits work planned against a topology that has moved. A
+    /// refused change comes back whole, for the caller to drop off the lock.
     ///
     /// A change with `retain` records a document of its own: even empty, it
     /// cancels a timed edit waiting, whose document would replace it as it
     /// is adopted (`TopologyMoved`, nothing changed, when that edit landed
     /// meanwhile). An empty change without, such as removing a module that
     /// is not there, changes nothing and cancels nothing.
-    fn commit_locked(
+    #[allow(clippy::result_large_err)] // as `Publisher::publish`
+    fn commit_under(
         &self,
-        mut publisher: MutexGuard<'_, Publisher>,
+        publisher: &mut Publisher,
         mut prepared: PreparedChange,
-        retain: Option<impl FnOnce(&mut RuntimeState)>,
-    ) -> Result<Committed, GraphCommandError> {
+        retain: &mut Option<impl FnOnce(&mut RuntimeState)>,
+    ) -> Result<Committed, Refused> {
+        let moved = |change| {
+            Err(Refused {
+                error: GraphCommandError::TopologyMoved,
+                change,
+            })
+        };
         if prepared.base_generation != publisher.generation() {
-            drop(publisher);
-            drop(prepared);
-            return Err(GraphCommandError::TopologyMoved);
+            return moved(prepared);
         }
         // The authored writes recorded since the change was planned (taken
         // just now, as the publisher was locked, or before), which its
         // document lacks: recorded again on top of it.
         let Some(since) = authored::Since::of(&prepared, &self.state) else {
-            drop(publisher);
-            drop(prepared);
-            return Err(GraphCommandError::TopologyMoved);
+            return moved(prepared);
         };
         let writes = std::mem::take(&mut prepared.writes);
         // Every commit counts, even one that publishes nothing (a reload or
         // an edit batch that only writes controls): conservative. Under the
         // publisher, as a write records itself (publisher, then the log).
         PendingLog::lock(&self.pending).edited();
-        if prepared.is_empty() {
-            let Some(retain) = retain else {
-                drop(publisher);
-                return Ok(Committed::default());
-            };
-            if !publisher.cancel_timed(|| CancelCause::Commit) {
-                drop(publisher);
-                drop(prepared);
-                return Err(GraphCommandError::TopologyMoved);
-            }
-            let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
-            retain(&mut self.state.lock().unwrap());
-            since.rebase(&self.state, (&[], &writes));
-            fence.close(
-                (&self.pending, &self.state),
-                (&[], &writes),
-                (&mut VecDeque::new(), None),
-            );
-            let contested = self.contested(&[], &writes);
-            drop(publisher);
-            #[cfg(test)]
-            tests::after_commit();
-            return Ok(Committed {
-                contested,
-                ..Committed::default()
-            });
-        }
-        if self.reclaimer.backlogged(&publisher) {
-            drop(publisher);
-            drop(prepared);
-            return Err(GraphCommandError::QueueFull);
-        }
-        // Under the publisher, where a schedule write records itself, so
-        // each survivor re-resolves the schedule it will be playing.
-        let written = match rebind::pack(&mut prepared) {
-            Ok(packed) => packed.written,
-            Err(error) => {
-                drop(publisher);
-                drop(prepared);
-                return Err(error);
-            }
+
+        let published = if !prepared.is_empty() {
+            Some(self.publish_packed(publisher, prepared)?)
+        } else if retain.is_none() {
+            return Ok(Committed::default());
+        } else if !publisher.cancel_timed(|| CancelCause::Commit) {
+            return moved(prepared);
+        } else {
+            None
         };
-        let published = match publisher.publish(prepared) {
-            Ok(published) => published,
-            Err(Refused { error, change }) => {
-                drop(publisher);
-                drop(change);
-                return Err(error);
-            }
-        };
-        for schedule in written {
-            schedule.record();
-        }
-        let retain = |state: &mut RuntimeState| {
-            if let Some(retain) = retain {
+
+        // Opened before the document changes and closed after: the authored
+        // writes not yet recorded that the change replaced are forgotten.
+        let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
+        let mut retain = |state: &mut RuntimeState| {
+            if let Some(retain) = retain.take() {
                 retain(state);
             }
         };
-        // Authored writes not yet recorded that the change replaced are
-        // forgotten (see `authored::Fence`).
-        let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
-        let port = self.port();
-        let route = |id: &str| port.to(id);
-        let mut committed =
-            (self.mirrors()).commit(publisher.mirror(), published, route, false, retain);
+        let mut committed = match published {
+            Some(published) => {
+                let port = self.port();
+                let route = |id: &str| port.to(id);
+                (self.mirrors()).commit(publisher.mirror(), published, route, false, retain)
+            }
+            None => {
+                retain(&mut self.state.lock().unwrap());
+                Committed::default()
+            }
+        };
         let discarded = committed.discarded();
         since.rebase(&self.state, (&discarded, &writes));
         fence.close(
@@ -217,10 +206,32 @@ impl LiveGraph {
             (&mut VecDeque::new(), None),
         );
         committed.contested = self.contested(&discarded, &writes);
-        drop(publisher);
-        #[cfg(test)]
-        tests::after_commit();
-        self.settle();
         Ok(committed)
+    }
+
+    /// Publishes `prepared`, a change that edits something, with the
+    /// schedules it re-resolves for surviving schedulers packed in, and
+    /// records those once it has. Under the publisher, where a schedule
+    /// write records itself, so each survivor re-resolves the schedule it
+    /// will be playing.
+    #[allow(clippy::result_large_err)] // as `Publisher::publish`
+    fn publish_packed(
+        &self,
+        publisher: &mut Publisher,
+        mut prepared: PreparedChange,
+    ) -> Result<Published, Refused> {
+        let refuse = |error, change| Err(Refused { error, change });
+        if self.reclaimer.backlogged(publisher) {
+            return refuse(GraphCommandError::QueueFull, prepared);
+        }
+        let packed = match rebind::pack(&mut prepared) {
+            Ok(packed) => packed,
+            Err(error) => return refuse(error, prepared),
+        };
+        let published = publisher.publish(prepared)?;
+        for schedule in packed.written {
+            schedule.record();
+        }
+        Ok(published)
     }
 }
