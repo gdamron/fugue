@@ -1,21 +1,17 @@
 //! A voice that shapes its sound rests once its shapers hold nothing, and
 //! renders bit for bit as it does with resting off: a gain, a curve
 //! through (0, 0), and a compressor (follower, gain curve and gain) after
-//! the voice's vca. A curve that lifts zero keeps it awake. Shapers that hold a tail (drive, limiter) or keep time
-//! (contour), and the macro oscillator, keep their voice awake.
+//! the voice's vca. A curve that lifts zero keeps it awake. Shapers that
+//! hold a tail (drive, limiter) or keep time (contour), and the macro
+//! oscillator, keep their voice awake.
 
-use fugue::{Invention, RenderEngine};
+#[path = "support/resting.rs"]
+mod resting;
+
+use fugue::Invention;
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
-
-/// A connection written `module.port` to `module.port`.
-fn wire(from: &str, to: &str) -> Value {
-    let (from, from_port) = from.split_once('.').unwrap();
-    let (to, to_port) = to.split_once('.').unwrap();
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
+use resting::{assert_same, blocks_rested, render, wire};
 
 /// A sawtooth under an envelope, through `modules` wired by `wires`, and
 /// out of `out`.
@@ -92,36 +88,15 @@ fn piece(voice: Value, every: usize) -> Invention {
     Invention::from_json(&piece.to_string()).unwrap()
 }
 
-/// `seconds` of `piece`, and the blocks some voice rested through.
-fn render(piece: &Invention, resting: bool, seconds: usize) -> (Vec<f32>, usize) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(7));
-    engine.set_resting(resting);
-    engine.load_invention(piece.clone()).unwrap();
-    engine.set_block_size(BLOCK);
-    let (mut out, mut rested) = (Vec::new(), 0);
-    let mut block = [0.0f32; BLOCK * 2];
-    for _ in 0..seconds * RATE as usize / BLOCK {
-        engine.render_interleaved(&mut block).unwrap();
-        out.extend_from_slice(&block);
-        rested += usize::from(engine.resting_instances() > 0);
-    }
-    (out, rested)
-}
-
 /// Renders `voice` with resting on and off, which must match bit for bit;
 /// returns the blocks some voice rested through.
-fn identical(name: &str, voice: Value, every: usize, seconds: usize) -> usize {
+fn identical(name: &str, voice: Value, every: usize, seconds: f64) -> usize {
     let piece = piece(voice, every);
     let (off, _) = render(&piece, false, seconds);
     let (on, rested) = render(&piece, true, seconds);
     assert!(off.iter().any(|&x| x.abs() > 0.01), "{name} sounds");
-    let first = on
-        .iter()
-        .zip(&off)
-        .position(|(a, b)| a.to_bits() != b.to_bits());
-    assert_eq!(first, None, "{name} differs resting");
-    rested
+    assert_same(name, &on, &off);
+    blocks_rested(&rested)
 }
 
 #[test]
@@ -154,7 +129,7 @@ fn shapers_holding_nothing_rest_and_sound_the_same() {
         ("curve", after(curve, "value", "value")),
         ("compressor", compressor),
     ] {
-        let rested = identical(name, voice, 4, 16);
+        let rested = identical(name, voice, 4, 16.0);
         assert!(rested > 1_000, "{name} rested {rested} blocks");
     }
 }
@@ -166,7 +141,11 @@ fn a_curve_that_lifts_zero_keeps_its_voice_awake() {
     let points = json!([[-1.0, -0.5], [0.0, 0.2], [1.0, 0.5]]);
     let curve = json!({ "id": "shaper", "type": "curve", "config": { "points": points } });
     let voice = after(curve, "value", "value");
-    assert_eq!(identical("lifted curve", voice, 3, 8), 0, "it never rests");
+    assert_eq!(
+        identical("lifted curve", voice, 3, 8.0),
+        0,
+        "it never rests"
+    );
 }
 
 #[test]
@@ -191,7 +170,7 @@ fn shapers_holding_a_tail_or_keeping_time_keep_their_voice_awake() {
         ("contour", struck),
     ] {
         assert_eq!(
-            identical(name, voice, 3, 8),
+            identical(name, voice, 3, 8.0),
             0,
             "{name} keeps its voice awake"
         );
@@ -228,7 +207,7 @@ fn every_macro_oscillator_engine_keeps_its_voice_awake() {
             "vca.audio",
         );
         assert_eq!(
-            identical(engine, voice, 3, 8),
+            identical(engine, voice, 3, 8.0),
             0,
             "{engine} keeps its voice awake"
         );

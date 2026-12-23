@@ -8,38 +8,13 @@
 //! sent to the right channel, where the test reads the frame each gate
 //! rose on, and picks the tempo that lands it on the frame meant.
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+#[path = "support/resting.rs"]
+mod resting;
 
-use fugue::{Invention, RenderEngine};
+use fugue::Invention;
 use serde_json::json;
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
-
-/// A 0.3 s decaying tone, written once for the test process.
-fn tone() -> &'static str {
-    static PATH: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    let (_, path) = PATH.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tone.wav");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: RATE,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for n in 0..RATE as usize * 3 / 10 {
-            let t = n as f32 / RATE as f32;
-            let value = (t * 330.0 * std::f32::consts::TAU).sin() * (-t * 12.0).exp();
-            writer.write_sample(value * 0.5).unwrap();
-        }
-        writer.finalize().unwrap();
-        (dir, path)
-    });
-    path.to_str().unwrap()
-}
+use resting::{render, tone, BLOCK, RATE};
 
 /// Four voices of a one-shot sample player under an envelope, gated by a
 /// clock beating every `period` frames (a fraction of one, as a tempo
@@ -78,23 +53,6 @@ fn beating_every(period: f64) -> Invention {
 
 /// The voices, and the instance holding them, all resting.
 const ALL_RESTING: usize = 5;
-
-/// `seconds` of `piece`, and how many instances rested in each block.
-fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<usize>) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(7));
-    engine.set_resting(resting);
-    engine.load_invention(piece.clone()).unwrap();
-    engine.set_block_size(BLOCK);
-    let (mut out, mut rested) = (Vec::new(), Vec::new());
-    let mut block = [0.0f32; BLOCK * 2];
-    for _ in 0..(seconds * f64::from(RATE)) as usize / BLOCK {
-        engine.render_interleaved(&mut block).unwrap();
-        out.extend_from_slice(&block);
-        rested.push(engine.resting_instances());
-    }
-    (out, rested)
-}
 
 /// The frames the beat rose on, from its trace on the right channel.
 fn rising_edges(out: &[f32]) -> Vec<usize> {

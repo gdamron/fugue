@@ -15,11 +15,14 @@
 //! 1.3 s quiet. Three cycles are rendered in each case: each voice rests,
 //! is struck again, and rests twice more.
 
-use fugue::{Invention, RenderEngine};
+#[path = "support/resting.rs"]
+mod resting;
+
+use fugue::Invention;
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 128;
+use resting::{assert_same, block_at, engine, render_with, wire, RATE};
+
 const CYCLES: usize = 3;
 
 /// The cycle of the modal and string models, in seconds.
@@ -27,13 +30,6 @@ const SHORT: f64 = 4.0;
 
 /// The four voices and the instance holding them, all resting.
 const ALL_RESTING: usize = 5;
-
-/// A connection written `module.port` to `module.port`.
-fn wire(from: &str, to: &str) -> Value {
-    let (from, from_port) = from.split_once('.').unwrap();
-    let (to, to_port) = to.split_once('.').unwrap();
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
 
 /// How a resonator is struck.
 #[derive(Clone, Copy)]
@@ -103,39 +99,21 @@ fn piece(voice: Value, cycle: f64) -> Invention {
     Invention::from_json(&piece.to_string()).unwrap()
 }
 
-/// `seconds` of `piece`, and how many instances rested after each block.
-fn render(piece: &Invention, resting: bool, seconds: f64) -> (Vec<f32>, Vec<usize>) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(7));
-    engine.set_resting(resting);
-    // Resting alone plays bit for bit; retiring a tail does not (see
-    // tests/retiring_*).
-    engine.set_retiring(false);
-    engine.load_invention(piece.clone()).unwrap();
-    engine.set_block_size(BLOCK);
-    let (mut out, mut rested) = (Vec::new(), Vec::new());
-    let mut block = [0.0f32; BLOCK * 2];
-    for _ in 0..block_at(seconds) {
-        engine.render_interleaved(&mut block).unwrap();
-        out.extend_from_slice(&block);
-        rested.push(engine.resting_instances());
-    }
-    (out, rested)
-}
-
-/// The block index at `seconds`.
-fn block_at(seconds: f64) -> usize {
-    (seconds * f64::from(RATE)) as usize / BLOCK
-}
-
 /// `voice` sounds after each burst, falls silent by itself before the
 /// next, rests through the quiet at the end of every cycle, and renders
 /// bit for bit as it does with resting off.
 fn rests_between_strikes(name: &str, voice: Value, cycle: f64) {
     let seconds = cycle * CYCLES as f64;
     let piece = piece(voice, cycle);
-    let (off, _) = render(&piece, false, seconds);
-    let (on, rested) = render(&piece, true, seconds);
+    let render = |resting| {
+        let mut engine = engine();
+        engine.set_resting(resting);
+        // Retiring an inaudible tail is not bit for bit.
+        engine.set_retiring(false);
+        render_with(engine, &piece, seconds)
+    };
+    let (off, _) = render(false);
+    let (on, rested) = render(true);
     let left: Vec<f32> = off.iter().step_by(2).copied().collect();
     let frame = |t: f64| (t * f64::from(RATE)) as usize;
     for n in 0..CYCLES {
@@ -150,11 +128,7 @@ fn rests_between_strikes(name: &str, voice: Value, cycle: f64) {
             "{name} falls silent by itself in cycle {n}"
         );
     }
-    let first = on
-        .iter()
-        .zip(&off)
-        .position(|(a, b)| a.to_bits() != b.to_bits());
-    assert_eq!(first, None, "{name} differs resting");
+    assert_same(name, &on, &off);
     for n in 0..CYCLES {
         let start = n as f64 * cycle;
         let quiet = block_at(start + cycle - 1.3)..block_at(start + cycle - 0.2);

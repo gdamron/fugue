@@ -216,8 +216,8 @@ fn schedule_can_be_replaced_during_playback() {
     engine.load_json(SCHEDULED_CUT_INVENTION).unwrap();
     engine.set_block_size(1);
 
-    // Replace the configured schedule (cut at step 2) before it fires: the
-    // new schedule restores full level at step 1 and cuts at step 4 instead.
+    // Replace the configured cut at step 2, before it fires, with one at
+    // step 4.
     engine
         .set_control(
             "sched",
@@ -233,7 +233,7 @@ fn schedule_can_be_replaced_during_playback() {
     let output = render_frames(&mut engine, frames_past_cut(step_4_edge));
     assert!(
         output[STEP_2_EDGE] > 0.1,
-        "the replaced schedule no longer cuts at step 2"
+        "the replaced schedule does not cut at step 2"
     );
     assert_cut_lands_on(&output, step_4_edge);
 
@@ -253,18 +253,14 @@ fn schedule_can_be_replaced_during_playback() {
 
 #[test]
 fn schedules_splice_in_via_assets() {
-    let dir = std::env::temp_dir().join(format!(
-        "fugue-control-scheduler-asset-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let schedule_path = dir.join("dynamics.json");
+    let dir = tempfile::tempdir().unwrap();
+    let schedule_path = dir.path().join("dynamics.json");
     std::fs::write(
         &schedule_path,
         r#"[{ "at_step": 2, "module": "mixer", "control": "level.0", "value": 0.0 }]"#,
     )
     .unwrap();
-    let invention_path = dir.join("invention.json");
+    let invention_path = dir.path().join("invention.json");
     std::fs::write(
         &invention_path,
         r#"{
@@ -298,8 +294,6 @@ fn schedules_splice_in_via_assets() {
     let output = render_frames(&mut engine, frames_past_cut(STEP_2_EDGE));
     assert!(output[140] > 0.1, "spliced schedule leaves step 1 audible");
     assert_cut_lands_on(&output, STEP_2_EDGE);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

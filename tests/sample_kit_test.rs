@@ -2,34 +2,16 @@
 //! loaded through the same builder the live daemon uses, a clock's beat
 //! plays a kit slot, and the mixed audio reaches the DAC.
 
-use fugue::RenderEngine;
-use std::path::PathBuf;
+#[path = "support/wav.rs"]
+mod wav;
 
-fn temp_wav(level: f32, frames: usize) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("fugue-kit-e2e-{nanos}-{level}.wav"));
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer
-            .write_sample((level * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path
-}
+use fugue::RenderEngine;
 
 #[test]
 fn clock_beat_plays_kit_slot_through_graph() {
-    let kick = temp_wav(0.5, 256);
+    let dir = tempfile::tempdir().unwrap();
+    let kick = dir.path().join("kick.wav");
+    wav::write(&kick, std::iter::repeat_n(0.5, 256));
     let json = format!(
         r#"{{
             "version": "1.0.0",
@@ -61,6 +43,4 @@ fn clock_beat_plays_kit_slot_through_graph() {
         (peak - 0.5).abs() < 2e-3,
         "expected the kit's 0.5-level sample in the render, peak was {peak}"
     );
-
-    let _ = std::fs::remove_file(kick);
 }
