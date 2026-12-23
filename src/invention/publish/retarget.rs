@@ -27,12 +27,11 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 
-use super::change::SurfaceMap;
+use super::change::{scheduler_controls, SurfaceMap};
 use super::{PendingLog, PreparedChange, Publisher, Reclaimer, Refused};
 use crate::control_request::{ControlIndex, RequestSender};
 use crate::invention::graph::Handover;
 use crate::modules::control_scheduler::Rebind;
-use crate::modules::ControlSchedulerControls;
 use crate::payload::Payload;
 
 /// What a declared surface's live writes recompile the topology with.
@@ -132,9 +131,7 @@ impl Retarget {
 fn hand_unsettled(prepared: &mut PreparedChange, id: &str) -> Option<()> {
     let publication = prepared.publication.as_mut()?;
     for (other, surface) in &prepared.surfaces {
-        let any = surface.as_any();
-        let controls = any.and_then(|any| any.downcast_ref::<ControlSchedulerControls>());
-        let Some(controls) = controls.filter(|_| other != id) else {
+        let Some(controls) = scheduler_controls(surface).filter(|_| other != id) else {
             continue;
         };
         let Some(rebind) = controls
