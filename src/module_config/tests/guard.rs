@@ -2,7 +2,6 @@
 //! accessors: those default a float-spelled integer (`72.0`) and narrow
 //! with `as`, which the reader exists to stop.
 
-use super::registry::NOT_YET_MIGRATED;
 use std::path::Path;
 
 /// Module directories that may still call the raw accessors.
@@ -67,7 +66,7 @@ fn modules_read_config_numbers_only_through_the_reader() {
         let path = entry.unwrap().path();
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let allowed = ALLOWED.iter().any(|(dir, _)| *dir == name);
-        if !allowed && !NOT_YET_MIGRATED.contains(&name.as_str()) {
+        if !allowed {
             scan(&path, &mut found);
         }
     }

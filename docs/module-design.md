@@ -100,10 +100,7 @@ module can then guess the names of the next one.
   warning and the guest still loads. Guests are built outside this repository,
   so refusing one would break music that worked yesterday.
 
-Built-in types have no exceptions today.
-[`exceptions.rs`](../src/interface_naming/tests/exceptions.rs) is empty, its
-length can never grow past its ceiling, and a row that excuses nothing fails
-the guard. A broken rule is fixed by renaming, never by adding a row.
+There are no exceptions: a broken rule is fixed by renaming.
 
 ### Spelling
 
