@@ -343,11 +343,13 @@ impl Module for WasmModule {
         if self.failed {
             return Ok(());
         }
-        let (result,) = self
-            .set_input
-            .call(&mut self.store, (port, value))
-            .map_err(|e| e.to_string())?;
-        result
+        match self.set_input.call(&mut self.store, (port, value)) {
+            Ok((result,)) => result,
+            Err(error) => {
+                self.fail("set-input", Reason::Trap(error));
+                Ok(())
+            }
+        }
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
@@ -367,7 +369,9 @@ impl Module for WasmModule {
             return;
         }
         if let Some(func) = &self.set_input_connected {
-            let _ = func.call(&mut self.store, (index as u32, connected));
+            if let Err(error) = func.call(&mut self.store, (index as u32, connected)) {
+                self.fail("set-input-connected", Reason::Trap(error));
+            }
         }
     }
 
@@ -381,11 +385,13 @@ impl Module for WasmModule {
         if self.failed {
             return Ok(());
         }
-        let (result,) = self
-            .set_control
-            .call(&mut self.store, (key, value))
-            .map_err(|e| e.to_string())?;
-        result
+        match self.set_control.call(&mut self.store, (key, value)) {
+            Ok((result,)) => result,
+            Err(error) => {
+                self.fail("set-control", Reason::Trap(error));
+                Ok(())
+            }
+        }
     }
 }
 
@@ -454,8 +460,8 @@ pub(crate) mod fixture;
 
 #[cfg(test)]
 impl WasmModule {
-    /// Leaves the guest no fuel, so its next call traps.
-    pub(crate) fn run_out_of_fuel(&mut self) {
-        self.store.set_fuel(0).expect("fuel is enabled");
+    /// Leaves the guest `fuel` to spend; it traps once that runs out.
+    pub(crate) fn leave_fuel(&mut self, fuel: u64) {
+        self.store.set_fuel(fuel).expect("fuel is enabled");
     }
 }
