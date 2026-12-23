@@ -6,6 +6,7 @@ use super::controls::{string_config, whole};
 use crate::module_workers::Stopped;
 
 mod command;
+mod watched;
 
 use command::{command_available, run_command};
 

@@ -1,10 +1,11 @@
 //! Local commands run to their end, or killed.
 
 use std::io::{self, ErrorKind, Read, Write};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::watched::Watched;
 use crate::http::{MAX_TEXT_BODY_BYTES, REPLY_TIMEOUT};
 use crate::module_workers::Stopped;
 
@@ -36,14 +37,13 @@ pub(super) fn command_available(command: &str, stopped: &Stopped) -> Result<bool
 /// Whether `command` exits with success in time. Nothing reads what it
 /// prints, so nothing waits for what it leaves running.
 fn exits_well(command: &str, args: &[&str], stopped: &Stopped) -> bool {
-    let child = own_group(command)
-        .args(args)
+    let mut probe = Command::new(command);
+    (probe.args(args))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    child.is_ok_and(|mut child| {
-        let ended = wait(command, &mut child, VERSION_TIMEOUT, stopped, || true);
+        .stderr(Stdio::null());
+    Watched::start(&mut probe).is_ok_and(|mut probe| {
+        let ended = wait(command, &mut probe, VERSION_TIMEOUT, stopped, || true);
         ended.is_ok_and(|status| status.success())
     })
 }
@@ -59,13 +59,14 @@ fn run_within(
         Some(_) => Stdio::piped(),
         None => Stdio::null(),
     };
-    let mut child = own_group(command)
-        .args(args)
+    let mut program = Command::new(command);
+    (program.args(args))
         .stdin(stdin)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut watched = Watched::start(&mut program)
         .map_err(|err| format!("failed to spawn '{command}': {err}"))?;
+    let child = &mut watched.child;
 
     // Each pipe has a thread: a command that answers as it reads would
     // otherwise fill one and stop reading the other. A killed command's are
@@ -80,7 +81,7 @@ fn run_within(
     let stderr = read_all(child.stderr.take());
 
     let piped = || written.is_finished() && stdout.is_finished() && stderr.is_finished();
-    let status = wait(command, &mut child, limit, stopped, piped)?;
+    let status = wait(command, &mut watched, limit, stopped, piped)?;
 
     let failed = |err| format!("failed to read from '{command}': {err}");
     let stdout = joined(stdout).map_err(failed)?;
@@ -98,28 +99,18 @@ fn run_within(
     }
 }
 
-/// `command` in a process group of its own where there are any, so that
-/// [`kill`] reaches the programs it starts.
-fn own_group(command: &str) -> Command {
-    #[allow(unused_mut)]
-    let mut command = Command::new(command);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    command
-}
-
-/// Waits for `child` to exit and `piped` to hold, or kills it at `limit` or
+/// Waits for `watched` to exit and `piped` to hold, or kills it at `limit` or
 /// once `stopped` is set.
 fn wait(
     command: &str,
-    child: &mut Child,
+    watched: &mut Watched,
     limit: Duration,
     stopped: &Stopped,
     piped: impl Fn() -> bool,
 ) -> Result<ExitStatus, String> {
     let deadline = Instant::now() + limit;
     let refusal = loop {
-        match child.try_wait() {
+        match watched.child.try_wait() {
             Ok(Some(status)) if piped() => return Ok(status),
             Ok(_) => {}
             Err(err) => break format!("failed to wait for '{command}': {err}"),
@@ -132,21 +123,8 @@ fn wait(
         }
         thread::sleep(Duration::from_millis(10));
     };
-    kill(child);
+    watched.kill();
     Err(refusal)
-}
-
-/// Kills `child` and, on Unix, every program in its group.
-fn kill(child: &mut Child) {
-    // A group keeps its id while any program is in it, so this reaches what
-    // `child` started even once `child` has exited.
-    // SAFETY: `killpg` only sends a signal.
-    #[cfg(unix)]
-    unsafe {
-        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Reads `pipe` to its end on a thread, failing past
@@ -177,7 +155,8 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::test_support::{wait_until, WAIT_TIMEOUT};
+    use crate::test_support::program::{Program, START_SLEEP};
+    use crate::test_support::WAIT_TIMEOUT;
 
     fn run(command: &str, args: &[&str], payload: &str, limit: Duration) -> Result<String, String> {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
@@ -228,32 +207,29 @@ mod tests {
     fn stopping_a_command_kills_what_it_started() {
         let files = tempfile::tempdir().unwrap();
         let ready = files.path().join("ready");
-        // The program under `sh` says its id in one step, so none is read cut
-        // short.
-        let script = r#"sleep 600 & echo $! > "$0.part"; mv "$0.part" "$0"; wait"#;
-        let args = ["-c", script, ready.to_str().unwrap()].map(str::to_string);
+        let script = format!("{START_SLEEP} wait");
+        let args = ["-c", &script, ready.to_str().unwrap()].map(str::to_string);
         let stopped = Stopped::default();
         let stop = stopped.clone();
         let (answering, answer) = mpsc::channel();
         thread::spawn(move || answering.send(run_command("sh", &args, None, &stopped)));
-        assert!(wait_until(|| ready.exists()), "`sh` never started");
+        let started = Program::written_to(&ready);
         stop.set();
         assert_eq!(
             answer.recv_timeout(WAIT_TIMEOUT),
             Ok(Err("sh was stopped".to_string()))
         );
-        let started: libc::pid_t = (std::fs::read_to_string(&ready).unwrap().trim())
-            .parse()
-            .unwrap();
-        // SAFETY: signal 0 only asks whether the program is there.
-        let gone = || unsafe { libc::kill(started, 0) } != 0;
-        assert!(wait_until(gone), "the program under `sh` still runs");
+        assert!(started.ends(), "the program under `sh` still runs");
     }
 
     #[test]
     fn a_version_probe_does_not_wait_for_what_it_leaves_running() {
+        let files = tempfile::tempdir().unwrap();
+        let ready = files.path().join("ready");
         let running = Stopped::default();
-        assert!(exits_well("sh", &["-c", "sleep 30 & exit 0"], &running));
+        let args = ["-c", START_SLEEP, ready.to_str().unwrap()];
+        assert!(exits_well("sh", &args, &running));
+        assert!(Program::written_to(&ready).is_running());
         assert!(!exits_well("sh", &["-c", "exit 1"], &running));
         assert_eq!(
             command_available("fugue-no-such-command", &running),

@@ -16,6 +16,8 @@ pub mod agents;
 #[cfg(test)]
 mod alloc_counter;
 pub(crate) mod audio_thread;
+#[cfg(not(target_arch = "wasm32"))]
+mod child_process;
 pub(crate) mod control_request;
 pub mod dsp;
 #[cfg(test)]
