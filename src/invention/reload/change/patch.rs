@@ -287,6 +287,7 @@ fn fields_of(document: &Invention) -> Invention {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn document(source: Option<&str>) -> Invention {
         let json = r#"{
@@ -336,6 +337,56 @@ mod tests {
             assert!(patch.is_whole());
             patch.apply(&mut patched);
             assert_eq!(patched.as_ref(), Some(&new));
+        }
+    }
+
+    /// Oscillators `modules` and a dac, each wired to it as `wires` lists.
+    fn oscillators(modules: &[&str], wires: &[&str]) -> Invention {
+        let modules = modules
+            .iter()
+            .map(|id| json!({ "id": id, "type": "oscillator" }));
+        let dac = json!({ "id": "dac", "type": "dac" });
+        let wires = wires.iter().map(
+            |from| json!({ "from": from, "from_port": "audio", "to": "dac", "to_port": "audio" }),
+        );
+        let document = json!({
+            "version": "1.0.0",
+            "modules": modules.chain([dac]).collect::<Vec<_>>(),
+            "connections": wires.collect::<Vec<_>>()
+        });
+        Invention::from_json(&document.to_string()).unwrap()
+    }
+
+    /// Each edit, sent and applied, makes the new document, and names an
+    /// order or carries the connections whole only when it has to.
+    #[test]
+    fn a_sent_patch_keeps_the_order_of_modules_and_wires() {
+        let old = oscillators(&["a", "b", "c"], &["a", "b", "c"]);
+        for (modules, wires, orders, rewires) in [
+            // A wire or a module removed, or wires added after those kept.
+            (&["a", "b", "c"][..], &["a", "c"][..], false, false),
+            (&["a", "c"], &["a", "c"], false, false),
+            (&["a", "b", "c"], &["a", "c", "b"], false, true),
+            // Modules reordered.
+            (&["c", "a", "b"], &["a", "b", "c"], true, false),
+            // A module added between two others, and its wire too.
+            (
+                &["a", "new", "b", "c"],
+                &["a", "b", "c", "new"],
+                true,
+                false,
+            ),
+            (&["a", "new", "b", "c"], &["a", "new", "b", "c"], true, true),
+            // One gone, one new, the rest reordered.
+            (&["c", "new", "a"], &["new", "c"], true, true),
+        ] {
+            let new = oscillators(modules, wires);
+            let patch = sent(DocumentPatch::between(Some(&old), &new, &[]));
+            assert_eq!(patch.order.is_some(), orders, "{modules:?}");
+            assert_eq!(patch.connections.is_some(), rewires, "{wires:?}");
+            let mut patched = Some(old.clone());
+            patch.apply(&mut patched);
+            assert_eq!(patched, Some(new));
         }
     }
 }

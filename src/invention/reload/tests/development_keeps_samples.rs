@@ -5,29 +5,16 @@
 //! modules hold.
 
 use super::development_keeps::{peak, voiced};
+use super::sample_levels::constant_wav;
 use super::*;
 use crate::invention::manual_backend::start_manual;
 use crate::ControlWriteIntent;
 use serde_json::{json, Value};
 
-/// A wav file of 4800 frames, every one `value`, its name its `test`'s.
-fn constant_wav(test: &str, value: f32) -> String {
-    let name = format!("fugue-keeps-{}-{test}-{value}.wav", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..4800 {
-        writer
-            .write_sample((value * f32::from(i16::MAX)) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path.to_string_lossy().into_owned()
+/// Files in `dir` whose every sample is 0.5, and is -0.5.
+fn up_and_down(dir: &tempfile::TempDir) -> (String, String) {
+    let level = |level| constant_wav(dir.path(), level, 4_800);
+    (level(0.5), level(-0.5))
 }
 
 /// A development looping the sample at `asset`, beside `spares` lfos wired
@@ -48,7 +35,8 @@ fn sampler(asset: &str, spares: usize) -> Value {
 
 #[test]
 fn a_sample_written_since_is_not_kept_past_an_edit() {
-    let (up, down) = (constant_wav("written", 0.5), constant_wav("written", -0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let (up, down) = up_and_down(&dir);
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&sampler(&up, 1), json!({})))
         .unwrap();
@@ -82,21 +70,16 @@ fn a_sample_written_since_is_not_kept_past_an_edit() {
     );
     pump.render(100);
     assert!(mean(pump.render(10)) > 0.25, "the document's sample plays");
-    for path in [up, down] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
 fn a_sample_name_shared_by_two_players_keeps_neither_past_an_edit() {
-    let (up, down) = (constant_wav("shared", 0.5), constant_wav("shared", -0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let (up, down) = up_and_down(&dir);
     let shared = |spares: usize| voiced(&two_players(&up, &down, spares), json!({}));
     // The other player's sample written to both: the name reads it still.
     let heard = written_then_edited(shared(1), &down, shared(2));
     assert!(heard > 0.25, "the document's sample plays, not {heard}");
-    for path in [up, down] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 /// A development of two players under one sample name, looping `first`
@@ -141,7 +124,8 @@ fn written_then_edited(piece: Invention, second: &str, edited: Invention) -> f32
 
 #[test]
 fn a_sample_name_shared_inside_a_nested_development_keeps_it_from_being_kept() {
-    let (up, down) = (constant_wav("nested", 0.5), constant_wav("nested", -0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let (up, down) = up_and_down(&dir);
     // The players' development nested in one exposing their name as one.
     let outer = |spares: usize| {
         let mut modules = vec![json!({ "id": "layers", "type": "layers" })];
@@ -162,14 +146,12 @@ fn a_sample_name_shared_inside_a_nested_development_keeps_it_from_being_kept() {
         voiced(&outer(2), json!({})),
     );
     assert!(heard > 0.25, "the document's sample plays, not {heard}");
-    for path in [up, down] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
 fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
-    let (up, down) = (constant_wav("nothing", 0.5), constant_wav("nothing", -0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let (up, down) = up_and_down(&dir);
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&sampler(&up, 0), json!({})))
         .unwrap();
@@ -184,14 +166,12 @@ fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
     // Once the old instance has glided out.
     pump.render(crate::invention::manual_backend::COME_IN);
     assert_eq!(peak(&pump.render(20)), 0.0, "nothing plays until `play`");
-    for path in [up, down] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
 fn two_names_for_one_player_keep_it_playing_through_an_edit() {
-    let up = constant_wav("aliases", 0.5);
+    let dir = tempfile::tempdir().unwrap();
+    let (up, _) = up_and_down(&dir);
     let named_twice = |spares: usize| {
         let mut definition = sampler(&up, spares);
         definition["controls"].as_array_mut().unwrap().push(json!({
@@ -210,12 +190,12 @@ fn two_names_for_one_player_keep_it_playing_through_an_edit() {
     let heard = pump.render(20);
     let mean = heard.iter().sum::<f32>() / heard.len() as f32;
     assert!(mean > 0.25, "the loop plays on, at {mean}");
-    let _ = std::fs::remove_file(up);
 }
 
 #[test]
 fn voices_ringing_out_a_sample_written_since_fade_at_an_edit() {
-    let (up, down) = (constant_wav("leaving", 0.5), constant_wav("leaving", -0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let (up, down) = up_and_down(&dir);
     let mut voice = sampler(&up, 0);
     voice["inputs"] = json!([{ "name": "gate", "to": "player", "to_port": "play" }]);
     let pool = |config: Value| voiced(&voice, config);
@@ -258,9 +238,6 @@ fn voices_ringing_out_a_sample_written_since_fade_at_an_edit() {
     let heard = pump.render(10);
     let mean = heard.iter().sum::<f32>() / heard.len() as f32;
     assert!(mean > -0.05, "the written sample rings on, at {mean}");
-    for path in [up, down] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
