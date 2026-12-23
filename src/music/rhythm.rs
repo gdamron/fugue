@@ -14,7 +14,11 @@ pub struct Rat {
 }
 
 impl Rat {
-    /// Creates a reduced rational. `den` must be positive.
+    /// Creates a reduced rational.
+    ///
+    /// # Panics
+    ///
+    /// When `den` is not positive.
     pub fn new(num: i64, den: i64) -> Self {
         assert!(den > 0, "Rat denominator must be positive");
         let g = gcd_i64(num.unsigned_abs(), den.unsigned_abs()).max(1) as i64;
@@ -60,14 +64,17 @@ impl Rat {
         }
     }
 
+    /// Whether the value is 0.
     pub fn is_zero(self) -> bool {
         self.num == 0
     }
 
+    /// Whether the value is below 0.
     pub fn is_negative(self) -> bool {
         self.num < 0
     }
 
+    /// Whether the value is above 0.
     pub fn is_positive(self) -> bool {
         self.num > 0
     }
@@ -114,61 +121,47 @@ fn gcd_i64(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
+/// The named note values, by how many of them make a whole note.
+const NOTE_VALUES: [(i64, &str); 13] = [
+    (1, "whole_note"),
+    (2, "half_note"),
+    (4, "quarter_note"),
+    (8, "8th_note"),
+    (16, "16th_note"),
+    (32, "32nd_note"),
+    (64, "64th_note"),
+    (128, "128th_note"),
+    (3, "half_triplet"),
+    (6, "quarter_triplet"),
+    (12, "8th_triplet"),
+    (24, "16th_triplet"),
+    (48, "32nd_triplet"),
+];
+
 /// Names a duration (in quarter notes) as a note value, e.g. `16th_note` or
-/// `8th_triplet` — the vocabulary `fugue.score.v1` uses for `rhythm_grid`
-/// (cf. `tests/fixtures/preview_notes/bwv772.score.json`'s `32nd_note`).
+/// `8th_triplet`: the vocabulary `fugue.score.v1` uses for `rhythm_grid`.
 ///
-/// Durations that are not a unit fraction of a whole note fall back to
-/// `{num}/{den}_whole_note`.
+/// Any other duration is named as a fraction, `{num}/{den}_whole_note`.
 pub fn note_value_name(quarters: Rat) -> String {
     let whole = Rat::new(quarters.num, quarters.den * 4);
-    if whole.num == 1 {
-        match whole.den {
-            1 => return "whole_note".to_string(),
-            2 => return "half_note".to_string(),
-            4 => return "quarter_note".to_string(),
-            8 => return "8th_note".to_string(),
-            16 => return "16th_note".to_string(),
-            32 => return "32nd_note".to_string(),
-            64 => return "64th_note".to_string(),
-            128 => return "128th_note".to_string(),
-            3 => return "half_triplet".to_string(),
-            6 => return "quarter_triplet".to_string(),
-            12 => return "8th_triplet".to_string(),
-            24 => return "16th_triplet".to_string(),
-            48 => return "32nd_triplet".to_string(),
-            _ => {}
-        }
+    let named = NOTE_VALUES
+        .iter()
+        .find(|(per_whole, _)| whole == Rat::new(1, *per_whole));
+    match named {
+        Some((_, name)) => name.to_string(),
+        None => format!("{}/{}_whole_note", whole.num, whole.den),
     }
-    format!("{}/{}_whole_note", whole.num, whole.den)
 }
 
-/// Inverse of [`note_value_name`]: parses a note-value name back to a
-/// duration in quarter notes. Accepts every name `note_value_name` produces,
-/// including the `{num}/{den}_whole_note` fallback.
+/// The duration in quarter notes of a name [`note_value_name`] gives.
 pub fn note_value_from_name(name: &str) -> Option<Rat> {
-    let whole = match name {
-        "whole_note" => Rat::new(1, 1),
-        "half_note" => Rat::new(1, 2),
-        "quarter_note" => Rat::new(1, 4),
-        "8th_note" => Rat::new(1, 8),
-        "16th_note" => Rat::new(1, 16),
-        "32nd_note" => Rat::new(1, 32),
-        "64th_note" => Rat::new(1, 64),
-        "128th_note" => Rat::new(1, 128),
-        "half_triplet" => Rat::new(1, 3),
-        "quarter_triplet" => Rat::new(1, 6),
-        "8th_triplet" => Rat::new(1, 12),
-        "16th_triplet" => Rat::new(1, 24),
-        "32nd_triplet" => Rat::new(1, 48),
-        other => {
-            let fraction = other.strip_suffix("_whole_note")?;
-            let (num, den) = fraction.split_once('/')?;
-            let num = num.parse::<i64>().ok().filter(|&n| n > 0)?;
-            let den = den.parse::<i64>().ok().filter(|&d| d > 0)?;
-            Rat::new(num, den)
-        }
-    };
+    if let Some((per_whole, _)) = NOTE_VALUES.iter().find(|(_, named)| *named == name) {
+        return Some(Rat::new(4, *per_whole));
+    }
+    let (num, den) = name.strip_suffix("_whole_note")?.split_once('/')?;
+    let num = num.parse::<i64>().ok().filter(|&n| n > 0)?;
+    let den = den.parse::<i64>().ok().filter(|&d| d > 0)?;
+    let whole = Rat::new(num, den);
     Some(Rat::new(whole.num * 4, whole.den))
 }
 
@@ -200,15 +193,9 @@ mod tests {
 
     #[test]
     fn note_value_names_round_trip() {
-        for quarters in [
-            Rat::new(4, 1),
-            Rat::new(1, 1),
-            Rat::new(1, 4),
-            Rat::new(1, 8),
-            Rat::new(1, 3),
-            Rat::new(2, 3),
-            Rat::new(3, 4), // dotted eighth → fallback name
-        ] {
+        let named = NOTE_VALUES.map(|(per_whole, _)| Rat::new(4, per_whole));
+        let dotted_eighth = Rat::new(3, 4);
+        for quarters in named.into_iter().chain([dotted_eighth]) {
             let name = note_value_name(quarters);
             assert_eq!(
                 note_value_from_name(&name),

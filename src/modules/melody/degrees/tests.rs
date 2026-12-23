@@ -2,7 +2,7 @@ use super::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-/// The selection algorithm before the table, kept as a reference. Only the
+/// Weighted choice without the table, as a reference. Only the
 /// weights of the degrees in play count.
 fn reference_choose(degrees: &[i32], weights: &[f32], unit: f32) -> i32 {
     let total_weight: f32 = (0..degrees.len())
@@ -130,9 +130,6 @@ fn single_positions_clamp_as_they_are_written() {
     assert_eq!(table.set_weight(0, 11.0), 10.0);
     assert_eq!(table.set_weight(1, -1.0), 0.0);
 }
-
-// The serial orders the concurrent writers of an earlier, lock-based table
-// had to agree with: each now is just the order its requests apply in.
 
 /// An 8-degree melody, as a document might configure one.
 fn octave() -> Degrees {

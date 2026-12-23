@@ -113,6 +113,10 @@ impl Step {
     }
 
     /// Creates a new step with a note decorated by grace notes.
+    ///
+    /// # Panics
+    ///
+    /// With more than [`MAX_GRACE_NOTES`] of them.
     pub fn note_with_grace(offset: i8, grace: &[i8]) -> Self {
         Self {
             grace: GraceChain::from_slice(grace).expect("too many grace notes"),

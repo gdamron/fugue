@@ -174,7 +174,7 @@ impl ControlSchedulerControls {
     ) -> Result<(), String> {
         let _writing = self.shared.writing.lock().unwrap();
         let spec = self.shared.state.lock().unwrap().spec.clone();
-        let resolved = self.resolve(&spec, own_id, surfaces)?;
+        let resolved = resolve_schedule(&spec, own_id, surfaces)?;
         let id = self.deliver(resolved, &spec)?;
         let mut state = self.shared.state.lock().unwrap();
         state.attachment = Some(Attachment {
@@ -245,7 +245,7 @@ impl ControlSchedulerControls {
     fn resolve_attached(
         &self,
         spec: &[ScheduleEntry],
-    ) -> Result<Option<Vec<super::schedule::ResolvedEntry>>, String> {
+    ) -> Result<Option<Vec<ResolvedEntry>>, String> {
         let (own_id, directory) = {
             let state = self.shared.state.lock().unwrap();
             let Some(attachment) = state.attachment.as_ref() else {
@@ -257,26 +257,12 @@ impl ControlSchedulerControls {
             .upgrade()
             .ok_or("control_scheduler runtime is gone")?;
         let surfaces = directory.lock().unwrap();
-        self.resolve(spec, &own_id, &surfaces).map(Some)
-    }
-
-    /// Resolves `spec` against `surfaces`.
-    fn resolve(
-        &self,
-        spec: &[ScheduleEntry],
-        own_id: &str,
-        surfaces: &SurfaceMap,
-    ) -> Result<Vec<ResolvedEntry>, String> {
-        resolve_schedule(spec, own_id, surfaces)
+        resolve_schedule(spec, &own_id, &surfaces).map(Some)
     }
 
     /// Hands `resolved` to the scheduler by its surface's route, returning
     /// the id of the schedule handed on.
-    fn deliver(
-        &self,
-        resolved: Vec<super::schedule::ResolvedEntry>,
-        spec: &[ScheduleEntry],
-    ) -> Result<u64, String> {
+    fn deliver(&self, resolved: Vec<ResolvedEntry>, spec: &[ScheduleEntry]) -> Result<u64, String> {
         let schedule = ResolvedSchedule::new(resolved);
         let id = schedule.id;
         let payload = Payload::owned(Box::new(schedule));

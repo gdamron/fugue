@@ -72,7 +72,7 @@ fn test_step_grace_serde_round_trip() {
     assert_eq!(parsed.note, Some(10));
     assert_eq!(parsed.grace, step.grace);
 
-    // Steps without graces serialize exactly as before the field existed.
+    // A step without graces writes no `grace`.
     let value = serde_json::to_value(Step::note(5)).unwrap();
     assert_eq!(value, serde_json::json!({"note": 5}));
 }
@@ -161,8 +161,7 @@ fn the_pattern_control_reads_step_numbers_by_the_same_rules() {
 
 #[test]
 fn steps_refuse_unknown_fields() {
-    // A step is closed: the score format's old `amplitude` is refused rather
-    // than silently dropping the step's level.
+    // Dropping `amplitude` silently would lose the step's level.
     let error = parse_step(&serde_json::json!({"note": 0, "amplitude": 0.5})).unwrap_err();
     assert!(
         error.to_string().contains("unknown step field 'amplitude'"),

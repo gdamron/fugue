@@ -82,4 +82,28 @@ impl CellSequencer {
             Err(payload) => Err((Refusal::Invalid, payload)),
         }
     }
+
+    /// Takes `bank` whole, from the next sample, returning the bank it
+    /// replaces for retiring. The playing and waiting cells, and the
+    /// selection, are clamped into it. Allocation-, free- and lock-free.
+    pub(super) fn adopt_bank(&mut self, bank: Shared<Bank>) -> Shared<Bank> {
+        let replaced = std::mem::replace(&mut self.sequences, bank);
+        let len = self.sequences.len();
+        self.cells.publish(CELL_COUNT, RtValue::I32(len as i32));
+
+        if len == 0 {
+            self.pending_sequence = None;
+            self.current_step = 0;
+            self.voice.silence();
+            self.set_loop_count(0);
+        }
+
+        self.current_sequence = normalize_sequence_index(self.current_sequence, len);
+        self.pending_sequence = self
+            .pending_sequence
+            .map(|index| normalize_sequence_index(index, len));
+        self.selected = normalize_sequence_index(self.selected, len);
+        self.set_cell(self.current_sequence);
+        replaced
+    }
 }

@@ -1,3 +1,7 @@
+//! The clock: a gate on every beat and on its multiples and divisions, and
+//! the beat position that requests, sequencers and schedules are timed by
+//! (see `timeline`, `meter` and `docs/musical-time.md`).
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;

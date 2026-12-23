@@ -1,5 +1,5 @@
-//! Which cell plays: selections, at once or at the cycle's end, and what the
-//! end of a cycle plays next.
+//! Which cell a selection asks for, and switching to it at once or at the
+//! cycle's end.
 
 use super::*;
 
@@ -37,7 +37,7 @@ impl CellSequencer {
     }
 
     /// Plays `cell` from its first step.
-    fn switch_to_cell(&mut self, cell: usize) {
+    pub(super) fn switch_to_cell(&mut self, cell: usize) {
         self.current_sequence = cell;
         self.selected = cell;
         self.current_step = 0;
@@ -70,24 +70,5 @@ impl CellSequencer {
         let len = self.sequences.len() as isize;
         let base = self.selected as isize;
         (base + offset).rem_euclid(len) as usize
-    }
-
-    /// Moves to the step a clock edge starts. At the cycle's end that is the
-    /// first step of a cell waiting for it, of the next cell in one-shot
-    /// playback (which finishes after the last), or of the same cell again.
-    pub(super) fn advance_step(&mut self) {
-        let next_step = self.current_step + 1;
-        if next_step < self.step_count() {
-            self.current_step = next_step;
-        } else if let Some(cell) = self.pending_sequence.take() {
-            self.switch_to_cell(cell);
-        } else if !self.one_shot {
-            self.set_loop_count(self.loop_count.saturating_add(1));
-            self.current_step = 0;
-        } else if self.current_sequence + 1 < self.sequences.len() {
-            self.switch_to_cell(self.current_sequence + 1);
-        } else {
-            self.finish();
-        }
     }
 }

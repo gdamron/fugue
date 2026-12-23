@@ -1,3 +1,5 @@
+//! A pitch as a MIDI note number, from a spelling or a frequency.
+
 use crate::lookup_tables::{Lookup, Table};
 
 /// Precomputed Hz for every MIDI note 0..=127.

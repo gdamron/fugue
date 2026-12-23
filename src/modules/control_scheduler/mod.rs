@@ -5,104 +5,44 @@
 //! by hand at performance time. Score-derived facts (dynamics, tempo) compile
 //! *into* schedules; the score itself stays untouched.
 //!
-//! # Timing model
+//! # Steps
 //!
-//! A step is one gate of the clock output patched into `clock` — the same
-//! clock gate that drives the sequencers: `beat` for beats, `beat_x4` for
-//! quarter beats, and so on. At the top level of an invention, every schedule
-//! entry fires on the exact sample its step falls on, as a request timed in
-//! beats applies. Inside a development it does not: see below.
+//! A step is one gate of the clock output patched into `clock`, the gate
+//! that drives the sequencers: `beat` for beats, `beat_x4` for quarter
+//! beats, and so on. On any other signal it is a rising edge.
 //!
-//! In an invention's top level the graph's request drain plays the
-//! schedule in place. On one clock's gate output it plays on the clock's
-//! position (see `crate::control_request::BeatTable`): step 0
-//! falls on the clock's first gate past where it stood when the drain
-//! first saw the schedule (beat 0 for a clock not yet started), whatever
-//! the block boundaries, and a tempo an entry writes moves the next steps
-//! at once. When the clock resets, the schedule plays again from step 0 on
-//! the clock's new beat 0; the `reset` input is not followed there. The
-//! `step` output follows the clock's position. When two schedulers write
-//! one control at one sample, the later module's write lands, unless the
-//! earlier one's entry only fell due there because the later one wrote its
-//! clock's tempo at that sample: it lands after the write that moved it.
-//! (A scheduler playing its schedule itself, below, writes as it
-//! processes, after every schedule the drain plays.) Module order is the
-//! order of the invention's `modules` at load: a module rebuilt in place
-//! keeps its place, and one added later, live or by a reload, goes after
-//! every other. Reordering `modules` in a reloaded document doesn't
-//! reorder the running modules, so the order is load order plus edit
-//! history.
+//! At the top level of an invention every entry lands on the exact sample
+//! of its step, whatever the block boundaries: the graph's request drain
+//! plays the schedule in place, on a clock's position (see
+//! `crate::control_request::BeatTable`) or on another signal's edges (see
+//! `crate::control_request::EdgeCursors`). On a clock, the clock's reset
+//! starts the schedule again; on another signal, the `reset` input does.
 //!
-//! On any other signal, or a mix of several (an LFO's square, a gate
-//! sequencer, two clocks summed), the drain counts the rising edges of
-//! `clock` (past 0.5) as the scheduler does, the first being step 0, and a
-//! rising edge on `reset` restarts the schedule from step 0 (see
-//! `crate::control_request::EdgeCursors`). Each entry lands on the sample
-//! of its step's edge, whatever the block boundaries, live and offline
-//! alike; after the entries of schedules played on a clock at that sample.
-//! A target computing before the scheduler's inputs are known (in a
-//! feedback group with them, or a sink) takes its entry late: once the
-//! segment holding the edge (a block, or part of one) has computed, so it
-//! lands on the next segment's first sample. The `step` output counts
-//! the same edges.
+//! Inside a development, or in a feedback group, the scheduler plays the
+//! schedule itself, counting edges of `clock`. Its writes reach a target as
+//! the target starts a block, so an entry can land up to a block early. A
+//! schedule that must be exact stays at the top level.
 //!
-//! When the drain stops playing a schedule (its clock unplugged), the
-//! scheduler plays on by itself from the step the schedule reached, counting
-//! gates as inside a development; a ramp then under way stops where it
-//! stands. Plugging a clock in, moving the cable to another clock output,
-//! or replacing the clock starts the schedule over: step 0 falls on that
-//! clock's next gate, and every entry plays again. Moving it from a clock
-//! onto another signal plays on instead, counting that signal's edges from
-//! the step the clock reached.
-//!
-//! Inside a development, or in a feedback group at the top level, the
-//! scheduler plays the schedule itself: it counts rising edges of its
-//! `clock` input, the first being step 0, and a rising edge on `reset`
-//! restarts the schedule from step 0. Its writes reach a target only as the
-//! target starts a block, so an entry due partway through a block lands up to
-//! one block early, at the target's first frame of it. A schedule that must
-//! be exact stays at the top level.
-//!
-//! A target is written through its automation slots, which the graph
-//! applies just before the target processes (see
-//! `crate::control_request::Automation`). Only a declared control can be
-//! scheduled.
-//!
-//! What a target does with a change is its own: a mixer level, pan or
-//! master starts its [`GAIN_RAMP_MS`](crate::modules::mixer::GAIN_RAMP_MS)
-//! glide on the frame the change lands, so a cut is a 10 ms fade rather than
-//! a click. Gating or panning that must be sample-exact goes through the
-//! mixer's level and pan CV inputs.
+//! Only a declared control can be scheduled, and what it does with a change
+//! is its own: a mixer level glides over
+//! [`GAIN_RAMP_MS`](crate::modules::mixer::GAIN_RAMP_MS), so a cut is a fade
+//! rather than a click. Gating or panning that must be sample-exact goes
+//! through the mixer's level and pan inputs. When two schedulers write one
+//! control at one sample, the later module's write lands.
 //!
 //! # Ramps
 //!
 //! An entry with `ramp_steps: N` leaves the control's current value at step
 //! `at_step` and arrives exactly at `value` on the sample of step
-//! `at_step + N`, interpolating linearly in between (hairpin-style
-//! automation). Played by the drain on a clock, the ramp follows the
-//! clock's position and is written at the start of each processing segment
-//! (a block, or part of one); on edges, each boundary `at_step + k` is
-//! written on its edge's sample, and between edges the start of each
-//! segment takes the value the last measured edge interval puts there,
-//! never past the next boundary; played by the scheduler itself, every
-//! sample, from the measured step length, with every step boundary
-//! `at_step + k` exactly `from + (to - from) * k / N`. Values are computed
-//! in `f64` and rounded once to `f32`, never overflow, and never leave the
-//! range between the endpoints, so a ramp between any two finite values
-//! writes only finite values.
-//!
-//! A later entry on the control, from this scheduler or another, however
-//! either is played, ends the ramp where it stands.
+//! `at_step + N`, on a straight line. A later entry on the control, from any
+//! scheduler, ends the ramp where it stands.
 //!
 //! # Holds
 //!
-//! The scheduler is the automation tier. A user's, an agent's or a script's
-//! write to a declared control it targets holds the control until the
-//! scheduler's next entry on it: the ramp then running is abandoned at its
-//! first write the hold drops, and the next entry takes the control back,
-//! a ramp starting from the held value. An entry firing at the sample such
-//! a write was due at loses to it, and the control stays held until the
-//! entry after it.
+//! A user's, an agent's or a script's write to a control holds it until the
+//! schedule's next entry on it: a ramp then running is abandoned, and a
+//! ramp starting next leaves from the held value (see
+//! `docs/control-model.md`).
 //!
 //! # Example Invention
 //!
@@ -185,13 +125,16 @@ pub(crate) use self::factory::{attach_from_handle_resolving, name_unattached_fro
 pub(crate) use self::resolved::schedule_targets;
 pub(crate) use self::schedule::SurfaceDirectory;
 
+mod beat_table;
 mod controls;
 mod factory;
+mod ramp;
 mod resolved;
 mod schedule;
 
 use super::ports::{InputPorts, OutputPorts};
 use controls::{SCHEDULE, TABLE};
+use ramp::ActiveRamp;
 use resolved::{same_plan, ResolvedSchedule};
 use schedule::ResolvedEntry;
 
@@ -205,48 +148,6 @@ const OUTPUTS: [&str; 1] = ["step"];
 
 /// The next scheduler's [`BeatTable::id`]: never reused.
 static NEXT_TABLE: AtomicUsize = AtomicUsize::new(1);
-
-/// A ramp in flight: linear interpolation of one numeric control across step
-/// boundaries. Holds an index into the adopted schedule, never owned data, so
-/// activating and completing ramps is allocation-free.
-struct ActiveRamp {
-    /// Index into the adopted `entries`.
-    entry_idx: usize,
-    /// Control value sampled when the ramp fired.
-    from: f32,
-    /// Scheduled arrival value.
-    to: f32,
-    /// Total ramp length in steps (>= 1).
-    steps_total: u64,
-    /// Step boundaries crossed since the ramp fired.
-    steps_done: u64,
-    /// When its entry began: one begun on its control since, by the drain
-    /// or another scheduler, replaced it (see `TableTarget::begun`).
-    begun: u64,
-}
-
-impl ActiveRamp {
-    /// Whether a newer entry on its control, from anywhere, replaced it.
-    fn replaced(&self, entry: &ResolvedEntry) -> bool {
-        entry.entry.target.begun() > self.begun
-    }
-}
-
-/// The ramp value `from + (to - from) * progress` for `progress` in `[0, 1]`.
-///
-/// Computed in `f64`: `to - from` overflows `f32` when the endpoints are far
-/// apart (`f32::MIN` to `f32::MAX`), which would write infinities, or NaN at
-/// progress 0. Every step is monotonic in `progress`, and the result is kept
-/// between the endpoints so rounding never overshoots `to` before the final
-/// boundary writes it exactly. Uses `max`/`min` rather than `clamp`, which
-/// panics on NaN bounds; a NaN `from` (never written by the scheduler) yields
-/// `to`. Allocation-free: safe on the audio thread.
-#[inline]
-fn ramp_value(from: f32, to: f32, progress: f32) -> f32 {
-    let (from_wide, to_wide) = (f64::from(from), f64::from(to));
-    let value = (from_wide + (to_wide - from_wide) * f64::from(progress)) as f32;
-    value.max(from.min(to)).min(from.max(to))
-}
 
 /// Applies scheduled control changes on clock-gate step boundaries.
 ///
@@ -262,8 +163,6 @@ fn ramp_value(from: f32, to: f32, progress: f32) -> f32 {
 ///
 /// - `step` - Current step index (-1.0 before the first gate edge)
 pub struct ControlScheduler {
-    #[allow(dead_code)] // Reserved (e.g. wall-clock schedule positions).
-    sample_rate: u32,
     ctrl: ControlSchedulerControls,
     /// The declared `schedule` control's cells (see [`Module::declared`]).
     cells: Arc<ControlCells>,
@@ -312,7 +211,6 @@ impl ControlScheduler {
     /// controls does once they are attached.
     pub fn new(sample_rate: u32, controls: ControlSchedulerControls) -> Self {
         Self {
-            sample_rate,
             cells: controls.cells(),
             ctrl: controls,
             entries: Vec::new(),
@@ -385,38 +283,6 @@ impl ControlScheduler {
         self.samples_since_gate = 0;
     }
 
-    /// Cancels any ramp in flight that writes the same control as `entry_idx`
-    /// (a newer scheduled change supersedes it).
-    fn cancel_conflicting_ramp(&mut self, entry_idx: usize) {
-        let entries = &self.entries;
-        let target = &entries[entry_idx];
-        self.ramps.retain(|ramp| {
-            let ramp_entry = &entries[ramp.entry_idx];
-            ramp_entry.module != target.module || ramp_entry.control != target.control
-        });
-    }
-
-    /// Advances ramps in flight across a step boundary, writing the exact
-    /// boundary value `from + (to - from) * k / N` (see [`ramp_value`]; and
-    /// exactly `to` on the final boundary).
-    fn advance_ramps_on_edge(&mut self) {
-        let entries = &self.entries;
-        self.ramps.retain_mut(|ramp| {
-            ramp.steps_done += 1;
-            let entry = &entries[ramp.entry_idx];
-            if ramp.replaced(entry) {
-                false
-            } else if ramp.steps_done >= ramp.steps_total {
-                entry.write(TableValue::Number(ramp.to));
-                false
-            } else {
-                let progress = ramp.steps_done as f32 / ramp.steps_total as f32;
-                // A ramp held off by a higher tier is abandoned.
-                entry.write(TableValue::Number(ramp_value(ramp.from, ramp.to, progress)))
-            }
-        });
-    }
-
     /// Fires every schedule entry due at the current step, in schedule
     /// order, on frame `frame` of this block.
     fn fire_due_entries(&mut self, frame: usize) {
@@ -451,29 +317,6 @@ impl ControlScheduler {
                 begun: entry.entry.target.begun(),
             });
         }
-    }
-
-    /// Writes interpolated values for ramps in flight between step
-    /// boundaries. Progress within the step is estimated from the measured
-    /// step duration and clamped so the next boundary value is never
-    /// overshot before its edge arrives.
-    fn update_ramps_between_edges(&mut self) {
-        if self.ramps.is_empty() {
-            return;
-        }
-        let duration = self.step_duration_samples.max(1) as f32;
-        let frac = (self.samples_since_gate as f32 / duration).min(1.0);
-        let entries = &self.entries;
-        // A ramp held off by a higher tier is abandoned.
-        self.ramps.retain(|ramp| {
-            let entry = &entries[ramp.entry_idx];
-            if ramp.replaced(entry) {
-                return false;
-            }
-            let progress = ((ramp.steps_done as f32 + frac) / ramp.steps_total as f32).min(1.0);
-            let value = ramp_value(ramp.from, ramp.to, progress);
-            entry.write(TableValue::Number(value))
-        });
     }
 
     /// Processes one sample: counts its gates, and plays the schedule
@@ -629,128 +472,6 @@ impl Module for ControlScheduler {
 
     fn set_control(&mut self, key: &str, _value: f32) -> Result<(), String> {
         Err(format!("Control '{}' is not numeric-settable", key))
-    }
-}
-
-impl ControlScheduler {
-    fn player(&self) -> Player {
-        match self.player.load(Ordering::Relaxed) {
-            1 => Player::Clock,
-            2 => Player::Edges,
-            _ => Player::Module,
-        }
-    }
-
-    /// A block the drain plays the schedule in: the step is the one the
-    /// drain told, constant through the block (the drain splits blocks on
-    /// each step's sample). The gate and reset inputs are only followed,
-    /// so playing on its own again sees no stale edge.
-    fn follow_drain(&mut self, frames: usize) {
-        self.take_told();
-        for i in 0..frames {
-            self.outputs.set(i, [self.current_step as f32]);
-        }
-        if let Some(last) = frames.checked_sub(1) {
-            self.last_gate_in = self.inputs.at(CLOCK_IN, last);
-            self.last_reset_in = self.inputs.at(RESET_IN, last);
-        }
-    }
-
-    /// The clock input's last level as the drain counted it: a step told
-    /// as beginning on this block's first sample (the drain splits blocks
-    /// on each step's sample) has its gate counted already, and a rise of
-    /// the input there is not another, whichever step it is (a clock reset
-    /// on that beat tells step 0 again).
-    fn told_gate(&self) -> f32 {
-        if self.told_began.load(Ordering::Relaxed) {
-            return 1.0;
-        }
-        self.last_gate_in
-    }
-
-    /// Takes the step the drain last told, keeping the rest as playing on
-    /// its own again needs it: the entries the drain played are skipped,
-    /// its ramps are its own, and the next gate starts measuring the step
-    /// length afresh.
-    fn take_told(&mut self) {
-        self.last_gate_in = self.told_gate();
-        // A step tells of its own sample only: the drain tells none on the
-        // segment it moves the schedule off its clock.
-        self.told_began.store(false, Ordering::Relaxed);
-        self.current_step = self.told_step.load(Ordering::Relaxed);
-        self.skip_played();
-        self.ramps.clear();
-        self.first_gate_received = false;
-        self.samples_since_gate = 0;
-    }
-}
-
-impl BeatTable for ControlScheduler {
-    fn id(&self) -> usize {
-        self.table
-    }
-
-    fn clock_input(&self) -> &str {
-        "clock"
-    }
-
-    fn plan(&self) -> u64 {
-        self.plan
-    }
-
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn entry(&self, index: usize) -> Option<&TableEntry> {
-        self.entries.get(index).map(|entry| &entry.entry)
-    }
-
-    fn set_played(&self, player: Player) {
-        self.player.store(player as u8, Ordering::Relaxed);
-    }
-
-    fn reset_input(&self) -> Option<&str> {
-        Some("reset")
-    }
-
-    fn held_input(&self, port: usize) -> f32 {
-        match port {
-            CLOCK_IN => self.inputs.at(CLOCK_IN, 0),
-            RESET_IN => self.inputs.at(RESET_IN, 0),
-            _ => 0.0,
-        }
-    }
-
-    fn counted(&self) -> Counted {
-        if self.followed == Player::Clock {
-            // As its next block takes it up (see `Self::take_told`).
-            return Counted {
-                step: self.told_step.load(Ordering::Relaxed),
-                gate: self.told_gate(),
-                reset: self.last_reset_in,
-                since: 0,
-                interval: self.step_duration_samples,
-                measured: false,
-            };
-        }
-        Counted {
-            step: self.current_step,
-            gate: self.last_gate_in,
-            reset: self.last_reset_in,
-            since: self.samples_since_gate,
-            interval: self.step_duration_samples,
-            measured: self.first_gate_received,
-        }
-    }
-
-    fn target_module(&self, index: usize) -> Option<&str> {
-        self.entries.get(index).map(|entry| entry.module.as_str())
-    }
-
-    fn set_step(&self, step: i64, began: bool) {
-        self.told_step.store(step, Ordering::Relaxed);
-        self.told_began.store(began, Ordering::Relaxed);
     }
 }
 

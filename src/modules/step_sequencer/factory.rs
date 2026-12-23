@@ -1,3 +1,5 @@
+//! Building a step sequencer from its config.
+
 use super::*;
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};

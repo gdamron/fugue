@@ -91,10 +91,6 @@ pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
     DECLS.iter().map(|decl| decl.default)
 }
 
-/// The notes the sequencer stores: its `pattern`, one step per clock step,
-/// each a note offset from `root_note` (see [`Step`]). A step's `velocity`
-/// reaches the `velocity` output, so it is heard only where that output is
-/// connected.
 /// The pattern's description, with an example of each kind of step a
 /// first pattern needs: a note, a held step and a rest.
 pub(crate) const PATTERN_DESCRIPTION: &str = "Steps as JSON, one per clock edge: a number is a \
@@ -106,6 +102,10 @@ pub(crate) const PATTERN_DESCRIPTION: &str = "Steps as JSON, one per clock edge:
 #[cfg(test)]
 pub(crate) const PATTERN_EXAMPLE: &str = r#"[0, {"held": true}, null, 7]"#;
 
+/// The notes the sequencer stores: its `pattern`, one step per clock step,
+/// each a note offset from `root_note` (see [`Step`]). A step's `velocity`
+/// reaches the `velocity` output, so it is heard only where that output is
+/// connected.
 pub(super) fn stored_notes() -> StoredNotes {
     use std::borrow::Cow::Borrowed;
     StoredNotes {
