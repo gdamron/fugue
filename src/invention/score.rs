@@ -95,7 +95,7 @@
 //! [`step_sequencer`]: crate::modules::StepSequencer
 //! [`cell_sequencer`]: crate::modules::cell_sequencer
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::invention::format::TimeSignature;
@@ -108,8 +108,8 @@ pub const SCORE_SCHEMA_V1: &str = "fugue.score.v1";
 
 /// A `fugue.score.v1` document: a piece's musical content plus light metadata.
 ///
-/// Content is a bank of `cells`, each a sequence of steps in the shared
-/// `{ note, gate_length, held }` shape; a single-sequence piece is a bank of one cell.
+/// Content is a bank of `cells`, each a sequence of steps in the shape the
+/// sequencers share (see [`Step`]); a single-sequence piece is a bank of one cell.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Score {
@@ -144,7 +144,11 @@ pub struct Score {
     /// with a constant tempo omits the map entirely (existing `v1` scores stay
     /// valid). Tempos are the *notated* quarter-note BPM — how an invention
     /// realizes them (clock rate, subdivision) is an interpretation concern.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_empty",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub tempo_map: Vec<TempoPoint>,
 
     /// Time signature (beats per measure + beat unit).
@@ -165,8 +169,21 @@ pub struct Score {
     /// Notated sustain-pedal gate lanes, one per part with pedal events, in
     /// the same step shape as `cells` (see the module docs). Empty when the
     /// score notates no pedal spans.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_empty",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub pedal: Vec<Vec<Step>>,
+}
+
+/// A list that may be `null`, read as an empty one.
+fn or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// One entry in a score's [`tempo_map`](Score::tempo_map): the notated tempo

@@ -10,14 +10,15 @@ use crate::modules::{MAX_GRACE_NOTES, STEP_KEYS};
 /// This is the authoritative checker, operating directly on JSON so it can be
 /// reused by importers and by the invention asset loader before any typed model
 /// is constructed. Returns a human-readable error describing the first problem
-/// found.
+/// found. Whatever it accepts, a [`Score`](super::Score) reads; `null` in an
+/// optional field is the field left out.
 pub fn validate_score(value: &Value) -> Result<(), String> {
     let object = value
         .as_object()
         .ok_or_else(|| "score must be a JSON object".to_string())?;
     refuse_unknown(object, SCORE_KEYS).map_err(|err| format!("score: {}", err))?;
 
-    if let Some(schema) = object.get("schema") {
+    if let Some(schema) = object.get("schema").filter(|v| !v.is_null()) {
         match schema.as_str() {
             Some(SCORE_SCHEMA_V1) => {}
             Some(other) => {
@@ -39,12 +40,7 @@ pub fn validate_score(value: &Value) -> Result<(), String> {
     }
 
     if let Some(tempo) = object.get("tempo").filter(|v| !v.is_null()) {
-        let tempo = tempo
-            .as_f64()
-            .ok_or_else(|| "score.tempo must be a number".to_string())?;
-        if !(tempo.is_finite() && tempo > 0.0) {
-            return Err("score.tempo must be a positive number".to_string());
-        }
+        validate_bpm("score.tempo", tempo)?;
     }
 
     if let Some(tempo_map) = object.get("tempo_map").filter(|v| !v.is_null()) {
@@ -122,16 +118,8 @@ fn validate_tempo_map(value: &Value) -> Result<(), String> {
                     index
                 )
             })?;
-        let bpm = object
-            .get("bpm")
-            .and_then(Value::as_f64)
-            .ok_or_else(|| format!("score.tempo_map[{}].bpm must be a number", index))?;
-        if !(bpm.is_finite() && bpm > 0.0) {
-            return Err(format!(
-                "score.tempo_map[{}].bpm must be a positive number",
-                index
-            ));
-        }
+        let bpm = object.get("bpm").unwrap_or(&Value::Null);
+        validate_bpm(&format!("score.tempo_map[{index}].bpm"), bpm)?;
         if let Some(previous) = previous {
             if at_step <= previous {
                 return Err(format!(
@@ -161,6 +149,19 @@ fn validate_tempo_map(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates `field`, a tempo: a number that is positive and finite as the
+/// `f32` a [`Score`](super::Score) holds.
+fn validate_bpm(field: &str, value: &Value) -> Result<(), String> {
+    let bpm = value
+        .as_f64()
+        .ok_or_else(|| format!("{field} must be a number"))? as f32;
+    if bpm > 0.0 && bpm.is_finite() {
+        Ok(())
+    } else {
+        Err(format!("{field} must be a positive number"))
+    }
+}
+
 fn validate_time_signature(value: &Value) -> Result<(), String> {
     let object = value
         .as_object()
@@ -178,12 +179,15 @@ fn validate_time_signature(value: &Value) -> Result<(), String> {
                 key
             ));
         }
+        if number > u64::from(u32::MAX) {
+            return Err(format!("score.time_signature.{key} is too large"));
+        }
     }
     Ok(())
 }
 
-/// Validates a single step against the `{ note, gate_length, held }` shape shared with
-/// the sequencers. Accepts the three forms their parser accepts: `null` (rest),
+/// Validates a single step against the shape shared with the sequencers, its
+/// keys [`STEP_KEYS`]. Accepts the three forms their parser accepts: `null` (rest),
 /// a bare integer (note offset), or an object.
 fn validate_step(value: &Value) -> Result<(), String> {
     if value.is_null() {
