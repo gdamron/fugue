@@ -7,6 +7,7 @@ use crate::control_request::{
 };
 use crate::invention::graph::SignalGraph;
 use crate::payload::{Payload, Retirer};
+use crate::Module;
 
 impl SignalGraph {
     /// Applies a request of `standing` (none for an event) as
@@ -128,18 +129,35 @@ impl SignalGraph {
             rank,
             due: self.current_sample,
         };
+        self.apply_held(module_id, control, standing, |module| {
+            apply_declared(module, control, value)
+        })
+    }
+
+    /// Has the module `module_id` take a write of `standing` to `control`
+    /// through `apply`, holding the control from then on; `false`, with
+    /// nothing applied, when a higher rank holds it.
+    fn apply_held(
+        &mut self,
+        module_id: &str,
+        control: ControlIndex,
+        standing: Standing,
+        apply: impl FnOnce(&mut dyn Module) -> Result<(), Refusal>,
+    ) -> Result<bool, Refusal> {
         let instance = self.modules.get_mut(module_id).ok_or(Refusal::TargetGone)?;
         if admits_hold(instance.module(), control, standing).is_err() {
             return Ok(false);
         }
         take_automation(instance.module_mut());
-        apply_declared(instance.module_mut(), control, value)?;
+        apply(instance.module_mut())?;
         take_hold(instance.module(), control, standing);
         Ok(true)
     }
 
     /// [`Self::apply_control`] for a write due at sample `due`, which it
-    /// holds from, as a request applied late does: a replayed request.
+    /// holds from, as a request applied late does: a replayed request. It
+    /// always applies: the log holds only writes that won their control when
+    /// they were played.
     pub(crate) fn apply_control_due(
         &mut self,
         module_id: &str,
@@ -172,18 +190,10 @@ impl SignalGraph {
             rank,
             due: due.map_or(now, |due| due.min(now)),
         };
-        let instance = self.modules.get_mut(module_id).ok_or(Refusal::TargetGone)?;
-        if admits_hold(instance.module(), control, standing).is_err() {
-            return Ok(false);
-        }
-        take_automation(instance.module_mut());
-        instance
-            .module_mut()
-            .apply_payload(control, payload)
-            .map(drop)
-            .map_err(|(refusal, _)| refusal)?;
-        take_hold(instance.module(), control, standing);
-        Ok(true)
+        self.apply_held(module_id, control, standing, |module| {
+            let applied = module.apply_payload(control, payload);
+            applied.map(drop).map_err(|(refusal, _)| refusal)
+        })
     }
 
     /// Has every module finish the late events applied to it, before any
