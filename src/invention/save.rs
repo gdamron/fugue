@@ -10,17 +10,20 @@ use crate::invention::audio_assets::{
     audio_slots, is_relative_path, module_asset_values, Declarations,
 };
 use crate::invention::reload::LoadedDevelopments;
+use crate::invention::staged_file::StagedFile;
 use crate::Invention;
 
 impl Invention {
-    /// Writes the document to `path` as pretty JSON, atomically (temp file +
-    /// rename) so a crash mid-write never leaves a half-written file behind.
+    /// Writes the document to `path` as pretty JSON, in one rename, so a crash
+    /// mid-write never leaves half a file there and a save that fails
+    /// leaves the file as it was. A file already there keeps its
+    /// permissions.
     ///
     /// Relative development, asset and module audio asset paths are
     /// authored relative to the document's `source_path`; when saving to a
-    /// different directory they are rebased so the saved file still resolves them: relative to the
-    /// target directory when the referenced file sits under it, absolute
-    /// otherwise. Documents without a `source_path` are written as-is.
+    /// different directory they are rebased so the saved file still
+    /// resolves them: relative to the target directory when the referenced
+    /// file sits under it, absolute otherwise. Documents without a `source_path` are written as-is.
     ///
     /// The saved document declares the minimum core its features need (see
     /// [`Invention::declare_minimum_core`]), so an older core refuses it
@@ -37,11 +40,7 @@ impl Invention {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-        tmp_name.push(".tmp");
-        let tmp = path.with_file_name(tmp_name);
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)?;
+        StagedFile::new(path, json.as_bytes())?.place()?;
         Ok(())
     }
 
@@ -168,6 +167,36 @@ mod tests {
         .unwrap();
         invention.source_path = source.map(PathBuf::from);
         invention
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory holding a file cannot be replaced by the document.
+        let target = dir.path().join("taken.json");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("inside"), "").unwrap();
+
+        doc_with_refs(None).save_to_file(&target).unwrap_err();
+
+        assert!(target.join("inside").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_saved_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("piece.json");
+        std::fs::write(&target, "{}").unwrap();
+        std::fs::set_permissions(&target, PermissionsExt::from_mode(0o600)).unwrap();
+
+        doc_with_refs(None).save_to_file(&target).unwrap();
+
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        Invention::from_file(&target.to_string_lossy()).unwrap();
     }
 
     #[test]

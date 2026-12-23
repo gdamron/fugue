@@ -47,6 +47,7 @@ pub mod save;
 pub mod score;
 pub(crate) mod seeding;
 pub mod shown_controls;
+pub(crate) mod staged_file;
 pub mod state;
 pub mod taps;
 pub(crate) mod timelines;

@@ -189,6 +189,8 @@ use non_wasm::{resolve_ref, LazyLockfile};
 mod non_wasm {
     use std::path::{Path, PathBuf};
 
+    use crate::invention::staged_file::StagedFile;
+
     use crate::pkg::{
         compute_integrity, default_packages_dir, resolve_package_asset, AudioAssetRef, LockSource,
         LockedPackage, Lockfile, PackageAudioRef, ResolvedPackageAsset, LOCKFILE_NAME,
@@ -329,7 +331,8 @@ mod non_wasm {
             let (Some(path), Some(lockfile)) = (self.path, self.lockfile) else {
                 return Ok(());
             };
-            std::fs::write(&path, lockfile.to_bytes()?)
+            StagedFile::new(&path, &lockfile.to_bytes()?)
+                .and_then(StagedFile::place)
                 .map_err(|err| format!("failed to write {}: {}", path.display(), err))?;
             Ok(())
         }
