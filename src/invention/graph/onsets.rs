@@ -11,13 +11,14 @@
 //! ahead of the input's module, glides out from what it last carried
 //! instead (see [`super::releases`]). Only inputs whose module says they
 //! fade in do (see [`crate::Module::input_fades_in`]): a gate, a clock or
-//! a pitch takes its new cable at once, as before.
+//! a pitch takes its new cable at once.
 //!
 //! Onsets live in a fixed set of slots, as releases do, so starting,
 //! playing and ending one never allocates; a cable past them steps.
 
-use super::releases::{id_at, Previous, RELEASE_SECONDS};
-use super::{CompiledRoute, SignalGraph};
+use super::cables::{moved_to, Fresh, Previous};
+use super::releases::RELEASE_SECONDS;
+use super::SignalGraph;
 use indexmap::IndexMap;
 
 use crate::invention::runtime::ModuleInstance;
@@ -320,9 +321,9 @@ impl SignalGraph {
     /// `fresh`, or no longer runs ahead of its input's module, to a glide
     /// out from what it last carried by `carry`, and ends the ramp of each
     /// rising one whose route now reads another frame than its ramp would
-    /// (a back edge), so it is heard whole. The onsets' sources are in the order of `retired`, the
-    /// modules an install replaced, or the graph's own order without one.
-    /// Before an install resets any input.
+    /// (a back edge), so it is heard whole. The onsets' sources are in the
+    /// order of `retired`, the modules an install replaced, or the graph's
+    /// own order without one. Before an install resets any input.
     pub(super) fn settle_falling(
         &mut self,
         carry: &[Vec<f32>],
@@ -348,17 +349,10 @@ impl SignalGraph {
                 // A rising cable unpatched, or whose source is gone, is
                 // lost with its route (see `take`).
                 (false, Some(source)) => {
-                    let routed =
-                        self.topology
-                            .compiled_routes
-                            .get(onset.module)
-                            .is_some_and(|routes| {
-                                routes.iter().any(|route| {
-                                    route.to_port == onset.port
-                                        && (route.from_module, route.from_port)
-                                            == (source, onset.source.1)
-                                })
-                            });
+                    let routed = self.topology.routes_into(onset.module).iter().any(|route| {
+                        route.to_port == onset.port
+                            && (route.from_module, route.from_port) == (source, onset.source.1)
+                    });
                     !routed || reads_alongside(groups, group_of, source, onset.module)
                 }
                 (false, None) => true,
@@ -385,41 +379,17 @@ impl SignalGraph {
     }
 
     /// Ramps in each cable into input `port` of module `mi` that
-    /// `previous`, its connections before the edit, lacks, when the port
-    /// fades in. A cable is its source module (by id, or by index when
-    /// `previous` is in the graph's own order) and port, and one made twice
-    /// counts twice. Returns whether any new cable steps in instead: the
-    /// port does not fade in, there is no room, or it is a back edge.
-    pub(super) fn ramp_in(&mut self, mi: usize, port: usize, previous: Option<Previous>) -> bool {
+    /// `previous`, its connections before the edit, lacks (see
+    /// [`super::cables`]), when the port fades in. Returns whether any new
+    /// cable steps in instead: the port does not fade in, there is no room,
+    /// or it is a back edge.
+    pub(super) fn ramp_in(&mut self, mi: usize, port: usize, previous: Previous) -> bool {
         let now_sample = self.current_sample;
         let fades = self.ramps_in_now(mi, port);
-        let now: &[CompiledRoute] = self
-            .topology
-            .compiled_routes
-            .get(mi)
-            .map_or(&[], Vec::as_slice);
-        let into = |route: &&CompiledRoute| route.to_port == port;
-        let before = previous.map_or(&[][..], |previous| previous.routes);
-        let modules = &self.modules;
-        let same = |old: &CompiledRoute, new: &CompiledRoute| {
-            let source = match previous.and_then(|previous| previous.modules) {
-                None => Some(old.from_module),
-                Some(retired) => moved_to(retired, modules, old.from_module),
-            };
-            old.from_port == new.from_port && source == Some(new.from_module)
-        };
+        let now = self.topology.routes_into(mi);
         let mut stepped = false;
-        for (k, new) in now.iter().filter(into).enumerate() {
-            let twin = |r: &&CompiledRoute| {
-                r.from_module == new.from_module && r.from_port == new.from_port
-            };
-            let rank = now.iter().filter(into).take(k).filter(twin).count();
-            let had = before
-                .iter()
-                .filter(into)
-                .filter(|old| same(old, new))
-                .count();
-            if rank < had {
+        for (k, new) in now.iter().enumerate() {
+            if new.to_port != port || previous.before(&self.modules, now, k).is_some() {
                 continue;
             }
             // A back edge reads another frame than the ramp would play.
@@ -497,19 +467,8 @@ impl SignalGraph {
     }
 }
 
-/// The index, in `modules`, of the module at `index` of `retired`.
-pub(super) fn moved_to(
-    retired: &IndexMap<String, ModuleInstance>,
-    modules: &IndexMap<String, ModuleInstance>,
-    index: usize,
-) -> Option<usize> {
-    id_at(retired, index).and_then(|id| modules.get_index_of(id))
-}
-
 mod order;
 mod renew;
-
-pub(super) use renew::Fresh;
 
 use order::{reads_alongside, runs_ahead};
 

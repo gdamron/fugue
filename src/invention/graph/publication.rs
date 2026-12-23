@@ -28,10 +28,9 @@ use indexmap::IndexMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use super::cables::{moved_to, Fresh, Previous};
 use super::compile::CompiledTopology;
 use super::notes::NoteTaps;
-use super::onsets::{moved_to, Fresh};
-use super::releases::{id_at, Previous};
 use super::{RoutingConnection, SignalGraph};
 use crate::control_request::RampRoom;
 use crate::invention::development::rest::budget::WarmBudgetScope;
@@ -654,16 +653,13 @@ impl SignalGraph {
             // release or onset follows its module when it survives or takes
             // over the running instance, inputs and all.
             let (modules, retired_modules) = (&self.modules, &retired.modules);
+            let now_at = |old: usize| moved_to(retired_modules, modules, old);
             let kept = |old: usize| {
-                remap.get(old).or_else(|| {
-                    let new =
-                        id_at(retired_modules, old).and_then(|id| modules.get_index_of(id))?;
-                    (took_over(modules, retired, new) == Some(old)).then_some(new)
+                (remap.get(old)).or_else(|| {
+                    now_at(old).filter(|&new| took_over(modules, retired, new) == Some(old))
                 })
             };
-            self.releases.remap(kept, |old| {
-                id_at(retired_modules, old).and_then(|id| modules.get_index_of(id))
-            });
+            self.releases.remap(kept, now_at);
             // Their sources stay in the retired order until every input is
             // reset, so what each lost cable was heard at is found by it.
             self.onsets.remap_modules(kept);
@@ -681,18 +677,8 @@ impl SignalGraph {
             }
         }
         if vouched {
-            let topology = &retired.topology;
-            let was = |old: usize| {
-                topology.connected_in_ports.get(old).map(|ports| Previous {
-                    ports,
-                    routes: topology.compiled_routes.get(old).map_or(&[], Vec::as_slice),
-                    carry: &topology.out_prev,
-                    everyone: &topology.compiled_routes,
-                    index: old,
-                    modules: Some(&retired.modules),
-                    fresh: Fresh::of(&retired.survivor, &retired.inherited),
-                })
-            };
+            let fresh = Fresh::of(&retired.survivor, &retired.inherited);
+            let was = |old| Previous::of(&retired.topology, old, Some(&retired.modules), fresh);
             for (old, new) in remap.survivors() {
                 self.reset_module_inputs(new, was(old));
             }
@@ -775,6 +761,7 @@ fn took_over(
     let carried =
         retired.carried.get(new) == Some(&true) || retired.keeps_notes.get(new) == Some(&true);
     let inherited = retired.inherited.get(new) == Some(&true);
-    let old = || id_at(modules, new).and_then(|id| retired.modules.get_index_of(id));
-    (carried && inherited).then(old).flatten()
+    (carried && inherited)
+        .then(|| moved_to(modules, &retired.modules, new))
+        .flatten()
 }

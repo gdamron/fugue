@@ -5,8 +5,8 @@
 //! holds: a click on audio, a jump on a modulated parameter. So the graph
 //! holds such an input where the connection left it, still declared
 //! connected, and glides it over [`RELEASE_SECONDS`] to where its module
-//! says it rests (see [`crate::Module::input_rest`]), then lets it go as
-//! before: cleared and declared unconnected. A port patched again before
+//! says it rests (see [`crate::Module::input_rest`]), then lets it
+//! go: cleared and declared unconnected. A port patched again before
 //! then is the connection's once more, or, on a port whose cables ramp in
 //! (see [`super::onsets`]), glides out from where it was beneath them.
 //!
@@ -19,11 +19,8 @@
 //! Releases live in a fixed set of slots, so starting, playing and ending
 //! one never allocates; a release past them lets its input go at once.
 
-use indexmap::IndexMap;
-
-use super::onsets::Fresh;
-use super::{CompiledRoute, SignalGraph};
-use crate::invention::runtime::ModuleInstance;
+use super::cables::Previous;
+use super::SignalGraph;
 
 /// How long an unpatched input takes to come to rest.
 pub(crate) const RELEASE_SECONDS: f32 = 0.01;
@@ -194,43 +191,6 @@ impl Releases {
     }
 }
 
-/// A module's connections before an edit: the ports it had connected, the
-/// routes into them, every module's last outputs as of then (indexed as
-/// those routes are), every module's routes as of then with the module's
-/// index among them, and, when those routes index another module order
-/// than the graph's now, that order's module map, to match sources by id,
-/// and which modules the edit rebuilt fresh.
-#[derive(Clone, Copy)]
-pub(crate) struct Previous<'a> {
-    pub(super) ports: &'a [usize],
-    pub(super) routes: &'a [CompiledRoute],
-    pub(super) carry: &'a [Vec<f32>],
-    pub(super) everyone: &'a [Vec<CompiledRoute>],
-    pub(super) index: usize,
-    pub(super) modules: Option<&'a IndexMap<String, ModuleInstance>>,
-    pub(super) fresh: Fresh<'a>,
-}
-
-impl Previous<'_> {
-    /// Whether the module fed any cable before the edit. One that fed none
-    /// was heard by nothing: what it hears can step in, and the cables the
-    /// edit patches out of it ramp in instead.
-    pub(super) fn fed_a_cable(&self) -> bool {
-        self.everyone
-            .iter()
-            .flatten()
-            .any(|route| route.from_module == self.index)
-    }
-
-    /// What the cable `route` last carried, if known.
-    pub(super) fn carried(&self, route: &CompiledRoute) -> Option<f32> {
-        self.carry
-            .get(route.from_module)?
-            .get(route.from_port)
-            .copied()
-    }
-}
-
 impl SignalGraph {
     /// Times the graph's input releases and its pause fade for
     /// `sample_rate`.
@@ -258,7 +218,7 @@ impl SignalGraph {
             // Its module plays the departure, and carries on if the port is
             // patched again before it plays.
             let now = self.current_sample;
-            self.onsets.cancel_port(mi, port, previous.carry, now);
+            self.onsets.cancel_port(mi, port, previous.carry(), now);
             self.onsets.depart(mi, port, now);
             return false;
         };
@@ -274,7 +234,7 @@ impl SignalGraph {
         }
         let falling = self
             .onsets
-            .cancel_port(mi, port, previous.carry, self.current_sample);
+            .cancel_port(mi, port, previous.carry(), self.current_sample);
         let Some(from) = held else {
             return false;
         };
@@ -291,8 +251,8 @@ impl SignalGraph {
 
     /// Glides out `from`, what input `port` of module `mi` was last heard
     /// at as it released, beneath the cables patched in again, which ramp
-    /// in (see [`super::onsets`]): a share whose cable is gone. Steps to
-    /// the cables, as before, when there is no room.
+    /// in (see [`super::onsets`]): a share whose cable is gone. The input
+    /// steps to the cables when there is no room.
     pub(super) fn glide_out(&mut self, mi: usize, port: usize, from: f32) {
         if from == 0.0 {
             return;
@@ -313,11 +273,9 @@ impl SignalGraph {
     /// cable last carried, gliding to 0 on top of the routes that remain.
     /// A cable patched in again as its share glides is the routes' at once,
     /// as a port patched again as it releases is. An edit that also patches
-    /// in a new cable glides none out. A cable is its source
-    /// module (by id, or by index when `previous` is in the graph's own
-    /// order) and port, and one made twice counts twice. A share
-    /// past the slots, or of a cable whose value is unknown, steps as
-    /// before.
+    /// in a new cable glides none out. A share past the slots, or of a cable
+    /// whose value is unknown, goes at once. Cables are matched across
+    /// the edit as [`super::cables`] says.
     ///
     /// On a port that fades in (see [`crate::Module::input_fades_in`]) each
     /// new cable ramps in instead (see [`super::onsets`]), a cable patched
@@ -325,51 +283,28 @@ impl SignalGraph {
     /// crossfade.
     pub(super) fn release_routes(&mut self, mi: usize, port: usize, previous: Previous) {
         let fades = self.fades_in(mi, port);
-        let now: &[CompiledRoute] = self
-            .topology
-            .compiled_routes
-            .get(mi)
-            .map_or(&[], Vec::as_slice);
-        let into = |route: &&CompiledRoute| route.to_port == port;
-        // Where each route's source is now, if it still runs.
-        let source_now = |old: &CompiledRoute| match previous.modules {
-            None => Some(old.from_module),
-            Some(modules) => {
-                id_at(modules, old.from_module).and_then(|id| self.modules.get_index_of(id))
-            }
-        };
-        let same = |old: &CompiledRoute, new: &CompiledRoute| {
-            old.from_port == new.from_port && source_now(old) == Some(new.from_module)
-        };
-        // The same cable among routes of one generation.
-        let twin = |a: &CompiledRoute, b: &&CompiledRoute| {
-            a.from_module == b.from_module && a.from_port == b.from_port
-        };
-        let (then, now) = (previous.routes.iter().filter(into), now.iter().filter(into));
-        // The same cables in the same order, as most edits leave a port:
-        // none lost, none patched in again.
-        let mut pairs = then.clone().zip(now.clone());
-        if then.clone().count() == now.clone().count() && pairs.all(|(old, new)| same(old, new)) {
+        let (now, modules) = (self.topology.routes_into(mi), &self.modules);
+        if previous.unchanged(modules, now, port) {
             return;
         }
         // A cable patched in again cuts its share short. Any other cable
         // patched in makes the edit a reroute, such as a module inserted
-        // into the chain, which steps to the new routes as before: gliding
-        // the old cables out on top of their replacements would double them.
-        let mut rerouted = false;
-        for (k, new) in now.clone().enumerate() {
-            let rank = now.clone().take(k).filter(|r| twin(new, r)).count();
-            if rank >= then.clone().filter(|old| same(old, new)).count() && !fades {
-                let source = (new.from_module, new.from_port);
-                rerouted |= !self.releases.cancel_share(mi, port, source);
+        // into the chain, which steps to the new routes: gliding the old
+        // cables out on top of their replacements would double them.
+        if !fades {
+            let mut rerouted = false;
+            for (k, new) in now.iter().enumerate() {
+                if new.to_port == port && previous.before(modules, now, k).is_none() {
+                    let source = (new.from_module, new.from_port);
+                    rerouted |= !self.releases.cancel_share(mi, port, source);
+                }
+            }
+            if rerouted {
+                return;
             }
         }
-        if rerouted {
-            return;
-        }
-        for (k, old) in then.clone().enumerate() {
-            let rank = then.clone().take(k).filter(|r| twin(old, r)).count();
-            if rank < now.clone().filter(|new| same(old, new)).count() {
+        for (k, old) in previous.routes.iter().enumerate() {
+            if old.to_port != port || previous.stays(modules, now, k) {
                 continue;
             }
             // A cable still ramping in was heard only in part.
@@ -377,8 +312,9 @@ impl SignalGraph {
             let heard = self.onsets.take(mi, port, source, self.current_sample);
             // On a port that fades in, it falls with its source playing,
             // unless its source was rebuilt: what plays there is new.
+            let source_now = previous.source_now(modules, old);
             let still =
-                source_now(old).filter(|&from| fades && !old.delayed && !previous.fresh.is(from));
+                source_now.filter(|&from| fades && !old.delayed && !previous.fresh.is(from));
             let now = self.current_sample;
             let falls = still.is_some_and(|from| {
                 let source = (from, old.from_port);
@@ -404,7 +340,7 @@ impl SignalGraph {
                 to: 0.0,
                 start: self.current_sample,
                 share: true,
-                source: source_now(old).map_or(NO_SOURCE, |m| (m, old.from_port)),
+                source: source_now.map_or(NO_SOURCE, |m| (m, old.from_port)),
             });
         }
     }
@@ -485,11 +421,6 @@ impl SignalGraph {
             self.releases.swap_remove(i);
         }
     }
-}
-
-/// The id of the module at `index` of `modules`.
-pub(super) fn id_at(modules: &IndexMap<String, ModuleInstance>, index: usize) -> Option<&str> {
-    modules.get_index(index).map(|(id, _)| id.as_str())
 }
 
 #[cfg(test)]

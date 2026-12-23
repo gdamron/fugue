@@ -26,6 +26,7 @@ use crate::MAX_BLOCK;
 use super::runtime::ModuleInstance;
 
 mod beats;
+mod cables;
 pub(crate) mod chunks;
 mod clock_steps;
 mod compile;
