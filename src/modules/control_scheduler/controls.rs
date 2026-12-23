@@ -85,10 +85,14 @@ struct ScheduleState {
     spec: Vec<ScheduleEntry>,
     /// Module ids the schedule last resolved targets.
     targets: Vec<String>,
-    /// The id of the schedule last handed on with `spec`: until the
-    /// scheduler reports adopting it, it may still be playing an earlier
-    /// one (a request in flight, or refused).
-    recorded: u64,
+    /// The id of the schedule last handed on with `spec`, if one was: until
+    /// the scheduler reports adopting it, it may still be playing an
+    /// earlier one (a request in flight, or refused).
+    recorded: Option<u64>,
+    /// The schedule `spec` replaced, with the id it was handed on with:
+    /// recording it again, as a development does whose write is not
+    /// applied, finds the one the scheduler still plays.
+    replaced: Option<(u64, Vec<ScheduleEntry>)>,
     /// Runtime attachment: the scheduler's module id and the directory used
     /// to resolve schedule updates.
     attachment: Option<Attachment>,
@@ -108,7 +112,27 @@ impl ScheduleState {
     /// Records `spec` as the schedule, handed on as schedule `id`.
     fn record_handed(&mut self, spec: Vec<ScheduleEntry>, id: u64) {
         self.record(spec);
-        self.recorded = id;
+        self.recorded = Some(id);
+        self.replaced = None;
+    }
+
+    /// Records `spec` as the schedule, for a development that hands it on
+    /// next (see [`Self::built`]) or that puts it back.
+    fn record_ahead(&mut self, spec: Vec<ScheduleEntry>) {
+        let put_back = (self.replaced.take())
+            .filter(|(_, replaced)| *replaced == spec)
+            .map(|(id, _)| id);
+        let replaced = std::mem::take(&mut self.spec);
+        self.replaced = self.recorded.map(|id| (id, replaced));
+        self.recorded = put_back;
+        self.record(spec);
+    }
+
+    /// Notes that schedule `id` was built from `spec` to be handed on.
+    fn built(&mut self, spec: &[ScheduleEntry], id: u64) {
+        if self.spec == spec {
+            self.recorded = Some(id);
+        }
     }
 }
 
@@ -133,9 +157,10 @@ impl ControlSchedulerControls {
                 step: AtomicI64::new(-1),
                 adopted: AtomicU64::new(0),
                 state: ControlLock::new(ScheduleState {
+                    targets: target_module_ids(&spec),
                     spec,
-                    targets: Vec::new(),
-                    recorded: 0,
+                    recorded: None,
+                    replaced: None,
                     attachment: None,
                     unattached_id: None,
                 }),
@@ -342,9 +367,9 @@ impl ControlSchedulerControls {
         &self.declared
     }
 
-    /// The id of the schedule last recorded as handed on.
+    /// The id of the schedule last recorded as handed on, 0 for none.
     pub(crate) fn recorded(&self) -> u64 {
-        self.shared.state.lock().unwrap().recorded
+        self.shared.state.lock().unwrap().recorded.unwrap_or(0)
     }
 
     /// The id of the schedule the scheduler reports adopting last.

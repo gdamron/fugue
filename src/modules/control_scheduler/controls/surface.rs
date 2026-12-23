@@ -77,22 +77,23 @@ impl ControlSurface for ControlSchedulerControls {
             let resolved = self
                 .resolve_attached(&spec)?
                 .ok_or("control_scheduler is not attached")?;
-            let payload = Payload::owned(Box::new(ResolvedSchedule::new(resolved)));
+            let schedule = ResolvedSchedule::new(resolved);
+            self.shared.state.lock().unwrap().built(&spec, schedule.id);
+            let payload = Payload::owned(Box::new(schedule));
             Ok((payload, spec_json(&spec).into()))
         };
         Some(prepared())
     }
 
-    /// Records a schedule a development handed on (see
-    /// [`Self::prepare_payload`]), as reads report it. The payload is
-    /// already delivered, so this only records: it never resolves again,
-    /// and fails only on text that does not parse, which
-    /// `prepare_payload` refused already.
+    /// Records a schedule a development hands on next (see
+    /// [`Self::prepare_payload`]), or puts back when that is not applied, as
+    /// reads report it. It never resolves, and fails only on text that does
+    /// not parse.
     fn set_undeclared(&self, key: &str, value: ControlValue) -> Result<(), String> {
         match key {
             "schedule" => {
                 let spec = parse_schedule_json(value.as_string()?)?;
-                self.shared.state.lock().unwrap().record(spec);
+                self.shared.state.lock().unwrap().record_ahead(spec);
                 Ok(())
             }
             _ => self.set_control(key, value),

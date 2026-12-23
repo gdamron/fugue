@@ -94,6 +94,51 @@ fn a_schedule_a_development_handed_on_is_recorded_without_resolving_again() {
     assert_eq!(ctrl.target_module_ids(), ["gone"]);
 }
 
+/// A development records a schedule, builds its payload, and puts the old
+/// one back when the payload is not applied. Once the scheduler plays the
+/// schedule recorded, a change elsewhere does not resolve it again.
+#[test]
+fn a_schedule_a_development_handed_on_settles_once_adopted() {
+    let entry = |value: f32| {
+        serde_json::json!([{ "at_step": 0, "module": "mixer", "control": "level.0", "value": value }])
+            .to_string()
+    };
+    let (_, surfaces) = mixer_directory();
+    let directory = Arc::new(std::sync::Mutex::new(surfaces.clone()));
+    let ctrl = ControlSchedulerControls::new(Vec::new());
+    ctrl.attach("sched", &directory).unwrap();
+    let mut module = ControlScheduler::new(48_000, ctrl.clone());
+    let elsewhere = std::collections::HashSet::from(["other".to_string()]);
+    let rebinds = || ctrl.rebind(None, &elsewhere, &surfaces).unwrap().is_some();
+    let hand_on = |text: &str| {
+        ctrl.set_undeclared("schedule", text.into()).unwrap();
+        ctrl.prepare_payload("schedule", &text.into())
+            .unwrap()
+            .unwrap()
+            .0
+    };
+
+    let first = hand_on(&entry(0.5));
+    assert!(rebinds(), "in flight");
+    assert!(module.apply_payload(SCHEDULE, first).is_ok());
+    assert!(!rebinds(), "adopted");
+
+    let _refused = hand_on(&entry(0.25));
+    assert!(rebinds(), "built, not adopted");
+    ctrl.set_undeclared("schedule", entry(0.5).as_str().into())
+        .unwrap();
+    assert!(!rebinds(), "put back");
+}
+
+#[test]
+fn a_schedule_given_at_creation_names_its_targets_before_it_is_attached() {
+    let spec = parse_schedule_json(
+        r#"[{ "at_step": 0, "module": "mixer", "control": "level.0", "value": 0.5 }]"#,
+    );
+    let ctrl = ControlSchedulerControls::new(spec.unwrap());
+    assert_eq!(ctrl.target_module_ids(), ["mixer"]);
+}
+
 #[test]
 fn a_retarget_of_the_schedule_it_plays_keeps_its_ramps_and_any_other_plan_replaces_it() {
     let (mixer, surfaces) = mixer_directory();
