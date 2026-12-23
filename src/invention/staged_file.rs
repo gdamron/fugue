@@ -31,7 +31,9 @@ impl StagedFile {
             placed: false,
         };
         file.write_all(contents)?;
-        file.sync_all()?;
+        // A network drive may not sync at all: the contents are written, so
+        // the save goes on without it.
+        unless_unsupported(file.sync_all())?;
         if let Some(permissions) = permissions {
             fs::set_permissions(&staged.beside, permissions)?;
         }
@@ -57,6 +59,25 @@ impl Drop for StagedFile {
             let _ = fs::remove_file(&self.beside);
         }
     }
+}
+
+/// `result`, a refusal that the file system cannot do it counted as done.
+fn unless_unsupported(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(error) if is_unsupported(&error) => Ok(()),
+        result => result,
+    }
+}
+
+/// Whether `error` says the file system does not support the call.
+fn is_unsupported(error: &std::io::Error) -> bool {
+    // `ErrorKind` leaves out the code file systems answer with on macOS.
+    #[cfg(unix)]
+    if matches!(error.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
+    {
+        return true;
+    }
+    error.kind() == ErrorKind::Unsupported
 }
 
 /// Makes a file beside `path`, under a name nothing has yet, so the file
@@ -140,6 +161,18 @@ mod tests {
         staged.place().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(names(dir.path()).len(), 50, "what was left stays");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_call_the_file_system_lacks_is_passed_over() {
+        let failed = |code| unless_unsupported(Err(std::io::Error::from_raw_os_error(code)));
+        for code in [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS] {
+            assert!(failed(code).is_ok(), "{code}");
+        }
+        for code in [libc::EIO, libc::ENOSPC, libc::EDQUOT] {
+            assert!(failed(code).is_err(), "{code}");
+        }
     }
 
     #[test]
