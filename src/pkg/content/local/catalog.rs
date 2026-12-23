@@ -14,7 +14,7 @@ pub struct ContentCatalog {
     diagnostics: Vec<ContentError>,
     diagnostics_truncated: bool,
     /// Packages the host makes available on demand ([`Self::set_on_demand`]).
-    on_demand: std::sync::Arc<closure::OnDemand>,
+    on_demand: OnDemand,
 }
 impl ContentCatalog {
     /// Create an empty session-local catalog. No indexing runs on the audio thread.
@@ -38,7 +38,7 @@ impl ContentCatalog {
     /// dependency is a diagnostic as before. Loading still needs every
     /// dependency installed, so the host installs one before it loads.
     pub fn set_on_demand(&mut self, packages: impl IntoIterator<Item = (String, String)>) {
-        self.on_demand = std::sync::Arc::new(packages.into_iter().collect());
+        self.on_demand = packages.into_iter().collect();
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -111,7 +111,7 @@ impl ContentCatalog {
         for reference in refs {
             match self
                 .roots
-                .browse(&reference, Hashing::Cached, self.on_demand.clone())
+                .browse(&reference, Hashing::Cached, &self.on_demand)
             {
                 Ok(resolved) => {
                     fingerprints.extend(resolved.fingerprints);
@@ -221,9 +221,9 @@ impl ContentCatalog {
         validate_reference(&query.reference)?;
         self.refresh()?;
         let _guard = package_read_guard(&self.roots.packages)?;
-        let resolved =
-            self.roots
-                .browse(&query.reference, Hashing::Cached, self.on_demand.clone())?;
+        let resolved = self
+            .roots
+            .browse(&query.reference, Hashing::Cached, &self.on_demand)?;
         let development = resolved.document.is_development();
         // As a load would build it, at the rate an idle daemon builds at;
         // what a control lists does not depend on it.
@@ -278,14 +278,6 @@ fn label(reference: &ContentRef) -> String {
     }
 }
 
-/// Package kinds the catalog lists: musical content, not samples or modules.
-fn is_content(kind: pkg::PackageKind) -> bool {
-    matches!(
-        kind,
-        pkg::PackageKind::Development | pkg::PackageKind::Invention
-    )
-}
-
 /// Declares `document`'s nested developments inline, read as a browse reads
 /// them, so what they expose can be described; a load prepares them so too
 /// (`prepare_definition`). One that cannot be read stays as declared, and
@@ -295,16 +287,16 @@ fn inline_to_describe(
     roots: &ContentRoots,
     document: &mut Invention,
     depth: usize,
-    on_demand: &std::sync::Arc<closure::OnDemand>,
+    on_demand: &OnDemand,
 ) {
-    if depth > 64 {
+    if depth > MAX_DEPTH {
         return;
     }
     let source = document.source_path.clone();
     let parent = source.as_deref().and_then(Path::parent);
     for development in &mut document.developments {
         let child = if let Some(reference) = &development.reference {
-            let browsed = roots.browse(reference, Hashing::Cached, on_demand.clone());
+            let browsed = roots.browse(reference, Hashing::Cached, on_demand);
             browsed.ok().map(|resolved| resolved.document)
         } else if let Some(path) = &development.path {
             let path = parent.map(|parent| parent.join(path));

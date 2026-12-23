@@ -76,7 +76,7 @@ pub(super) fn workspace_refs(
     out: &mut Vec<ContentRef>,
     depth: usize,
 ) -> Result<()> {
-    if depth > 64 || out.len() > MAX_FILES {
+    if depth > MAX_DEPTH || out.len() > MAX_FILES {
         return Err(err(
             "catalog_unavailable",
             "Workspace enumeration limit exceeded",

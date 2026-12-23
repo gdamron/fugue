@@ -1,530 +1,450 @@
 //! Validate transitive developments and assets and collect closure fingerprints.
 
-use super::cache::{self, Hashing};
+mod fingerprint;
+
+use super::cache::Hashing;
 use super::*;
+use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+/// The module types a development's alias may not take.
+static BUILTINS: LazyLock<crate::ModuleRegistry> = LazyLock::new(Default::default);
+
+/// Packages, as (id, exact version), that a host makes available on demand:
+/// a dependency on one that is not installed is taken as met while browsing.
+pub(super) type OnDemand = BTreeSet<(String, String)>;
+
+/// A document to walk: its file, the root it may not leave, and the manifest
+/// of the package it is in (none in the workspace, whose root it then is).
+#[derive(Clone, Copy)]
+pub(super) struct Source<'a> {
+    pub(super) path: &'a Path,
+    pub(super) root: &'a Path,
+    pub(super) manifest: Option<&'a PackageManifest>,
+}
+
+impl<'a> Source<'a> {
+    /// The directory the document's relative paths resolve from.
+    fn parent(&self) -> &'a Path {
+        self.path.parent().unwrap_or(self.root)
+    }
+
+    /// The manifest, when this is its entry document.
+    fn entry_manifest(&self) -> Option<&'a PackageManifest> {
+        self.manifest
+            .filter(|manifest| self.root.join(manifest.entry.path()) == self.path)
+    }
+
+    /// Whether the manifest, if there is one, declares a dependency `is`
+    /// accepts. A workspace document declares none and needs none.
+    fn may_use(&self, is: impl Fn(&pkg::DepRef) -> bool) -> bool {
+        self.manifest.is_none_or(|manifest| {
+            let mut deps = manifest
+                .deps
+                .iter()
+                .filter_map(|dep| pkg::DepRef::parse(dep));
+            deps.any(|dep| is(&dep))
+        })
+    }
+}
+
+/// What a document and everything it imports depend on.
+#[derive(Default)]
+pub(super) struct Closure {
+    /// The digest of each file and package read, by a key naming it.
+    pub(super) fingerprints: BTreeMap<String, String>,
+    pub(super) dependencies: Vec<ContentRef>,
+    pub(super) assets: Vec<String>,
+}
+
+/// One walk from a document through everything it imports.
+pub(super) struct Walk<'a> {
+    hashing: Hashing,
+    /// Whether the document walked is to load, so its bytes are checked
+    /// against a governing lockfile (see [`crate::pkg::lock::check_bytes`]).
+    /// The developments it imports are only fingerprinted: those that load
+    /// are read again as they load.
+    governed: bool,
+    /// What a browse may take as met without it installed; empty to load.
+    on_demand: &'a OnDemand,
+    /// Documents walked so far.
+    visits: usize,
+    /// The documents being walked now, to find a cycle.
+    active: BTreeSet<PathBuf>,
+    /// What has been found so far for the document being walked.
+    closure: Closure,
+}
+
+impl<'a> Walk<'a> {
+    pub(super) fn new(hashing: Hashing, governed: bool, on_demand: &'a OnDemand) -> Self {
+        Self {
+            hashing,
+            governed,
+            on_demand,
+            visits: 0,
+            active: BTreeSet::new(),
+            closure: Closure::default(),
+        }
+    }
+
+    /// Everything the walk found.
+    pub(super) fn finish(self) -> Closure {
+        self.closure
+    }
+
+    /// Whether a dependency on `reference` (and `pin`, when a lockfile pins
+    /// it) that could not be resolved is one available on demand and simply
+    /// absent from `packages`. A version that is there but broken, or a
+    /// checkout of the package, keeps its own error.
+    fn on_demand(&self, packages: &Path, reference: &PackageAudioRef, pin: Option<&str>) -> bool {
+        let Ok(requirement) = semver::VersionReq::parse(&reference.requirement) else {
+            return false;
+        };
+        let package = packages.join(&reference.id);
+        self.on_demand.iter().any(|(id, version)| {
+            *id == reference.id
+                && pin.is_none_or(|pin| pin == version)
+                && semver::Version::parse(version).is_ok_and(|v| requirement.matches(&v))
+                && !package.join(version).exists()
+                && !package.join("fugue.pkg.json").exists()
+        })
+    }
+}
 
 impl ContentRoots {
+    /// Reads the document at `source` and walks what it imports, adding all
+    /// of it to the walk's closure.
     pub(super) fn walk_document(
         &self,
-        path: &Path,
-        root: &Path,
-        manifest: Option<&PackageManifest>,
-        closure: &mut Closure,
+        source: Source,
+        walk: &mut Walk,
         depth: usize,
     ) -> Result<Invention> {
-        closure.visits.set(closure.visits.get() + 1);
-        if depth > 64 || closure.visits.get() > MAX_FILES || closure.fingerprints.len() >= MAX_FILES
+        walk.visits += 1;
+        if depth > MAX_DEPTH
+            || walk.visits > MAX_FILES
+            || walk.closure.fingerprints.len() >= MAX_FILES
         {
             return Err(err(
                 "invalid_content",
                 "Content dependency closure exceeds 64 levels or 10000 files",
             ));
         }
-        let path = contained(root, path)?;
-        if !closure.active.insert(path.clone()) {
+        let path = contained(source.root, source.path)?;
+        let source = Source {
+            path: &path,
+            ..source
+        };
+        if !walk.active.insert(path.clone()) {
             return Err(err("invalid_content", "Development dependency cycle"));
         }
         let bytes = read_file(&path)?;
-        if closure.governed {
+        if walk.governed {
             crate::pkg::lock::check_bytes(&path, &bytes)
                 .map_err(|e| err("integrity_mismatch", e))?;
         }
-        let text = crate::invention::file::decode(&path, &bytes).map_err(|e| match e {
-            crate::invention::file::DocumentFileError::ExpandsTooFar { .. } => {
-                err("file_too_large", e)
-            }
-            e => err("invalid_content", e),
-        })?;
-        let mut document: Invention = serde_json::from_slice(&text)
-            .map_err(|e| err("invalid_content", format!("{}: {e}", path.display())))?;
-        document.source_path = Some(path.clone());
-        self.fingerprint_file(&path, root, || Ok(hash(&bytes)), manifest, closure)?;
-        self.fingerprint_checkout_bytes(&path, root, &bytes, closure)?;
-        if let Some(m) = manifest.filter(|m| match &m.entry {
-            pkg::EntrySpec::Development { development } => root.join(development) == path,
-            pkg::EntrySpec::Invention { invention } => root.join(invention) == path,
-            _ => false,
-        }) {
-            self.package_integrity(root, m, closure)?;
-            for dep in &m.deps {
-                let dep = pkg::DepRef::parse(dep)
-                    .ok_or_else(|| err("invalid_content", "Invalid package dependency"))?;
-                let pin = self.dependency_pin(root, &dep.id)?;
-                let resolved = match pkg::select_package_asset(
-                    &PackageAudioRef {
-                        id: dep.id.clone(),
-                        requirement: dep.requirement.clone(),
-                        path: "fugue.pkg.json".into(),
-                    },
-                    &self.packages,
-                    pin.as_deref(),
-                ) {
-                    Ok(resolved) => resolved,
-                    Err(_)
-                        if closure.on_demand(
-                            &self.packages,
-                            &dep.id,
-                            &dep.requirement,
-                            pin.as_deref(),
-                        ) =>
-                    {
-                        continue
-                    }
-                    Err(e) => return Err(err("dependency_not_found", e)),
-                };
-                let dep_manifest =
-                    pkg::parse_path(&resolved.file).map_err(|e| err("invalid_content", e))?;
-                self.package_integrity(&resolved.install_dir, &dep_manifest, closure)?;
-                if matches!(
-                    dep_manifest.kind,
-                    pkg::PackageKind::Development | pkg::PackageKind::Invention
-                ) {
-                    let reference = ContentRef::Package {
-                        package: dep.id,
-                        version: resolved.version.to_string(),
-                    };
-                    let (child, child_root, child_manifest) =
-                        self.reference_path(&reference, Purpose::Browse)?;
-                    self.walk_document(
-                        &child,
-                        &child_root,
-                        child_manifest.as_ref(),
-                        closure,
-                        depth + 1,
-                    )?;
-                    push_unique(&mut closure.dependencies, reference);
-                }
+        let document = parse_document(&path, &bytes)?;
+        fingerprint::file(source, &path, || Ok(hash(&bytes)), &mut walk.closure)?;
+        self.fingerprint_checkout_bytes(&path, source.root, &bytes, &mut walk.closure)?;
+        if let Some(manifest) = source.entry_manifest() {
+            self.package_integrity(source.root, manifest, walk.hashing, &mut walk.closure)?;
+            for dependency in &manifest.deps {
+                self.walk_dependency(dependency, source.root, walk, depth)?;
             }
         }
-        self.walk_inline(&document, &path, root, manifest, closure, depth)?;
-        closure.active.remove(&path);
+        self.walk_inline(&document, source, walk, depth)?;
+        walk.active.remove(&path);
         Ok(document)
     }
 
+    /// Walks one entry of the `deps` of the package at `root`.
+    fn walk_dependency(
+        &self,
+        dependency: &str,
+        root: &Path,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Result<()> {
+        let dependency = pkg::DepRef::parse(dependency)
+            .ok_or_else(|| err("invalid_content", "Invalid package dependency"))?;
+        let manifest_ref = PackageAudioRef {
+            id: dependency.id.clone(),
+            requirement: dependency.requirement,
+            path: "fugue.pkg.json".into(),
+        };
+        let Some(resolved) = self.resolve_installed(&manifest_ref, root, walk)? else {
+            return Ok(());
+        };
+        let manifest = pkg::parse_path(&resolved.file).map_err(|e| err("invalid_content", e))?;
+        self.package_integrity(
+            &resolved.install_dir,
+            &manifest,
+            walk.hashing,
+            &mut walk.closure,
+        )?;
+        if is_content(manifest.kind) {
+            let reference = ContentRef::Package {
+                package: dependency.id,
+                version: resolved.version.to_string(),
+            };
+            let located = self.locate(&reference, Purpose::Browse)?;
+            self.walk_document(located.source(), walk, depth + 1)?;
+            push_unique(&mut walk.closure.dependencies, reference);
+        }
+        Ok(())
+    }
+
+    /// The installed package `reference` resolves to from the directory
+    /// `parent`, or `None` when it is absent and available on demand.
+    fn resolve_installed(
+        &self,
+        reference: &PackageAudioRef,
+        parent: &Path,
+        walk: &Walk,
+    ) -> Result<Option<pkg::ResolvedPackageAsset>> {
+        let pin = self.dependency_pin(parent, &reference.id)?;
+        match pkg::select_package_asset(reference, &self.packages, pin.as_deref()) {
+            Ok(resolved) => Ok(Some(resolved)),
+            Err(_) if walk.on_demand(&self.packages, reference, pin.as_deref()) => Ok(None),
+            Err(e) => Err(err("dependency_not_found", e)),
+        }
+    }
+
+    /// Walks what `document`, read from `source` or declared inline in the
+    /// document there, imports: its developments, assets and audio.
     fn walk_inline(
         &self,
         document: &Invention,
-        path: &Path,
-        root: &Path,
-        manifest: Option<&PackageManifest>,
-        closure: &mut Closure,
+        source: Source,
+        walk: &mut Walk,
         depth: usize,
     ) -> Result<()> {
-        if depth > 64 {
+        if depth > MAX_DEPTH {
             return Err(err(
                 "invalid_content",
                 "Development nesting exceeds 64 levels",
             ));
         }
-        let parent = path.parent().unwrap_or(root);
         let mut aliases = BTreeSet::new();
-        let primitives = crate::ModuleRegistry::default();
-        for dev in &document.developments {
-            if !aliases.insert(&dev.name) || primitives.has_type(&dev.name) {
+        for development in &document.developments {
+            if !aliases.insert(&development.name) || BUILTINS.has_type(&development.name) {
                 return Err(err(
                     "duplicate_type_name",
-                    format!("Choose another development alias: {}", dev.name),
+                    format!("Choose another development alias: {}", development.name),
                 ));
             }
-            if usize::from(dev.path.is_some())
-                + usize::from(dev.definition.is_some())
-                + usize::from(dev.reference.is_some())
-                != 1
-            {
-                return Err(err(
-                    "invalid_content",
-                    "Development requires exactly one of path, definition or ref",
-                ));
-            }
-            if let Some(reference) = &dev.reference {
-                validate_reference(reference)?;
-                if let Some(m) = manifest {
-                    let ContentRef::Package { package, version } = reference else {
-                        return Err(err(
-                            "outside_root",
-                            "Package dependencies cannot reference workspace files",
-                        ));
-                    };
-                    let declared = m
-                        .deps
-                        .iter()
-                        .filter_map(|s| pkg::DepRef::parse(s))
-                        .any(|d| {
-                            d.id == *package
-                                && semver::VersionReq::parse(&d.requirement).is_ok_and(|r| {
-                                    r.matches(&semver::Version::parse(version).unwrap())
-                                })
-                        });
-                    if !declared {
-                        return Err(err(
-                            "dependency_not_found",
-                            "Cross-package imports must be declared in manifest deps",
-                        ));
-                    }
+            match (
+                &development.reference,
+                &development.path,
+                &development.definition,
+            ) {
+                (Some(reference), None, None) => {
+                    self.walk_reference(reference, source, walk, depth)?
                 }
-                let (child, child_root, child_manifest) =
-                    self.reference_path(reference, Purpose::Browse)?;
-                let mut child_closure = Closure {
-                    active: closure.active.clone(),
-                    visits: closure.visits.clone(),
-                    hashing: closure.hashing,
-                    on_demand: closure.on_demand.clone(),
-                    ..Default::default()
-                };
-                let child_doc = self.walk_document(
-                    &child,
-                    &child_root,
-                    child_manifest.as_ref(),
-                    &mut child_closure,
-                    depth + 1,
-                )?;
-                if !child_doc.is_development() {
+                (None, Some(path), None) => self.walk_path(path, source, walk, depth)?,
+                (None, None, Some(inline)) => self.walk_inline(inline, source, walk, depth + 1)?,
+                _ => {
                     return Err(err(
-                        "kind_mismatch",
-                        "Imported content is not a development",
-                    ));
+                        "invalid_content",
+                        "Development requires exactly one of path, definition or ref",
+                    ))
                 }
-                if let ContentRef::Workspace { revision, .. } = reference {
-                    if revision_of(&child_closure.fingerprints)? != *revision {
-                        return Err(err(
-                            "stale_reference",
-                            "A workspace dependency changed; select its new reference",
-                        ));
-                    }
-                }
-                merge_closure(closure, child_closure)?;
-                push_unique(&mut closure.dependencies, reference.clone());
-            } else if let Some(relative) = &dev.path {
-                let child = contained(root, &parent.join(relative))?;
-                let mut child_closure = Closure {
-                    active: closure.active.clone(),
-                    visits: closure.visits.clone(),
-                    hashing: closure.hashing,
-                    on_demand: closure.on_demand.clone(),
-                    ..Default::default()
-                };
-                let child_doc =
-                    self.walk_document(&child, root, manifest, &mut child_closure, depth + 1)?;
-                if !child_doc.is_development() {
-                    return Err(err("kind_mismatch", "Imported file is not a development"));
-                }
-                if manifest.is_none() {
-                    let workspace = canonical(&self.workspace, "content_not_found")?;
-                    let reference = ContentRef::Workspace {
-                        workspace_path: child
-                            .strip_prefix(workspace)
-                            .map_err(|e| err("outside_root", e))?
-                            .to_string_lossy()
-                            .into_owned(),
-                        revision: revision_of(&child_closure.fingerprints)?,
-                    };
-                    push_unique(&mut closure.dependencies, reference);
-                }
-                merge_closure(closure, child_closure)?;
-            } else if let Some(inline) = &dev.definition {
-                self.walk_inline(inline, path, root, manifest, closure, depth + 1)?;
             }
         }
         for asset in document.assets.values() {
-            self.local_asset(&asset.path, false, parent, root, manifest, closure)?;
+            self.document_asset(&asset.path, source, &mut walk.closure)?;
         }
         let mut expanded = document.clone();
-        expanded.source_path = Some(path.to_path_buf());
+        expanded.source_path = Some(source.path.to_path_buf());
         crate::invention::builder::resolve_json_assets(&mut expanded)
             .map_err(|e| err("invalid_content", e))?;
-        for module in &expanded.modules {
-            if !primitives.has_type(&module.module_type) && !aliases.contains(&module.module_type) {
+        for module in &mut expanded.modules {
+            if !BUILTINS.has_type(&module.module_type) && !aliases.contains(&module.module_type) {
                 return Err(err(
                     "invalid_content",
                     format!("Unknown module type: {}", module.module_type),
                 ));
             }
-            let mut slots = Vec::new();
-            if let Some(asset) = module.config.get("asset") {
-                slots.push(asset);
-            }
-            for key in ["samples", "zones"] {
-                if let Some(values) = module.config.get(key).and_then(|v| v.as_array()) {
-                    slots.extend(values.iter().filter_map(|v| v.get("asset")));
-                }
-            }
-            for slot in slots {
-                let asset: pkg::AudioAssetRef =
-                    serde_json::from_value(slot.clone()).map_err(|e| err("invalid_content", e))?;
-                match asset {
-                    pkg::AudioAssetRef::Text(text) => {
-                        if let Some(reference) = PackageAudioRef::parse(&text) {
-                            if let Some(m) = manifest {
-                                if !m
-                                    .deps
-                                    .iter()
-                                    .filter_map(|d| pkg::DepRef::parse(d))
-                                    .any(|d| d.id == reference.id)
-                                {
-                                    return Err(err("dependency_not_found", "Package audio dependencies must be declared in manifest deps"));
-                                }
-                            }
-                            let pin = self.dependency_pin(parent, &reference.id)?;
-                            let resolved = match pkg::select_package_asset(
-                                &reference,
-                                &self.packages,
-                                pin.as_deref(),
-                            ) {
-                                Ok(resolved) => resolved,
-                                Err(_)
-                                    if closure.on_demand(
-                                        &self.packages,
-                                        &reference.id,
-                                        &reference.requirement,
-                                        pin.as_deref(),
-                                    ) =>
-                                {
-                                    push_unique(&mut closure.assets, text);
-                                    continue;
-                                }
-                                Err(e) => return Err(err("dependency_not_found", e)),
-                            };
-                            contained(&resolved.install_dir, &resolved.file)?;
-                            let m = pkg::parse_path(resolved.install_dir.join("fugue.pkg.json"))
-                                .map_err(|e| err("invalid_content", e))?;
-                            self.package_integrity(&resolved.install_dir, &m, closure)?;
-                            push_unique(&mut closure.assets, text);
-                        } else {
-                            self.local_asset(&text, true, parent, root, manifest, closure)?;
-                        }
-                    }
-                    pkg::AudioAssetRef::Local { path } => {
-                        self.local_asset(&path, true, parent, root, manifest, closure)?
-                    }
-                }
+            for slot in crate::invention::audio_assets::module_asset_values(&mut module.config) {
+                self.walk_audio(slot, source, walk)?;
             }
         }
         Ok(())
     }
 
-    /// Validate and fingerprint a local asset. JSON/text assets are documents
-    /// (read whole, 16 MiB); audio is stream-hashed under the audio cap, the
-    /// same rule `compute_integrity` applies to package files.
-    fn local_asset(
+    /// Walks a development imported by `ref`.
+    fn walk_reference(
+        &self,
+        reference: &ContentRef,
+        source: Source,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Result<()> {
+        validate_reference(reference)?;
+        if source.manifest.is_some() {
+            let ContentRef::Package { package, version } = reference else {
+                return Err(err(
+                    "outside_root",
+                    "Package dependencies cannot reference workspace files",
+                ));
+            };
+            let version = semver::Version::parse(version).map_err(|e| err("invalid_request", e))?;
+            let declared = source.may_use(|dep| {
+                dep.id == *package
+                    && semver::VersionReq::parse(&dep.requirement)
+                        .is_ok_and(|requirement| requirement.matches(&version))
+            });
+            if !declared {
+                return Err(err(
+                    "dependency_not_found",
+                    "Cross-package imports must be declared in manifest deps",
+                ));
+            }
+        }
+        let located = self.locate(reference, Purpose::Browse)?;
+        let (document, imported) = self.walk_import(located.source(), walk, depth + 1)?;
+        if !document.is_development() {
+            return Err(err(
+                "kind_mismatch",
+                "Imported content is not a development",
+            ));
+        }
+        if let ContentRef::Workspace { revision, .. } = reference {
+            if revision_of(&imported.fingerprints)? != *revision {
+                return Err(err(
+                    "stale_reference",
+                    "A workspace dependency changed; select its new reference",
+                ));
+            }
+        }
+        walk.closure.merge(imported)?;
+        push_unique(&mut walk.closure.dependencies, reference.clone());
+        Ok(())
+    }
+
+    /// Walks a development imported by `path`, from the same root.
+    fn walk_path(
         &self,
         relative: &str,
-        audio: bool,
-        parent: &Path,
-        root: &Path,
-        manifest: Option<&PackageManifest>,
-        closure: &mut Closure,
+        source: Source,
+        walk: &mut Walk,
+        depth: usize,
     ) -> Result<()> {
-        let path = contained(root, &parent.join(relative))?;
-        if audio {
-            // Opening checks the cap. Inside a package the bytes are covered by
-            // its integrity hash, so only workspace audio is hashed here.
-            let file = open_audio_asset(&path)?;
-            let metadata = file.metadata().clone();
-            let hashing = closure.hashing;
-            let digest =
-                || cache::file_digest(&path, &metadata, hashing, || hash_audio_asset(file));
-            self.fingerprint_file(&path, root, digest, manifest, closure)?;
-        } else {
-            let bytes = read_file(&path)?;
-            self.fingerprint_file(&path, root, || Ok(hash(&bytes)), manifest, closure)?;
-            self.fingerprint_checkout_bytes(&path, root, &bytes, closure)?;
-        }
-        push_unique(&mut closure.assets, relative.into());
-        Ok(())
-    }
-
-    fn fingerprint_file(
-        &self,
-        path: &Path,
-        root: &Path,
-        digest: impl FnOnce() -> Result<String>,
-        manifest: Option<&PackageManifest>,
-        closure: &mut Closure,
-    ) -> Result<()> {
-        if manifest.is_none()
-            && path.starts_with(
-                canonical(&self.workspace, "content_not_found")
-                    .unwrap_or_else(|_| self.workspace.clone()),
-            )
-        {
-            let workspace = canonical(&self.workspace, "content_not_found")?;
-            let relative = path
-                .strip_prefix(workspace)
-                .map_err(|e| err("outside_root", e))?;
-            closure
-                .fingerprints
-                .insert(format!("file:{}", relative.to_string_lossy()), digest()?);
-        } else if manifest.is_none() {
-            // Local files in a package are covered by its complete integrity hash.
-            contained(root, path)?;
-        }
-        Ok(())
-    }
-
-    /// The package id when `root` is a source checkout (`<packages>/<id>`).
-    /// Its files can change in place, so the bytes actually parsed are
-    /// fingerprinted as well: the package hash is taken after those reads and
-    /// could describe a later revision than the one loaded.
-    fn checkout_id(&self, root: &Path) -> Option<String> {
-        let packages = canonical(&self.packages, "content_not_found").ok()?;
-        let root = canonical(root, "content_not_found").ok()?;
-        let id = root.strip_prefix(&packages).ok()?.to_str()?;
-        (root.parent() == Some(packages.as_path()) && pkg::is_source_checkout(&packages, id))
-            .then(|| id.to_string())
-    }
-
-    fn fingerprint_checkout_bytes(
-        &self,
-        path: &Path,
-        root: &Path,
-        bytes: &[u8],
-        closure: &mut Closure,
-    ) -> Result<()> {
-        if let Some(id) = self.checkout_id(root) {
-            let relative = path
-                .strip_prefix(canonical(root, "content_not_found")?)
-                .map_err(|e| err("outside_root", e))?;
-            let key = format!("checkout:{id}:{}", relative.to_string_lossy());
-            record_checkout_read(closure, key, hash(bytes))?;
-        }
-        Ok(())
-    }
-
-    fn package_integrity(
-        &self,
-        root: &Path,
-        manifest: &PackageManifest,
-        closure: &mut Closure,
-    ) -> Result<()> {
-        let checkout = self.checkout_id(root);
-        if let Some(id) = &checkout {
-            // The manifest as parsed, for the same reason as its documents.
-            let parsed = serde_json::to_vec(manifest).map_err(|e| err("invalid_content", e))?;
-            record_checkout_read(closure, format!("checkout-manifest:{id}"), hash(&parsed))?;
-        }
-        let key = format!("package:{}@{}", manifest.id, manifest.version);
-        // One hash per package per closure: a multi-zone sample instrument names
-        // the same sample library once per zone.
-        if closure.fingerprints.contains_key(&key) {
-            return Ok(());
-        }
-        contained(&self.packages, root)?;
-        let integrity = cache::package_integrity(root, closure.hashing, || {
-            pkg::compute_integrity(root).map_err(|e| {
-                match pkg::read_limit::find_too_large(e.as_ref()) {
-                    Some(too_large) => err("file_too_large", too_large),
-                    None => err("catalog_unavailable", e),
-                }
-            })
-        })?;
-        // A receipt records an install; one left from an earlier install of
-        // this version says nothing about a checkout edited in place.
-        let receipt = match checkout {
-            Some(_) => None,
-            None => read_receipt(&self.packages, &manifest.id, &manifest.version)?,
+        let path = contained(source.root, &source.parent().join(relative))?;
+        let child = Source {
+            path: &path,
+            ..source
         };
-        if let Some(receipt) = receipt {
-            if receipt.package.integrity != integrity {
-                return Err(err("integrity_mismatch", "Installed package differs from its install receipt; reinstall the original version"));
-            }
+        let (document, imported) = self.walk_import(child, walk, depth + 1)?;
+        if !document.is_development() {
+            return Err(err("kind_mismatch", "Imported file is not a development"));
         }
-        for location in [
-            root.join(pkg::LOCKFILE_NAME),
-            self.packages
-                .parent()
-                .unwrap_or(&self.packages)
-                .join(pkg::LOCKFILE_NAME),
-        ] {
-            if let Some(lock) = read_lock(&location)? {
-                if let Some(pin) = lock
-                    .packages
-                    .get(&manifest.id)
-                    .filter(|p| p.version == manifest.version && !p.integrity.is_empty())
-                {
-                    if pin.integrity != integrity {
-                        return Err(err(
-                            "integrity_mismatch",
-                            "Installed package differs from its lock integrity",
-                        ));
-                    }
-                }
-            }
+        if source.manifest.is_none() {
+            let reference = ContentRef::Workspace {
+                workspace_path: (path.strip_prefix(source.root))
+                    .map_err(|e| err("outside_root", e))?
+                    .to_string_lossy()
+                    .into_owned(),
+                revision: revision_of(&imported.fingerprints)?,
+            };
+            push_unique(&mut walk.closure.dependencies, reference);
         }
-        closure.fingerprints.insert(key, integrity);
+        walk.closure.merge(imported)
+    }
+
+    /// Walks an imported document into a closure of its own, whose revision
+    /// the import is known by.
+    fn walk_import(
+        &self,
+        source: Source,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Result<(Invention, Closure)> {
+        let importing = std::mem::take(&mut walk.closure);
+        let governed = std::mem::replace(&mut walk.governed, false);
+        let document = self.walk_document(source, walk, depth)?;
+        walk.governed = governed;
+        Ok((document, std::mem::replace(&mut walk.closure, importing)))
+    }
+
+    /// Walks the audio one module's asset slot names.
+    fn walk_audio(&self, slot: &serde_json::Value, source: Source, walk: &mut Walk) -> Result<()> {
+        let asset = pkg::AudioAssetRef::deserialize(slot).map_err(|e| err("invalid_content", e))?;
+        let text = match asset {
+            pkg::AudioAssetRef::Local { path } => return self.audio_asset(&path, source, walk),
+            pkg::AudioAssetRef::Text(text) => text,
+        };
+        let Some(reference) = PackageAudioRef::parse(&text) else {
+            return self.audio_asset(&text, source, walk);
+        };
+        if !source.may_use(|dep| dep.id == reference.id) {
+            return Err(err(
+                "dependency_not_found",
+                "Package audio dependencies must be declared in manifest deps",
+            ));
+        }
+        if let Some(resolved) = self.resolve_installed(&reference, source.parent(), walk)? {
+            contained(&resolved.install_dir, &resolved.file)?;
+            let manifest = pkg::parse_path(resolved.install_dir.join("fugue.pkg.json"))
+                .map_err(|e| err("invalid_content", e))?;
+            self.package_integrity(
+                &resolved.install_dir,
+                &manifest,
+                walk.hashing,
+                &mut walk.closure,
+            )?;
+        }
+        push_unique(&mut walk.closure.assets, text);
         Ok(())
     }
 }
 
-/// Packages, as (id, exact version), that a host makes available on demand:
-/// a dependency on one that is not installed is taken as met while browsing.
-pub(super) type OnDemand = BTreeSet<(String, String)>;
-
-#[derive(Default)]
-pub(super) struct Closure {
-    /// What a browse may take as met without it installed; empty to load.
-    pub(super) on_demand: std::sync::Arc<OnDemand>,
-    pub(super) visits: std::rc::Rc<std::cell::Cell<usize>>,
-    pub(super) hashing: Hashing,
-    /// Whether the document walked is to load, so its bytes are checked
-    /// against a governing lockfile (see [`crate::pkg::lock::check_bytes`]).
-    /// The documents walked under it are only fingerprinted: those that
-    /// load are read again as they load.
-    pub(super) governed: bool,
-    pub(super) active: BTreeSet<PathBuf>,
-    pub(super) fingerprints: BTreeMap<String, String>,
-    pub(super) dependencies: Vec<ContentRef>,
-    pub(super) assets: Vec<String>,
+/// The document `bytes`, read from `path`, holds.
+fn parse_document(path: &Path, bytes: &[u8]) -> Result<Invention> {
+    use crate::invention::file::{decode, DocumentFileError};
+    let text = decode(path, bytes).map_err(|e| match e {
+        DocumentFileError::ExpandsTooFar { .. } => err("file_too_large", e),
+        e => err("invalid_content", e),
+    })?;
+    let mut document: Invention = serde_json::from_slice(&text)
+        .map_err(|e| err("invalid_content", format!("{}: {e}", path.display())))?;
+    document.source_path = Some(path.to_path_buf());
+    Ok(document)
 }
 
 impl Closure {
-    /// Whether a dependency on `id` at `requirement` (and `pin`, when a
-    /// lockfile pins it) that could not be resolved is one available on
-    /// demand and simply absent from `packages`. A version that is there but
-    /// broken, or a checkout of the package, keeps its own error.
-    fn on_demand(&self, packages: &Path, id: &str, requirement: &str, pin: Option<&str>) -> bool {
-        let Ok(requirement) = semver::VersionReq::parse(requirement) else {
-            return false;
-        };
-        self.on_demand.iter().any(|(listed, version)| {
-            listed == id
-                && pin.is_none_or(|pin| pin == version)
-                && semver::Version::parse(version).is_ok_and(|v| requirement.matches(&v))
-                && !packages.join(id).join(version).exists()
-                && !packages.join(id).join("fugue.pkg.json").exists()
-        })
-    }
-}
-
-fn merge_closure(parent: &mut Closure, child: Closure) -> Result<()> {
-    for (key, digest) in child.fingerprints {
-        if key.starts_with("checkout") {
-            record_checkout_read(parent, key, digest)?;
-        } else {
-            parent.fingerprints.insert(key, digest);
+    /// Adds what an import depends on.
+    fn merge(&mut self, imported: Closure) -> Result<()> {
+        for (key, digest) in imported.fingerprints {
+            if key.starts_with("checkout") {
+                self.record_checkout_read(key, digest)?;
+            } else {
+                self.fingerprints.insert(key, digest);
+            }
         }
+        for reference in imported.dependencies {
+            push_unique(&mut self.dependencies, reference);
+        }
+        for asset in imported.assets {
+            push_unique(&mut self.assets, asset);
+        }
+        Ok(())
     }
-    for reference in child.dependencies {
-        push_unique(&mut parent.dependencies, reference);
-    }
-    for asset in child.assets {
-        push_unique(&mut parent.assets, asset);
-    }
-    Ok(())
-}
 
-/// Record the digest of a checkout file as one read of it parsed it. Every
-/// read in a closure must see the same bytes: a file edited between two reads
-/// (an entry also declared as its own asset, say) is stale, never re-recorded.
-fn record_checkout_read(closure: &mut Closure, key: String, digest: String) -> Result<()> {
-    match closure.fingerprints.get(&key) {
-        Some(seen) if *seen != digest => Err(err(
-            "stale_reference",
-            "Content changed while loading; inspect and retry",
-        )),
-        _ => {
-            closure.fingerprints.insert(key, digest);
-            Ok(())
+    /// Record the digest of a checkout file as one read of it parsed it. Every
+    /// read in a closure must see the same bytes: a file edited between two reads
+    /// (an entry also declared as its own asset, say) is stale, never re-recorded.
+    fn record_checkout_read(&mut self, key: String, digest: String) -> Result<()> {
+        match self.fingerprints.get(&key) {
+            Some(seen) if *seen != digest => Err(err(
+                "stale_reference",
+                "Content changed while loading; inspect and retry",
+            )),
+            _ => {
+                self.fingerprints.insert(key, digest);
+                Ok(())
+            }
         }
     }
 }
@@ -537,15 +457,15 @@ mod tests {
     fn a_checkout_file_read_twice_with_different_bytes_is_stale() {
         let mut closure = Closure::default();
         let key = || "checkout:fugue.a.b:invention.json".to_string();
-        record_checkout_read(&mut closure, key(), hash(b"A")).unwrap();
-        record_checkout_read(&mut closure, key(), hash(b"A")).unwrap();
-        let stale = record_checkout_read(&mut closure, key(), hash(b"B")).unwrap_err();
+        closure.record_checkout_read(key(), hash(b"A")).unwrap();
+        closure.record_checkout_read(key(), hash(b"A")).unwrap();
+        let stale = closure.record_checkout_read(key(), hash(b"B")).unwrap_err();
         assert_eq!(stale.code, "stale_reference");
         assert_eq!(closure.fingerprints[&key()], hash(b"A"));
 
         let mut child = Closure::default();
         child.fingerprints.insert(key(), hash(b"B"));
-        let stale = merge_closure(&mut closure, child).unwrap_err();
+        let stale = closure.merge(child).unwrap_err();
         assert_eq!(stale.code, "stale_reference");
     }
 }
