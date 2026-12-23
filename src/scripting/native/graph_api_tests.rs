@@ -153,7 +153,7 @@ fn a_hook_is_the_scripts_result_before_its_global() {
         .run("var called = []; function tick() { called.push('global') }; function reset() { throw 'no' }")
         .unwrap();
     let result =
-        "({ tick() { called.push('returned') }, \"it's\\\\\": () => called.push('quoted') })";
+        r#"({ tick() { called.push('returned') }, "it's\\\n": () => called.push('quoted') })"#;
     let context = &mut script.context;
     assert_eq!(call_hook("tick", context), Ok(true));
     let returned = context.eval(Source::from_bytes(result)).unwrap();
@@ -161,7 +161,7 @@ fn a_hook_is_the_scripts_result_before_its_global() {
         .register_global_property(js_string!("__fugue_result"), returned, Attribute::all())
         .unwrap();
     assert_eq!(call_hook("tick", context), Ok(true));
-    assert_eq!(call_hook("it's\\", context), Ok(true));
+    assert_eq!(call_hook("it's\\\n", context), Ok(true));
     assert_eq!(call_hook("called", context), Ok(false), "not a function");
     assert_eq!(call_hook("absent", context), Ok(false));
     assert!(call_hook("reset", context).unwrap_err().contains("no"));

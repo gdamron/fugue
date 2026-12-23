@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use boa_engine::{Context, JsError, JsResult, JsString, JsValue, NativeFunction, Source};
+use boa_engine::{js_string, Context, JsError, JsResult, JsString, JsValue, NativeFunction};
 
 use crate::invention::orchestration::EventSinkSlot;
 use crate::invention::RuntimeController;
@@ -64,34 +64,20 @@ fn emit_agent_activity(event_sink: &EventSinkSlot, module_id: &str, level: &str,
 /// Calls the function `name` of what the script returned, or of its globals;
 /// `false` when neither has one.
 pub(super) fn call_hook(name: &str, context: &mut Context) -> Result<bool, String> {
-    let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
-    context
-        .eval(Source::from_bytes(
-            format!(
-                r#"(() => {{
-                    let __fugue_hook;
-                    if (
-                        typeof __fugue_result === 'object' &&
-                        __fugue_result !== null &&
-                        typeof __fugue_result['{escaped}'] === 'function'
-                    ) {{
-                        __fugue_hook = __fugue_result['{escaped}'];
-                    }} else if (typeof globalThis['{escaped}'] === 'function') {{
-                        __fugue_hook = globalThis['{escaped}'];
-                    }}
-
-                    if (typeof __fugue_hook === 'function') {{
-                        __fugue_hook();
-                        return true;
-                    }}
-
-                    return false;
-                }})()"#
-            )
-            .as_bytes(),
-        ))
-        .map_err(|err| err.to_string())
-        .map(|value| value.to_boolean())
+    let mut find_and_call = || {
+        let global = context.global_object();
+        let returned = global.get(js_string!("__fugue_result"), context)?;
+        let returned = returned.as_object().filter(|object| !object.is_callable());
+        for holder in returned.into_iter().chain([global]) {
+            let hook = holder.get(JsString::from(name), context)?;
+            if let Some(hook) = hook.as_callable() {
+                hook.call(&JsValue::undefined(), &[], context)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    find_and_call().map_err(|err: JsError| err.to_string())
 }
 
 pub(super) fn string_arg(
