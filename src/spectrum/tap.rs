@@ -1,3 +1,6 @@
+//! The lock-free ring the audio thread copies the master output into, and
+//! the readers that follow it.
+
 use std::sync::atomic::{fence, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -102,8 +105,8 @@ impl SpectrumTap {
         inner.claimed.store(end, Ordering::Relaxed);
         fence(Ordering::Release);
 
-        // At most two contiguous runs, split where the ring wraps, so the
-        // loop body carries no per-sample wrap check.
+        // Contiguous runs, split where the ring wraps, so the loop body
+        // carries no per-sample wrap check.
         let mut slot = (start as usize) & MASK;
         let mut done = 0;
         while done < frames {

@@ -4,6 +4,8 @@
 //! lifetime, so any sample read out proves where it came from, and a loss is
 //! checked by the indices it skipped rather than by counts alone.
 
+use std::sync::atomic::AtomicBool;
+
 use super::*;
 use crate::modules::dac::MAX_BELOW_ONE;
 
@@ -222,83 +224,79 @@ fn a_block_longer_than_the_ring_keeps_its_newest_samples() {
     assert_eq!(out[CAPACITY - 1], number(next - 1));
 }
 
+/// Tells a writer thread to stop as it drops.
+struct StopWriter<'a>(&'a AtomicBool);
+
+impl Drop for StopWriter<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// The audio thread and an analyser really do run concurrently, and the
 /// analyser stalls long enough to be lapped. Every sample read must be the
 /// right one for its position, and read plus lost must account for every
 /// sample written.
 #[test]
 fn accounts_for_every_sample_across_threads() {
-    use std::sync::atomic::AtomicBool;
     use std::thread;
-    use std::time::Duration;
+
+    const BLOCK: usize = 64;
+    // Few enough that sample numbers stay exact, each round moving on by at
+    // most two rings.
+    const ROUNDS: u32 = 200;
+    const STALL_EVERY: u32 = 20;
 
     let tap = SpectrumTap::new();
     let mut reader = tap.reader();
-    let finished = Arc::new(AtomicBool::new(false));
-    let writer = {
-        let tap = tap.clone();
-        let finished = Arc::clone(&finished);
-        thread::spawn(move || {
-            // Values stay exact as `f32` well past what this test writes.
+    // How far the reader has come, and whether the writer may stop.
+    let progress = Arc::new((AtomicU64::new(0), AtomicBool::new(false)));
+    let writer = thread::spawn({
+        let (tap, progress) = (tap.clone(), Arc::clone(&progress));
+        move || {
             let mut next = 0u64;
-            for n in 0..40_000u32 {
-                next = feed_numbered(&tap, next, 64);
-                // Roughly real-time pacing, so reading and writing genuinely
-                // overlap instead of the writer finishing first.
-                if n.is_multiple_of(32) {
-                    thread::sleep(Duration::from_micros(200));
+            while !progress.1.load(Ordering::Acquire) {
+                // Up to two rings ahead, so it may lap the reader mid-read.
+                if next < progress.0.load(Ordering::Acquire) + 2 * CAPACITY as u64 {
+                    next = feed_numbered(&tap, next, BLOCK);
+                } else {
+                    thread::yield_now();
                 }
             }
-            finished.store(true, Ordering::Release);
             next
-        })
-    };
+        }
+    });
+
+    // Dropped on a failed assertion too, so the writer never outlives it.
+    let stop = StopWriter(&progress.1);
 
     let mut out = vec![0.0; 4_096];
-    let (mut read_total, mut losses, mut read_while_writing) = (0u64, 0u32, 0u64);
-    let mut round = 0u64;
-    loop {
-        let done = finished.load(Ordering::Acquire);
+    let mut read_total = 0u64;
+    let mut read = |reader: &mut SpectrumReader| {
         let read = reader.read(&mut out);
-        if read.lost > 0 {
-            losses += 1;
-        }
         // Every sample is the one that belongs at its position.
         let first = reader.position() - read.count as u64;
-        for (offset, value) in out[..read.count].iter().enumerate() {
-            assert_eq!(
-                *value,
-                number(first + offset as u64),
-                "sample at {} is from somewhere else",
-                first + offset as u64
-            );
+        for (at, value) in (first..).zip(&out[..read.count]) {
+            assert_eq!(*value, number(at), "sample at {at} is from somewhere else");
         }
         read_total += read.count as u64;
-        if !done {
-            read_while_writing += read.count as u64;
+        read
+    };
+    for round in 0..ROUNDS {
+        // A stalled reader waits until it has been lapped.
+        let stalls = round % STALL_EVERY == 0;
+        let ahead = if stalls { CAPACITY + BLOCK } else { BLOCK };
+        while tap.inner.written.load(Ordering::Acquire) < reader.position() + ahead as u64 {
+            thread::yield_now();
         }
-
-        round += 1;
-        if round.is_multiple_of(50) {
-            // Stall now and then, long enough to be lapped.
-            thread::sleep(Duration::from_millis(40));
-        } else {
-            thread::sleep(Duration::from_micros(100));
-        }
-        if done && read.count == 0 {
-            break;
-        }
+        let lost = read(&mut reader).lost;
+        assert!(!stalls || lost > 0, "lapped, and told so");
+        progress.0.store(reader.position(), Ordering::Release);
     }
+    drop(stop);
     let written = writer.join().unwrap();
+    while read(&mut reader).count > 0 {}
 
-    assert!(
-        losses >= 3,
-        "expected several separate losses, saw {losses}; overwrite is not being exercised"
-    );
-    assert!(
-        read_while_writing > read_total / 2 && read_while_writing > 100_000,
-        "only {read_while_writing} of {read_total} samples were read while writing; not concurrent"
-    );
     assert_eq!(
         read_total + reader.lost_total(),
         written,

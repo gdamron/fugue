@@ -1,3 +1,6 @@
+//! How a spectrogram stream is analysed: its settings, their limits, and the
+//! window shapes.
+
 use crate::rpc::{SpectrogramEncoding, SpectrogramWindow};
 use std::f32::consts::PI;
 
@@ -14,6 +17,7 @@ pub struct SpectrumConfig {
     pub fft_size: usize,
     /// Samples between consecutive frames.
     pub hop_size: usize,
+    /// The shape each frame is faded in and out by before its transform.
     pub window: SpectrogramWindow,
     /// Quietest level reported; anything quieter is clamped here.
     pub floor_db: f32,
