@@ -5,7 +5,7 @@ use std::sync::MutexGuard;
 use super::{ControlAck, RuntimeSnapshot};
 use crate::control_request::Source;
 use crate::invention::declared::{Queued, WriteOptions};
-use crate::invention::publish::Authoring;
+use crate::invention::publish::{Authoring, LiveGraph};
 use crate::invention::runtime::{control_timing, GraphCommandError};
 use crate::rpc::non_finite_refusal;
 use crate::{ControlValue, ControlWriteIntent, RpcEvent, RpcEventPayload};
@@ -185,54 +185,6 @@ impl RuntimeSnapshot {
         // internal telemetry writes that already carry the right type.
         let value = self.coerced(module_id, key, value)?;
         let (load, origin) = self.asset_to_load((module_id, key), &value)?;
-        let Some(live) = &self.live else {
-            // Offline, an untimed write applies as it is made, unless it
-            // lost, and is recorded now, after the timed ones that applied
-            // before it; a timed one carries its value, recorded as it
-            // applies, once its render settles it (see `render::timed_writes`).
-            let authoring = Authoring {
-                value,
-                origin,
-                safe: None,
-                then: Vec::new(),
-                timed: options.time.is_some(),
-                chained: false,
-            };
-            let authored = options.authored_as(&authoring);
-            if authoring.timed {
-                // Those applied before it are taken first, so no more wait
-                // to be recorded than may wait to apply.
-                self.settle_offline_authored();
-            }
-            // Authored, so it is kept over a timed edit that writes the
-            // control as it lands (see `publish::offline_chain`).
-            let queued = self.submit_transient(module_id, key, load, &authored)?;
-            if !authoring.timed {
-                // One kept over the timed edit, or lost, leaves it waiting.
-                let spared = queued.safe.is_some() || queued.lost;
-                self.reconcile_offline_edit((module_id, key), spared);
-            } else if queued.id.is_some() {
-                // Only a write that entered the queue, not one already lost.
-                self.reconcile_offline_payload((module_id, key));
-            }
-            if queued.id.is_none() && !queued.lost {
-                self.settle_offline_authored();
-                let mut state = self.state.lock().unwrap();
-                state.record_authored_control(module_id, key, &authoring.value);
-            }
-            return Ok(ControlAck::new(authoring.value, &queued));
-        };
-        // Submitted as a request, the write is recorded in the document
-        // once it applies, in the order the audio thread applied it (see
-        // `publish::authored`): one refused, lost to a higher rank or
-        // replaced at its sample is never recorded. One applied as it was
-        // made (an undeclared control, a schedule travelling in a publication)
-        // is recorded now. A timed edit waiting that rebuilds or removes
-        // the module is cancelled. Authored writers take turns, so the
-        // last submitted is the last recorded. A timed edit already landed
-        // is adopted first, so the write goes to the module playing.
-        let _authoring = turn.unwrap_or_else(|| live.authoring());
-        live.adopt_landed();
         let authoring = Authoring {
             value,
             origin,
@@ -241,18 +193,85 @@ impl RuntimeSnapshot {
             timed: options.time.is_some(),
             chained: false,
         };
-        let queued =
-            self.submit_transient(module_id, key, load, &options.authored_as(&authoring))?;
+        let options = options.authored_as(&authoring);
+        let control = (module_id, key);
+        let queued = match &self.live {
+            Some(live) => {
+                let _authoring = turn.unwrap_or_else(|| live.authoring());
+                self.record_live(live, control, load, &authoring, &options)?
+            }
+            None => self.record_offline(control, load, &authoring, &options)?,
+        };
+        Ok(ControlAck::new(authoring.value, &queued))
+    }
+
+    /// Submits an authored write to the live graph, the caller holding the
+    /// authoring turn: authored writers take turns, so the last submitted is
+    /// the last recorded.
+    ///
+    /// One submitted as a request is recorded in the document once it
+    /// applies, in the order the audio thread applied it (see
+    /// `publish::authored`): one refused, lost to a higher rank or replaced
+    /// at its sample is never recorded. One applied as it was made (an
+    /// undeclared control, a schedule travelling in a publication) is
+    /// recorded now. A timed edit waiting that rebuilds or removes the
+    /// module is cancelled; one already landed is adopted first, so the
+    /// write goes to the module playing.
+    fn record_live(
+        &self,
+        live: &LiveGraph,
+        (module_id, key): (&str, &str),
+        load: ControlValue,
+        authoring: &Authoring,
+        options: &WriteOptions,
+    ) -> Result<Queued, GraphCommandError> {
+        live.adopt_landed();
+        let queued = self.submit_transient(module_id, key, load, options)?;
         // A timed write is ordered against a timed edit by when each
         // applies, not reconciled with it (see `publish::timed_write`).
         if !authoring.timed {
-            let now = queued.id.is_none().then_some(&authoring);
+            let now = queued.id.is_none().then_some(authoring);
             live.reconcile_authored((module_id, key), queued.safe, now);
         } else if queued.id.is_some() {
             // Only a write that entered the queue, not one already lost.
             live.reconcile_timed_payload((module_id, key));
         }
-        Ok(ControlAck::new(authoring.value, &queued))
+        Ok(queued)
+    }
+
+    /// Makes an authored write offline. An untimed one applies as it is
+    /// made, unless it lost, and is recorded now, after the timed ones that
+    /// applied before it; a timed one carries its value, recorded once its
+    /// render settles it (see `render::timed_writes`).
+    fn record_offline(
+        &self,
+        (module_id, key): (&str, &str),
+        load: ControlValue,
+        authoring: &Authoring,
+        options: &WriteOptions,
+    ) -> Result<Queued, GraphCommandError> {
+        if authoring.timed {
+            // Those applied before it are taken first, so no more wait to be
+            // recorded than may wait to apply.
+            self.settle_offline_authored();
+        }
+        // Authored, so it is kept over a timed edit that writes the control
+        // as it lands (see `publish::offline_chain`).
+        let queued = self.submit_transient(module_id, key, load, options)?;
+        if !authoring.timed {
+            // One kept over the timed edit, or lost, leaves it waiting.
+            let spared = queued.safe.is_some() || queued.lost;
+            self.reconcile_offline_edit((module_id, key), spared);
+        } else if queued.id.is_some() {
+            // Only a write that entered the queue, not one already lost.
+            self.reconcile_offline_payload((module_id, key));
+        }
+        if queued.id.is_none() && !queued.lost {
+            self.settle_offline_authored();
+            let mut state = self.state.lock().unwrap();
+            state.record_authored_control(module_id, key, &authoring.value);
+        }
+        Ok(queued)
     }
 
     /// An authored write to part `key` of `module_id` (a cell of a bank),

@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use std::sync::{Arc, Mutex};
 
 use super::graph::{RoutingConnection, SignalGraph};
+use super::orchestration::controller::EditedGraph;
 use super::orchestration::{ModulePorts, RuntimeController, RuntimeSnapshot};
 use super::publish::LiveGraph;
 use super::render_health::live::{LiveHealth, LiveRender};
@@ -427,14 +428,8 @@ impl RunningInvention {
     pub fn controller(&self) -> RuntimeController {
         RuntimeController {
             snapshot: self.snapshot(),
-            // A live controller builds through `live`, against the live
-            // graph's current registry, so one that outlives a reload builds
-            // what the reload adopted.
-            registry: None,
             sample_rate: self.sample_rate,
-            graph: None,
-            live: Some(self.live.clone()),
-            module_ports: self.module_ports.clone(),
+            edited: EditedGraph::Live(self.live.clone()),
         }
     }
 
