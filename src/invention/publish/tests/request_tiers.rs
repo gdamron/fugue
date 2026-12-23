@@ -5,7 +5,7 @@
 //! the held value. Every block stays allocation- and free-free.
 
 use super::declared::dial_rig;
-use super::migrated::{block_with_locks_held, schedule, write};
+use super::migrated::{block_while_held, schedule, write};
 use super::request_beats::{beat_rig, level_change, render_counted, Twin};
 use super::requests::{counted_block, outcomes};
 use super::*;
@@ -90,7 +90,7 @@ fn a_user_write_mid_ramp_holds_until_the_next_automation_entry() {
     write(&rig, "dial", "level", 0.9.into());
     assert_eq!((step(&mut rig), step(&mut rig)), (0.9, 0.9), "steps 4, 5");
     assert!(overridden(&rig) > 0);
-    let (allocs, frees) = block_with_locks_held(&mut rig, &[]).unwrap();
+    let (allocs, frees) = block_while_held(&mut rig, || ()).unwrap();
     assert_eq!((allocs, frees, level(&rig)), (0, 0, 0.9));
 
     // Step 6's entry takes the control back, ramping from the held value.
@@ -165,7 +165,7 @@ fn at_one_sample_the_higher_tier_wins_whatever_the_order() {
     let late = submit_ranked(&rig, 0.125, at, SCRIPT);
     // Past that sample, the script's next request takes the control back.
     let next = submit_ranked(&rig, 0.25, at + 1, SCRIPT);
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(level(&rig), 0.25);
     assert_eq!(
         outcomes(&mut rig),

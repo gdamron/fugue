@@ -7,7 +7,7 @@
 //! a timed edit, and no block allocates, frees or takes a lock a control
 //! thread holds.
 
-use super::migrated::{block_with_locks_held, read, write};
+use super::migrated::{block_while_held, read, write};
 use super::request_beats::{outcomes_of, render_counted, Twin};
 use super::*;
 use crate::control_request::Outcome;
@@ -211,7 +211,7 @@ fn a_block_playing_a_schedule_takes_no_lock_a_control_thread_holds() {
     ]);
     let mut rig = rig(BPM, schedule, ("dial", "out"));
     render_counted(&mut rig, 4);
-    block_with_locks_held(&mut rig, &[]).unwrap();
+    block_while_held(&mut rig, || ()).unwrap();
 }
 
 #[test]

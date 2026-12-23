@@ -3,7 +3,7 @@
 //! outcomes the audio thread already sends.
 
 use super::declared::dial_rig;
-use super::migrated::block_with_locks_held;
+use super::migrated::block_while_held;
 use super::request_beats::beat_rig;
 use super::requests::counted_block;
 use super::*;
@@ -62,7 +62,7 @@ impl LiveGraph {
             raw: Some(value),
             beat,
             source,
-            when: crate::control_request::When::Now,
+            when,
             expires: None,
             announced: false,
             awaited: false,
@@ -302,7 +302,7 @@ fn blocks_applying_logged_requests_neither_allocate_nor_lock() {
     assert_eq!(counted_block(&mut rig), (0, 0));
     // With the pending log's lock held too (the negative control, a block
     // that does take a held lock, is `migrated`'s).
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(rig.live.request_log().requests.len(), 32);
 }
 

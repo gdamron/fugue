@@ -2,7 +2,7 @@
 //! requests the audio thread applies, a schedule ramps them without
 //! allocating, and only the channels below its channel count exist.
 
-use super::migrated::{block_with_locks_held, read, schedule, write};
+use super::migrated::{block_while_held, read, schedule, write};
 use super::requests::counted_block;
 use super::*;
 use crate::ControlValue;
@@ -112,6 +112,6 @@ fn a_mixer_block_renders_while_the_control_locks_are_held() {
     write(&rig, "mix", "level.0", 0.9.into());
     rig.live.write_input("sched", "clock", 1.0).unwrap();
 
-    assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+    assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     assert_eq!(read(&rig, "mix", "level.0"), 0.9.into());
 }

@@ -6,10 +6,11 @@
 //! does, and so does any commit.
 
 use super::*;
-use crate::control_request::RequestId;
+use crate::control_request::{Outcome, RequestId};
 use crate::invention::declared::WriteOptions;
 use crate::invention::orchestration::RuntimeSnapshot;
 use crate::invention::publish::timed::EditTime;
+use crate::invention::publish::timed_status::Ledger;
 use crate::invention::publish::{CancelCause, EditState, Touched};
 use crate::{ControlValue, ControlWriteIntent};
 
@@ -509,15 +510,39 @@ fn authored_writers_take_turns_from_write_to_record() {
     let mut rig = Rig::new(BASE);
     let turn = rig.live.authoring();
     let door = front_door(&rig);
+    let (arrived, at_turn) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
+        on_turn(move || arrived.send(()).unwrap());
         let value = ControlValue::Number(660.0);
         door.set_control_with_intent("osc2", "frequency", value, ControlWriteIntent::Author)
     });
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let (document, _) = recorded(&rig, "osc2", "frequency");
-    assert_ne!(document, 660.0, "the writer waits its turn");
+    at_turn.recv().expect("the writer takes a turn");
+    assert!(rig.live.pending_requests().is_empty(), "and waits for it");
     drop(turn);
     writer.join().unwrap().unwrap();
+    assert_eq!(rig.live.pending_requests().len(), 1);
     rig.render(1);
     assert_eq!(recorded(&rig, "osc2", "frequency"), (660.0, 660.0));
+}
+
+/// A lost outcome may still turn up: the edit is reported lost, then as
+/// what became of it.
+#[test]
+fn a_lost_edit_is_corrected_once_its_outcome_turns_up() {
+    let (first, waiting) = (RequestId(1), RequestId(2));
+    let mut ledger = Ledger::default();
+    ledger.queued(first, Some(64), None);
+    ledger.queued(waiting, Some(128), None);
+    ledger.take_changes();
+    let states = |ledger: &mut Ledger| {
+        let changes = ledger.take_changes().into_iter();
+        changes
+            .map(|edit| (edit.id, edit.state))
+            .collect::<Vec<_>>()
+    };
+
+    ledger.lost(Some(waiting));
+    assert_eq!(states(&mut ledger), [(first, EditState::Lost)]);
+    ledger.outcome(first, Outcome::Applied { at: 64 });
+    assert_eq!(states(&mut ledger), [(first, EditState::Landed)]);
 }

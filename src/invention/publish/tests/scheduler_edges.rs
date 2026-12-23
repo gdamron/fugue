@@ -5,7 +5,7 @@
 //! boundary on its edge; the `reset` input restarts the schedule; and no
 //! block allocates, frees or takes a lock a control thread holds.
 
-use super::migrated::{block_with_locks_held, read, write};
+use super::migrated::{block_while_held, read, write};
 use super::request_beats::render_counted;
 use super::scheduler_beats::level;
 use super::*;
@@ -292,7 +292,7 @@ fn a_block_playing_a_schedule_on_edges_takes_no_lock_a_control_thread_holds() {
     let mut rig = rig(schedule, ("dial", "out"), true);
     render_counted(&mut rig, 4);
     for _ in 0..8 {
-        block_with_locks_held(&mut rig, &[]).unwrap();
+        block_while_held(&mut rig, || ()).unwrap();
     }
 }
 

@@ -2,7 +2,7 @@
 //! the audio thread as it lands, with every control-side lock held, and
 //! lands on the sample its clock reaches the beat.
 
-use super::migrated::block_with_locks_held;
+use super::migrated::block_while_held;
 use super::request_beats::{outcomes_of, render_counted, Twin};
 use super::Rig;
 use crate::control_request::{BeatSpec, Outcome, Timeline};
@@ -50,7 +50,7 @@ fn a_swap_on_the_next_bar_lands_without_allocating_or_waiting() {
 
     let landing_block = lands / 64;
     render_counted(&mut rig, landing_block - 10);
-    let counts = block_with_locks_held(&mut rig, &[]);
+    let counts = block_while_held(&mut rig, || ());
     assert_eq!(counts, Ok((0, 0)), "the landing block");
     render_counted(&mut rig, 2);
 

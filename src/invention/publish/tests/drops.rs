@@ -162,12 +162,22 @@ fn an_edit_in_flight_as_the_audio_side_goes_is_freed_with_the_queue() {
     use crate::payload::Payload;
     let (rig, probes) = watched_rig();
     let probe = rig.build("probe", DROP_PROBE, serde_json::json!({}));
-    let Rig { graph, live, .. } = rig;
+    let Rig {
+        mut graph, live, ..
+    } = rig;
+    // Says when the teardown is about to take the publisher.
+    let (closing, reached) = std::sync::mpsc::channel();
+    let on_drop = &mut graph.requests.as_mut().unwrap().on_drop;
+    let close = on_drop.take().unwrap();
+    *on_drop = Some(Box::new(move || {
+        closing.send(()).unwrap();
+        close();
+    }));
     let publisher = live.publisher().lock().unwrap();
     // The submission has checked that the audio side is there...
     assert!(publisher.audio_alive());
     let teardown = std::thread::spawn(move || drop(graph));
-    std::thread::sleep(Duration::from_millis(50));
+    reached.recv().unwrap();
     // ... and pushes only now, as the teardown waits for the publisher.
     let edit = Request::edit(publisher.generation(), Payload::owned(Box::new(probe)));
     live.requests.submit(edit).ok().unwrap();

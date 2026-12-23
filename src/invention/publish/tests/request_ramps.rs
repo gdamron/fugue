@@ -3,7 +3,7 @@
 //! until automation's next event, and every block stays allocation-,
 //! free- and lock-free.
 
-use super::migrated::{block_with_locks_held, schedule};
+use super::migrated::{block_while_held, schedule};
 use super::request_beats::{outcomes_of, render_counted};
 use super::requests::outcomes;
 use super::*;
@@ -178,7 +178,7 @@ fn a_running_ramp_takes_no_lock_a_control_thread_holds() {
     submit_level(&rig, Source::Automation, 0.75, when, Some(2.0));
     render_counted(&mut rig, 20);
     for _ in 0..4 {
-        assert_eq!(block_with_locks_held(&mut rig, &[]), Ok((0, 0)));
+        assert_eq!(block_while_held(&mut rig, || ()), Ok((0, 0)));
     }
 }
 

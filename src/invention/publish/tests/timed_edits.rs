@@ -300,7 +300,7 @@ fn what_cannot_be_timed_is_refused_with_nothing_queued() {
 
 #[test]
 fn an_edit_sharing_a_segment_with_automation_ramps_moves_nothing_it_keeps() {
-    use super::migrated::block_with_locks_held;
+    use super::migrated::block_while_held;
     use super::request_tiers::{level, ramp_rig, step};
     use crate::control_request::{Request, RequestValue, Source, When};
     use crate::test_support::dial::LEVEL;
@@ -335,21 +335,21 @@ fn an_edit_sharing_a_segment_with_automation_ramps_moves_nothing_it_keeps() {
     let landed = outcomes_of(&mut edited, id);
     assert_eq!(landed, [(id, Outcome::Applied { at })]);
     assert_eq!(edited.module_ids(), ["dial", "sched"]);
-    let (allocs, frees) = block_with_locks_held(&mut edited, &[]).unwrap();
+    let (allocs, frees) = block_while_held(&mut edited, || ()).unwrap();
     twin.render(1);
     assert_eq!((allocs, frees, level(&edited)), (0, 0, level(&twin)));
 }
 
 #[test]
 fn a_landing_block_takes_no_lock() {
-    use super::migrated::block_with_locks_held;
+    use super::migrated::block_while_held;
 
     let mut rig = beat_rig(120.0);
     rig.render(1);
     let at = rig.graph.current_sample + 30;
     let id = remove_dial(&rig, EditTime::AtSample(at)).unwrap();
     // Every lock a control thread takes is held while the edit lands.
-    let (allocs, frees) = block_with_locks_held(&mut rig, &[]).unwrap();
+    let (allocs, frees) = block_while_held(&mut rig, || ()).unwrap();
     assert_eq!((allocs, frees), (0, 0));
     assert_eq!(outcomes_of(&mut rig, id), [(id, Outcome::Applied { at })]);
 }
