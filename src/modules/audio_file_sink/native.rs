@@ -119,8 +119,7 @@ impl AudioFileSink {
     }
 }
 
-/// Cross-platform state shared between the audio thread, the writer thread, and
-/// the host handle.
+/// What the audio thread, the writer thread and the host handle share.
 pub(super) struct NativeAudioFileSinkShared {
     ring: StereoFrameRing,
     /// Set by the audio thread on the sink's first block.
