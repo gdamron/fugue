@@ -5,9 +5,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 
 use crate::module_config::{or_warn, ConfigInt, ConfigKey, ConfigReader};
-use crate::streaming::ffmpeg::{
-    FfmpegStreamConfig, DEFAULT_AUDIO_BUFFER_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES,
-};
+use crate::streaming::rgba_frame_bytes;
 use crate::streaming::video::VideoPlaybackConfig;
 
 type Refused = Box<dyn std::error::Error>;
@@ -30,6 +28,9 @@ const TEE_TO_DISK: ConfigKey = ConfigKey::text("tee_to_disk");
 const VIDEO_ENCODER: ConfigKey = ConfigKey::text("video_encoder");
 const AUDIO_ENCODER: ConfigKey = ConfigKey::text("audio_encoder");
 const BACKGROUND_VIDEO: ConfigKey = ConfigKey::text("background_video");
+
+const DEFAULT_BUFFER_FRAMES: usize = 65_536;
+const DEFAULT_VIDEO_QUEUE_FRAMES: usize = 8;
 
 /// The keys both stream sinks take.
 const STREAM_KEYS: [ConfigKey; 16] = [
@@ -132,32 +133,12 @@ impl RtmpSinkConfig {
             video_bitrate: bitrate(config, &VIDEO_BITRATE, "2500k")?,
             audio_bitrate: bitrate(config, &AUDIO_BITRATE, "128k")?,
             gop_duration: positive(config, &GOP_DURATION, 2)?,
-            buffer_frames: positive(config, &BUFFER_FRAMES, DEFAULT_AUDIO_BUFFER_FRAMES)?,
+            buffer_frames: positive(config, &BUFFER_FRAMES, DEFAULT_BUFFER_FRAMES)?,
             video_queue_frames: positive(config, &VIDEO_QUEUE_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES)?,
             monitor: or_warn(config.boolean(&MONITOR)).unwrap_or(false),
             soft_clip: or_warn(config.boolean(&SOFT_CLIP)).unwrap_or(true),
             background_video: config.text(&BACKGROUND_VIDEO)?.map(str::to_string),
         })
-    }
-
-    pub(super) fn stream_config(&self, constant_video_bitrate: bool) -> FfmpegStreamConfig {
-        FfmpegStreamConfig {
-            ffmpeg_path: self.ffmpeg_path.clone(),
-            url: self.url.clone(),
-            tee_to_disk: self.tee_to_disk.clone(),
-            width: self.width,
-            height: self.height,
-            fps: self.fps,
-            sample_rate: self.sample_rate,
-            video_encoder: self.video_encoder.clone(),
-            audio_encoder: self.audio_encoder.clone(),
-            video_bitrate: self.video_bitrate.clone(),
-            audio_bitrate: self.audio_bitrate.clone(),
-            gop_duration: self.gop_duration,
-            constant_video_bitrate,
-            audio_buffer_frames: self.buffer_frames,
-            video_queue_frames: self.video_queue_frames,
-        }
     }
 
     pub(super) fn video_playback_config(&self) -> Option<VideoPlaybackConfig> {
@@ -226,6 +207,7 @@ fn dimensions(config: &ConfigReader) -> Result<(u32, u32), Refused> {
         let reason = "width and height must be greater than zero";
         return Err(refusal(config, reason));
     }
+    rgba_frame_bytes(width, height).map_err(|reason| refusal(config, reason))?;
     Ok((width, height))
 }
 
@@ -282,7 +264,7 @@ mod tests {
         assert_eq!(config.video_bitrate, "2500k");
         assert_eq!(config.audio_bitrate, "128k");
         assert_eq!(config.gop_duration, 2);
-        assert_eq!(config.buffer_frames, DEFAULT_AUDIO_BUFFER_FRAMES);
+        assert_eq!(config.buffer_frames, DEFAULT_BUFFER_FRAMES);
         assert_eq!(config.video_queue_frames, DEFAULT_VIDEO_QUEUE_FRAMES);
         assert!(!config.monitor);
         assert!(config.soft_clip);
@@ -316,6 +298,10 @@ mod tests {
         let cases = [
             (json!({ "url": null }), "requires config.url"),
             (json!({ "width": 0 }), "width and height must be greater"),
+            (
+                json!({ "width": u32::MAX, "height": u32::MAX }),
+                "a 4294967295x4294967295 picture is too large",
+            ),
             (json!({ "width": null }), "requires both config.width and"),
             (
                 json!({ "width": null, "height": null }),

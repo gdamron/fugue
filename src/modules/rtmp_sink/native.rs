@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::streaming::ffmpeg::{FfmpegStreamBackend, FfmpegStreamHandle, FfmpegStreamStats};
+use crate::streaming::ffmpeg::{FfmpegStreamBackend, FfmpegStreamHandle};
 use crate::streaming::video::{
     BlackVideoFallback, BlackVideoFallbackHandle, VideoFrameTarget, VideoPlayback,
     VideoPlaybackHandle, VideoRuntime,
@@ -43,7 +43,7 @@ impl RtmpSink {
         constant_video_bitrate: bool,
         black_video_fallback: bool,
     ) -> Result<(Self, RtmpSinkHandle), Box<dyn std::error::Error>> {
-        let stream = FfmpegStreamBackend::start(config.stream_config(constant_video_bitrate))?;
+        let stream = FfmpegStreamBackend::start(config.clone(), constant_video_bitrate)?;
         Self::over_stream(config, stream, black_video_fallback, VideoRuntime::system())
     }
 
@@ -71,7 +71,7 @@ impl RtmpSink {
         video: VideoRuntime,
     ) -> Result<(Self, RtmpSinkHandle, FfmpegStreamHandle), Box<dyn std::error::Error>> {
         let stream = FfmpegStreamBackend::start_on_finish(
-            config.stream_config(false),
+            config.clone(),
             Arc::new(fake.clone()),
             crate::streaming::ffmpeg::fake::stop_when_idle,
         );
@@ -151,7 +151,7 @@ impl SharedHandle {
         self.stream.finish();
     }
 
-    pub(super) fn stats(&self) -> FfmpegStreamStats {
+    pub(super) fn stats(&self) -> RtmpSinkStats {
         let mut stats = self.stream.stats();
         if stats.last_error.is_none() {
             stats.last_error = self
@@ -166,18 +166,5 @@ impl SharedHandle {
                 .and_then(BlackVideoFallbackHandle::last_error);
         }
         stats
-    }
-}
-
-impl From<FfmpegStreamStats> for RtmpSinkStats {
-    fn from(stats: FfmpegStreamStats) -> Self {
-        Self {
-            audio_frames_sent: stats.audio_frames_sent,
-            audio_frames_dropped: stats.audio_frames_dropped,
-            video_frames_sent: stats.video_frames_sent,
-            video_frames_dropped: stats.video_frames_dropped,
-            restarts: stats.restarts,
-            last_error: stats.last_error,
-        }
     }
 }

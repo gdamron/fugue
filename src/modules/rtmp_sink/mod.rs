@@ -246,7 +246,7 @@ impl RtmpSinkHandle {
 
     /// Returns a snapshot of stream and background-video diagnostics.
     pub fn stats(&self) -> RtmpSinkStats {
-        self.shared.stats().into()
+        self.shared.stats()
     }
 }
 

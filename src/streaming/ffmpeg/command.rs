@@ -1,6 +1,6 @@
 //! The ffmpeg command line for one streaming session.
 
-use super::FfmpegStreamConfig;
+use crate::modules::RtmpSinkConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FfmpegCommandSpec {
@@ -9,7 +9,13 @@ pub(super) struct FfmpegCommandSpec {
 }
 
 impl FfmpegCommandSpec {
-    pub(super) fn for_ports(config: &FfmpegStreamConfig, audio_port: u16, video_port: u16) -> Self {
+    /// ffmpeg reading raw audio and video from two local ports.
+    pub(super) fn for_ports(
+        config: &RtmpSinkConfig,
+        constant_video_bitrate: bool,
+        audio_port: u16,
+        video_port: u16,
+    ) -> Self {
         let gop_frames = config.fps.saturating_mul(config.gop_duration).max(1);
         let mut args = vec![
             "-hide_banner".to_string(),
@@ -46,7 +52,7 @@ impl FfmpegCommandSpec {
 
         if config.video_encoder == "libx264" {
             args.extend(["-preset".to_string(), "ultrafast".to_string()]);
-            if config.constant_video_bitrate {
+            if constant_video_bitrate {
                 args.extend([
                     "-x264-params".to_string(),
                     "nal-hrd=cbr:force-cfr=1".to_string(),
@@ -61,7 +67,7 @@ impl FfmpegCommandSpec {
             ]);
         }
 
-        if config.constant_video_bitrate {
+        if constant_video_bitrate {
             args.extend([
                 "-minrate".to_string(),
                 config.video_bitrate.clone(),
@@ -122,25 +128,15 @@ fn escape_tee_name(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::streaming::ffmpeg::{DEFAULT_AUDIO_BUFFER_FRAMES, DEFAULT_VIDEO_QUEUE_FRAMES};
+    use crate::streaming::ffmpeg::tests::fake_config;
 
-    fn minimal_config() -> FfmpegStreamConfig {
-        FfmpegStreamConfig {
-            ffmpeg_path: "ffmpeg".to_string(),
+    fn minimal_config() -> RtmpSinkConfig {
+        RtmpSinkConfig {
             url: "rtmp://example.test/live/fugue".to_string(),
-            tee_to_disk: None,
             width: 640,
             height: 360,
             fps: 30,
-            sample_rate: 48_000,
-            video_encoder: "libx264".to_string(),
-            audio_encoder: "aac".to_string(),
-            video_bitrate: "2500k".to_string(),
-            audio_bitrate: "128k".to_string(),
-            gop_duration: 2,
-            constant_video_bitrate: false,
-            audio_buffer_frames: DEFAULT_AUDIO_BUFFER_FRAMES,
-            video_queue_frames: DEFAULT_VIDEO_QUEUE_FRAMES,
+            ..fake_config(64)
         }
     }
 
@@ -151,7 +147,7 @@ mod tests {
         config.video_bitrate = "3000k".to_string();
         config.audio_bitrate = "160k".to_string();
         config.gop_duration = 3;
-        let spec = FfmpegCommandSpec::for_ports(&config, 12_345, 23_456);
+        let spec = FfmpegCommandSpec::for_ports(&config, false, 12_345, 23_456);
 
         assert_eq!(spec.program, "ffmpeg");
         let args = spec.args.join(" ");
@@ -168,8 +164,7 @@ mod tests {
     fn builds_constant_bitrate_arguments_when_requested() {
         let mut config = minimal_config();
         config.video_bitrate = "10000k".to_string();
-        config.constant_video_bitrate = true;
-        let spec = FfmpegCommandSpec::for_ports(&config, 12_345, 23_456);
+        let spec = FfmpegCommandSpec::for_ports(&config, true, 12_345, 23_456);
         let args = spec.args.join(" ");
 
         assert!(args.contains("-preset ultrafast"));
@@ -181,7 +176,7 @@ mod tests {
     fn enables_realtime_constant_bitrate_for_videotoolbox() {
         let mut config = minimal_config();
         config.video_encoder = "h264_videotoolbox".to_string();
-        let spec = FfmpegCommandSpec::for_ports(&config, 12_345, 23_456);
+        let spec = FfmpegCommandSpec::for_ports(&config, false, 12_345, 23_456);
         let args = spec.args.join(" ");
 
         assert!(args.contains("-c:v h264_videotoolbox"));
@@ -194,7 +189,7 @@ mod tests {
         let mut config = minimal_config();
         config.url = "rtmp://example.test/live/fugue|backup".to_string();
         config.tee_to_disk = Some("archive captures/session's [mix].mkv".to_string());
-        let spec = FfmpegCommandSpec::for_ports(&config, 12_345, 23_456);
+        let spec = FfmpegCommandSpec::for_ports(&config, false, 12_345, 23_456);
 
         let output_index = spec.args.iter().position(|arg| arg == "tee").unwrap() + 1;
         assert_eq!(

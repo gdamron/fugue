@@ -24,54 +24,23 @@ mod tests;
 mod video_queue;
 mod worker;
 
+use super::rgba_frame_bytes;
+use crate::modules::{RtmpSinkConfig, RtmpSinkStats};
 use crate::stereo_frame_ring::StereoFrameRing;
 use video_queue::VideoFrameQueue;
 #[cfg(test)]
 pub(crate) use worker::{Pause, SessionStarter};
 
-pub(crate) const DEFAULT_AUDIO_BUFFER_FRAMES: usize = 65_536;
-pub(crate) const DEFAULT_VIDEO_QUEUE_FRAMES: usize = 8;
 const STDERR_TAIL_BYTES: usize = 16 * 1024;
 
 pub(crate) type FfmpegStreamHandle = Arc<FfmpegStreamBackend>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FfmpegStreamConfig {
-    pub ffmpeg_path: String,
-    pub url: String,
-    pub tee_to_disk: Option<String>,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub sample_rate: u32,
-    pub video_encoder: String,
-    pub audio_encoder: String,
-    pub video_bitrate: String,
-    pub audio_bitrate: String,
-    pub gop_duration: u32,
-    pub constant_video_bitrate: bool,
-    pub audio_buffer_frames: usize,
-    pub video_queue_frames: usize,
-}
-
-impl FfmpegStreamConfig {
-    fn video_frame_bytes(&self) -> usize {
-        self.width as usize * self.height as usize * 4
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct FfmpegStreamStats {
-    pub audio_frames_sent: usize,
-    pub audio_frames_dropped: usize,
-    pub video_frames_sent: usize,
-    pub video_frames_dropped: usize,
-    pub restarts: usize,
-    pub last_error: Option<String>,
-}
-
 pub(crate) struct FfmpegStreamBackend {
-    config: FfmpegStreamConfig,
+    config: RtmpSinkConfig,
+    /// Whether the encoder holds its video bitrate constant.
+    constant_video_bitrate: bool,
+    /// The bytes in one video frame.
+    frame_bytes: usize,
     audio_ring: StereoFrameRing,
     video_queue: Mutex<VideoFrameQueue>,
     stopping: AtomicBool,
@@ -94,9 +63,10 @@ enum WorkerSlot {
 
 impl FfmpegStreamBackend {
     pub(crate) fn start(
-        config: FfmpegStreamConfig,
+        config: RtmpSinkConfig,
+        constant_video_bitrate: bool,
     ) -> Result<FfmpegStreamHandle, Box<dyn std::error::Error>> {
-        let shared = Self::new(config);
+        let shared = Self::new(config, constant_video_bitrate)?;
         let worker_shared = shared.clone();
         let join_handle = thread::spawn(move || {
             worker::worker(&worker_shared, &process::ProcessStarter, &mut |_, pause| {
@@ -112,11 +82,11 @@ impl FfmpegStreamBackend {
     /// sessions from `starter`, waiting through `pause`.
     #[cfg(test)]
     pub(crate) fn start_on_finish(
-        config: FfmpegStreamConfig,
+        config: RtmpSinkConfig,
         starter: Arc<dyn SessionStarter>,
         mut pause: impl FnMut(&FfmpegStreamBackend, Pause) + Send + 'static,
     ) -> FfmpegStreamHandle {
-        let shared = Self::new(config);
+        let shared = Self::new(config, false).expect("a config that can stream");
         let weak = Arc::downgrade(&shared);
         let run = move || {
             if let Some(shared) = weak.upgrade() {
@@ -127,14 +97,18 @@ impl FfmpegStreamBackend {
         shared
     }
 
-    fn new(config: FfmpegStreamConfig) -> FfmpegStreamHandle {
-        Arc::new(Self {
-            audio_ring: StereoFrameRing::new(config.audio_buffer_frames),
-            video_queue: Mutex::new(VideoFrameQueue::new(
-                config.video_queue_frames,
-                config.video_frame_bytes(),
-            )),
+    fn new(
+        config: RtmpSinkConfig,
+        constant_video_bitrate: bool,
+    ) -> Result<FfmpegStreamHandle, String> {
+        let frame_bytes = rgba_frame_bytes(config.width, config.height)?;
+        let video_queue = VideoFrameQueue::new(config.video_queue_frames, frame_bytes);
+        Ok(Arc::new(Self {
+            audio_ring: StereoFrameRing::new(config.buffer_frames),
+            video_queue: Mutex::new(video_queue),
             config,
+            constant_video_bitrate,
+            frame_bytes,
             stopping: AtomicBool::new(false),
             audio_frames_sent: AtomicUsize::new(0),
             video_frames_sent: AtomicUsize::new(0),
@@ -142,9 +116,10 @@ impl FfmpegStreamBackend {
             last_error: Mutex::new(None),
             stderr_tail: Mutex::new(VecDeque::with_capacity(STDERR_TAIL_BYTES)),
             worker: Mutex::new(None),
-        })
+        }))
     }
 
+    /// Refuses an ffmpeg that does not run, by asking its version.
     pub(crate) fn validate_ffmpeg(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         match Command::new(path)
             .arg("-version")
@@ -206,8 +181,8 @@ impl FfmpegStreamBackend {
         self.audio_ring.is_empty()
     }
 
-    pub(crate) fn stats(&self) -> FfmpegStreamStats {
-        FfmpegStreamStats {
+    pub(crate) fn stats(&self) -> RtmpSinkStats {
+        RtmpSinkStats {
             audio_frames_sent: self.audio_frames_sent.load(Ordering::Acquire),
             audio_frames_dropped: self.audio_ring.dropped(),
             video_frames_sent: self.video_frames_sent.load(Ordering::Acquire),
