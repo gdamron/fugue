@@ -1,19 +1,22 @@
 //! Acceptance tests for the kill switch of block-wise feedback
 //! (`fugue::set_feedback_chunks`, `FUGUE_FEEDBACK_CHUNKS`). The flag is
-//! process-global and read when a topology compiles, so every test that
-//! toggles it lives in this binary, in one serialized `#[test]`; the
-//! environment variable is checked in child processes.
+//! process-global and read when a topology compiles, so one
+//! `#[test]` toggles it in this process, and the environment variable is
+//! checked in child processes.
 //!
 //! With the flag off every feedback group runs per sample (a loop is its delay
 //! plus 1 sample per pass); on, the loop is exact; and every fallback case
 //! renders the same, bit for bit, in either state.
 
+#[path = "support/child_process.rs"]
+mod child_process;
 #[path = "feedback_chunks_acceptance/rig.rs"]
 mod rig;
 
 use rig::*;
 use serde_json::json;
 
+const VARIABLE: &str = "FUGUE_FEEDBACK_CHUNKS";
 const FRAMES: usize = 90_000;
 
 fn loop_doc() -> Doc {
@@ -169,37 +172,30 @@ fn the_kill_switch_restores_per_sample_scheduling() {
 /// and `set_feedback_chunks` overrides it; unset, it is on.
 #[test]
 fn the_environment_variable_turns_the_cut_off_at_process_start() {
-    let exe = std::env::current_exe().unwrap();
+    let test = "the_environment_variable_turns_the_cut_off_at_process_start";
+    if child_process::is_child(test) {
+        return check_the_environment();
+    }
     for value in [Some("0"), Some("off"), Some("false"), None] {
-        let mut child = std::process::Command::new(&exe);
-        child.args(["environment_child", "--exact", "--ignored"]);
-        child.env_remove("FUGUE_FEEDBACK_CHUNKS");
-        if let Some(value) = value {
-            child.env("FUGUE_FEEDBACK_CHUNKS", value);
-        }
-        let out = child.output().expect("the child runs");
-        let text = String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr);
-        assert!(
-            out.status.success(),
-            "FUGUE_FEEDBACK_CHUNKS={value:?}: child failed:\n{text}"
-        );
-        assert!(text.contains("1 passed"), "the child ran its test:\n{text}");
+        child_process::run(test, |child| {
+            match value {
+                Some(value) => child.env(VARIABLE, value),
+                None => child.env_remove(VARIABLE),
+            };
+        });
     }
 }
 
-#[test]
-#[ignore = "run by the test above, in a process of its own"]
-fn environment_child() {
-    let off = matches!(
-        std::env::var("FUGUE_FEEDBACK_CHUNKS").as_deref(),
-        Ok("0" | "off" | "false")
-    );
-    assert_eq!(fugue::feedback_chunks(), !off, "the flag at process start");
-    let want = if off {
-        per_sample(3000, 6)
-    } else {
+/// Only for a process of its own: it changes the flag for the whole process.
+fn check_the_environment() {
+    let set = std::env::var(VARIABLE);
+    eprintln!("{VARIABLE}={set:?}");
+    let on = set.is_err();
+    assert_eq!(fugue::feedback_chunks(), on, "the flag at process start");
+    let want = if on {
         exact(3000, 6)
+    } else {
+        per_sample(3000, 6)
     };
     assert_loop(want, "from the environment");
     fugue::set_feedback_chunks(true);
