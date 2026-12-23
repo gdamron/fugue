@@ -28,13 +28,8 @@ use crate::rpc::{
 
 /// What a committed batch on an offline render did: the daemon's
 /// [`ApplyEditsReport`], by the same names and meanings, and the configs a
-/// host needs to keep its own copy of the document.
-///
-/// [`RenderEngine::apply_edits`] fills the report's control fields and
-/// `swapped` and leaves its structural part (`added`, `removed`, `rebuilt`
-/// and the counts) empty, planning nothing beyond the change itself;
-/// [`RenderEngine::apply_edits_planned`] plans and fills all of it, as the
-/// daemon does.
+/// host needs to keep its own copy of the document. Only
+/// [`RenderEngine::apply_edits_planned`] fills its structural part.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RenderEditsReport {

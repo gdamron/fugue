@@ -115,9 +115,10 @@ impl RenderEngine {
     }
 
     /// Makes `change`, which [`Self::reload`] returned on another render
-    /// holding the same graph, as that reload made it there: nothing is
-    /// parsed, validated or diffed, and nothing is built but the modules it
-    /// adds or rebuilds. Beside the commit, which compiles the graph as an
+    /// holding the same graph, as that reload made it there.
+    ///
+    /// Nothing is parsed, validated or diffed, and nothing is built but the
+    /// modules it adds or rebuilds. Beside the commit, which compiles the graph as an
     /// edit batch's does, its work follows the size of the change, not of
     /// the document, so a host may call it between two renders on the
     /// thread that renders. The retained document is patched in place, so
@@ -128,12 +129,14 @@ impl RenderEngine {
     /// from the whole document, as the planning render loaded them (a
     /// definition in a file is read again).
     ///
-    /// Changes are made once each, in the order the planning render made
-    /// them: a change made twice, or out of turn, on a graph it leaves as
-    /// it was (a module rebuilt in place) is not told apart. When this
-    /// render's graph is not the one `change` was planned against (its
-    /// modules, their types and connections), the two have drifted: it is
-    /// refused as
+    /// Make each change once, in the order the planning render made them.
+    /// One made twice or out of turn is refused only if the graph shows it;
+    /// one that rebuilds a module in place leaves the graph alike, and is
+    /// made again.
+    ///
+    /// When this render's graph is not the one `change` was planned against
+    /// (its modules, their types and connections), the two have drifted: it
+    /// is refused as
     /// [`ReloadError::Apply`]`(`[`GraphCommandError::TopologyMoved`]`)`
     /// before anything is built, and this render plays on as it was. Its
     /// control writes are made and checked here: one that fails here is

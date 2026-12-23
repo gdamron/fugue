@@ -1,12 +1,8 @@
 //! A batch on an offline render planned as the daemon plans one, and the
 //! daemon's edit of a document the render is handed.
 //!
-//! [`RenderEngine::apply_edits`] makes a batch's change and nothing more,
-//! so it can run between renders. [`RenderEngine::apply_edits_planned`]
-//! also does what the daemon's batch does around its change, at the cost
-//! of a copy of the document and a plan: its report says what the batch
-//! added, removed, rebuilt and rewired, from the daemon's own plan, and
-//! the render retains the batch's document, moves and names included.
+//! [`RenderEngine::apply_edits_planned`] does what the daemon's batch does
+//! around its change, which [`RenderEngine::apply_edits`] leaves out.
 //! [`RenderEngine::edited_document`] makes the daemon's edit of any
 //! document whose modules the render holds, changing nothing, and
 //! [`RenderEngine::edited_unbuilt`] makes it with no module built.
@@ -92,10 +88,10 @@ impl RenderEngine {
         Ok(candidate.document)
     }
 
-    /// A batch's refusals before its edits are tried: the size and each
-    /// edit's names first for one of moves and names alone, as the daemon
-    /// checks it, then a move inside a development; a mixed batch with one
-    /// is refused whole.
+    /// Refuses a batch before its edits are tried, in the daemon's order. A
+    /// batch of moves and names alone is refused for its size, then for an
+    /// edit's names, then for a move inside a development. Any other batch is
+    /// refused here only for holding such a move.
     fn check_presentation(&self, edits: &[StructuralEdit]) -> Result<(), RpcError> {
         if !only_presentation(edits) {
             return refuse_mixed(edits, false);

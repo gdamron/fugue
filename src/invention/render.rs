@@ -86,7 +86,7 @@ pub struct RenderEngine {
     /// under its peak a tail falls first (see [`Self::set_retiring`]).
     retiring: resting::Retiring,
     /// Whether a device waits on it, and what it measured (see
-    /// [`Self::set_paced`]). Boxed, so an engine stays the size it was.
+    /// [`Self::set_paced`]).
     health: Box<health::EngineHealth>,
 }
 
@@ -268,6 +268,18 @@ impl RenderEngine {
     /// below 1.0) and never NaN or infinite. The output sinks turn a
     /// non-finite sample into silence and count it, as they do live; the
     /// master peak meter still reads the mix before the clamp.
+    ///
+    /// A host may call it on its audio thread. The first render after a load
+    /// or a change of block size compiles the graph: make one before the
+    /// audio starts. Any other allocates and frees nothing, whatever timed
+    /// edits and writes land in it, except while a log replays
+    /// ([`Self::replay`]), whose edits and payloads are applied inside the
+    /// call. It holds the graph's lock as it renders, which a snapshot,
+    /// controller or script working from another thread takes too, so it may
+    /// wait for one of those.
+    ///
+    /// Fails, writing nothing, when the buffer's length is odd or nothing is
+    /// loaded.
     pub fn render_interleaved(
         &mut self,
         output: &mut [f32],

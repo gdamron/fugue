@@ -4,6 +4,7 @@
 
 use super::test_support::{edits, loaded, render_frames};
 use super::RenderEngine;
+use crate::alloc_counter::allocator_events;
 use crate::rpc::{EditFailureReason, EditOp};
 
 /// A sine through a mixer to the dac.
@@ -78,6 +79,18 @@ fn survivors_keep_playing_through_one_batch_that_adds_and_removes() {
         render_frames(&mut edited, FRAMES),
         render_frames(&mut kept, FRAMES)
     );
+}
+
+/// A batch's commit compiles the graph it leaves, so the render after it
+/// can run on an audio thread.
+#[test]
+fn the_render_after_a_batch_allocates_nothing() {
+    let mut engine = loaded(DOCUMENT);
+    render_frames(&mut engine, FRAMES);
+    engine.apply_edits(&edits(ADD_VOICE)).unwrap();
+    let mut out = vec![0.0f32; 2 * FRAMES];
+    let (_, allocs, frees) = allocator_events(|| engine.render_interleaved(&mut out).unwrap());
+    assert_eq!((allocs, frees), (0, 0));
 }
 
 #[test]
