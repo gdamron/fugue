@@ -150,7 +150,7 @@ pub(super) struct Weights(pub(super) Vec<f32>);
 pub(super) fn list<T>(
     key: &str,
     values: &Value,
-    read: impl Fn(&Value) -> Result<T, String>,
+    mut read: impl FnMut(&Value) -> Result<T, String>,
 ) -> Result<Vec<T>, String> {
     let parsed;
     let values = match values {

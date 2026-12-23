@@ -342,6 +342,25 @@ fn whole_lists_keep_degrees_and_weights_in_range() {
 }
 
 #[test]
+fn a_configured_weight_below_zero_plays_as_zero_with_one_warning() {
+    for (key, value) in [
+        ("note_weights", serde_json::json!([-1, 1, -2])),
+        ("note_weights", "[-1, 1, -2]".into()),
+        ("note_weight.0", serde_json::json!(-1)),
+    ] {
+        let (built, warnings) = collected(|| built(serde_json::json!({ key: value })).unwrap());
+        assert_eq!(read(&built, "note_weight.0"), ControlValue::Number(0.0));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = warnings[0].to_string();
+        let named = format!("'{key}' has a weight below 0");
+        assert!(warning.contains(&named), "{warning}");
+    }
+    let config = serde_json::json!({ "note_weights": [0, 1], "note_weight.1": 0 });
+    let (_, warnings) = collected(|| built(config).unwrap());
+    assert_eq!(warnings, []);
+}
+
+#[test]
 fn a_whole_float_root_note_and_seed_read_as_written() {
     let built = built(serde_json::json!({ "root_note": 72.0, "seed": 99.0 })).unwrap();
     assert_eq!(read(&built, "root_note"), ControlValue::Number(72.0));
