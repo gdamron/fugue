@@ -11,6 +11,7 @@ use crate::{ControlValue, Invention, InventionBuilder, InventionHandles, ModuleR
 use super::development::rest::RestingScope;
 use super::graph::ended::is_end_output;
 use super::graph::SignalGraph;
+use super::orchestration::controller::{EditedGraph, OfflineGraph};
 use super::orchestration::{ModulePorts, OrchestrationRuntime, RuntimeController, RuntimeSnapshot};
 use super::runtime::{module_ports, ControlSurfaceInstance, GraphCommandError};
 use super::state::{RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeState, RuntimeStatus};
@@ -157,11 +158,12 @@ impl RenderEngine {
     pub fn controller(&self) -> Option<RuntimeController> {
         Some(RuntimeController {
             snapshot: self.snapshot(),
-            registry: Some((*self.registry).clone()),
             sample_rate: self.sample_rate,
-            graph: Some(self.graph.as_ref()?.clone()),
-            live: None,
-            module_ports: self.module_ports.clone(),
+            edited: EditedGraph::Offline(OfflineGraph {
+                graph: self.graph.clone()?,
+                registry: self.registry.clone(),
+                module_ports: self.module_ports.clone(),
+            }),
         })
     }
 

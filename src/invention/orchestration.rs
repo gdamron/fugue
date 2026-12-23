@@ -17,7 +17,7 @@ use super::state::{RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeState, Runti
 
 pub(crate) mod authored;
 mod control_writes;
-mod controller;
+pub(crate) mod controller;
 
 pub use controller::RuntimeController;
 
