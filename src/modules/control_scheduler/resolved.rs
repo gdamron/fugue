@@ -67,13 +67,18 @@ pub(crate) fn schedule_targets(json: &str) -> Option<Vec<String>> {
 /// Module ids `spec` targets, deduplicated, in first-use order: those its
 /// resolved entries write, since a schedule resolves only whole.
 pub(super) fn target_module_ids(spec: &[ScheduleEntry]) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::with_capacity(spec.len());
-    for entry in spec {
-        if !ids.contains(&entry.module) {
-            ids.push(entry.module.clone());
+    distinct(spec.iter().map(|entry| &entry.module))
+}
+
+/// `ids` without repeats, in first-use order.
+pub(super) fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut distinct: Vec<String> = Vec::new();
+    for id in ids {
+        if !distinct.contains(id) {
+            distinct.push(id.clone());
         }
     }
-    ids
+    distinct
 }
 
 /// Whether `next` plans what `entries` do (the same steps, targets,
