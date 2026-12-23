@@ -60,7 +60,7 @@ pub struct Invention {
     #[serde(default)]
     pub developments: Vec<DevelopmentSpec>,
 
-    /// Shared JSON assets available to module configuration via `$asset` references.
+    /// Shared assets available to module configuration via `$asset` references.
     #[serde(default)]
     pub assets: BTreeMap<String, AssetSpec>,
 
@@ -193,6 +193,8 @@ impl Invention {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
+    /// Whether the document exposes anything to a piece that would use it as
+    /// a development: an input, an output or a control.
     pub fn is_development(&self) -> bool {
         !self.inputs.is_empty() || !self.outputs.is_empty() || !self.controls.is_empty()
     }
@@ -218,11 +220,12 @@ pub struct DevelopmentSpec {
     pub definition: Option<Box<Invention>>,
 }
 
-/// A shared JSON asset that can be referenced from module configuration.
+/// A shared file that module configuration can refer to: its parsed content
+/// for a `.json` file, its text for any other (a script, a prompt).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct AssetSpec {
-    /// JSON file path. Relative paths resolve from the loading invention file.
+    /// The file's path. Relative paths resolve from the loading invention file.
     pub path: String,
 }
 

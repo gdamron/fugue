@@ -1,3 +1,5 @@
+//! Serializable snapshots of a runtime, and the invention one describes.
+
 use crate::rpc::{
     RuntimeControlSnapshot, RuntimeFullSnapshot, RuntimeModuleSnapshot, RuntimePortInfo,
 };
@@ -13,16 +15,22 @@ use super::orchestration::ModulePorts;
 pub type ControlOverride = (String, String, ControlValue);
 
 impl RuntimeFullSnapshot {
-    /// Reconstructs a declarative [`Invention`] describing the snapshot's topology.
+    /// Reconstructs a declarative [`Invention`] of the snapshot's modules and
+    /// connections. For the piece as authored, with its developments, assets
+    /// and metadata, read the runtime's own document instead
+    /// ([`RuntimeSnapshot::document`]).
     ///
     /// Modules are rebuilt from their stored `module_type` and `config`: the
     /// config each was built from (assets resolved), plus later authored
     /// control writes to keys it contains and reload control updates.
     /// Connections are mapped back to the file-format
-    /// [`Connection`] shape (empty port strings become `None`). The result is a
-    /// cold-buildable graph: it does **not** carry current control values, which
-    /// are returned separately by [`RuntimeFullSnapshot::control_overrides`] so
-    /// they can be re-applied after the rebuilt invention starts.
+    /// [`Connection`] shape (empty port strings become `None`).
+    ///
+    /// The result builds only when every module is of a registered type: a
+    /// snapshot does not hold the developments the piece declares. Nor does
+    /// the result carry current control values;
+    /// [`RuntimeFullSnapshot::control_overrides`] returns them, to re-apply
+    /// once it is built.
     pub fn to_invention(&self) -> Invention {
         let modules = self
             .modules

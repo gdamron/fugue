@@ -1,40 +1,18 @@
-//! Signal processing graph with pre-computed topological processing order.
+//! The signal processing graph: named ports, compiled to indexes, processed
+//! a block at a time.
 //!
-//! # Architecture Overview
+//! When the topology changes, the connections are compiled into routes that
+//! name modules and ports by index, and the modules sorted into groups: a
+//! module on its own, or the modules of a feedback loop (see
+//! [`CompiledTopology`]). Rendering then takes the groups in order without
+//! allocating or looking anything up by name. A module on its own processes
+//! a whole block at once; a loop runs sample by sample, a back edge reading
+//! the sample before, or in chunks when every way round it passes a declared
+//! delay (see [`chunks`]).
 //!
-//! ## Signal Routing
-//!
-//! The system uses **named ports** for connections:
-//! - Each module declares its inputs/outputs via the `Module` trait
-//! - Connections specify port names: `{"from": "clock", "from_port": "beat", "to": "adsr", "to_port": "gate"}`
-//! - All signals are f32 values - modules interpret them based on which port receives them
-//!
-//! ## Processing Order
-//!
-//! The system uses a **topological sort** computed when the graph topology changes:
-//!
-//! 1. **Topo sort** - DFS-based sort determines dependency order (runs only on topology change)
-//! 2. **Linear iteration** - Each sample iterates the sorted order, setting inputs from upstream outputs
-//! 3. **No recursion** - All modules processed in a single pass with zero per-sample allocations
-//! 4. **Cycle handling** - Back-edges are skipped during DFS; those edges read one-sample-delayed values
-//! 5. **Mix outputs** - Combine all sink outputs and return the final sample
-//!
-//! ## Routing Compilation
-//!
-//! At topology change we compile the string-keyed edge list into index-based
-//! `CompiledRoute`s. The hot path then traverses `Vec<Vec<CompiledRoute>>` and
-//! `IndexMap::get_index`/`get_index_mut` (both O(1) vector access) — no
-//! `HashMap` string hashing per sample.
-//!
-//! ## Why IndexMap?
-//!
-//! **CRITICAL**: We use `IndexMap` instead of `HashMap` for deterministic iteration order.
-//!
-//! - HashMap has non-deterministic iteration order in Rust (depends on internal hash state)
-//! - This caused race conditions where ADSR envelopes would work ~50% of the time
-//! - IndexMap preserves insertion order (order from JSON definition), ensuring consistent behavior
-//! - While the dependency graph handles ordering for connected modules, IndexMap ensures
-//!   tie-breaking (when multiple valid orders exist) is deterministic across runs
+//! Modules are kept in an [`IndexMap`], in the document's order: where
+//! several orders would do, the same one is chosen on every run, so a piece
+//! always renders the same.
 
 use indexmap::IndexMap;
 use std::sync::Arc;
@@ -133,8 +111,7 @@ pub(crate) struct CompiledRoute {
     pub(crate) from_port: usize,
     pub(crate) to_port: usize,
     /// True if this edge is a feedback (back) edge within a strongly-connected
-    /// component: the destination reads the source's *previous* sample
-    /// (one-sample delay), exactly mirroring the legacy per-sample behavior.
+    /// component: the destination reads the source's *previous* sample.
     pub(crate) delayed: bool,
 }
 

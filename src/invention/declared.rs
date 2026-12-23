@@ -350,8 +350,6 @@ impl DeclaredSurface {
         }
     }
 
-    /// Whether its module has yet to run: reads then come from its cells
-    /// alone (see the development's surface).
     /// Takes the values `other`, the surface of the instance this one's
     /// takes over from, holds (see [`ControlCells::take_states_from`]):
     /// read back at once, before this one's instance first runs. Control
@@ -360,6 +358,8 @@ impl DeclaredSurface {
         self.cells.take_states_from(&other.cells, &self.table);
     }
 
+    /// Whether its module has yet to run: reads then come from its cells
+    /// alone (see the development's surface).
     pub(crate) fn is_building(&self) -> bool {
         matches!(*self.route.lock().unwrap(), Route::Building(_))
     }
