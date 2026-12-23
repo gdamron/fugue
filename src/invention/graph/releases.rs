@@ -4,7 +4,7 @@
 //! the value the connection last carried to the one an unconnected input
 //! holds: a click on audio, a jump on a modulated parameter. So the graph
 //! holds such an input where the connection left it, still declared
-//! connected, and glides it over [`RELEASE_SECONDS`] to where its module
+//! connected, and glides it over ten milliseconds to where its module
 //! says it rests (see [`crate::Module::input_rest`]), then lets it
 //! go: cleared and declared unconnected. A port patched again before
 //! then is the connection's once more, or, on a port whose cables ramp in
@@ -20,16 +20,11 @@
 //! one never allocates; a release past them lets its input go at once.
 
 use super::cables::Previous;
+use super::ramps::{progress, ramp_frames, Slots, DEFAULT_FRAMES};
 use super::SignalGraph;
-
-/// How long an unpatched input takes to come to rest.
-pub(crate) const RELEASE_SECONDS: f32 = 0.01;
 
 /// The most inputs releasing at once.
 const MAX_RELEASES: usize = 64;
-
-/// The release length before a sample rate is known: 10 ms at 48 kHz.
-const DEFAULT_FRAMES: u64 = 480;
 
 /// One unpatched input on its way to rest, or one cable's share of an
 /// input that keeps others.
@@ -57,8 +52,7 @@ impl Release {
     /// the glide already taken at its first sample, `to` from its last on.
     #[inline]
     fn value(&self, sample: u64, frames: u64) -> f32 {
-        let taken = (sample.saturating_sub(self.start) + 1).min(frames);
-        self.from + (self.to - self.from) * (taken as f32 / frames as f32)
+        self.from + (self.to - self.from) * progress(self.start, sample, frames)
     }
 
     /// What the input last heard of the release by sample `now`: where it
@@ -75,16 +69,14 @@ impl Release {
 
 /// The inputs releasing in a graph.
 pub(crate) struct Releases {
-    slots: [Release; MAX_RELEASES],
-    len: usize,
+    slots: Slots<Release, MAX_RELEASES>,
     frames: u64,
 }
 
 impl Default for Releases {
     fn default() -> Self {
         Self {
-            slots: [Release::default(); MAX_RELEASES],
-            len: 0,
+            slots: Slots::default(),
             frames: DEFAULT_FRAMES,
         }
     }
@@ -93,53 +85,42 @@ impl Default for Releases {
 impl Releases {
     /// Times releases for `sample_rate`.
     fn set_sample_rate(&mut self, sample_rate: u32) {
-        self.frames = ((sample_rate as f32 * RELEASE_SECONDS) as u64).max(1);
+        self.frames = ramp_frames(sample_rate);
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.len == 0
+        self.slots.is_empty()
     }
 
     /// Whether another release would find a slot.
     pub(super) fn has_room(&self) -> bool {
-        self.len < MAX_RELEASES
+        self.slots.has_room()
     }
 
     /// Starts `release`, or reports there is no room.
     fn begin(&mut self, release: Release) -> bool {
-        if self.len == MAX_RELEASES || !release.from.is_finite() || !release.to.is_finite() {
-            return false;
-        }
-        self.slots[self.len] = release;
-        self.len += 1;
-        true
+        release.from.is_finite() && release.to.is_finite() && self.slots.push(release)
     }
 
     /// Forgets the release of the whole of `port` of `module`, reporting
     /// whether there was one. The shares of cables it lost stay.
     pub(super) fn cancel(&mut self, module: usize, port: usize) -> bool {
-        let found = (0..self.len).find(|&i| {
-            let release = self.slots[i];
-            release.module == module && release.port == port && !release.share
-        });
-        found.inspect(|&i| self.swap_remove(i)).is_some()
+        let whole = |r: &Release| r.module == module && r.port == port && !r.share;
+        self.slots.take_first(whole).is_some()
     }
 
     /// Forgets every release of `port` of `module`, returning what its
     /// input last heard of them by sample `now`.
     pub(super) fn cancel_all(&mut self, module: usize, port: usize, now: u64) -> f32 {
         let mut heard = 0.0;
-        let mut i = 0;
-        while i < self.len {
-            let release = self.slots[i];
-            if release.module == module && release.port == port {
+        self.slots.retain_mut(|release| {
+            let kept = release.module != module || release.port != port;
+            if !kept {
                 heard += release.heard(now, self.frames);
-                self.swap_remove(i);
-            } else {
-                i += 1;
             }
-        }
+            kept
+        });
         heard
     }
 
@@ -151,43 +132,29 @@ impl Releases {
         new_of: impl Fn(usize) -> Option<usize>,
         source_of: impl Fn(usize) -> Option<usize>,
     ) {
-        let mut i = 0;
-        while i < self.len {
-            match new_of(self.slots[i].module) {
-                Some(new) => {
-                    let release = &mut self.slots[i];
-                    release.module = new;
-                    let (from, port) = release.source;
-                    let from = (from != usize::MAX).then(|| source_of(from)).flatten();
-                    release.source = from.map_or(NO_SOURCE, |from| (from, port));
-                    i += 1;
-                }
-                None => self.swap_remove(i),
-            }
-        }
+        self.slots.retain_mut(|release| {
+            let Some(new) = new_of(release.module) else {
+                return false;
+            };
+            release.module = new;
+            let (from, port) = release.source;
+            let from = (from != usize::MAX).then(|| source_of(from)).flatten();
+            release.source = from.map_or(NO_SOURCE, |from| (from, port));
+            true
+        });
     }
 
     /// Forgets one share of `port` of `module` whose cable comes from
     /// `source`, reporting whether there was one.
     fn cancel_share(&mut self, module: usize, port: usize, source: (usize, usize)) -> bool {
-        let found = (0..self.len).find(|&i| {
-            let release = self.slots[i];
-            release.share
-                && release.module == module
-                && release.port == port
-                && release.source == source
-        });
-        found.inspect(|&i| self.swap_remove(i)).is_some()
+        let ours =
+            |r: &Release| r.share && r.module == module && r.port == port && r.source == source;
+        self.slots.take_first(ours).is_some()
     }
 
     /// Forgets every release.
     pub(super) fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    fn swap_remove(&mut self, i: usize) {
-        self.len -= 1;
-        self.slots[i] = self.slots[self.len];
+        self.slots.clear();
     }
 }
 
@@ -351,8 +318,8 @@ impl SignalGraph {
     pub(super) fn play_releases(&mut self, module: usize, from: usize, frames: usize) {
         let first = self.segment.start + from as u64;
         let length = self.releases.frames;
-        for i in 0..self.releases.len {
-            let release = self.releases.slots[i];
+        for i in 0..self.releases.slots.len() {
+            let release = self.releases.slots.at(i);
             if release.module != module {
                 continue;
             }
@@ -402,24 +369,22 @@ impl SignalGraph {
     /// block: cleared and declared unconnected, as an unpatched input is. A
     /// share that has played out just ends.
     pub(super) fn finish_releases(&mut self) {
-        let mut i = 0;
-        while i < self.releases.len {
-            let release = self.releases.slots[i];
-            if self.current_sample < release.start + self.releases.frames {
-                i += 1;
-                continue;
+        let (now, frames) = (self.current_sample, self.releases.frames);
+        let modules = &mut self.modules;
+        self.releases.slots.retain_mut(|release| {
+            if now < release.start + frames {
+                return true;
             }
             if release.share {
-                self.releases.swap_remove(i);
-                continue;
+                return false;
             }
-            if let Some((_, inst)) = self.modules.get_index_mut(release.module) {
+            if let Some((_, inst)) = modules.get_index_mut(release.module) {
                 let module = inst.module_mut();
                 module.input_block_mut(release.port).fill(0.0);
                 module.set_input_connected(release.port, false);
             }
-            self.releases.swap_remove(i);
-        }
+            false
+        });
     }
 }
 

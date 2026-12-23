@@ -23,7 +23,7 @@
 //! than holding at the clamp and then dropping fast. Outside a fade the
 //! output is untouched.
 
-use super::releases::RELEASE_SECONDS;
+use super::ramps::RELEASE_SECONDS;
 use crate::modules::dac::device_sample;
 
 /// How long the output fades out on a pause and in on a resume.
