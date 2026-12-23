@@ -5,16 +5,19 @@
 //! finalizes its file or stream, so retired publications are freed on a
 //! short cadence rather than whenever the next change happens to start.
 //! The same cadence frees the engine's retired request payloads (see
-//! `crate::payload`). With no reclaimer thread (wasm32 has none), changes
-//! and control writes reclaim on their own control thread instead. A host
-//! with threads treats a failed spawn as a failed start (see
+//! `crate::payload`), and queues the requests the channel holds (see
+//! [`HeldFlush`]). With no reclaimer thread (wasm32 has none), changes and
+//! control writes reclaim on their own control thread instead. A host with
+//! threads treats a failed spawn as a failed start (see
 //! `InventionRuntime::start_with_backend`).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use super::publisher::{Publisher, RetireRing, RETIRE_CAPACITY};
+use super::LiveGraph;
+use crate::control_request::Held;
 use crate::payload::RetireQueue;
 
 /// How often the reclaimer thread frees retired publications.
@@ -145,6 +148,45 @@ impl Reclaimer {
         );
         reclaimer.threaded.store(started.is_ok(), Ordering::Relaxed);
         started
+    }
+}
+
+/// Queues, on each tick, the note offs the request channel holds for want
+/// of room (see `control_request::backlog`), so they reach the audio thread
+/// as it frees room whether or not anything else is submitted. Holds the
+/// live graph weakly, so the thread never keeps it alive.
+pub(crate) struct HeldFlush {
+    /// Whether the channel holds any: checked first, so a tick costs one
+    /// atomic load while it holds none.
+    holding: Arc<Held>,
+    publisher: Weak<Mutex<Publisher>>,
+}
+
+impl HeldFlush {
+    /// Queues what is held, if the publisher is free. Called on the
+    /// reclaimer thread.
+    pub(crate) fn tick(&self) {
+        if !self.holding.any() {
+            return;
+        }
+        let Some(publisher) = self.publisher.upgrade() else {
+            return;
+        };
+        // Never waits: whoever holds the publisher submits, which queues
+        // what is held first, and the next tick will if not.
+        if let Ok(locked) = publisher.try_lock() {
+            locked.flush_held();
+        };
+    }
+}
+
+impl LiveGraph {
+    /// What queues the channel's held requests on the reclaimer's cadence.
+    pub(crate) fn held_flush(&self) -> HeldFlush {
+        HeldFlush {
+            holding: self.requests.holding(),
+            publisher: Arc::downgrade(&self.publisher),
+        }
     }
 }
 

@@ -24,7 +24,7 @@ use std::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
-use super::timed::{adopt_into, sync_ledger};
+use super::adopt::{adopt_into, sync_ledger};
 use super::timed_chain::{lists, touches};
 use super::timed_status::{CancelCause, Touched};
 use super::{Authoring, DocumentStep, LiveGraph, Mirrors, PendingLog, PreparedChange, Publisher};

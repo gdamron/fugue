@@ -11,6 +11,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::invention::declared::Route;
+use crate::invention::development::carry::{carry_over, keep_over};
 use crate::invention::graph::{Publication, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
@@ -37,6 +38,7 @@ pub(super) use mirror::payload_to_carried;
 pub(crate) use mirror::{kept_by_swap, MirrorModule, TopologyMirror};
 pub(super) use offline::{commit_offline, prepare_offline, OfflinePrepared};
 pub(crate) use offline::{edit_offline, edit_offline_adopting};
+pub(super) use rebind::scheduler_controls;
 pub(crate) use rebind::Rescheduling;
 
 /// Control-surface directory contents, keyed by module id.
@@ -108,6 +110,10 @@ pub(crate) struct GraphChange {
 }
 
 impl GraphChange {
+    /// A change of nothing yet to the topology `mirror` holds, published as
+    /// generation `base_generation` (unused offline, where nothing else
+    /// publishes), its new modules built against the surfaces in
+    /// `directory` and rendering blocks of `block_size`.
     pub(crate) fn new(
         base_generation: u64,
         mirror: TopologyMirror,
@@ -217,19 +223,7 @@ impl GraphChange {
     /// voices it takes over (see `crate::invention::development::carry`).
     /// Rebuilt fresh, as by `upsert`, when it cannot.
     pub(crate) fn upsert_carried(&mut self, id: &str, mut module: BuiltModule) {
-        let running = self
-            .surfaces
-            .get(id)
-            .filter(|_| !self.built.contains_key(id));
-        let carried = match (running, module.instance.as_mut()) {
-            (Some(running), Some(instance)) => crate::invention::development::carry::carry_over(
-                instance,
-                &mut module.surface,
-                running,
-            ),
-            _ => false,
-        };
-        module.carried = carried;
+        module.carried = self.hand_over(id, &mut module, carry_over);
         self.upsert(id, module);
     }
 
@@ -240,19 +234,27 @@ impl GraphChange {
     /// `crate::invention::development::carry::keep_over`). Rebuilt fresh,
     /// as by `upsert`, when it cannot.
     pub(crate) fn upsert_kept(&mut self, id: &str, mut module: BuiltModule) {
-        let running = self
-            .surfaces
-            .get(id)
-            .filter(|_| !self.built.contains_key(id));
-        module.kept = match (running, module.instance.as_mut()) {
-            (Some(running), Some(instance)) => crate::invention::development::carry::keep_over(
-                instance,
-                &mut module.surface,
-                running,
-            ),
-            _ => false,
-        };
+        module.kept = self.hand_over(id, &mut module, keep_over);
         self.upsert(id, module);
+    }
+
+    /// Readies `module` to take over from running module `id` by `hand`,
+    /// and returns whether it can: not from one the change itself built.
+    fn hand_over(
+        &self,
+        id: &str,
+        module: &mut BuiltModule,
+        hand: fn(
+            &mut ModuleInstance,
+            &mut Option<ControlSurfaceInstance>,
+            &ControlSurfaceInstance,
+        ) -> bool,
+    ) -> bool {
+        let running = (self.surfaces.get(id)).filter(|_| !self.built.contains_key(id));
+        match (running, module.instance.as_mut()) {
+            (Some(running), Some(instance)) => hand(instance, &mut module.surface, running),
+            _ => false,
+        }
     }
 
     /// [`Self::upsert`] in place of an existing module, returning the

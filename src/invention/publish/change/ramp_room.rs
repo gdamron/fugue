@@ -6,14 +6,14 @@
 //! over the modules it leaves, carries more room in its publication; one
 //! live schedule write that would need more publishes the topology
 //! recompiled to carry it (see `publish::retarget`), and a change
-//! publishing grows its room again for writes made since it compiled. Schedulers are the
-//! only modules with tables a drain plays, and a scheduler's surface
-//! knows the schedule it was last written.
+//! publishing grows its room again for writes made since it compiled.
+//! Schedulers are the only modules with tables a drain plays, and a
+//! scheduler's surface knows the schedule it was last written.
 
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
-use super::{GraphChange, PreparedChange, SurfaceMap, TopologyMirror};
+use super::{scheduler_controls, GraphChange, PreparedChange, SurfaceMap, TopologyMirror};
 use crate::control_request::RampRoom;
 use crate::modules::ControlSchedulerControls;
 
@@ -89,8 +89,7 @@ fn table_ramps(
 ) -> usize {
     let ramps = |id: &String| {
         written.get(id).copied().unwrap_or_else(|| {
-            let surface = surfaces.get(id).and_then(|surface| surface.as_any());
-            let controls = surface.and_then(|any| any.downcast_ref::<ControlSchedulerControls>());
+            let controls = surfaces.get(id).and_then(scheduler_controls);
             let recorded = controls.map_or(0, ControlSchedulerControls::table_ramps);
             let json = schedules.get(id);
             let rewritten = json.and_then(|json| ControlSchedulerControls::schedule_ramps(json));

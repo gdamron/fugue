@@ -15,7 +15,6 @@ use crate::{LoggedBeat, LoggedRequest, LoggedValue, RequestLog};
 impl LiveGraph {
     /// Submits `value` for declared control `key` of `module_id` at `when`
     /// as a front door would, logging it with `beat` as its musical time.
-    /// For tests, until a front door submits timed requests.
     pub(crate) fn submit_logged(
         &self,
         (module_id, key): (&str, &str),

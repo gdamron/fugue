@@ -33,23 +33,23 @@ use super::orchestration::ModulePorts;
 use super::runtime::{ControlSurfaceInstance, GraphCommandError};
 use super::state::RuntimeState;
 use super::taps::{OutputTap, TapRegistry};
-use crate::control_request::{EventCounter, Outcome, RequestId, RequestSender};
+#[cfg(test)]
+use crate::control_request::Outcome;
+use crate::control_request::{EventCounter, RequestId, RequestSender};
 use crate::modules::dac::Settle;
 use crate::ModuleRegistry;
 
+mod adopt;
 mod announce;
 mod authored;
 mod build;
 mod change;
 mod commit;
 mod contested;
-mod count_only;
-mod held;
 mod mirrors;
 mod offline_chain;
 mod offline_timed;
 mod pending;
-mod policy;
 mod publisher;
 mod rebind;
 mod reclaim;
@@ -69,6 +69,7 @@ mod watch;
 pub(crate) use announce::Progress;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use authored::APPLY_WAIT;
+pub(crate) use build::count_only_swap;
 #[cfg(test)]
 pub(crate) use change::MirrorModule;
 pub(crate) use change::{
@@ -76,7 +77,6 @@ pub(crate) use change::{
     SurfaceMap, TopologyMirror,
 };
 pub(crate) use contested::Contested;
-pub(crate) use count_only::count_only_swap;
 pub(crate) use mirrors::{Committed, Mirrors};
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
@@ -101,6 +101,24 @@ pub(crate) use timed_write::WriteTime;
 
 /// A live graph's publisher together with the runtime mirrors it keeps in
 /// step. Cheap to clone; every clone publishes through the same publisher.
+///
+/// # Locks
+///
+/// All are control-thread locks, taken in this order, any left out:
+///
+/// 1. `authoring`, held across an authored write and its record.
+/// 2. `publisher`, which serializes every change and every submission.
+/// 3. One at a time under it: `pending`, `state`, `control_surfaces`,
+///    `module_ports`, the registry's, or a settle's render lock. Nothing
+///    holding one of these takes the publisher.
+///
+/// The publisher is taken through [`Self::lock`], which first records what
+/// the audio thread has applied and adopts an edit it has landed: resolved
+/// under anything less, a target may name the graph just replaced. The
+/// mutex is taken raw only where catching up would be wrong or idle: to
+/// read a counter, to settle, on the reclaimer's ticks (`try_lock`, never
+/// waiting), and by a declared surface, which checks its route instead (see
+/// `declared::Route`).
 #[derive(Clone)]
 pub(crate) struct LiveGraph {
     publisher: Arc<Mutex<Publisher>>,
@@ -237,9 +255,9 @@ impl LiveGraph {
     /// Starts freeing retired publications on a control thread every
     /// [`reclaim::RECLAIM_INTERVAL`], so a removed module (a sink finalizing
     /// its file, say) is dropped promptly rather than at the next change.
-    /// The same cadence adopts a timed edit once it lands (see `timed`), and
+    /// The same cadence adopts a timed edit once it lands (see `adopt`), and
     /// queues the note offs the request channel holds for want of room
-    /// (see `held`).
+    /// (see `reclaim::HeldFlush`).
     /// The thread ends once every clone of this graph is gone.
     ///
     /// # Errors
@@ -384,9 +402,7 @@ impl LiveGraph {
 
     /// What became of each request since the last call, oldest first, and
     /// how many outcomes were lost meanwhile.
-    // Only tests read outcomes in bulk; front doors ask for a request's
-    // (`Self::progress`) or for announcements.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn take_outcomes(&self) -> (Vec<(RequestId, Outcome)>, u64) {
         PendingLog::lock(&self.pending).take_outcomes()
     }

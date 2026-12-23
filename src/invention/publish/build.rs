@@ -1,5 +1,5 @@
 //! Edits that build a module: off the publisher's lock, and again when a
-//! commit adopts another registry meanwhile.
+//! commit adopts another registry or policy meanwhile.
 
 use std::sync::Arc;
 
@@ -7,6 +7,7 @@ use super::change::BuiltModule;
 use super::{Committed, EditTime, GraphChange, LiveGraph};
 use crate::control_request::RequestId;
 use crate::invention::runtime::GraphCommandError;
+use crate::invention::state::RuntimeModuleInfo;
 use crate::pkg::lock::BuildPolicy;
 use crate::ModuleRegistry;
 
@@ -16,6 +17,27 @@ const BUILD_ATTEMPTS: usize = 3;
 
 /// The module an edit builds: its id, type and config.
 type Spec<'a> = (&'a str, &'a str, &'a serde_json::Value);
+
+/// Whether `module`, built against `registry` to replace `running`, the
+/// module running under its id, changes its voice count alone: same type,
+/// and a config that differs from the running one's only in `voice_count`.
+/// Such a swap takes over the running instance (see
+/// [`super::GraphChange::upsert_carried`]).
+pub(crate) fn count_only_swap(
+    registry: &ModuleRegistry,
+    running: Option<&RuntimeModuleInfo>,
+    module: &BuiltModule,
+) -> bool {
+    let Some(running) = running else {
+        return false;
+    };
+    if running.module_type != module.info.module_type {
+        return false;
+    }
+    let keys = registry.config_keys(&running.module_type);
+    let kind = |key: &str| keys.iter().find(|k| k.key == key).map(|k| k.kind);
+    crate::invention::reload::count_only(&running.config, &module.info.config, &kind)
+}
 
 impl LiveGraph {
     /// Adds a module, replacing one with the same id in place. Built
@@ -164,5 +186,37 @@ impl LiveGraph {
             false => change.upsert(id, built),
         }
         Ok(())
+    }
+
+    /// [`count_only_swap`] of `module` against module `id` as the runtime
+    /// records it now. Control thread, under the publisher, so no other
+    /// change lands between the decision and the change that acts on it.
+    pub(super) fn count_only_swap(
+        &self,
+        registry: &ModuleRegistry,
+        id: &str,
+        module: &BuiltModule,
+    ) -> bool {
+        let state = self.state.lock().unwrap();
+        count_only_swap(registry, state.modules.get(id), module)
+    }
+
+    /// The policy the running graph was built under: a live edit builds its
+    /// modules under it, not under the session's slot, which a host moves
+    /// as a reload commits rather than in the same step. Read it after the
+    /// generation an edit plans from, so a reload committing between the
+    /// two is refused as the edit publishes; an edit that builds before it
+    /// takes a base checks [`Self::policy_moved`] after.
+    pub(crate) fn graph_policy(&self) -> BuildPolicy {
+        #[cfg(not(target_arch = "wasm32"))]
+        return BuildPolicy::of(self.state.lock().unwrap().built_under.clone());
+        #[cfg(target_arch = "wasm32")]
+        BuildPolicy::default()
+    }
+
+    /// Whether the running graph is now governed otherwise than `built`,
+    /// the policy an edit built its module under.
+    pub(crate) fn policy_moved(&self, built: &BuildPolicy) -> bool {
+        !self.graph_policy().same_as(built)
     }
 }

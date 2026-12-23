@@ -377,7 +377,8 @@ impl Publisher {
         publication.tap_keys = Some(next.instance_keys());
     }
 
-    /// Publishes a prepared change and returns the mirror it replaced.
+    /// Publishes a prepared change and returns the ids of the modules it
+    /// found running, with what it built.
     ///
     /// The publication goes to the audio thread as an edit request
     /// ([`Request::edit`]), at once, in the queue control requests share:
@@ -400,32 +401,21 @@ impl Publisher {
     // whole is the point, so it is not boxed.
     #[allow(clippy::result_large_err)]
     pub(crate) fn publish(&mut self, mut prepared: PreparedChange) -> Result<Published, Refused> {
+        let refuse = |error, change| Err(Refused { error, change });
         if prepared.base_generation != self.generation {
-            return Err(Refused {
-                error: GraphCommandError::TopologyMoved,
-                change: prepared,
-            });
+            return refuse(GraphCommandError::TopologyMoved, prepared);
         }
         if !self.audio_alive() {
-            return Err(Refused {
-                error: GraphCommandError::AudioThreadStopped,
-                change: prepared,
-            });
+            return refuse(GraphCommandError::AudioThreadStopped, prepared);
         }
         if prepared.publication.is_some() && self.timed_waiting() {
             // Submissions are serialized under the publisher, so the room
             // seen now is there at the push: a full queue never cancels it.
             if !self.requests.has_room() {
-                return Err(Refused {
-                    error: GraphCommandError::QueueFull,
-                    change: prepared,
-                });
+                return refuse(GraphCommandError::QueueFull, prepared);
             }
             if !self.cancel_timed(|| CancelCause::Commit) {
-                return Err(Refused {
-                    error: GraphCommandError::TopologyMoved,
-                    change: prepared,
-                });
+                return refuse(GraphCommandError::TopologyMoved, prepared);
             }
         }
         let Some(mut publication) = prepared.publication.take() else {
@@ -446,10 +436,7 @@ impl Publisher {
                 unreachable!("the queue hands back the request it was given");
             };
             prepared.publication = payload.take_owned().ok();
-            return Err(Refused {
-                error: GraphCommandError::QueueFull,
-                change: prepared,
-            });
+            return refuse(GraphCommandError::QueueFull, prepared);
         }
         self.generation += 1;
         // Release, after the push: seeing this generation shows the edit

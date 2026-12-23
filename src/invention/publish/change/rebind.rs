@@ -5,9 +5,16 @@ use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 
 use super::{BuiltModule, GraphChange, SurfaceMap};
-use crate::invention::runtime::GraphCommandError;
+use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError};
 use crate::modules::control_scheduler::{schedule_targets, Rebind};
 use crate::modules::ControlSchedulerControls;
+
+/// The scheduler `surface` controls, if it is one's.
+pub(in crate::invention::publish) fn scheduler_controls(
+    surface: &ControlSurfaceInstance,
+) -> Option<&ControlSchedulerControls> {
+    surface.as_any()?.downcast_ref()
+}
 
 /// What a change does that surviving schedulers re-resolve for.
 #[derive(Default)]
@@ -35,12 +42,7 @@ impl Rescheduling {
             return Ok(rebinds);
         }
         for (id, surface) in surfaces {
-            if built.contains_key(id) {
-                continue;
-            }
-            let Some(controls) = surface
-                .as_any()
-                .and_then(|any| any.downcast_ref::<ControlSchedulerControls>())
+            let Some(controls) = scheduler_controls(surface).filter(|_| !built.contains_key(id))
             else {
                 continue;
             };
@@ -72,13 +74,7 @@ impl Rescheduling {
     pub(super) fn targets(&self, surfaces: &SurfaceMap) -> HashMap<String, Vec<String>> {
         self.schedules
             .iter()
-            .filter(|(id, _)| {
-                surfaces.get(*id).is_some_and(|surface| {
-                    surface
-                        .as_any()
-                        .is_some_and(|any| any.is::<ControlSchedulerControls>())
-                })
-            })
+            .filter(|(id, _)| surfaces.get(*id).and_then(scheduler_controls).is_some())
             .filter_map(|(id, json)| Some((id.clone(), schedule_targets(json)?)))
             .collect()
     }
