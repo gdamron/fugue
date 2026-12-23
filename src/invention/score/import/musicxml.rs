@@ -31,6 +31,7 @@ mod metadata;
 mod part;
 mod pedal;
 mod tempo;
+mod times;
 
 use crate::invention::score::{Score, SCORE_SCHEMA_V1};
 use crate::invention::TimeSignature;
@@ -43,6 +44,7 @@ use metadata::extract_metadata;
 use part::{read_part, PartEvents};
 use pedal::{build_pedal_lane, PedalEvent};
 use tempo::build_tempo_map;
+use times::Times;
 
 /// Base MIDI note all step offsets are relative to. Middle C keeps every
 /// valid MIDI pitch (0..=127) within the sequencers' `i8` offset range.
@@ -97,10 +99,11 @@ pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
     }
 
     let mut report = ConvertReport::default();
+    let mut times = Times::new();
     let parts = root
         .children()
         .filter(|n| n.has_tag_name("part"))
-        .map(|part| read_part(part, &mut report))
+        .map(|part| read_part(part, &mut times, &mut report))
         .collect::<Result<Vec<_>, _>>()?;
     let first = parts.first().ok_or("MusicXML document has no parts")?;
     if first.capacities.is_empty() {
