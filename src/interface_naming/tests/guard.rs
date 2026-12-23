@@ -1,13 +1,11 @@
 //! The registry-wide interface convention guard (see `docs/module-design.md`,
-//! "Interface naming"). It
-//! builds every built-in type and checks the names it exposes: its inputs,
-//! outputs, declared controls, audio-thread control table and declared
-//! config keys.
+//! "Interface naming"). It builds every built-in type and checks the names it
+//! exposes: its inputs, outputs, declared controls, audio-thread control table
+//! and declared config keys.
 //!
-//! Not checked yet: whether an input sharing a control's name overrides it,
-//! and units and roles (seconds unsuffixed, `_beats`, verbs only for
-//! events), which wait for the typed control tables to carry them. Nested
-//! config fields (`zones[].root`) are not reached.
+//! Not checked: whether an input sharing a control's name overrides it, units
+//! and roles (seconds unsuffixed, `_beats`, verbs only for events), and nested
+//! config fields (`zones[].root`).
 
 use crate::interface_naming::naming_problems;
 use crate::module_config::tests::probe::ProbeFactory;
@@ -87,129 +85,154 @@ fn interface(registry: &ModuleRegistry, type_id: &str) -> Result<Vec<(Kind, Stri
     Ok(names)
 }
 
+/// The names one type exposes, and the rules they were found to break.
+struct Checked<'a> {
+    type_id: &'a str,
+    names: &'a [(Kind, String)],
+    found: BTreeSet<Violation>,
+}
+
 /// Every rule `type_id` breaks.
 fn check_type(registry: &ModuleRegistry, type_id: &str) -> Vec<Violation> {
-    let mut found = BTreeSet::new();
-    let mut push = |name: &str, why: String| {
-        found.insert((type_id.to_string(), family(name), why));
+    let names = interface(registry, type_id);
+    let mut checked = Checked {
+        type_id,
+        names: names.as_deref().unwrap_or_default(),
+        found: BTreeSet::new(),
     };
-    let names = match interface(registry, type_id) {
-        Ok(names) => names,
-        Err(error) => {
-            push("*", format!("base config refused: {error}"));
-            return found.into_iter().collect();
-        }
-    };
-    let of = |kind: Kind| -> BTreeSet<&str> {
-        names
-            .iter()
-            .filter(|(k, _)| *k == kind)
-            .map(|(_, n)| n.as_str())
-            .collect()
-    };
-    let controls = of(Kind::Control);
+    if let Err(error) = &names {
+        checked.push("*", format!("base config refused: {error}"));
+    } else {
+        checked.spelling();
+        checked.indices();
+        checked.sides();
+        checked.modulation_depths();
+        checked.config_against_controls();
+        checked.table_against_controls();
+        checked.closed_config(registry);
+    }
+    checked.found.into_iter().collect()
+}
 
-    // Spelling and banned tokens.
-    for (kind, name) in &names {
-        for problem in naming_problems(name) {
-            push(name, format!("{kind:?} '{}' {problem}", family(name)));
+impl<'a> Checked<'a> {
+    fn push(&mut self, name: &str, why: String) {
+        self.found
+            .insert((self.type_id.to_string(), family(name), why));
+    }
+
+    fn of(&self, kind: Kind) -> BTreeSet<&'a str> {
+        let names = self.names.iter().filter(|(k, _)| *k == kind);
+        names.map(|(_, name)| name.as_str()).collect()
+    }
+
+    /// Spelling and banned tokens.
+    fn spelling(&mut self) {
+        for (kind, name) in self.names {
+            for problem in naming_problems(name) {
+                self.push(name, format!("{kind:?} '{}' {problem}", family(name)));
+            }
         }
     }
-    // Indices run from 0 with no gaps.
-    for kind in [Kind::Input, Kind::Output, Kind::Control] {
-        let mut families: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for name in of(kind) {
-            if let Some((stem, index)) = name.split_once('.') {
+
+    /// Indices run from 0 with no gaps.
+    fn indices(&mut self) {
+        for kind in [Kind::Input, Kind::Output, Kind::Control] {
+            let mut families: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            for (stem, index) in (self.of(kind).iter()).filter_map(|name| name.split_once('.')) {
                 let index = index.parse().unwrap_or(usize::MAX);
                 families.entry(stem).or_default().push(index);
             }
-        }
-        for (stem, mut indices) in families {
-            indices.sort_unstable();
-            if indices.iter().enumerate().any(|(n, index)| n != *index) {
-                push(
-                    &format!("{stem}.N"),
-                    format!("{kind:?} indices skip or miss 0"),
-                );
+            for (stem, mut indices) in families {
+                indices.sort_unstable();
+                if indices.iter().enumerate().any(|(n, index)| n != *index) {
+                    let why = format!("{kind:?} indices skip or miss 0");
+                    self.push(&format!("{stem}.N"), why);
+                }
             }
         }
     }
-    // Pairs: left with right, a modulation input with its depth.
-    for kind in [Kind::Input, Kind::Output] {
-        let ports = of(kind);
-        for (side, other) in [("_left", "_right"), ("_right", "_left")] {
-            for port in &ports {
-                if let Some(stem) = port.strip_suffix(side) {
-                    if !ports.contains(format!("{stem}{other}").as_str()) {
-                        push(port, format!("{kind:?} '{port}' has no {stem}{other}"));
+
+    /// A left port has its right, and a right port its left.
+    fn sides(&mut self) {
+        for kind in [Kind::Input, Kind::Output] {
+            let ports = self.of(kind);
+            for (side, other) in [("_left", "_right"), ("_right", "_left")] {
+                for stem in ports.iter().filter_map(|port| port.strip_suffix(side)) {
+                    let (port, pair) = (format!("{stem}{side}"), format!("{stem}{other}"));
+                    if !ports.contains(pair.as_str()) {
+                        self.push(&port, format!("{kind:?} '{port}' has no {pair}"));
                     }
                 }
             }
         }
     }
-    let inputs = of(Kind::Input);
-    for input in &inputs {
-        if input.ends_with("_mod") && !controls.contains(format!("{input}_depth").as_str()) {
-            push(
-                input,
-                format!("input '{input}' has no {input}_depth control"),
-            );
-        }
-    }
-    for control in &controls {
-        if let Some(input) = control.strip_suffix("_depth") {
-            if input.ends_with("_mod") && !inputs.contains(input) {
-                push(control, format!("control '{control}' has no {input} input"));
-            }
-        }
-    }
-    // Config keys and control keys.
-    let stems: BTreeSet<&str> = controls
-        .iter()
-        .filter_map(|c| c.split_once('.'))
-        .map(|c| c.0)
-        .collect();
-    for key in of(Kind::Config)
-        .into_iter()
-        .filter(|key| !controls.contains(key))
-    {
-        let respelled = controls.iter().find(|control| {
-            key == format!("{type_id}_{control}")
-                || key.strip_suffix("_json") == Some(control)
-                || key.strip_suffix("_enabled") == Some(control)
-                || **control == format!("{key}_json")
-        });
-        if let Some(control) = respelled {
-            push(key, format!("config '{key}' respells control '{control}'"));
-        }
-        for stem in &stems {
-            if key.ends_with(&format!("_{stem}s")) {
-                push(
-                    key,
-                    format!("config '{key}' is the array of {stem}.N, so is {stem}s"),
+
+    /// A modulation input has its depth control, and a depth its input.
+    fn modulation_depths(&mut self) {
+        let (inputs, controls) = (self.of(Kind::Input), self.of(Kind::Control));
+        for input in inputs.iter().filter(|input| input.ends_with("_mod")) {
+            if !controls.contains(format!("{input}_depth").as_str()) {
+                self.push(
+                    input,
+                    format!("input '{input}' has no {input}_depth control"),
                 );
             }
         }
+        for control in &controls {
+            let input = control.strip_suffix("_depth").unwrap_or_default();
+            if input.ends_with("_mod") && !inputs.contains(input) {
+                self.push(control, format!("control '{control}' has no {input} input"));
+            }
+        }
     }
-    // One table: the audio-thread table declares nothing the controls don't.
-    for name in of(Kind::Table).difference(&controls) {
-        push(
-            name,
-            format!("'{name}' is in the audio-thread table, not the controls"),
-        );
+
+    /// A config key is spelled as the control it sets.
+    fn config_against_controls(&mut self) {
+        let controls = self.of(Kind::Control);
+        let stems: BTreeSet<&str> = (controls.iter())
+            .filter_map(|control| Some(control.split_once('.')?.0))
+            .collect();
+        for key in self.of(Kind::Config).difference(&controls) {
+            let respelled = controls.iter().find(|control| {
+                *key == format!("{}_{control}", self.type_id)
+                    || key.strip_suffix("_json") == Some(control)
+                    || key.strip_suffix("_enabled") == Some(control)
+                    || **control == format!("{key}_json")
+            });
+            if let Some(control) = respelled {
+                self.push(key, format!("config '{key}' respells control '{control}'"));
+            }
+            for stem in &stems {
+                if key.ends_with(&format!("_{stem}s")) {
+                    let why = format!("config '{key}' is the array of {stem}.N, so is {stem}s");
+                    self.push(key, why);
+                }
+            }
+        }
     }
-    // Closed config: an undeclared key is refused, naming type and key.
-    let mut config = base_config(type_id);
-    config["not_a_declared_key"] = json!(0);
-    match registry.for_validation().build(type_id, 48_000, &config) {
-        Err(error)
-            if error
-                .to_string()
-                .contains(&format!("{type_id} config has no key 'not_a_declared_key'")) => {}
-        Err(error) => push("*", format!("an undeclared key gave: {error}")),
-        Ok(_) => push("*", "config is open: an undeclared key builds".to_string()),
+
+    /// The audio-thread table declares nothing the controls don't.
+    fn table_against_controls(&mut self) {
+        for name in self.of(Kind::Table).difference(&self.of(Kind::Control)) {
+            let why = format!("'{name}' is in the audio-thread table, not the controls");
+            self.push(name, why);
+        }
     }
-    found.into_iter().collect()
+
+    /// An undeclared key is refused, naming type and key.
+    fn closed_config(&mut self, registry: &ModuleRegistry) {
+        let mut config = base_config(self.type_id);
+        config["not_a_declared_key"] = json!(0);
+        let refusal = format!("{} config has no key 'not_a_declared_key'", self.type_id);
+        match registry
+            .for_validation()
+            .build(self.type_id, 48_000, &config)
+        {
+            Err(error) if error.to_string().contains(&refusal) => {}
+            Err(error) => self.push("*", format!("an undeclared key gave: {error}")),
+            Ok(_) => self.push("*", "config is open: an undeclared key builds".to_string()),
+        }
+    }
 }
 
 /// Every rule a type of `registry` breaks.

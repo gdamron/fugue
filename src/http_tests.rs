@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 
@@ -187,17 +188,29 @@ fn redirect_hops_share_one_budget() {
     // Each hop fits the budget alone; together they overrun it. A slow
     // machine only lengthens them.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut stream = BufReader::new(stream);
-            read_request(&mut stream);
-            thread::sleep(Duration::from_millis(150));
-            let _ = stream.get_mut().write_all(&redirect("/next"));
-        }
+    let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}/");
+    let done = AtomicBool::new(false);
+    let refusal = thread::scope(|scope| {
+        scope.spawn(|| {
+            for stream in listener.incoming().flatten() {
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut stream = BufReader::new(stream);
+                read_request(&mut stream);
+                thread::sleep(Duration::from_millis(150));
+                let _ = stream.get_mut().write_all(&redirect("/next"));
+            }
+        });
+        let agent = build_agent(REPLY_TIMEOUT, Duration::from_millis(500));
+        let refusal = get_with(&agent, &url);
+        done.store(true, Ordering::Relaxed);
+        // Wakes the server from its wait for the next request.
+        TcpStream::connect(address).unwrap();
+        refusal
     });
-    let agent = build_agent(REPLY_TIMEOUT, Duration::from_millis(500));
-    assert_timed_out(&url, &get_with(&agent, &url).unwrap_err());
+    assert_timed_out(&url, &refusal.unwrap_err());
 }
 
 #[test]
