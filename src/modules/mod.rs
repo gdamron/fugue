@@ -58,6 +58,7 @@ pub mod noise;
 pub(crate) mod note_division;
 pub mod oscillator;
 pub mod phaser;
+pub(crate) mod ports;
 pub mod resonator;
 pub mod reverb;
 #[cfg(not(target_arch = "wasm32"))]

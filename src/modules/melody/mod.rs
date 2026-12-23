@@ -13,6 +13,8 @@ use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
 use crate::traits::ControlMeta;
 use crate::Module;
+
+use super::ports::{InputPorts, OutputPorts};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -24,8 +26,10 @@ use self::degrees::Degrees;
 
 mod declared;
 mod degrees;
-mod inputs;
-mod outputs;
+
+const INPUTS: [&str; 1] = ["gate"];
+const GATE_IN: usize = 0;
+const OUTPUTS: [&str; 2] = ["frequency", "gate"];
 
 /// Factory for constructing MelodyGenerator modules from configuration.
 ///
@@ -200,9 +204,9 @@ pub struct MelodyGenerator {
     entropy: u64,
     cells: Arc<ControlCells>,
     current_note: Note,
-    inputs: inputs::MelodyInputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
     last_gate: f32,
-    outputs: outputs::MelodyOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl MelodyGenerator {
@@ -237,9 +241,9 @@ impl MelodyGenerator {
             entropy: entropy.random(),
             cells,
             current_note,
-            inputs: inputs::MelodyInputs::new(),
+            inputs: InputPorts::new(&INPUTS),
             last_gate: 0.0,
-            outputs: outputs::MelodyOutputs::new(current_note.frequency()),
+            outputs: OutputPorts::new(&OUTPUTS, [current_note.frequency(), 0.0]),
         };
         let cells = &melody.cells;
         cells.publish(ROOT_NOTE, RtValue::F32(f32::from(melody.root_note)));
@@ -289,7 +293,7 @@ impl Module for MelodyGenerator {
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
             // Detect rising edge of gate input
-            let gate = self.inputs.gate(i);
+            let gate = self.inputs.at(GATE_IN, i);
             let gate_high = gate > 0.5;
             let was_low = self.last_gate <= 0.5;
 
@@ -298,7 +302,7 @@ impl Module for MelodyGenerator {
                 self.current_note = self.next_note();
             }
 
-            self.outputs.set(i, self.current_note.frequency(), gate);
+            self.outputs.set(i, [self.current_note.frequency(), gate]);
             self.last_gate = gate;
         }
 
@@ -306,11 +310,11 @@ impl Module for MelodyGenerator {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {

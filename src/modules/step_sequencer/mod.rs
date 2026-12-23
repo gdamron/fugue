@@ -65,6 +65,8 @@ use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
+use super::ports::{InputPorts, OutputPorts};
+
 use self::controls::{
     ENDED, GATE_LENGTH, GRACE_DURATION, GRACE_PLACEMENT, MAX_STEPS, MODE, PATTERN, ROOT_NOTE,
     STEP_COUNT, TABLE,
@@ -74,8 +76,6 @@ mod apply;
 mod controls;
 mod factory;
 pub(crate) mod grace;
-mod inputs;
-mod outputs;
 mod parse;
 mod step;
 pub(crate) mod voice;
@@ -85,6 +85,11 @@ use grace::{MAX_GRACE_DURATION, MIN_GRACE_DURATION};
 pub(crate) use parse::{parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
 use voice::{rises, StepCue, StepVoice};
+
+const INPUTS: [&str; 2] = ["clock", "reset"];
+const CLOCK_IN: usize = 0;
+const RESET_IN: usize = 1;
+const OUTPUTS: [&str; 5] = ["frequency", "gate", "velocity", "step", "ended"];
 
 /// Default number of steps in a pattern.
 pub const DEFAULT_STEPS: usize = 16;
@@ -185,10 +190,10 @@ pub struct StepSequencer {
     last_reset_in: f32,
 
     // Input values
-    inputs: inputs::StepSequencerInputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
 
     // Cached outputs
-    outputs: outputs::StepSequencerOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl StepSequencer {
@@ -215,8 +220,8 @@ impl StepSequencer {
             gate_was_high: false,
             last_gate_in: 0.0,
             last_reset_in: 0.0,
-            inputs: inputs::StepSequencerInputs::new(),
-            outputs: outputs::StepSequencerOutputs::new(),
+            inputs: InputPorts::new(&INPUTS),
+            outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0]),
         };
         for index in 0..TABLE.len() {
             let index = ControlIndex(index as u16);
@@ -347,7 +352,7 @@ impl StepSequencer {
 
     /// Processes one sample.
     fn process_sample(&mut self, i: usize) {
-        let (clock, reset) = (self.inputs.clock(i), self.inputs.reset(i));
+        let (clock, reset) = (self.inputs.at(CLOCK_IN, i), self.inputs.at(RESET_IN, i));
 
         // A reset takes priority over a clock edge on its sample.
         if rises(reset, self.last_reset_in) {
@@ -378,11 +383,13 @@ impl StepSequencer {
         self.gate_was_high = sounding.gate;
         self.outputs.set(
             i,
-            sounding.frequency,
-            f32::from(sounding.gate),
-            self.velocity,
-            self.current_step as f32,
-            f32::from(self.finished),
+            [
+                sounding.frequency,
+                f32::from(sounding.gate),
+                self.velocity,
+                self.current_step as f32,
+                f32::from(self.finished),
+            ],
         );
 
         self.last_gate_in = clock;
@@ -425,11 +432,11 @@ impl Module for StepSequencer {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {

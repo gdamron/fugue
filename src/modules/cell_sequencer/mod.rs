@@ -74,6 +74,7 @@ use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
+use super::ports::{InputPorts, OutputPorts};
 pub(crate) use super::step_sequencer::grace::{
     DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY, MAX_GRACE_DURATION, MIN_GRACE_DURATION,
 };
@@ -89,8 +90,6 @@ use self::table::{
 
 mod apply;
 mod factory;
-mod inputs;
-mod outputs;
 mod parse;
 mod part;
 mod selection;
@@ -98,6 +97,22 @@ mod table;
 
 pub(crate) use parse::parse_sequence_bank_json;
 use parse::{normalize_sequence_index, parse_sequence_bank};
+
+const INPUTS: [&str; 6] = [
+    "clock",
+    "reset",
+    "next_cell",
+    "previous_cell",
+    "select_cell",
+    "wait_for_cycle_end",
+];
+const CLOCK_IN: usize = 0;
+const RESET_IN: usize = 1;
+const NEXT_CELL_IN: usize = 2;
+const PREVIOUS_CELL_IN: usize = 3;
+const SELECT_CELL_IN: usize = 4;
+const WAIT_FOR_CYCLE_END_IN: usize = 5;
+const OUTPUTS: [&str; 6] = ["frequency", "gate", "velocity", "step", "cell", "ended"];
 
 pub const DEFAULT_STEPS: usize = 16;
 pub const DEFAULT_GATE_LENGTH: f32 = 0.5;
@@ -142,8 +157,8 @@ pub struct CellSequencer {
     last_reset_in: f32,
     last_next_cell_in: f32,
     last_previous_cell_in: f32,
-    inputs: inputs::CellSequencerInputs,
-    outputs: outputs::CellSequencerOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl CellSequencer {
@@ -182,8 +197,8 @@ impl CellSequencer {
             last_reset_in: 0.0,
             last_next_cell_in: 0.0,
             last_previous_cell_in: 0.0,
-            inputs: inputs::CellSequencerInputs::new(),
-            outputs: outputs::CellSequencerOutputs::new(),
+            inputs: InputPorts::new(&INPUTS),
+            outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         };
         // The parameters the cells hold. The selection is the start cell,
         // not a request, and a trigger or telemetry is never replayed.
@@ -375,10 +390,10 @@ impl CellSequencer {
     }
 
     fn process_sample(&mut self, i: usize) {
-        let clock = self.inputs.clock(i);
-        let reset = self.inputs.reset_gate(i);
-        let next_cell = self.inputs.next_cell(i);
-        let previous_cell = self.inputs.previous_cell(i);
+        let clock = self.inputs.at(CLOCK_IN, i);
+        let reset = self.inputs.at(RESET_IN, i);
+        let next_cell = self.inputs.at(NEXT_CELL_IN, i);
+        let previous_cell = self.inputs.at(PREVIOUS_CELL_IN, i);
 
         if let Some(cell) = self.selection_at(i) {
             let cell = normalize_sequence_index(cell, self.sequences.len());
@@ -424,12 +439,14 @@ impl CellSequencer {
         let sounding = self.voice.next_sample();
         self.outputs.set(
             i,
-            sounding.frequency,
-            f32::from(sounding.gate),
-            sounding.velocity,
-            self.current_step as f32,
-            self.current_sequence as f32,
-            f32::from(self.finished),
+            [
+                sounding.frequency,
+                f32::from(sounding.gate),
+                sounding.velocity,
+                self.current_step as f32,
+                self.current_sequence as f32,
+                f32::from(self.finished),
+            ],
         );
 
         self.last_gate_in = clock;
@@ -460,11 +477,11 @@ impl Module for CellSequencer {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
@@ -485,7 +502,7 @@ impl Module for CellSequencer {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // `select_cell` and `wait_for_cycle_end` select rather than set.
-        (index != 4 && index != 5).then_some(0.0)
+        (index != SELECT_CELL_IN && index != WAIT_FOR_CYCLE_END_IN).then_some(0.0)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {

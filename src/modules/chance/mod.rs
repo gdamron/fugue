@@ -27,6 +27,8 @@ use crate::music::scales::{KEY_NAMES, SCALE_NAMES};
 use crate::traits::ControlMeta;
 use crate::Module;
 
+use super::ports::{InputPorts, OutputPorts};
+
 use self::controls::*;
 use self::melody::{Channel, Shape};
 use self::memory::Memory;
@@ -36,13 +38,27 @@ use self::timing::{Gate, Rate, Step};
 mod controls;
 mod melody;
 mod memory;
-mod ports;
 mod rhythm;
 mod timing;
 
 /// Factory for constructing [`Chance`] modules from configuration. Every
 /// control is also a config key; `seed` takes any 64-bit seed there.
 pub struct ChanceFactory;
+
+const INPUTS: [&str; 2] = ["clock", "reset"];
+const CLOCK_IN: usize = 0;
+const RESET_IN: usize = 1;
+const OUTPUTS: [&str; 9] = [
+    "gate_1",
+    "gate_2",
+    "tick",
+    "frequency_1",
+    "frequency_2",
+    "frequency_3",
+    "value_1",
+    "value_2",
+    "value_3",
+];
 
 const TYPE_ID: &str = "chance";
 const SEED_KEY: ConfigKey = ConfigKey::seed("seed");
@@ -146,8 +162,8 @@ pub struct Chance {
     last_clock: f32,
     last_reset: f32,
     cells: Arc<ControlCells>,
-    inputs: ports::Inputs,
-    outputs: ports::Outputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl Chance {
@@ -182,8 +198,8 @@ impl Chance {
             last_clock: 0.0,
             last_reset: 0.0,
             cells,
-            inputs: ports::Inputs::new(),
-            outputs: ports::Outputs::new(),
+            inputs: InputPorts::new(&INPUTS),
+            outputs: OutputPorts::new(&OUTPUTS, [0.0; OUTPUTS.len()]),
         };
         for index in 0..TABLE.len() {
             let index = ControlIndex(index as u16);
@@ -250,14 +266,14 @@ impl Module for Chance {
 
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
-            let reset = self.inputs.reset(i);
+            let reset = self.inputs.at(RESET_IN, i);
             if reset > 0.5 && self.last_reset <= 0.5 {
                 self.step = 0;
                 self.clock.reset();
             }
             self.last_reset = reset;
 
-            let clock = self.inputs.clock(i);
+            let clock = self.inputs.at(CLOCK_IN, i);
             let clock_high = clock > 0.5;
             let rose = clock_high && self.last_clock <= 0.5;
             self.last_clock = clock;
@@ -278,23 +294,32 @@ impl Module for Chance {
                 channel.tick();
             }
 
+            let [gate_1, gate_2, tick] = gates.map(f32::from);
             let [a, b, c] = &self.channels;
             self.outputs.set(
                 i,
-                gates,
-                [a.frequency, b.frequency, c.frequency],
-                [a.value, b.value, c.value],
+                [
+                    gate_1,
+                    gate_2,
+                    tick,
+                    a.frequency,
+                    b.frequency,
+                    c.frequency,
+                    a.value,
+                    b.value,
+                    c.value,
+                ],
             );
         }
         true
     }
 
     fn inputs(&self) -> &[&str] {
-        &ports::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &ports::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {

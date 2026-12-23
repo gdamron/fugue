@@ -12,6 +12,8 @@ use crate::module_config::{ConfigKey, ConfigReader};
 use crate::traits::ControlMeta;
 use crate::{ControlValue, Module};
 
+use super::ports::OutputPorts;
+
 use self::controls::{
     BAR, BEATS_PER_BAR, BEAT_IN_BAR, BPM, ELAPSED, GATE_LENGTH, MAX_BAR, MAX_BEATS_PER_BAR, METER,
     POSITION, RESET, TABLE,
@@ -19,12 +21,19 @@ use self::controls::{
 use self::meter::Meter;
 
 mod controls;
-mod inputs;
 mod meter;
-mod outputs;
 #[cfg(test)]
 mod tests;
 mod timeline;
+
+/// The gate outputs, then `bpm`, the tempo as a signal.
+const OUTPUTS: [&str; 7] = [
+    "beat", "beat_d4", "beat_d2", "beat_x2", "beat_x4", "beat_x8", "bpm",
+];
+
+/// How many beats apart each gate output's gates rise, in [`OUTPUTS`]
+/// order. `bpm` carries no gates, so it has no entry.
+const GATE_BEATS: [f64; 6] = [1.0, 4.0, 2.0, 0.5, 0.25, 0.125];
 
 /// Factory for constructing Clock modules from configuration.
 pub struct ClockFactory;
@@ -157,7 +166,6 @@ pub struct Clock {
     last_bpm: f64,
     // Timing state derived from the continuous beat count.
     beats: f64,
-    phase: f32,
     // Whether it has output a sample since it was built or reset, and the
     // beats begun before the latest reset (see `Timeline::beats_before`).
     started: bool,
@@ -170,7 +178,7 @@ pub struct Clock {
     // Counts tempo changes (see `Timeline::tempo_changes`).
     tempo_changes: u64,
     // Cached output for modular routing
-    outputs: outputs::ClockOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
     // Tells this clock from every other built in the process (see
     // `Module::gate_beats`).
     instance: u64,
@@ -198,13 +206,12 @@ impl Clock {
             epoch_beats: 0.0,
             last_bpm: 0.0,
             beats: 0.0,
-            phase: 0.0,
             started: false,
             beats_before: 0,
             latch: None,
             meter: Meter::default(),
             tempo_changes: 0,
-            outputs: outputs::ClockOutputs::new(),
+            outputs: OutputPorts::new(&OUTPUTS, [0.0; OUTPUTS.len()]),
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
         };
         let _ = apply_declared(&mut clock, BPM, RtValue::F32(bpm as f32));
@@ -243,7 +250,6 @@ impl Clock {
         let beats = self.epoch_beats + elapsed / samples_per_beat;
 
         self.beats = beats;
-        self.phase = beats.fract() as f32;
     }
 
     fn update_cached_outputs(&mut self, i: usize) {
@@ -264,15 +270,17 @@ impl Clock {
             }
         };
 
-        self.outputs.set_all(
+        self.outputs.set(
             i,
-            pwm(1.0),  // beat
-            pwm(0.25), // beat_d4: one pulse every 4 beats
-            pwm(0.5),  // beat_d2: one pulse every 2 beats
-            pwm(2.0),  // beat_x2: 2 pulses per beat
-            pwm(4.0),  // beat_x4: 4 pulses per beat
-            pwm(8.0),  // beat_x8: 8 pulses per beat
-            self.bpm,
+            [
+                pwm(1.0),  // beat
+                pwm(0.25), // beat_d4: one pulse every 4 beats
+                pwm(0.5),  // beat_d2: one pulse every 2 beats
+                pwm(2.0),  // beat_x2: 2 pulses per beat
+                pwm(4.0),  // beat_x4: 4 pulses per beat
+                pwm(8.0),  // beat_x8: 8 pulses per beat
+                self.bpm,
+            ],
         );
     }
 
@@ -347,11 +355,11 @@ impl Module for Clock {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &[]
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, _index: usize) -> &mut [f32] {
@@ -364,7 +372,7 @@ impl Module for Clock {
     }
 
     fn set_input(&mut self, port: &str, _value: f32) -> Result<(), String> {
-        inputs::ClockInputs::set(port)
+        Err(format!("Clock has no input ports, got: {port}"))
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
@@ -417,8 +425,8 @@ impl Module for Clock {
     }
 
     fn gate_beats(&self, port: &str) -> Option<(u64, f64)> {
-        let index = outputs::OUTPUTS.iter().position(|output| *output == port)?;
-        Some((self.instance, *outputs::GATE_BEATS.get(index)?))
+        let index = OUTPUTS.iter().position(|output| *output == port)?;
+        Some((self.instance, *GATE_BEATS.get(index)?))
     }
 
     fn controls(&self) -> Vec<ControlMeta> {
