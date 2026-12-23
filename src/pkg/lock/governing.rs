@@ -22,7 +22,24 @@ use super::FrozenLock;
 /// The lock a frozen session's resolutions are governed by: `None` for none.
 pub type Governance = Option<Arc<FrozenLock>>;
 
+#[cfg(not(test))]
 static GOVERNING: RwLock<Governance> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// The session's slot in a unit test: each test thread is a session of
+    /// its own, so tests run in parallel without governing each other. A
+    /// thread a test starts joins its session with [`test_session`].
+    static GOVERNING: RefCell<Arc<RwLock<Governance>>> = RefCell::default();
+}
+
+/// Runs `body` with the session's slot.
+fn with_session<T>(body: impl FnOnce(&RwLock<Governance>) -> T) -> T {
+    #[cfg(not(test))]
+    return body(&GOVERNING);
+    #[cfg(test)]
+    body(&test_session::current())
+}
 
 thread_local! {
     /// The lock governing this thread's resolutions while it builds a
@@ -34,10 +51,10 @@ thread_local! {
 /// resolution in this process (`None`: nothing governs), returning the one
 /// it replaces. A host calls it when a load or reload commits.
 pub fn govern(lock: Governance) -> Governance {
-    std::mem::replace(
-        &mut *GOVERNING.write().unwrap_or_else(PoisonError::into_inner),
-        lock,
-    )
+    with_session(|session| {
+        let mut slot = session.write().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *slot, lock)
+    })
 }
 
 /// Runs `body` with `lock` governing the resolutions this thread makes, and
@@ -63,10 +80,10 @@ pub fn governing() -> Governance {
     if let Some(here) = HERE.with(|here| here.borrow().clone()) {
         return here;
     }
-    GOVERNING
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+    with_session(|session| {
+        let slot = session.read().unwrap_or_else(PoisonError::into_inner);
+        slot.clone()
+    })
 }
 
 /// Checks bytes a load read from `path` (a document, a JSON asset, a sample
@@ -108,29 +125,33 @@ pub(crate) fn same_governance(a: &Governance, b: &Governance) -> bool {
     }
 }
 
-/// Test-only: run `body` with `lock` governing, serialized across the test
-/// binary because the governing slot is process-wide. Restores the previous
-/// lock afterwards, even on a panic.
+/// Test-only: runs `body` with `lock` governing this test's session, then
+/// gives the session back the lock it had.
 #[cfg(test)]
 pub(crate) fn with_governing(lock: FrozenLock, body: impl FnOnce()) {
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let previous = govern(Some(Arc::new(lock)));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-    govern(previous);
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
+    struct Previous(Governance);
+    impl Drop for Previous {
+        fn drop(&mut self) {
+            govern(self.0.take());
+        }
     }
+    let _previous = Previous(govern(Some(Arc::new(lock))));
+    body();
 }
 
-/// Test-only: keeps this thread ungoverned until the guard drops, whatever
-/// lock a test running beside it makes the process's ([`with_governing`]).
-/// A test that builds a package loader or a development instance and then
-/// reloads it holds one: a lock governing the build but not the reload, or
-/// the reload but not the build, rebuilds the module (see
-/// [`changes_policy`]).
+/// A unit test's session (see [`GOVERNING`]).
 #[cfg(test)]
-#[must_use]
-pub(crate) fn ungoverned_here() -> impl Drop {
-    Restore(HERE.with(|here| here.borrow_mut().replace(None)))
+pub(super) mod test_session {
+    use super::{Governance, GOVERNING};
+    use std::sync::{Arc, RwLock};
+
+    /// This thread's session.
+    pub(crate) fn current() -> Arc<RwLock<Governance>> {
+        GOVERNING.with(|session| session.borrow().clone())
+    }
+
+    /// Makes `session`, another thread's, this thread's too.
+    pub(crate) fn join(session: Arc<RwLock<Governance>>) {
+        GOVERNING.with(|own| *own.borrow_mut() = session);
+    }
 }

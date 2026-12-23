@@ -85,7 +85,6 @@ fn changed_development_definition_swaps_only_its_instances() {
 
 #[test]
 fn unchanged_development_definition_leaves_instances_untouched() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let mut running = start(DEV_BASE);
 
     // Reload the identical document: nothing to do.
@@ -101,7 +100,6 @@ fn unchanged_development_definition_leaves_instances_untouched() {
 fn a_declared_minimum_core_alone_leaves_instances_untouched() {
     // Saving writes the minimum into the file; reloading the saved file
     // must not rebuild what the save did not change.
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let mut running = start(DEV_BASE);
     let minimum = r#""minimum_core_version": "2026.1.0","#;
     let saved = DEV_BASE
@@ -176,7 +174,6 @@ fn changed_development_types_are_transitive() {
 /// only the second file rebuilds only the second sibling's instance.
 #[test]
 fn reload_detects_a_change_to_either_siblings_nested_definition() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let dir = tempfile::tempdir().unwrap();
     let voice = |frequency: f64| {
         serde_json::json!({

@@ -36,7 +36,6 @@ fn sequence(config: &str, bass: Option<&str>) -> Invention {
 
 #[test]
 fn a_reload_reports_a_starting_value_an_added_development_sets_aside() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
         .build(sequence(r#"{ "note": 60 }"#, None))
         .unwrap();

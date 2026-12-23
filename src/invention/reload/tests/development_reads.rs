@@ -237,7 +237,6 @@ fn a_development_past_the_bound_is_too_large_not_cut() {
 
 #[test]
 fn a_reload_reads_the_definitions_it_loaded() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let dir = tempfile::tempdir().unwrap();
     write(&dir.path().join("voice.json"), &tone("before"));
     let document = piece(json!([{ "name": "voice", "path": "voice.json" }]), "voice");

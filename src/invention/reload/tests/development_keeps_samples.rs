@@ -48,7 +48,6 @@ fn sampler(asset: &str, spares: usize) -> Value {
 
 #[test]
 fn a_sample_written_since_is_not_kept_past_an_edit() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (up, down) = (constant_wav("written", 0.5), constant_wav("written", -0.5));
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&sampler(&up, 1), json!({})))
@@ -90,7 +89,6 @@ fn a_sample_written_since_is_not_kept_past_an_edit() {
 
 #[test]
 fn a_sample_name_shared_by_two_players_keeps_neither_past_an_edit() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (up, down) = (constant_wav("shared", 0.5), constant_wav("shared", -0.5));
     let shared = |spares: usize| voiced(&two_players(&up, &down, spares), json!({}));
     // The other player's sample written to both: the name reads it still.
@@ -143,7 +141,6 @@ fn written_then_edited(piece: Invention, second: &str, edited: Invention) -> f32
 
 #[test]
 fn a_sample_name_shared_inside_a_nested_development_keeps_it_from_being_kept() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (up, down) = (constant_wav("nested", 0.5), constant_wav("nested", -0.5));
     // The players' development nested in one exposing their name as one.
     let outer = |spares: usize| {
@@ -172,7 +169,6 @@ fn a_sample_name_shared_inside_a_nested_development_keeps_it_from_being_kept() {
 
 #[test]
 fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (up, down) = (constant_wav("nothing", 0.5), constant_wav("nothing", -0.5));
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(voiced(&sampler(&up, 0), json!({})))
@@ -195,7 +191,6 @@ fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
 
 #[test]
 fn two_names_for_one_player_keep_it_playing_through_an_edit() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let up = constant_wav("aliases", 0.5);
     let named_twice = |spares: usize| {
         let mut definition = sampler(&up, spares);
@@ -220,7 +215,6 @@ fn two_names_for_one_player_keep_it_playing_through_an_edit() {
 
 #[test]
 fn voices_ringing_out_a_sample_written_since_fade_at_an_edit() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     let (up, down) = (constant_wav("leaving", 0.5), constant_wav("leaving", -0.5));
     let mut voice = sampler(&up, 0);
     voice["inputs"] = json!([{ "name": "gate", "to": "player", "to_port": "play" }]);
@@ -271,7 +265,6 @@ fn voices_ringing_out_a_sample_written_since_fade_at_an_edit() {
 
 #[test]
 fn an_instance_starting_fresh_reads_what_its_modules_hold() {
-    let _ungoverned = crate::pkg::lock::ungoverned_here();
     // One oscillator under two names; the edit changes it, and it starts
     // fresh.
     let tone = |waveform: &str| {

@@ -532,12 +532,12 @@ pub(crate) use policy::BuildPolicy;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use frozen::FrozenLock;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use governing::with_governing;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use governing::{changes_policy, check_bytes};
 #[cfg(not(target_arch = "wasm32"))]
 pub use governing::{govern, govern_here, governing, Governance};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use governing::{ungoverned_here, with_governing};
 
 #[cfg(test)]
 mod tests {
