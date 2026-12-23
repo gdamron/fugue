@@ -233,8 +233,11 @@ pub struct AssetSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct DevelopmentInput {
+    /// The input's port name on an instance of the development.
     pub name: String,
+    /// The id of the inner module it feeds.
     pub to: String,
+    /// The input port it feeds on that module.
     pub to_port: String,
 }
 
@@ -242,8 +245,11 @@ pub struct DevelopmentInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct DevelopmentOutput {
+    /// The output's port name on an instance of the development.
     pub name: String,
+    /// The id of the inner module it comes from.
     pub from: String,
+    /// The output port it comes from on that module.
     pub from_port: String,
 }
 
@@ -252,13 +258,16 @@ pub struct DevelopmentOutput {
 /// Like the exposed inputs and outputs, an exposed control is called by its
 /// `name`; listing one name more than once fans it out to every target.
 ///
-/// Deserializes through `partial_range`, which keeps a range missing a bound
+/// A range the document wrote without one of its bounds reads with NaN there,
 /// for the loader to refuse by the development's name.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct DevelopmentControl {
+    /// The control's key on an instance of the development.
     pub name: String,
+    /// The id of the inner module it reaches.
     pub module: String,
+    /// The key of the control it reaches on that module.
     pub control: String,
     /// Narrows the range of the number control it reaches: the exposed
     /// control reports it, and holds its starting value and every write
@@ -288,12 +297,6 @@ pub struct DevelopmentControl {
     /// refuses any other word by the development's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<String>,
-    /// The field (`range` or `target_range`) and the bounds the document
-    /// wrote it without, as "`min`", "`max`" or both. Never saved: a
-    /// development with a control holding one does not load.
-    #[serde(skip)]
-    #[cfg_attr(feature = "rpc-schema", schemars(skip))]
-    pub range_missing: Option<(&'static str, &'static str)>,
 }
 
 /// A number control's range, from `min` to `max`, kept as written so a
@@ -301,7 +304,9 @@ pub struct DevelopmentControl {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ControlRange {
+    /// The lower limit, in the control's units.
     pub min: f64,
+    /// The upper limit, in the control's units.
     pub max: f64,
 }
 

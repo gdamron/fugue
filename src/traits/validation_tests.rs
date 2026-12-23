@@ -152,7 +152,6 @@ fn development_with_inner_scheduler() -> crate::Invention {
         description: None,
         unit: None,
         scale: None,
-        range_missing: None,
     });
     let mut root = blank(vec![module("lead", "pattern")]);
     root.developments.push(DevelopmentSpec {

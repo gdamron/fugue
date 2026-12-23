@@ -4,8 +4,7 @@
 //! "missing field `min`", which names neither the development nor the
 //! control. Reading a control keeps its fields as the derive reads them, so
 //! a field written twice, an unknown field and a `null` are handled as ever,
-//! but a range with a missing or `null` bound parses and the control notes
-//! the bound. Where a development's definition is resolved, which knows the
+//! but a range with a missing or `null` bound parses, holding NaN there. Where a development's definition is resolved, which knows the
 //! development's name, [`refuse_partial_ranges`] fails the load with it; so
 //! does a build of a document whose own controls hold one.
 
@@ -54,40 +53,35 @@ impl<'de> Deserialize<'de> for DevelopmentControl {
             unit,
             scale,
         } = Written::deserialize(deserializer)?;
-        let (range, missing) = whole(range);
-        let (target_range, target_missing) = whole(target_range);
-        let range_missing = (missing.map(|missing| ("range", missing)))
-            .or(target_missing.map(|missing| ("target_range", missing)));
         Ok(Self {
             name,
             module,
             control,
-            range,
-            target_range,
+            range: range.map(ControlRange::from),
+            target_range: target_range.map(ControlRange::from),
             description,
             unit,
             scale,
-            range_missing,
         })
     }
 }
 
-/// A range as written, when it has both bounds; else the bounds it lacks.
-fn whole(range: Option<written::ControlRange>) -> (Option<ControlRange>, Option<&'static str>) {
-    match range {
-        None => (None, None),
-        Some(written::ControlRange {
-            min: Some(min),
-            max: Some(max),
-        }) => (Some(ControlRange { min, max }), None),
-        Some(written::ControlRange { min, max }) => {
-            let missing = match (min, max) {
-                (None, None) => "`min` and `max`",
-                (None, Some(_)) => "`min`",
-                _ => "`max`",
-            };
-            (None, Some(missing))
+impl From<written::ControlRange> for ControlRange {
+    fn from(written: written::ControlRange) -> Self {
+        Self {
+            min: written.min.unwrap_or(f64::NAN),
+            max: written.max.unwrap_or(f64::NAN),
         }
+    }
+}
+
+/// The bounds `range` was written without, if any.
+fn missing(range: ControlRange) -> Option<&'static str> {
+    match (range.min.is_nan(), range.max.is_nan()) {
+        (false, false) => None,
+        (true, true) => Some("`min` and `max`"),
+        (true, false) => Some("`min`"),
+        (false, true) => Some("`max`"),
     }
 }
 
@@ -99,13 +93,21 @@ pub(crate) fn refuse_partial_ranges(
     whose: &str,
     definition: &Invention,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    match (definition.controls.iter()).find_map(|control| Some((control, control.range_missing?))) {
-        None => Ok(()),
-        Some((control, (field, missing))) => Err(format!(
-            "{whose}control '{}': {field} is missing {missing}: \
-             a range needs both `min` and `max`",
-            control.name
-        )
-        .into()),
+    for control in &definition.controls {
+        let ranges = [
+            ("range", control.range),
+            ("target_range", control.target_range),
+        ];
+        for (field, range) in ranges {
+            if let Some(missing) = range.and_then(missing) {
+                return Err(format!(
+                    "{whose}control '{}': {field} is missing {missing}: \
+                     a range needs both `min` and `max`",
+                    control.name
+                )
+                .into());
+            }
+        }
     }
+    Ok(())
 }
