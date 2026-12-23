@@ -1,6 +1,5 @@
 //! A governed load consumes only the bytes the lockfile verified, and the
-//! session's lock changes only when a candidate commits (the second Codex
-//! round on the frozen-lock fix).
+//! session's lock changes only when a candidate commits.
 
 use super::*;
 use crate::invention::manual_backend::Settled;

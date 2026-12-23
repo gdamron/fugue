@@ -1,7 +1,7 @@
 //! A file is governed by where it lies, not by how its path is spelled or
 //! which loader reads it, a reload under another policy than its graph was
 //! built under keeps nothing that graph loaded, and browsing is never
-//! governed (the third and fourth Codex rounds on the frozen-lock fix).
+//! governed.
 
 use super::bytes::{playable_kit, sampler, wav};
 use super::*;
