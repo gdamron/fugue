@@ -4,39 +4,77 @@
 // Each test binary includes this file and uses only part of it.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::Path;
 
 use fugue::{Invention, RenderEngine};
 use serde_json::{json, Value};
 
+#[path = "document.rs"]
+mod document;
+#[path = "signal.rs"]
+pub mod signal;
 #[path = "wav.rs"]
-pub mod wav;
+mod wav;
+
+pub use document::wire;
 
 pub const RATE: u32 = 48_000;
 pub const BLOCK: usize = 128;
 
-/// A connection written `module.port` to `module.port`.
-pub fn wire(from: &str, to: &str) -> Value {
-    let (from, from_port) = from.split_once('.').unwrap();
-    let (to, to_port) = to.split_once('.').unwrap();
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
+/// The path of a 48 kHz mono recording of `samples`, in the folder cargo
+/// keeps for test files. Named by its content and put there whole, so tests
+/// running at once can share it.
+pub fn recording(samples: &[f32]) -> String {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = folder.join(format!("{:016x}.wav", signal::hash(samples)));
+    if !path.exists() {
+        let whole = tempfile::NamedTempFile::new_in(folder).unwrap();
+        wav::write(whole.path(), samples.iter().copied());
+        // A test running beside this one may have put it there first.
+        let _ = whole.persist_noclobber(&path);
+        assert!(path.exists(), "written to {}", path.display());
+    }
+    path.to_str().unwrap().to_string()
 }
 
-/// The path of a 0.3 s decaying tone, written once for the test process.
-pub fn tone() -> &'static str {
-    static PATH: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    let (_, path) = PATH.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tone.wav");
-        let samples = (0..RATE as usize * 3 / 10).map(|n| {
-            let t = n as f32 / RATE as f32;
-            (t * 330.0 * std::f32::consts::TAU).sin() * (-t * 12.0).exp() * 0.5
-        });
-        wav::write(&path, samples);
-        (dir, path)
+/// The path of a 0.3 s decaying tone.
+pub fn tone() -> String {
+    let samples = (0..RATE as usize * 3 / 10).map(|n| {
+        let t = n as f32 / RATE as f32;
+        (t * 330.0 * std::f32::consts::TAU).sin() * (-t * 12.0).exp() * 0.5
     });
-    path.to_str().unwrap()
+    recording(&samples.collect::<Vec<_>>())
+}
+
+/// Four voices of `voice`, one playing a short note every `seconds`: the
+/// `notes` in turn, in semitones from middle C.
+pub fn piece(voice: Value, seconds: usize, notes: &[i64]) -> Invention {
+    let mut pattern = vec![json!({ "note": null }); seconds * 4 * notes.len()];
+    for (step, note) in pattern.iter_mut().step_by(seconds * 4).zip(notes) {
+        *step = json!({ "note": note });
+    }
+    let pitched = voice["inputs"].as_array().unwrap().len() > 1;
+    let mut connections = vec![
+        wire("clock.beat_x2", "seq.clock"),
+        wire("seq.gate", "voices.gate"),
+        wire("voices.audio", "dac.audio_left"),
+    ];
+    if pitched {
+        connections.push(wire("seq.frequency", "voices.frequency"));
+    }
+    let piece = json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "played", "definition": voice }],
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
+            { "id": "seq", "type": "step_sequencer", "config": { "root_note": 60,
+                "step_count": pattern.len(), "gate_length": 0.4, "pattern": pattern } },
+            { "id": "voices", "type": "played", "config": { "voice_count": 4 } },
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": connections
+    });
+    Invention::from_json(&piece.to_string()).unwrap()
 }
 
 /// A seeded engine at `RATE`.

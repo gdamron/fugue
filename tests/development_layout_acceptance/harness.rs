@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use fugue::invention::{Layout, Position};
 use fugue::rpc::{
@@ -13,61 +12,31 @@ use fugue::rpc::{
 use fugue::{Invention, InventionBuilder, RpcError, RpcErrorCode, RunningInvention};
 use serde_json::{json, Value};
 
+#[path = "../support/child_process.rs"]
+mod child_process;
+#[path = "../support/document.rs"]
+mod document;
 #[path = "../support/pump.rs"]
 mod pump;
+
+pub use document::conn as wire;
 
 pub use pump::RATE;
 
 use pump::Pump;
 
-/// Names the packages directory to the child process that runs one test.
-const PACKS: &str = "LAYOUT_TEST_PACKS";
+const PACKS: &str = "FUGUE_PACKS_DIR";
 
-/// The packages directory of a test that began with [`needs_packs_dir`].
+/// The packages directory of a test that began with [`has_packs_dir`].
 pub fn packs_dir() -> PathBuf {
-    std::env::var_os(PACKS)
-        .expect("the test begins with needs_packs_dir!()")
-        .into()
+    child_process::folder(PACKS)
 }
 
-/// Whether the test at `path` (as `type_name` gives a closure inside it) is
-/// already in a process of its own, whose `FUGUE_PACKS_DIR` is a new empty
-/// folder. If not, runs it in one. A process cannot safely change its own
-/// environment while other tests run beside this one.
-pub fn has_packs_dir(path: &str) -> bool {
-    if std::env::var_os(PACKS).is_some() {
-        return true;
-    }
-    let name = path.trim_end_matches("::{{closure}}");
-    let (_, name) = name.split_once("::").expect("a path in this crate");
-    let dir = tempfile::tempdir().unwrap();
-    let packs = dir.path().canonicalize().unwrap().join("packs");
-    std::fs::create_dir(&packs).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture"])
-        .env("FUGUE_PACKS_DIR", &packs)
-        .env(PACKS, &packs)
-        .output()
-        .expect("the test runs in a process of its own");
-    let out = String::from_utf8_lossy(&child.stdout);
-    let err = String::from_utf8_lossy(&child.stderr);
-    assert!(
-        child.status.success() && out.contains("1 passed"),
-        "{name}:\n{out}\n{err}"
-    );
-    false
+/// Whether `test` is already in a process of its own, whose packages
+/// directory is a new empty folder. If not, runs it in one.
+pub fn has_packs_dir(test: &str) -> bool {
+    child_process::has_folder(PACKS, test)
 }
-
-/// Runs the rest of the test in a process of its own, with an empty
-/// packages directory at [`packs_dir`].
-macro_rules! needs_packs_dir {
-    () => {
-        if !$crate::has_packs_dir(std::any::type_name_of_val(&|| ())) {
-            return;
-        }
-    };
-}
-pub(crate) use needs_packs_dir;
 
 /// A running piece.
 pub struct Piece {
@@ -224,10 +193,6 @@ pub fn temp() -> (tempfile::TempDir, PathBuf) {
 }
 
 // -- documents ---------------------------------------------------------------
-
-pub fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
-}
 
 /// A development of two sine oscillators `osc_a` and `osc_b` into a mixer
 /// `mix`, out through `audio`.

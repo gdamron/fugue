@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 use example_catalog::{playable_examples, ExampleDefinition};
 use fugue::{ControlValue, Invention, RenderEngine};
 
+#[path = "support/signal.rs"]
+mod signal;
+
 const SAMPLE_RATE: u32 = 48_000;
 /// Long enough to tell a repeat from a change.
 const SECONDS: usize = 3;
@@ -37,24 +40,19 @@ fn stubbed_engine(invention: Invention, seed: Option<u64>) -> Result<RenderEngin
     Ok(engine)
 }
 
-/// The rendered samples' bits, folded into one FNV-1a hash.
+/// A hash of the rendered samples' bits.
 fn render(example: ExampleDefinition, seed: Option<u64>) -> u64 {
     render_for(example, seed, SECONDS)
 }
 
 fn render_for(example: ExampleDefinition, seed: Option<u64>, seconds: usize) -> u64 {
     let mut engine = engine(example, seed);
-    let mut block = vec![0.0f32; 1024];
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for _ in 0..(SAMPLE_RATE as usize * seconds).div_ceil(512) {
-        engine.render_interleaved(&mut block).unwrap();
-        for sample in &block {
-            for byte in sample.to_bits().to_le_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        }
+    let frames = (SAMPLE_RATE as usize * seconds).next_multiple_of(512);
+    let mut out = vec![0.0f32; frames * 2];
+    for block in out.chunks_mut(1024) {
+        engine.render_interleaved(block).unwrap();
     }
-    hash
+    signal::hash(&out)
 }
 
 /// Runs `check` over every playable example on a few threads.
@@ -157,6 +155,8 @@ fn an_agent_contacts_no_backend_in_a_test_render() {
         if !error.is_empty() || Instant::now() > deadline {
             break error;
         }
+        // The worker may be waiting for this core.
+        std::thread::yield_now();
     };
     assert_eq!(
         error,

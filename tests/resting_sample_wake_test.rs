@@ -14,6 +14,7 @@ mod resting;
 use fugue::Invention;
 use serde_json::json;
 
+use resting::signal::rises;
 use resting::{render, tone, BLOCK, RATE};
 
 /// Four voices of a one-shot sample player under an envelope, gated by a
@@ -57,9 +58,7 @@ const ALL_RESTING: usize = 5;
 /// The frames the beat rose on, from its trace on the right channel.
 fn rising_edges(out: &[f32]) -> Vec<usize> {
     let right: Vec<f32> = out.iter().skip(1).step_by(2).copied().collect();
-    (0..right.len())
-        .filter(|&i| right[i] > 0.5 && (i == 0 || right[i - 1] <= 0.5))
-        .collect()
+    rises(&right)
 }
 
 /// The period whose gate after the opening one lands on frame `offset` of

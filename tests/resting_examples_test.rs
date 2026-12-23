@@ -8,15 +8,13 @@
 mod example_catalog;
 #[path = "support/resting.rs"]
 mod resting;
-#[path = "support/signal.rs"]
-mod signal;
 
 use std::thread;
 
 use example_catalog::playable_examples;
 use fugue::Invention;
+use resting::signal::max_diff;
 use resting::{blocks_rested, engine, render_with};
-use signal::max_diff;
 
 /// -80 dBFS.
 const BAR: f32 = 1.0e-4;

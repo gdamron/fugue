@@ -53,7 +53,11 @@ fn saved_json(piece: &Piece) -> String {
 
 #[test]
 fn back_to_the_original_removes_one_developments_overrides_and_undo_restores_them() {
-    needs_packs_dir!();
+    if !has_packs_dir(
+        "borrowed::back_to_the_original_removes_one_developments_overrides_and_undo_restores_them",
+    ) {
+        return;
+    }
     install_authored();
     let doc = piece(
         json!([{ "name": "first", "ref": authored_ref() }, { "name": "second", "ref": authored_ref() }]),
@@ -105,7 +109,11 @@ fn back_to_the_original_removes_one_developments_overrides_and_undo_restores_the
 
 #[test]
 fn a_module_the_borrowed_development_lacks_is_refused_and_nothing_changes() {
-    needs_packs_dir!();
+    if !has_packs_dir(
+        "borrowed::a_module_the_borrowed_development_lacks_is_refused_and_nothing_changes",
+    ) {
+        return;
+    }
     install();
     let mut piece = Piece::from_json(&shared_piece());
     piece
@@ -124,7 +132,9 @@ fn a_module_the_borrowed_development_lacks_is_refused_and_nothing_changes() {
 
 #[test]
 fn a_reload_without_a_borrowed_development_drops_its_overrides() {
-    needs_packs_dir!();
+    if !has_packs_dir("borrowed::a_reload_without_a_borrowed_development_drops_its_overrides") {
+        return;
+    }
     install();
     let doc = piece(
         json!([{ "name": "first", "ref": voice_ref() }, { "name": "second", "ref": voice_ref() }]),
@@ -166,7 +176,9 @@ fn a_reload_without_a_borrowed_development_drops_its_overrides() {
 
 #[test]
 fn the_same_piece_saved_outside_the_packages_directory_is_arranged() {
-    needs_packs_dir!();
+    if !has_packs_dir("borrowed::the_same_piece_saved_outside_the_packages_directory_is_arranged") {
+        return;
+    }
     let file = install();
     let doc = piece(
         json!([
@@ -193,7 +205,9 @@ fn the_same_piece_saved_outside_the_packages_directory_is_arranged() {
 
 #[test]
 fn overrides_travel_with_a_saved_piece_to_a_cold_load_elsewhere() {
-    needs_packs_dir!();
+    if !has_packs_dir("borrowed::overrides_travel_with_a_saved_piece_to_a_cold_load_elsewhere") {
+        return;
+    }
     install();
     install_authored();
     let doc = piece(
@@ -243,7 +257,10 @@ fn overrides_travel_with_a_saved_piece_to_a_cold_load_elsewhere() {
 /// stands in for `overrides`, and neither changes what is heard.
 #[test]
 fn an_unknown_layout_member_is_ignored_and_overrides_sound_like_none() {
-    needs_packs_dir!();
+    if !has_packs_dir("borrowed::an_unknown_layout_member_is_ignored_and_overrides_sound_like_none")
+    {
+        return;
+    }
     install();
     let plain = shared_piece();
     let mut later = plain.clone();
@@ -262,7 +279,11 @@ fn an_unknown_layout_member_is_ignored_and_overrides_sound_like_none() {
 
 #[test]
 fn a_view_carries_overrides_and_dropped_on_the_wire_only_when_there_are_some() {
-    needs_packs_dir!();
+    if !has_packs_dir(
+        "borrowed::a_view_carries_overrides_and_dropped_on_the_wire_only_when_there_are_some",
+    ) {
+        return;
+    }
     install();
     install_renamed();
     let mut piece = Piece::from_json(&shared_piece());

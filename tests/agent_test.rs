@@ -2,6 +2,7 @@
 //! writes, its telemetry, and its end. The worker runs on its own thread, so
 //! each wait renders blocks until what it waits for shows.
 
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -336,6 +337,13 @@ fn stopping_kills_a_local_command_that_never_exits() {
     piece.wait_until("the request", |piece| {
         piece.text("agent", "status") == "requesting"
     });
-    // Waits for the worker, which waits for its command.
-    piece.running.stop();
+    // Stopping waits for the worker, which waits for its command: on a
+    // thread of its own, so a command left running fails the test.
+    let (stopped, stops) = mpsc::channel();
+    thread::spawn(move || {
+        piece.running.stop();
+        stopped.send(()).unwrap();
+    });
+    let stops = stops.recv_timeout(Duration::from_secs(30));
+    assert!(stops.is_ok(), "the command outlives the piece");
 }

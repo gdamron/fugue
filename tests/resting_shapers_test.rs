@@ -8,10 +8,9 @@
 #[path = "support/resting.rs"]
 mod resting;
 
-use fugue::Invention;
 use serde_json::{json, Value};
 
-use resting::{assert_same, blocks_rested, render, wire};
+use resting::{assert_same, blocks_rested, piece, render, wire};
 
 /// A sawtooth under an envelope, through `modules` wired by `wires`, and
 /// out of `out`.
@@ -64,34 +63,10 @@ fn after(shaper: Value, input: &str, output: &str) -> Value {
     )
 }
 
-/// Four voices of `voice`, a 0.2 s note every `every` seconds.
-fn piece(voice: Value, every: usize) -> Invention {
-    let mut pattern = vec![json!({ "note": null }); every * 4];
-    pattern[0] = json!({ "note": 0 });
-    let piece = json!({
-        "version": "1.0.0",
-        "developments": [{ "name": "shaped", "definition": voice }],
-        "modules": [
-            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
-            { "id": "seq", "type": "step_sequencer", "config": { "root_note": 57,
-                "step_count": every * 4, "gate_length": 0.4, "pattern": pattern } },
-            { "id": "voices", "type": "shaped", "config": { "voice_count": 4 } },
-            { "id": "dac", "type": "dac" }
-        ],
-        "connections": [
-            wire("clock.beat_x2", "seq.clock"),
-            wire("seq.frequency", "voices.frequency"),
-            wire("seq.gate", "voices.gate"),
-            wire("voices.audio", "dac.audio_left")
-        ]
-    });
-    Invention::from_json(&piece.to_string()).unwrap()
-}
-
 /// Renders `voice` with resting on and off, which must match bit for bit;
 /// returns the blocks some voice rested through.
 fn identical(name: &str, voice: Value, every: usize, seconds: f64) -> usize {
-    let piece = piece(voice, every);
+    let piece = piece(voice, every, &[-3]);
     let (off, _) = render(&piece, false, seconds);
     let (on, rested) = render(&piece, true, seconds);
     assert!(off.iter().any(|&x| x.abs() > 0.01), "{name} sounds");
@@ -167,7 +142,7 @@ fn a_curve_says_it_is_silent_only_when_its_line_maps_zero_to_zero() {
             ],
             "mute.audio_left",
         );
-        blocks_rested(&render(&piece(muted, 3), true, 4.0).1)
+        blocks_rested(&render(&piece(muted, 3, &[-3]), true, 4.0).1)
     };
     assert!(rested(0.0) > 100, "{} blocks", rested(0.0));
     assert_eq!(rested(0.2), 0, "the curve plays 0.2 into the mute");

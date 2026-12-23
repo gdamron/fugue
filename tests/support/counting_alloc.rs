@@ -39,13 +39,24 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// Closes the measurement when dropped, so a panic inside one leaves the
+/// thread's next test uncounted.
+struct Open;
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        MEASURING.set(false);
+    }
+}
+
 /// Runs `f`, returning its result and the (allocations, frees) it made on
 /// this thread.
 pub fn measured<T>(f: impl FnOnce() -> T) -> (T, (usize, usize)) {
     ALLOCS.set(0);
     FREES.set(0);
     MEASURING.set(true);
+    let open = Open;
     let out = f();
-    MEASURING.set(false);
+    drop(open);
     (out, (ALLOCS.get(), FREES.get()))
 }

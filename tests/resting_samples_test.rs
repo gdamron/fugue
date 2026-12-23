@@ -8,12 +8,10 @@
 #[path = "support/resting.rs"]
 mod resting;
 
-use std::sync::OnceLock;
-
 use fugue::{ControlValue, Invention, RenderEngine};
 use serde_json::{json, Value};
 
-use resting::{assert_same, blocks_rested, render, tone, wav, BLOCK, RATE};
+use resting::{assert_same, blocks_rested, piece, recording, render, tone, BLOCK, RATE};
 
 /// A voice whose gate plays `source` (its trigger port `trigger`), under an
 /// envelope when `enveloped`.
@@ -40,40 +38,10 @@ fn voice(source: Value, trigger: &str, enveloped: bool) -> Value {
         "inputs": inputs, "outputs": [out] })
 }
 
-/// Four voices of `voice`, given a 0.2 s note every 3 s.
-fn piece(voice: Value) -> Invention {
-    let mut pattern = vec![json!({ "note": null }); 24];
-    pattern[0] = json!({ "note": 0 });
-    pattern[12] = json!({ "note": 7 });
-    let pitched = voice["inputs"].as_array().unwrap().len() > 1;
-    let mut piece = json!({
-        "version": "1.0.0",
-        "developments": [{ "name": "sampled", "definition": voice }],
-        "modules": [
-            { "id": "clock", "type": "clock", "config": { "bpm": 120 } },
-            { "id": "seq", "type": "step_sequencer", "config": { "root_note": 60,
-                "step_count": 24, "gate_length": 0.4, "pattern": pattern } },
-            { "id": "voices", "type": "sampled", "config": { "voice_count": 4 } },
-            { "id": "dac", "type": "dac" }
-        ],
-        "connections": [
-            { "from": "clock", "from_port": "beat_x2", "to": "seq", "to_port": "clock" },
-            { "from": "seq", "from_port": "gate", "to": "voices", "to_port": "gate" },
-            { "from": "voices", "from_port": "audio", "to": "dac", "to_port": "audio_left" }
-        ]
-    });
-    if pitched {
-        let pitch = json!({ "from": "seq", "from_port": "frequency",
-            "to": "voices", "to_port": "frequency" });
-        piece["connections"].as_array_mut().unwrap().push(pitch);
-    }
-    Invention::from_json(&piece.to_string()).unwrap()
-}
-
 /// Renders `voice` with resting on and off: they must match bit for bit.
 /// Returns the blocks some voice rested through.
 fn identical(name: &str, voice: Value) -> usize {
-    let piece = piece(voice);
+    let piece = piece(voice, 3, &[0, 7]);
     let (off, _) = render(&piece, false, 12.0);
     let (on, rested) = render(&piece, true, 12.0);
     assert!(off.iter().any(|&x| x.abs() > 0.01), "{name} sounds");
@@ -133,26 +101,15 @@ fn a_looping_sample_keeps_its_voice_awake() {
     assert_eq!(rested, 0, "a looping sample never rests");
 }
 
-/// A 48 kHz mono file of `frames` frames at `level`, written once per name.
-fn flat(name: &str, frames: usize, level: f32) -> String {
-    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
-    let path = DIR
-        .get_or_init(|| tempfile::tempdir().unwrap())
-        .path()
-        .join(name);
-    wav::write(&path, std::iter::repeat_n(level, frames));
-    path.to_str().unwrap().to_string()
-}
-
 /// Player `a`'s end mark plays `b`, a one-frame hit, through `mute`, a vca
 /// closed until `open` is written. `start` and `speed` play and pitch `a`.
 fn chained() -> Invention {
     let voice = json!({ "version": "1.0.0",
         "modules": [
             { "id": "a", "type": "sample_player",
-              "config": { "asset": flat("two.wav", 2, 0.25) } },
+              "config": { "asset": recording(&[0.25; 2]) } },
             { "id": "b", "type": "sample_player",
-              "config": { "asset": flat("hit.wav", 1, 0.5) } },
+              "config": { "asset": recording(&[0.5]) } },
             { "id": "mute", "type": "vca", "config": { "level": 0.0 } }
         ],
         "connections": [
