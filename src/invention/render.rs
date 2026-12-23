@@ -442,6 +442,8 @@ mod batch_tests;
 #[cfg(test)]
 mod batch_writes_tests;
 #[cfg(test)]
+mod code_module_tests;
+#[cfg(test)]
 mod edit_state_tests;
 #[cfg(test)]
 mod edit_tests;
