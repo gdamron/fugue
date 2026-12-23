@@ -142,6 +142,29 @@ fn rpc_commands_round_trip_json() {
             config: Some(serde_json::json!({"channel_count":8})),
             ..Default::default()
         }),
+        RpcCommand::InspectInvention {
+            query: InspectionQuery {
+                selection: InspectionSelection::Module {
+                    scope: String::new(),
+                    id: "osc".into(),
+                },
+                cursor: None,
+                limit: 50,
+            },
+        },
+        RpcCommand::GetDiff {
+            query: Default::default(),
+        },
+        RpcCommand::GetInvention {
+            delivery: SnapshotDelivery::File,
+        },
+        RpcCommand::SaveInvention {
+            path: "/tmp/saved.json".into(),
+        },
+        RpcCommand::ListPendingRequests {
+            source: Some(PendingSource::Agent),
+            detail: PendingDetail::Full,
+        },
         RpcCommand::GetControl {
             module_id: "mel_1".into(),
             key: "cells.3".into(),

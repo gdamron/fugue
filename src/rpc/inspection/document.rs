@@ -2,7 +2,8 @@
 //! the browser engine's `inspectInvention`. The query, its limits and its
 //! refusals are the daemon's own, so a page answers as `InspectInvention` does.
 
-use super::{invalid, InspectionQuery};
+use super::InspectionQuery;
+use crate::rpc::error::parse_json;
 use crate::rpc::{AuthoredSnapshot, RevisionConflict, RpcError, RpcErrorCode, RuntimeRevision};
 use crate::Invention;
 
@@ -21,24 +22,20 @@ pub fn inspect_document(
     query: &str,
     expected_revision: Option<&str>,
 ) -> Result<String, RpcError> {
-    let revision: RuntimeRevision = parse("revision", revision)?;
+    let revision: RuntimeRevision = parse_json("revision", revision)?;
     // A malformed request is refused before its precondition, as a daemon
     // reads the whole request first.
-    let query: InspectionQuery = parse("inspection query", query)?;
+    let query: InspectionQuery = parse_json("inspection query", query)?;
     if let Some(expected) = expected_revision {
-        let expected: RuntimeRevision = parse("expected_revision", expected)?;
+        let expected: RuntimeRevision = parse_json("expected_revision", expected)?;
         if let Some(conflict) = RevisionConflict::between(&expected, &revision) {
             return Err(RpcError::revision_conflict(conflict));
         }
     }
     let document = Invention::from_json(document)
-        .map_err(|error| invalid(&format!("invalid invention JSON: {error}")))?;
+        .map_err(|error| RpcError::invalid_request(format!("invalid invention JSON: {error}")))?;
     let page = AuthoredSnapshot::new(document, revision)?.inspect(&query)?;
     serde_json::to_string(&page).map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))
-}
-
-fn parse<T: serde::de::DeserializeOwned>(what: &str, text: &str) -> Result<T, RpcError> {
-    serde_json::from_str(text).map_err(|error| invalid(&format!("invalid {what} JSON: {error}")))
 }
 
 #[cfg(test)]

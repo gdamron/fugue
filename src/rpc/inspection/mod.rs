@@ -136,21 +136,23 @@ impl AuthoredSnapshot {
     /// expanding developments, or reading/changing live performance values.
     pub fn inspect(&self, query: &InspectionQuery) -> Result<InspectionPage, RpcError> {
         if !(1..=MAX_INSPECTION_ENTRIES).contains(&query.limit) {
-            return Err(invalid("limit must be between 1 and 100"));
+            return Err(RpcError::invalid_request("limit must be between 1 and 100"));
         }
         let offset = if let Some(cursor) = &query.cursor {
             if let Some(conflict) = RevisionConflict::between(&cursor.revision, &self.revision) {
                 return Err(RpcError::revision_conflict(conflict));
             }
             if cursor.selection != query.selection {
-                return Err(invalid("continuation belongs to a different selection"));
+                return Err(RpcError::invalid_request(
+                    "continuation belongs to a different selection",
+                ));
             }
             cursor.offset
         } else {
             0
         };
         if !fits(&query.selection, 2048) {
-            return Err(invalid(
+            return Err(RpcError::invalid_request(
                 "selection exceeds 2048 JSON bytes; use a shorter authored pointer",
             ));
         }
@@ -158,7 +160,9 @@ impl AuthoredSnapshot {
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         let entries = selection::select(&document, &query.selection)?;
         if offset > entries.len() {
-            return Err(invalid("continuation offset exceeds selection"));
+            return Err(RpcError::invalid_request(
+                "continuation offset exceeds selection",
+            ));
         }
         let mut page = InspectionPage {
             revision: self.revision.clone(),
@@ -197,10 +201,6 @@ impl InspectionPage {
             offset,
         });
     }
-}
-
-pub(super) fn invalid(message: &str) -> RpcError {
-    RpcError::new(RpcErrorCode::InvalidRequest, message)
 }
 
 /// Whether `value` as JSON takes at most `limit` bytes.

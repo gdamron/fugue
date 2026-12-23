@@ -139,7 +139,3 @@ fn to_value(invention: &Invention) -> Result<Value, RpcError> {
     serde_json::to_value(invention)
         .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))
 }
-
-fn invalid(message: &str) -> RpcError {
-    RpcError::new(RpcErrorCode::InvalidRequest, message)
-}

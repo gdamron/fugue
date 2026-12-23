@@ -4,7 +4,7 @@
 //! [`RpcCommand::advances_revision_after`] without the engine parsing whole
 //! commands it never runs.
 
-use super::{ControlWrite, EditTiming, EditWhen, RpcCommand, RpcError, RpcErrorCode};
+use super::{ControlWrite, EditTiming, EditWhen, RpcCommand, RpcError};
 
 impl RpcCommand {
     /// The command a host's `command` call stands for, for
@@ -23,7 +23,7 @@ impl RpcCommand {
         writes: Vec<ControlWrite>,
         timed: bool,
     ) -> Result<Self, RpcError> {
-        let refuse = |message: String| Err(RpcError::new(RpcErrorCode::InvalidRequest, message));
+        let refuse = |message: String| Err(RpcError::invalid_request(message));
         match command {
             "set_control" | "set_controls" if timed => {
                 refuse(format!("a {command} carries its timing on its writes"))

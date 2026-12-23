@@ -95,7 +95,7 @@ impl PinEdit {
         // longer one is refused before any per-control work.
         for (what, list) in [("pin", &self.pin), ("unpin", &self.unpin)] {
             if list.len() > MAX_PINNED_CONTROLS {
-                return Err(invalid(format!(
+                return Err(RpcError::invalid_request(format!(
                     "{what} names {} controls; at most {MAX_PINNED_CONTROLS} stay pinned",
                     list.len()
                 )));
@@ -104,7 +104,7 @@ impl PinEdit {
         for address in self.pin.iter().chain(&self.unpin) {
             for (what, name) in [("module_id", &address.module_id), ("key", &address.key)] {
                 if name.len() > MAX_PIN_NAME_BYTES {
-                    return Err(invalid(format!(
+                    return Err(RpcError::invalid_request(format!(
                         "{what} is longer than {MAX_PIN_NAME_BYTES} bytes"
                     )));
                 }
@@ -136,7 +136,7 @@ impl PinEdit {
             }
         }
         if next.len() > MAX_PINNED_CONTROLS {
-            return Err(invalid(format!(
+            return Err(RpcError::invalid_request(format!(
                 "at most {MAX_PINNED_CONTROLS} controls stay pinned, and this would leave {}; unpin some first",
                 next.len()
             )));
@@ -161,8 +161,4 @@ pub fn retain_pins(
         keep
     });
     dropped
-}
-
-fn invalid(message: impl Into<String>) -> RpcError {
-    RpcError::new(RpcErrorCode::InvalidRequest, message)
 }

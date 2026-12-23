@@ -5,9 +5,6 @@ use crate::rpc::inspection::fits;
 use crate::rpc::MAX_INSPECTION_VALUE_BYTES;
 use serde_json::{Map, Value};
 
-/// The piece's fields compared by name, one entry each.
-const NAMED: [(&str, &str); 1] = [("developments", "name")];
-
 /// Every document change from `saved` to `current`, in document order.
 pub(super) fn changes(saved: &Value, current: &Value) -> Vec<DiffEntry> {
     let mut changes = modules(list(saved, "modules"), list(current, "modules"));
@@ -55,20 +52,10 @@ pub(super) fn performed(current: &Value, sounding: &[SoundingValue]) -> Vec<Perf
 }
 
 fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
-    let id = |module: &Value| {
-        module
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    let kind =
-        |module: &Value| (module.get("type").and_then(Value::as_str).unwrap_or("")).to_string();
-    let find =
-        |from: &'_ [Value], wanted: &str| from.iter().find(|module| id(module) == wanted).cloned();
+    let empty = Value::Object(Map::new());
     let mut changes = Vec::new();
     for module in saved {
-        if find(current, &id(module)).is_none() {
+        if same_module(current, module).is_none() {
             changes.push(DiffEntry::ModuleRemoved {
                 id: id(module),
                 module_type: kind(module),
@@ -76,14 +63,14 @@ fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
         }
     }
     for module in current {
-        let Some(before) = find(saved, &id(module)) else {
+        let Some(before) = same_module(saved, module) else {
             changes.push(DiffEntry::ModuleAdded {
                 id: id(module),
                 module_type: kind(module),
             });
             continue;
         };
-        let fields = keys(&before, module).filter(|field| !matches!(*field, "id" | "config"));
+        let fields = keys(before, module).filter(|field| !matches!(*field, "id" | "config"));
         for field in fields {
             if let Some(values) = differs(before.get(field), module.get(field)) {
                 changes.push(DiffEntry::ModuleChanged {
@@ -93,14 +80,9 @@ fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
                 });
             }
         }
-        let empty = Value::Object(Map::new());
-        let config = |module: &Value| match module.get("config") {
-            None | Some(Value::Null) => empty.clone(),
-            Some(config) => config.clone(),
-        };
-        let (was, now) = (config(&before), config(module));
+        let (was, now) = (config(before, &empty), config(module, &empty));
         if !(was.is_object() && now.is_object()) {
-            if let Some(values) = differs(Some(&was), Some(&now)) {
+            if let Some(values) = differs(Some(was), Some(now)) {
                 changes.push(DiffEntry::ModuleChanged {
                     id: id(module),
                     field: "config".to_string(),
@@ -109,7 +91,7 @@ fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
             }
             continue;
         }
-        for key in keys(&was, &now) {
+        for key in keys(was, now) {
             if let Some(values) = differs(was.get(key), now.get(key)) {
                 changes.push(DiffEntry::ConfigChanged {
                     module_id: id(module),
@@ -122,6 +104,28 @@ fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
     changes
 }
 
+fn text<'a>(module: &'a Value, field: &str) -> &'a str {
+    module.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+fn id(module: &Value) -> String {
+    text(module, "id").to_string()
+}
+
+fn kind(module: &Value) -> String {
+    text(module, "type").to_string()
+}
+
+/// The module of `from` with the id of `module`.
+fn same_module<'a>(from: &'a [Value], module: &Value) -> Option<&'a Value> {
+    (from.iter()).find(|other| text(other, "id") == text(module, "id"))
+}
+
+/// A module's config, `empty` when it has none.
+fn config<'a>(module: &'a Value, empty: &'a Value) -> &'a Value {
+    (module.get("config").filter(|config| !config.is_null())).unwrap_or(empty)
+}
+
 /// The piece's fields other than its modules and connections: each
 /// development by name, each asset by its key, every other field whole.
 fn piece(saved: &Value, current: &Value) -> Vec<DiffEntry> {
@@ -129,24 +133,19 @@ fn piece(saved: &Value, current: &Value) -> Vec<DiffEntry> {
     let fields = keys(saved, current).filter(|field| !matches!(*field, "modules" | "connections"));
     for field in fields {
         let (before, after) = (saved.get(field), current.get(field));
-        let named = NAMED
-            .iter()
-            .find(|(name, _)| *name == field)
-            .map(|(_, key)| *key);
-        let entries: Option<Named> = match (named, field) {
-            (Some(key), _) => Some(by_name(before, after, key)),
-            (None, "assets") => Some(by_key(before, after)),
-            _ => None,
-        };
-        let Some(entries) = entries else {
-            if let Some(values) = differs(before, after) {
-                changes.push(DiffEntry::PieceChanged {
-                    field: field.to_string(),
-                    name: None,
-                    values,
-                });
+        let entries: Named = match field {
+            "developments" => by_name(before, after, "name"),
+            "assets" => by_key(before, after),
+            _ => {
+                if let Some(values) = differs(before, after) {
+                    changes.push(DiffEntry::PieceChanged {
+                        field: field.to_string(),
+                        name: None,
+                        values,
+                    });
+                }
+                continue;
             }
-            continue;
         };
         for (name, before, after) in entries {
             if let Some(values) = differs(before, after) {

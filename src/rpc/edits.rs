@@ -29,7 +29,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{RpcError, RpcErrorCode};
+use super::RpcError;
+#[cfg(doc)]
+use super::RpcErrorCode;
 use crate::invention::layout::Position;
 use crate::invention::names::name_refusal;
 use crate::ControlValue;
@@ -270,75 +272,51 @@ impl StructuralEdit {
 /// error with no edit index.
 pub fn check_edit_batch(edits: &[StructuralEdit]) -> Result<(), RpcError> {
     if edits.is_empty() {
-        return Err(RpcError::new(
-            RpcErrorCode::InvalidRequest,
+        return Err(RpcError::invalid_request(
             "an edit batch needs at least one edit",
         ));
     }
     if edits.len() > MAX_EDITS_PER_BATCH {
-        return Err(RpcError::new(
-            RpcErrorCode::InvalidRequest,
-            format!(
-                "apply_edits accepts at most {MAX_EDITS_PER_BATCH} edits per batch, got {}; \
-                 split the change into smaller batches",
-                edits.len()
-            ),
-        ));
+        return Err(RpcError::invalid_request(format!(
+            "apply_edits accepts at most {MAX_EDITS_PER_BATCH} edits per batch, got {}; \
+             split the change into smaller batches",
+            edits.len()
+        )));
     }
     for (index, edit) in edits.iter().enumerate() {
-        match edit {
-            StructuralEdit::SetControl {
-                module_id,
-                key,
-                value,
-            } => {
-                if let Some(message) = non_finite_refusal(module_id, key, value) {
-                    return Err(RpcError::invalid_edit(EditFailure::new(
-                        index,
-                        EditOp::SetControl,
-                        EditFailureReason::InvalidControlValue,
-                        message,
-                    )));
-                }
-            }
-            StructuralEdit::MoveModules { positions, .. } => {
-                if let Some(message) = move_refusal(positions) {
-                    return Err(RpcError::invalid_edit(EditFailure::new(
-                        index,
-                        EditOp::MoveModules,
-                        EditFailureReason::InvalidPosition,
-                        message,
-                    )));
-                }
-            }
-            StructuralEdit::NameModules { names } => {
-                if let Some(message) = names_refusal(names) {
-                    return Err(RpcError::invalid_edit(EditFailure::new(
-                        index,
-                        EditOp::NameModules,
-                        EditFailureReason::InvalidName,
-                        message,
-                    )));
-                }
-            }
-            StructuralEdit::AddModule {
-                id,
-                name: Some(name),
-                ..
-            } => {
-                if let Some(reason) = name_refusal(name) {
-                    return Err(RpcError::invalid_edit(EditFailure::new(
-                        index,
-                        EditOp::AddModule,
-                        EditFailureReason::InvalidName,
-                        format!("module '{id}': {reason}"),
-                    )));
-                }
-            }
-            _ => {}
+        if let Some((reason, message)) = value_refusal(edit) {
+            let failure = EditFailure::new(index, edit.op(), reason, message);
+            return Err(RpcError::invalid_edit(failure));
         }
     }
     Ok(())
+}
+
+/// Why an edit's own values cannot apply to any piece, if they cannot.
+fn value_refusal(edit: &StructuralEdit) -> Option<(EditFailureReason, String)> {
+    match edit {
+        StructuralEdit::SetControl {
+            module_id,
+            key,
+            value,
+        } => non_finite_refusal(module_id, key, value)
+            .map(|message| (EditFailureReason::InvalidControlValue, message)),
+        StructuralEdit::MoveModules { positions, .. } => {
+            move_refusal(positions).map(|message| (EditFailureReason::InvalidPosition, message))
+        }
+        StructuralEdit::NameModules { names } => {
+            names_refusal(names).map(|message| (EditFailureReason::InvalidName, message))
+        }
+        StructuralEdit::AddModule {
+            id,
+            name: Some(name),
+            ..
+        } => name_refusal(name).map(|reason| {
+            let message = format!("module '{id}': {reason}");
+            (EditFailureReason::InvalidName, message)
+        }),
+        _ => None,
+    }
 }
 
 /// Why a `name_modules` edit's names cannot apply, if they cannot.

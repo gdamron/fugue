@@ -162,11 +162,15 @@ impl FocusIntent {
     fn check(&self, exists: &impl Fn(&str) -> bool) -> Result<(), RpcError> {
         name("view", &self.view)?;
         if self.view.is_empty() {
-            return Err(invalid("view must name the view the selection was made in"));
+            return Err(RpcError::invalid_request(
+                "view must name the view the selection was made in",
+            ));
         }
         if let Some(bpb) = self.beats_per_bar {
             if !(bpb.is_finite() && bpb > 0.0) {
-                return Err(invalid("beats_per_bar must be a positive number"));
+                return Err(RpcError::invalid_request(
+                    "beats_per_bar must be a positive number",
+                ));
             }
         }
         if let Some(module) = &self.module_id {
@@ -190,7 +194,9 @@ impl FocusTarget {
             Self::Notes { notes, .. } => {
                 items("notes", notes.len())?;
                 if notes.is_empty() {
-                    return Err(invalid("a notes selection names at least one note"));
+                    return Err(RpcError::invalid_request(
+                        "a notes selection names at least one note",
+                    ));
                 }
                 for note in notes {
                     name("voice", &note.voice)?;
@@ -204,7 +210,9 @@ impl FocusTarget {
                 items("nodes", nodes.len())?;
                 items("connections", connections.len())?;
                 if nodes.is_empty() && connections.is_empty() {
-                    return Err(invalid("a graph selection names at least one node"));
+                    return Err(RpcError::invalid_request(
+                        "a graph selection names at least one node",
+                    ));
                 }
                 for node in nodes {
                     name("node", node)?;
@@ -275,13 +283,9 @@ impl Focus {
     }
 }
 
-fn invalid(message: impl Into<String>) -> RpcError {
-    RpcError::new(RpcErrorCode::InvalidRequest, message)
-}
-
 fn name(what: &str, value: &str) -> Result<(), RpcError> {
     if value.len() > MAX_FOCUS_NAME_BYTES {
-        return Err(invalid(format!(
+        return Err(RpcError::invalid_request(format!(
             "{what} is longer than {MAX_FOCUS_NAME_BYTES} bytes"
         )));
     }
@@ -290,7 +294,7 @@ fn name(what: &str, value: &str) -> Result<(), RpcError> {
 
 fn items(what: &str, count: usize) -> Result<(), RpcError> {
     if count > MAX_FOCUS_ITEMS {
-        return Err(invalid(format!(
+        return Err(RpcError::invalid_request(format!(
             "a selection names at most {MAX_FOCUS_ITEMS} {what}, got {count}"
         )));
     }
@@ -299,7 +303,7 @@ fn items(what: &str, count: usize) -> Result<(), RpcError> {
 
 fn span(start: f64, end: f64) -> Result<(), RpcError> {
     if !(start.is_finite() && end.is_finite() && start >= 0.0 && end >= start) {
-        return Err(invalid(format!(
+        return Err(RpcError::invalid_request(format!(
             "a selected time must run forward from 0 or later, got {start} to {end}"
         )));
     }
