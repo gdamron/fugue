@@ -72,7 +72,8 @@ pub struct Step {
     pub gate_length: Option<f32>,
     /// Continue the previous active note without retriggering: the gate
     /// stays high from the note's attack through its held steps, and the
-    /// last held step sounds its whole step. A held step 0 is silent like a
+    /// last held step sounds its whole step, or in a cell, where a note
+    /// follows it, the sequencer's `gate_length` of it. A held step 0 is silent like a
     /// rest until a note has played. When a `step_sequencer` loops, it
     /// continues the note that ends the pattern; in a cell, that note's gate
     /// ends in its own time and the held step sounds it again. If no clock

@@ -4,16 +4,10 @@
 //! per clock gate. Unlike the `MelodyGenerator` which uses weighted random
 //! selection, the step sequencer provides deterministic, repeatable patterns.
 //!
-//! # Features
-//!
-//! - Configurable pattern length (default 16 steps)
-//! - Per-step note values with base note offset
-//! - Per-step gate length control
-//! - Support for rests (null notes)
-//! - Per-step velocity on a `velocity` output, heard only where it is
-//!   connected (a voice's `velocity` input, say)
-//! - Reset input for pattern restart
-//! - Step output for visualization/sync
+//! How held steps, grace notes, resets and one-shot playback sound is said in
+//! `docs/musical-time.md`, for this and the cell sequencer. What is this
+//! one's own: when the pattern loops, a held first step continues the note
+//! that ends it; and a held step before a note sounds for its whole length.
 //!
 //! # Example Invention
 //!
@@ -119,32 +113,14 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 ///   when it declares none), or a grace note's. It changes on the sample
 ///   the gate rises and holds through the note, its release, rests and held
 ///   steps, so a ringing tail never sees it jump; 1.0 before any note. The
-///   stored velocity is heard only where this output is connected.
+///   stored velocity is heard only where this output is connected (to a
+///   voice's `velocity` input, say).
 /// - `step` - Current step number (0 to `step_count` - 1)
 /// - `ended` - End-of-sequence gate: 0.0 while playing; latches to 1.0 when a
 ///   one-shot pattern completes (exactly one rising edge per playthrough) and
 ///   stays high until `reset` or a switch back to loop mode
 ///
-/// # Grace notes
-///
-/// A step's `grace` chain plays as short separate attacks on the mono
-/// frequency/gate stream ahead of the principal, each followed by a real
-/// release gap so downstream envelopes retrigger. `grace_duration`
-/// (seconds, default 0.06) sets each grace's length (the chain clamps to half the
-/// measured step duration); `grace_placement` selects `before` (default:
-/// steal the previous step's tail up to the beat, principal on the grid) or `on_beat`
-/// (chain starts at the edge and delays the principal). A decorated step
-/// with no previous step to steal from falls back to on-beat realization;
-/// a chain overrun by the next clock edge is truncated — the principal
-/// always wins. Each grace sounds at 0.8 times its step's velocity, under
-/// either placement; the principal at the step's own.
-///
-/// # Playback modes
-///
-/// The `mode` control selects `loop` (default; the pattern repeats forever)
-/// or `one_shot`: the pattern plays once, the final step sounds for its full
-/// duration, and on the next clock edge the sequencer falls silent and fires
-/// `ended`. Further clock edges are ignored until `reset` re-arms it.
+/// A grace sounds at 0.8 times its step's velocity.
 ///
 /// # Example
 ///
