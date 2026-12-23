@@ -33,6 +33,7 @@ mod compile;
 mod conditions;
 mod edges;
 pub(crate) mod ended;
+mod inputs;
 mod master;
 pub(crate) mod notes;
 mod offline_edits;
