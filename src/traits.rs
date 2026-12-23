@@ -1075,30 +1075,6 @@ pub trait Module: Send {
     }
 }
 
-/// Output from a sink module.
-///
-/// Supports stereo output. Mono sources should use [`SinkOutput::mono`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SinkOutput {
-    pub left: f32,
-    pub right: f32,
-}
-
-impl SinkOutput {
-    /// Creates a mono sink output.
-    pub fn mono(sample: f32) -> Self {
-        Self {
-            left: sample,
-            right: sample,
-        }
-    }
-
-    /// Creates a stereo sink output.
-    pub fn stereo(left: f32, right: f32) -> Self {
-        Self { left, right }
-    }
-}
-
 /// A module that collects output for external destinations.
 ///
 /// Sink modules are the final stage in signal chains, sending audio to
@@ -1136,20 +1112,6 @@ pub trait SinkModule: Module {
     /// into the master meter. Sinks that never see one report zero.
     fn non_finite_samples(&self) -> u64 {
         0
-    }
-}
-
-/// Helper for validating port names at module construction.
-///
-/// Returns `Ok(())` if the port name is in the list, `Err` otherwise.
-pub fn validate_port(port: &str, valid_ports: &[&str], port_type: &str) -> Result<(), String> {
-    if valid_ports.contains(&port) {
-        Ok(())
-    } else {
-        Err(format!(
-            "Unknown {} port '{}'. Valid ports: {:?}",
-            port_type, port, valid_ports
-        ))
     }
 }
 
