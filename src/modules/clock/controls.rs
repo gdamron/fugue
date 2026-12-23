@@ -23,7 +23,7 @@ pub(super) const MAX_BAR: i32 = 1 << 24;
 
 const DECLS: &[ControlDecl] = &[
     // Not clamped: tests and fast pulse clocks run far past the range
-    // editors offer, as they always could.
+    // editors offer.
     ControlDecl::new(
         "bpm",
         DeclKind::Number {

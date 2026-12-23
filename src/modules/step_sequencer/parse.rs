@@ -1,3 +1,5 @@
+//! Reads a pattern's steps from JSON, naming what it refuses by its path.
+
 use super::*;
 use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, whole_number, ConfigReader, NumberRefusal};
@@ -131,12 +133,10 @@ fn number_field<T>(
 
 /// Parses a single step from JSON.
 pub(crate) fn parse_step(value: &Value) -> Result<Step, StepError> {
-    // Handle simple null as rest
     if value.is_null() {
         return Ok(Step::rest());
     }
 
-    // Handle object format
     if let Some(obj) = value.as_object() {
         if let Some(key) = obj.keys().find(|key| !STEP_KEYS.contains(&key.as_str())) {
             return Err(format!(
@@ -174,7 +174,6 @@ pub(crate) fn parse_step(value: &Value) -> Result<Step, StepError> {
         });
     }
 
-    // Handle a bare number as a note
     if value.is_number() {
         let note = whole_number::<i8>(value).map_err(|r| StepError::Number(String::new(), r))?;
         return Ok(Step::note(note));

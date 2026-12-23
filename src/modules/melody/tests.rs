@@ -367,7 +367,7 @@ fn a_whole_float_root_note_and_seed_read_as_written() {
     assert_eq!(read(&built, "seed"), ControlValue::Number(99.0));
 }
 
-/// It loaded and played as the highest note before, so it still does.
+/// It loads, and plays as the highest note.
 #[test]
 fn a_root_note_past_the_highest_plays_as_it_with_a_warning() {
     for (note, warned) in [(127, 0), (128, 1), (255, 1)] {

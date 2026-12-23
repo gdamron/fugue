@@ -105,26 +105,8 @@ pub const MAX_STEPS: usize = 1024;
 /// Plays one cell of a bank at a time, a step per clock gate, and moves
 /// between cells on request or, in one-shot playback, on its own.
 ///
-/// # Inputs
-///
-/// - `clock` - A rising edge plays the next step
-/// - `reset` - A rising edge silences the note, returns to step 0, which the
-///   next clock edge plays, and re-arms one-shot playback
-/// - `next_cell`, `previous_cell` - A rising edge selects the next or the
-///   previous cell, wrapping around the bank
-/// - `select_cell` - The cell to play, rounded; while connected it owns the
-///   selection
-/// - `wait_for_cycle_end` - Above 0.5, a selection waits for the cycle's end;
-///   while connected it replaces the control
-///
-/// # Outputs
-///
-/// - `frequency` - Pitch in Hz (0.0 during a rest)
-/// - `gate` - High while a note sounds
-/// - `velocity` - Velocity of the latest attack, set as the gate rises
-/// - `step` - Current step, from 0
-/// - `cell` - Cell playing, from 0
-/// - `ended` - Latches to 1.0 when a one-shot bank has played through
+/// [`CellSequencerFactory`]'s port descriptions say what its inputs and
+/// outputs carry.
 pub struct CellSequencer {
     step_count: usize,
     follow_cell_length: bool,
