@@ -1,15 +1,13 @@
-//! "Existing LP/HP/BP render bit-identical": golden hashes of short renders
-//! captured on main (11504dee) before the EQ modes landed. Each case renders
-//! noise through a filter built from config, with a live `cutoff` and
-//! `resonance` write halfway, then the same filter with its `cutoff` input
-//! driven at audio rate.
+//! The lowpass, highpass and bandpass render bit for bit as the golden hashes
+//! say. Each case renders noise through a filter built from config, with a live
+//! `cutoff` and `resonance` write halfway, then the same filter with its
+//! `cutoff` input driven at audio rate.
 
 use crate::{filter, hash, noise, sine, AMP, SR};
 use serde_json::json;
 
-/// (filter_type, resonance, golden FNV-1a hashes of the render). Captured on
-/// main (11504dee): the first on macOS aarch64, the second on the Linux x86_64
-/// CI runner, where libm (`log2`/`exp2` in the cutoff glide, `sin` in the
+/// (filter_type, resonance, golden FNV-1a hashes of the render): the first
+/// captured on macOS aarch64, the second on the Linux x86_64 CI runner, where libm (`log2`/`exp2` in the cutoff glide, `sin` in the
 /// sweep) rounds a few results differently. Windows matches one or the other.
 const GOLDEN: [(&str, f32, [u64; 2]); 6] = [
     (
