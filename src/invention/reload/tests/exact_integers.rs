@@ -1,6 +1,6 @@
 //! A reload writes a whole-number control exactly: a fraction an f32 would
 //! round whole is refused, as a JSON number and as text, and a whole number
-//! lands as it always did.
+//! lands as written.
 
 use serde_json::json;
 

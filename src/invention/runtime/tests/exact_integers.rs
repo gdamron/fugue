@@ -1,7 +1,7 @@
 //! A whole-number control sees a write exactly, through every front door
 //! that takes one: a fraction an f32 would round whole is refused by the
 //! control's own rule, as text and as a JSON number, and a whole number
-//! lands as it always did.
+//! lands as written.
 
 use super::*;
 use crate::invention::render::RenderEngine;

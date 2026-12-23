@@ -6,17 +6,16 @@
 //! ([`ModuleFactory::config_keys`](crate::ModuleFactory::config_keys)), or
 //! a declared control of the running module, compares by the value its
 //! reader reads: a structured one number by number, so `[0.0, 1.0]` and
-//! `[0, 1]` are no change. Any other value compares as JSON: an undeclared key may be
-//! read some other way (a `serde` struct that takes `72` but not `72.0`),
-//! and comparing it by value could keep a module the file would not build
-//! the same way.
+//! `[0, 1]` are no change. Any other value compares as JSON: an undeclared
+//! key may be read some other way (a `serde` struct that takes `72` but not
+//! `72.0`), and comparing it by value could keep a module the file would not
+//! build the same way.
 
 use serde_json::{Map, Value};
 
 use crate::module_config::ConfigKind;
 use crate::{ControlSurface, ControlValue};
 
-use super::scalar_control_value;
 use crate::traits::exact_number::json_scalar;
 
 /// `config` without `keys`, which a running module holds no state for (see
@@ -173,8 +172,7 @@ pub(super) fn implicit_restores(
     mut has_control: impl FnMut(&str) -> bool,
     restore: &dyn Fn(&str) -> Option<(String, ControlValue)>,
 ) -> Vec<(String, ControlValue)> {
-    let states =
-        |key: &str| (config.get(key)).is_some_and(|value| scalar_control_value(value).is_some());
+    let states = |key: &str| (config.get(key)).is_some_and(|value| json_scalar(value).is_some());
     let mut restores = Vec::new();
     let candidates = (written.iter())
         .filter(|key| !states(key) && !is_event(key))

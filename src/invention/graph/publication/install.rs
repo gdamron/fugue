@@ -71,14 +71,13 @@ impl SignalGraph {
     /// Survivors keep their feedback carry and every input that stays
     /// unconnected, with any value written to it; added and rebuilt modules
     /// start from zero, though a rebuilt one may first take over what the
-    /// instance it replaces was playing (see
-    /// [`crate::Module::take_over`]), and then
-    /// keeps that instance's feedback carry as a survivor does. A loop is
-    /// sample-identical across the install as long as the edit leaves its
-    /// per-sample order (and so its delayed edge) as it was. Last, each
-    /// survivor takes the payloads the publication carries for it (see
-    /// [`Handover`](super::Handover)), and the drain takes the room the publication carries
-    /// for the tables' ramps.
+    /// instance it replaces was playing (see [`crate::Module::take_over`]),
+    /// and then keeps that instance's feedback carry as a survivor does. A
+    /// loop is sample-identical across the install as long as the edit
+    /// leaves its per-sample order (and so its delayed edge) as it was.
+    /// Last, each survivor takes the payloads the publication carries for
+    /// it (see [`Handover`](super::Handover)), and the drain takes the room
+    /// the publication carries for the tables' ramps.
     pub(super) fn install(&mut self, publication: &mut Publication) {
         self.flush_replaced(publication);
         let mut moved = 0;
@@ -218,10 +217,11 @@ impl SignalGraph {
     }
 
     /// Copies the previous-block outputs of each instance a rebuilt module
-    /// took over from (see [`Module::inherit`](crate::Module::inherit)) into the rebuilt module's
-    /// carry, so a delayed edge out of it reads what was last played rather
-    /// than silence. Pairs them by id; allocation- and free-free. An entry
-    /// whose output port counts disagree is skipped (left at zero).
+    /// took over from (see [`crate::Module::take_over`]) into the rebuilt
+    /// module's carry, so a delayed edge out of it reads what was last
+    /// played rather than silence. Pairs them by id; allocation- and
+    /// free-free. An entry whose output port counts disagree is skipped
+    /// (left at zero).
     fn carry_inherited(&mut self, retired: &Publication) {
         for (new, _) in retired.inherited.iter().enumerate().filter(|(_, &i)| i) {
             let old = self

@@ -28,7 +28,7 @@ static SWITCH: AtomicU8 = AtomicU8::new(UNSET);
 /// Turns chunked feedback on or off for every topology defined from now
 /// on (loads, reloads and edits, and developments as they are built),
 /// overriding [`FEEDBACK_CHUNKS_ENV`]. Off, every feedback group runs
-/// sample by sample, as it did before chunking. A topology already
+/// sample by sample. A topology already
 /// defined keeps its scheduling until an edit changes it, even when it
 /// compiles again for a new block size. Process-wide.
 pub fn set_feedback_chunks(enabled: bool) {
