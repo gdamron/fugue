@@ -308,8 +308,8 @@ fn unknown_config_key(
 ) -> String {
     let mut keys: Vec<String> = declared.iter().map(|d| d.key.to_string()).collect();
     for meta in controls {
-        let key = match meta.key.split_once('.') {
-            Some((stem, _)) => format!("{stem}.N"),
+        let key = match indexed_stem(&meta.key) {
+            Some(stem) => format!("{stem}.N"),
             None => meta.key.clone(),
         };
         if !keys.contains(&key) {
@@ -386,5 +386,20 @@ impl Default for ModuleRegistry {
         #[cfg(all(feature = "plugins", not(target_arch = "wasm32")))]
         reg.register(crate::WasmModuleFactory);
         reg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unknown_key_hint_shows_a_family_once_and_a_dotted_control_as_it_is() {
+        let number = |key: &str| crate::ControlMeta::number(key, "");
+        let controls = ["osc.frequency", "level.0", "level.1"].map(number);
+        assert_eq!(
+            unknown_config_key("voice", "hz", &[], &controls),
+            "voice config has no key 'hz'; it takes osc.frequency, level.N"
+        );
     }
 }
