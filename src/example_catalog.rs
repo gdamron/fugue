@@ -9,6 +9,7 @@ pub const EXAMPLES_DIR: &str = "examples";
 /// One example as the runner lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExampleDefinition {
+    /// Its path within the examples.
     pub file_name: &'static str,
     pub title: &'static str,
     pub summary: &'static str,
@@ -198,7 +199,9 @@ const PLAYABLE_EXAMPLES: &[ExampleDefinition] = &[
 /// What the example runner was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExampleCommand {
+    /// Pick from a menu.
     Interactive,
+    /// Play the example [`resolve_example`] finds by this name.
     RunByName(String),
     Help,
 }
@@ -238,11 +241,12 @@ pub fn resolve_example(name: &str) -> Result<ExampleDefinition, String> {
         .ok_or_else(|| format!("Unknown example '{name}'.\n\n{}", valid_examples_message()))
 }
 
-/// The runner's [`ExampleCommand`], and the invention seed it builds under (`--seed N`): with one, unseeded random sources play a
-/// stream derived from `N`, so a run repeats.
+/// The runner's arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExampleArgs {
     pub command: ExampleCommand,
+    /// The seed (`--seed N`) that unseeded random sources derive theirs from,
+    /// so a run repeats.
     pub seed: Option<u64>,
 }
 

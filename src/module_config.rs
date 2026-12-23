@@ -12,7 +12,7 @@
 //! - An absent key, or `null`, reads as absent (the default). A value of
 //!   another JSON type (text, a boolean, an object) is refused, or set aside
 //!   with a load warning where the piece plays as well without it
-//!   ([`or_warn`]).
+//!   (`or_warn`).
 //!
 //! A factory declares each numeric key once as a [`ConfigKey`] constant,
 //! reads it through that constant and lists it in

@@ -5,26 +5,12 @@ use std::path::PathBuf;
 
 use super::RuntimeSnapshot;
 use crate::invention::audio_assets;
-use crate::invention::declared::{Queued, WriteOptions};
+use crate::invention::declared::WriteOptions;
 use crate::invention::publish::Contested;
 use crate::invention::runtime::GraphCommandError;
 use crate::ControlValue;
 
 impl RuntimeSnapshot {
-    /// Makes an authored write (`options` says what to record once it
-    /// applies) as [`Self::set_control_transient`] does, saying what it saw
-    /// as it was queued when its module declares its controls (see
-    /// `declared::Queued`).
-    pub(crate) fn make_authored(
-        &self,
-        module_id: &str,
-        key: &str,
-        value: ControlValue,
-        options: &WriteOptions,
-    ) -> Result<Queued, GraphCommandError> {
-        self.submit_transient(module_id, key, value, options)
-    }
-
     /// The value a write to `key` hands its module: a relative path written
     /// to an asset control resolved against the invention's directory, as
     /// the loader resolves the document's, or refused when there is none
@@ -67,7 +53,7 @@ impl RuntimeSnapshot {
             return self.set_control_transient(module_id, key, value);
         };
         let options = WriteOptions::default().authored_as(authoring);
-        self.make_authored(module_id, key, value, &options)
+        self.submit_transient(module_id, key, value, &options)
             .map(drop)
     }
 }

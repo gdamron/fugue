@@ -7,7 +7,7 @@
 use wasm_bindgen::prelude::*;
 
 use super::WasmFugueEngine;
-use crate::ForcedSlow;
+use crate::wasm_values::forced_slow;
 
 #[wasm_bindgen(js_class = FugueEngine)]
 impl WasmFugueEngine {
@@ -41,16 +41,5 @@ impl WasmFugueEngine {
     /// load.
     pub fn record_late_render(&mut self) {
         self.inner.record_late_render();
-    }
-}
-
-/// The hook `setForcedSlow(share, stallMs)` asks for.
-fn forced_slow(share: f32, stall_ms: f32) -> ForcedSlow {
-    if share > 0.0 && share.is_finite() {
-        ForcedSlow::Share(share)
-    } else if stall_ms > 0.0 && stall_ms.is_finite() {
-        ForcedSlow::StallEverySecond { ms: stall_ms }
-    } else {
-        ForcedSlow::Off
     }
 }

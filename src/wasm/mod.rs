@@ -406,8 +406,7 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, JsValue> {
 
 /// The daemon's `invalid_request` error.
 fn invalid(message: String) -> JsValue {
-    let code = crate::rpc::RpcErrorCode::InvalidRequest;
-    rpc_error_value(&crate::rpc::RpcError::new(code, message))
+    rpc_error_value(&crate::wasm_values::invalid(message))
 }
 
 /// `json`, the argument `what`, read, or the daemon's `invalid_request`.
@@ -416,10 +415,8 @@ fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, Js
         .map_err(|err| invalid(format!("invalid {what} JSON: {err}; nothing was applied")))
 }
 
-/// `error` as JSON text a host can parse, or its message should it not
-/// serialize.
 fn rpc_error_value(error: &crate::rpc::RpcError) -> JsValue {
-    JsValue::from_str(&serde_json::to_string(error).unwrap_or_else(|_| error.message.clone()))
+    JsValue::from_str(&crate::wasm_values::error_text(error))
 }
 
 fn parse_config_json(config_json: Option<String>) -> Result<serde_json::Value, JsValue> {

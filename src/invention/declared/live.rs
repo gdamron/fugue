@@ -62,7 +62,7 @@ impl DeclaredSurface {
             }
         };
         let request = options.request(place, value, target);
-        let queued = self.submit_live(port, &mut publisher, target, (request, shown), options)?;
+        let queued = self.submit_live(port, &mut publisher, target, request, shown, options)?;
         if let Some(record) = record {
             record();
         }
@@ -121,7 +121,8 @@ impl DeclaredSurface {
         port: &RequestPort,
         publisher: &mut Publisher,
         target: Target,
-        (mut request, shown): (Request, Option<ControlValue>),
+        mut request: Request,
+        shown: Option<ControlValue>,
         options: &WriteOptions,
     ) -> Result<Queued, String> {
         // A payload is listed pending by its read-back, which the session log

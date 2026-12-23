@@ -35,6 +35,8 @@ const STDERR_TAIL_BYTES: usize = 16 * 1024;
 
 pub(crate) type FfmpegStreamHandle = Arc<FfmpegStreamBackend>;
 
+/// One stream: what the audio thread, the ffmpeg worker and the video sources
+/// share.
 pub(crate) struct FfmpegStreamBackend {
     config: RtmpSinkConfig,
     /// Whether the encoder holds its video bitrate constant.

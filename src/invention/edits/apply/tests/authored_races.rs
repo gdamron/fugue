@@ -332,7 +332,7 @@ fn an_authored_payload_queued_after_a_timed_edit_landed_follows_its_write() {
     let options = crate::invention::declared::WriteOptions::default();
     let snapshot = running.snapshot();
     let queued = snapshot
-        .make_authored(
+        .submit_transient(
             "tape",
             "notes",
             notes.clone(),

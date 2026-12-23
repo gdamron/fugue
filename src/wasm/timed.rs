@@ -5,8 +5,9 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::{invalid, js_error, parse, rpc_error_value, to_json, WasmFugueEngine};
+use super::{js_error, parse, rpc_error_value, to_json, WasmFugueEngine};
 use crate::rpc::{EditWhen, StructuralEdit};
+use crate::wasm_values::whole_ms;
 
 #[wasm_bindgen(js_class = FugueEngine)]
 impl WasmFugueEngine {
@@ -42,7 +43,7 @@ impl WasmFugueEngine {
     ) -> Result<String, JsValue> {
         let edits: Vec<StructuralEdit> = parse(edits_json, "edits")?;
         let when: EditWhen = parse(when_json, "when")?;
-        let ttl_ms = ttl_ms.map(whole_ms).transpose()?;
+        let ttl_ms = (ttl_ms.map(whole_ms).transpose()).map_err(|err| rpc_error_value(&err))?;
         let status = (self.inner.apply_edits_at(&edits, &when, ttl_ms))
             .map_err(|err| rpc_error_value(&err))?;
         to_json(&status)
@@ -73,15 +74,4 @@ impl WasmFugueEngine {
     pub fn take_request_changes(&self) -> Result<String, JsValue> {
         to_json(&self.inner.take_request_changes())
     }
-}
-
-/// `ms`, a ttl, as the daemon reads one: a whole number of milliseconds,
-/// 0 or more, or its `invalid_request`.
-pub(super) fn whole_ms(ms: f64) -> Result<u64, JsValue> {
-    if ms.is_finite() && ms >= 0.0 && ms.fract() == 0.0 && ms <= u64::MAX as f64 {
-        return Ok(ms as u64);
-    }
-    Err(invalid(format!(
-        "invalid ttl_ms {ms}: expected a whole number of milliseconds, 0 or more; nothing was applied"
-    )))
 }

@@ -59,6 +59,8 @@ mod test_support;
 pub mod traits;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod wasm_values;
 
 pub use flush_to_zero::flush_to_zero_enabled;
 
