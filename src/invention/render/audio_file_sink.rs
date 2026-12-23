@@ -3,6 +3,9 @@
 use super::RenderEngine;
 
 impl RenderEngine {
+    /// Ends the recording of `audio_file_sink` module `module_id` and returns
+    /// its final stats. Fails for a module that is not one, and when the
+    /// recording failed.
     pub fn finish_audio_file_sink(
         &self,
         module_id: &str,
@@ -15,6 +18,8 @@ impl RenderEngine {
         }
     }
 
+    /// The recording of `module_id` as a 32-bit float WAV file. Refused
+    /// until [`Self::finish_audio_file_sink`] ends it.
     pub fn audio_file_sink_wav_bytes(
         &self,
         module_id: &str,
