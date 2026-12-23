@@ -1,6 +1,116 @@
-//! Builders for [`ControlMeta`].
+//! What a control is, as clients list it, and builders for it.
 
-use super::{ControlKind, ControlMeta, ControlScale, ControlValue, NumberHints};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::{ControlScale, ControlValue, ControlWidget, NumberHints};
+
+/// Type-specific metadata describing a control value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
+pub enum ControlKind {
+    /// A number an editor offers from `min` to `max`, with optional
+    /// [`NumberHints`] on how to show it (left out of the wire form when
+    /// none is set).
+    Number {
+        min: f32,
+        max: f32,
+        #[serde(default, skip_serializing_if = "NumberHints::is_empty")]
+        hints: NumberHints,
+    },
+    Bool,
+    String {
+        options: Option<Vec<String>>,
+    },
+}
+
+/// Metadata about a single control exposed by a module.
+///
+/// Controls are parameters that can be adjusted at runtime via user interaction
+/// (knobs, sliders, buttons). This metadata enables UIs to display appropriate
+/// widgets with correct ranges and labels.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// ControlMeta {
+///     key: "attack".to_string(),
+///     description: "Attack time in seconds".to_string(),
+///     default: ControlValue::Number(0.01),
+///     declared_default: None,
+///     kind: ControlKind::Number { min: 0.0, max: 10.0, hints: NumberHints::default() },
+///     read_only: false,
+///     event: false,
+///     label: None,
+///     option_labels: Default::default(),
+///     widget: None,
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
+pub struct ControlMeta {
+    /// The control key (e.g., "attack", "level.0", "type")
+    pub key: String,
+    /// Human-readable description
+    pub description: String,
+    /// Default value: for a running control (one a module holds, listed or
+    /// described), the value it holds (a development's exposed control, other
+    /// than a payload, the value it was built at); for a control described
+    /// from its type alone, the value it starts at. A module description or
+    /// control listing leaves it out where the value is too large to carry
+    /// and names the control in `values_omitted`; read without it, it is an
+    /// empty text. The declared default is `declared_default` where given,
+    /// else this; [`ControlMeta::declared`] reads it so.
+    #[serde(default = "left_out_default")]
+    pub default: ControlValue,
+    /// The declared default: the value the control's type starts it at
+    /// when a piece leaves it out (for a development, the value its
+    /// definition starts it at), given only where it differs from
+    /// `default`, so a control holding it serializes as before. The
+    /// declared default is this where given, else `default`;
+    /// [`ControlMeta::declared`] reads it so.
+    ///
+    /// Some controls declare none, and give none here: a payload (which no
+    /// single value holds), text a reader or its host holds (a prompt, a
+    /// status), and a read-only control (only its module writes it). For
+    /// those, the rule above reads the value held: a client offering a
+    /// reset needs its own rule for them, and a read-only control has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_default: Option<ControlValue>,
+    /// Value constraints and editor hints
+    pub kind: ControlKind,
+    /// Whether only the module writes it, as it plays (a clock's position):
+    /// editors show its value rather than offer to change it, and every
+    /// write is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// Whether it is a one-shot (a reset, a trigger): a write fires it
+    /// rather than setting a state, so editors never show it as a switch
+    /// that holds a value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub event: bool,
+    /// What a person reads for it ("Pulse width"), when its type declares
+    /// a label that says more than [`tidy_key`](super::tidy_key) of its key, or the piece
+    /// lists it to show with a label of its own (see
+    /// [`crate::invention::shown_controls`]), which wins; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// For a choice, labels of its options by option ("lowpass": "Low-pass"),
+    /// each only where it says more than the tidied option; a write still
+    /// names the option.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub option_labels: BTreeMap<String, String>,
+    /// The editor its type prefers for it; absent when it declares none,
+    /// and editors choose by its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widget: Option<ControlWidget>,
+}
+
+/// A listed default left out for its size, as read back.
+fn left_out_default() -> ControlValue {
+    ControlValue::String(String::new())
+}
 
 impl ControlMeta {
     /// Creates a numeric control metadata entry.
