@@ -1,5 +1,13 @@
-use super::*;
+//! The packet an agent's backend is sent.
 
+use serde_json::{json, Value};
+
+use super::controls::{
+    control_value_to_json, get_path, get_string, key_matches, string_config, whole,
+};
+use crate::invention::RuntimeController;
+
+/// How much history is kept and sent, from the `history_limits` config.
 #[derive(Clone, Debug)]
 pub(super) struct HistoryLimits {
     pub(super) max_turns: usize,
@@ -50,10 +58,7 @@ pub(super) fn build_request_packet(
 /// Supported sources are original module config, a single control, or a set
 /// of controls matched by exact key or simple suffix wildcard such as
 /// `degree.*`.
-pub(super) fn build_context(
-    config: &Value,
-    controller: &RuntimeController,
-) -> Result<Value, String> {
+fn build_context(config: &Value, controller: &RuntimeController) -> Result<Value, String> {
     let mut map = serde_json::Map::new();
     let Some(bindings) = config.get("context").and_then(Value::as_array) else {
         return Ok(Value::Object(map));
@@ -135,7 +140,7 @@ pub(super) fn build_context(
     Ok(Value::Object(map))
 }
 
-pub(super) fn graph_summary(controller: &RuntimeController) -> Value {
+fn graph_summary(controller: &RuntimeController) -> Value {
     json!({
         "status": controller.snapshot.status(),
         "modules": controller.snapshot.list_modules().into_iter().map(|module| {
@@ -148,4 +153,51 @@ pub(super) fn graph_summary(controller: &RuntimeController) -> Value {
             })
         }).collect::<Vec<_>>()
     })
+}
+
+pub(super) fn history_limits(config: &Value) -> HistoryLimits {
+    let history = config.get("history_limits").unwrap_or(&Value::Null);
+    HistoryLimits {
+        max_turns: history.get("max_turns").and_then(whole).unwrap_or(6) as usize,
+        max_chars: history.get("max_chars").and_then(whole).unwrap_or(12_000) as usize,
+    }
+}
+
+fn history_for_prompt(history: &[Value], limits: &HistoryLimits) -> Value {
+    let mut items: Vec<Value> = history
+        .iter()
+        .rev()
+        .take(limits.max_turns)
+        .cloned()
+        .collect();
+    items.reverse();
+    Value::Array(items)
+}
+
+/// Drops the oldest entries until `history` is within `limits`.
+pub(super) fn trim_history(history: &mut Vec<Value>, limits: &HistoryLimits) {
+    while history.len() > limits.max_turns {
+        history.remove(0);
+    }
+    while Value::Array(history.clone()).to_string().len() > limits.max_chars && !history.is_empty()
+    {
+        history.remove(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_history_limit_reads_a_whole_number_however_it_is_spelled() {
+        let turns = |value: Value| {
+            super::history_limits(&json!({ "history_limits": { "max_turns": value } })).max_turns
+        };
+        assert_eq!(turns(json!(2)), 2);
+        assert_eq!(turns(json!(2.0)), 2);
+        // No whole number: the default.
+        assert_eq!(turns(json!(2.5)), 6);
+        assert_eq!(turns(json!("2")), 6);
+    }
 }
