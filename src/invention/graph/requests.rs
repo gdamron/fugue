@@ -12,9 +12,7 @@
 //! every request tagged with generation `g` is in front of the edit that
 //! publishes `g + 1`, and every one behind it is tagged `g + 1`. The edit's
 //! push releases, and the drain's pop acquires, everything queued before
-//! it, input writes included. (A producer on the audio thread, such as
-//! automation later, cannot take that lock; it must insert into the pending
-//! store directly instead.)
+//! it, input writes included.
 //!
 //! The drain pops in that order. At an edit at the head it applies every
 //! request already due, those timed in beats included (so those submitted
@@ -26,8 +24,8 @@
 //! removed or rebuilt), retires it, and drains on. Several edits can
 //! install in one block, in order. While the link holds a retirement (its
 //! retire ring was full), the edit stays at the head and everything behind
-//! it waits in the queue; no request is ever tagged with a generation the
-//! drain has not installed, so none is held for one.
+//! it, tagged with the generation it creates, waits in the queue. What is
+//! taken ahead of an edit, and when, is in [`intake`].
 //!
 //! An immediate edit sends no outcome: its acknowledgement is its commit,
 //! which no audio-side condition can undo.
@@ -37,67 +35,6 @@
 //! applies at (see `publication::landing`), so it has an outcome. Until it
 //! lands, requests are tagged with the generation it replaces; those taken
 //! after it lands are mapped through the publication it retired.
-//!
-//! # Back-pressure, and edits never starve
-//!
-//! A request is popped only while the store has room, or while the request
-//! at the head replaces a waiting one (same target and sample, and not an
-//! event: it needs no room, and last write wins) or is refused (its module
-//! gone or its ttl run out: settled at once, it needs no room either);
-//! otherwise it and everything behind it stay queued, and producers get a
-//! synchronous `QueueFull` once the queue fills. Two things keep that from
-//! shutting out an edit, or a reserved request (`Request::reserved`, a
-//! note off), which ends something sounding:
-//!
-//! - control requests may fill only part of the queue
-//!   (`RequestSender::reserving`), leaving the rest for edits, so an edit
-//!   always finds a slot while installs keep up, and edits leave a few
-//!   (`RESERVED_ROOM`) for a reserved request, which may take any; in a
-//!   full store a reserved request takes the place of the latest-due
-//!   request that is not, refused instead;
-//! - while an edit waits behind a full store and could install (the
-//!   publisher's `published` generation is ahead of the installed one), the
-//!   requests in front of it are popped anyway and those finding no room
-//!   settled as refused ([`Refusal::PendingFull`]). The first edit waiting
-//!   then installs this block: no more control requests than the block's
-//!   budget can be queued in front of it. One behind it may wait a block
-//!   once the budget is spent; a payload without retire room stops intake
-//!   ahead of any edit (below). So with a reserved request waiting
-//!   (`ReservedQueued`): what is ahead of it is taken, and refused when
-//!   there is no room, rather than leave it stuck behind.
-//!
-//! A request timed in beats needs room among the watches, which may never
-//! free (a beat far off, a clock stopped): one of the installed generation
-//! finding them full is refused (`Refusal::PendingFull`) rather than left
-//! at the head of the queue, so it never blocks what follows, edits
-//! included. One held for a newer generation needs room, as in the store.
-//! A reserved request (a note off) timed in beats or by a condition may
-//! also take a few places no other may (`WAITING_RESERVE`), so others
-//! waiting, which may never apply, do not shut it out.
-//!
-//! A clockless drain (a `NullBackend`'s) applies no back-pressure: what
-//! fills its store (or its watches) waits for samples that never come,
-//! so nothing would ever free the room. Every request it pops is placed
-//! or, when there is no room for it, refused (`Refusal::PendingFull`):
-//! none is left queued for want of room. Its blocks take up every edit
-//! queued before them (see `publish::Settler`).
-//!
-//! # Retire room: payloads stop the intake
-//!
-//! The drain flushes its retirer at every block start, and takes a request
-//! carrying a payload only while the retirer has room for it on top of
-//! every pending payload's reservation (see
-//! [`Outcomes`](crate::control_request::Outcomes)). Without room it stops
-//! popping: the request and everything behind it, edits included, stay
-//! queued, in order, and the next block retries once a control thread has
-//! drained the retire queue.
-//!
-//! The retirer is sized to cover every pending request and a full queue
-//! (see `Publisher::link`), so reservations alone never exhaust it: room
-//! runs out only while retirements wait for the reclaimer, which drains on
-//! a control thread every few tens of ms. An edit behind a payload
-//! therefore waits for the reclaimer, never for a request's sample, and
-//! cannot deadlock.
 //!
 //! # Tiers
 //!
@@ -116,8 +53,8 @@
 //!
 //! A ramp in beats runs on only while its control's hold is its own, so
 //! any write taking the control ends it, and one applying at the same
-//! sample and rank ends it directly (see `control_request::ramps`): automation's next
-//! event replaces it.
+//! sample and rank ends it directly (see `control_request::ramps`):
+//! automation's next event replaces it.
 //!
 //! # Sample accuracy by splitting the block
 //!
@@ -127,11 +64,10 @@
 //! accuracy without handling an offset itself, and a module's apply stays a
 //! plain setter. The number of segments is bounded by distinct
 //! due times in the block, which coalescing and the bounded store bound. A
-//! block with nothing due is one segment, exactly as before.
+//! block with nothing due is one segment.
 //!
 //! [`RequestValue::Edit`]: crate::control_request::RequestValue::Edit
 //! [`Refusal::TargetGone`]: crate::control_request::Refusal::TargetGone
-//! [`Refusal::PendingFull`]: crate::control_request::Refusal::PendingFull
 //! [`Outcome::Overridden`]: crate::control_request::Outcome::Overridden
 //! [`Outcome::Superseded`]: crate::control_request::Outcome::Superseded
 
@@ -176,7 +112,7 @@ pub(crate) struct RequestDrain {
     pub(crate) clockless: bool,
     /// The newest generation the publisher has queued an edit for. Newer
     /// than `installed` means an edit is waiting in the queue, so requests
-    /// ahead of it are taken even into a full store (see the module docs).
+    /// ahead of it are taken even into a full store (see [`intake`]).
     ///
     /// The publisher stores it with `Release` once everything tagged with
     /// the generation before is queued, and every load here is `Acquire`.
@@ -199,8 +135,9 @@ pub(crate) struct RequestDrain {
 
 impl RequestDrain {
     /// Allocates the pending store: call it on a control thread. The queue
-    /// must hold at most `pop_limit` control requests; `retirer` takes every payload
-    /// the audio side does not keep, and `outcomes` reports every request.
+    /// must hold at most `pop_limit` control requests; `retirer` takes every
+    /// payload the audio side does not keep, and `outcomes` reports every
+    /// request.
     /// `slots` are the request channel's ([`RequestSender::watch_slots`]):
     /// the conditions release theirs as they settle; so is `reserved`.
     ///
