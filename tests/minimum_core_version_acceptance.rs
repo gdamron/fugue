@@ -10,6 +10,8 @@
 //! the parsers, the offline engine, and the commands a daemon deserializes
 //! for a live load or reload.
 
+use std::path::{Path, PathBuf};
+
 use fugue::rpc::{EditTiming, RpcCommand, RpcRequest};
 use fugue::{ControlValue, Invention, InventionBuilder, RenderEngine, RunningInvention};
 use serde_json::{json, Value};
@@ -18,7 +20,10 @@ mod minimum_core_version_support;
 use minimum_core_version_support::*;
 #[path = "support/pump.rs"]
 mod pump;
+#[path = "support/signal.rs"]
+mod signal;
 use pump::{BLOCK, RATE};
+use signal::peak;
 
 // -- entry points --------------------------------------------------------------------
 
@@ -163,20 +168,22 @@ fn the_next_release_of_every_component_is_too_new() {
     }
 }
 
-/// `doc` with its development named by the file `kit.json`, not inline.
-fn by_path(mut doc: Value) -> Value {
-    doc["developments"] = json!([ { "name": "kit", "path": "kit.json" } ]);
-    doc
+/// Writes, in `dir`, a piece whose development is `development` by path;
+/// returns the piece's path.
+fn piece_by_path(dir: &Path, development: Value) -> PathBuf {
+    let mut piece = kit_document(Value::Null);
+    piece["developments"] = json!([{ "name": "kit", "path": "kit.json" }]);
+    let path = dir.join("piece.json");
+    std::fs::write(dir.join("kit.json"), development.to_string()).unwrap();
+    std::fs::write(&path, piece.to_string()).unwrap();
+    path
 }
 
 #[test]
 fn a_nested_path_development_needing_a_newer_core_is_refused_when_loaded() {
     let dir = tempfile::tempdir().unwrap();
     let development = declaring(kit_definition(false), FAR_FUTURE);
-    std::fs::write(dir.path().join("kit.json"), development.to_string()).unwrap();
-    let parent = by_path(kit_document(Value::Null));
-    let path = dir.path().join("piece.json");
-    std::fs::write(&path, parent.to_string()).unwrap();
+    let path = piece_by_path(dir.path(), development);
 
     // The parent declares nothing, so reading it may succeed; the nested
     // document is refused no later than building the graph.
@@ -190,10 +197,7 @@ fn a_nested_path_development_needing_a_newer_core_is_refused_when_loaded() {
 fn a_nested_path_development_within_the_running_core_loads() {
     let dir = tempfile::tempdir().unwrap();
     let development = declaring(kit_definition(false), RUNNING);
-    std::fs::write(dir.path().join("kit.json"), development.to_string()).unwrap();
-    let parent = by_path(kit_document(Value::Null));
-    let path = dir.path().join("piece.json");
-    std::fs::write(&path, parent.to_string()).unwrap();
+    let path = piece_by_path(dir.path(), development);
 
     let invention = Invention::from_file(path.to_str().unwrap()).expect("parses");
     InventionBuilder::new(RATE)
@@ -342,6 +346,14 @@ impl Session {
             .unwrap()
     }
 
+    /// Each module's id and type.
+    fn modules(&self) -> Vec<(String, String)> {
+        let modules = self.running.full_snapshot().modules.into_iter();
+        modules
+            .map(|module| (module.info.id, module.info.module_type))
+            .collect()
+    }
+
     fn document(&self) -> String {
         self.running
             .document()
@@ -352,40 +364,37 @@ impl Session {
 }
 
 #[test]
-fn a_refused_load_or_reload_leaves_the_running_session_untouched() {
-    let mut session = Session::start(&plain());
-    session
-        .running
-        .set_control("osc", "frequency", ControlValue::Number(330.0))
-        .unwrap();
-    assert_eq!(session.frequency(), 330.0);
+fn a_refused_reload_leaves_the_running_session_untouched() {
+    let (mut session, untouched) = (Session::start(&plain()), Session::start(&plain()));
+    for each in [&session, &untouched] {
+        let running = &each.running;
+        running
+            .set_control("osc", "frequency", ControlValue::Number(330.0))
+            .unwrap();
+        assert_eq!(each.frequency(), 330.0);
+    }
     let document_before = session.document();
 
-    // What a daemon does with a too-new load or reload: it cannot even read
-    // the command, so there is no document to apply.
-    let too_new = declaring(plain(), FAR_FUTURE);
-    for (label, enter) in [
-        (
-            "load_invention",
-            rpc_load as fn(&Value) -> Result<(), String>,
-        ),
-        ("reload_invention", rpc_reload),
-        ("request load_invention", request_load),
-        ("request reload_invention", request_reload),
-    ] {
-        assert_refused_naming(enter(&too_new), FAR_FUTURE, label);
-    }
-    assert_refused_naming(from_json(&too_new), FAR_FUTURE, "from_json");
+    let modules_before = session.modules();
+
+    // A piece that declares nothing reads; its development, read as the
+    // reload builds, is too new.
+    let dir = tempfile::tempdir().unwrap();
+    let development = declaring(kit_definition(false), FAR_FUTURE);
+    let path = piece_by_path(dir.path(), development);
+    let too_new = Invention::from_file(path.to_str().unwrap()).expect("the piece reads");
+    let refused = text(session.running.reload(too_new));
+    assert_refused_naming(refused, FAR_FUTURE, "a live reload");
 
     assert_eq!(session.document(), document_before, "the document changed");
+    assert_eq!(session.modules(), modules_before, "the modules changed");
     assert_eq!(session.frequency(), 330.0, "a control changed");
+    assert_eq!(untouched.frequency(), 330.0);
     let heard = session.pump.left(16);
-    assert!(
-        heard.iter().any(|s| s.abs() > 1e-3),
-        "the session stopped sounding"
-    );
+    assert!(peak(&heard) > 0.1, "the session stopped sounding");
+    assert_eq!(heard, untouched.pump.left(16), "the sound changed");
 
-    // The same command with a minimum the core meets applies as usual.
+    // A reload command whose minimum the core meets applies as usual.
     let mut next = declaring(plain(), RUNNING);
     next["modules"][0]["config"]["frequency"] = json!(440.0);
     let wire = command(false, &next);
