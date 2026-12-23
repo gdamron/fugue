@@ -14,30 +14,23 @@ use fugue::Invention;
 /// Installs `test.layout.voice` 1.0.0, whose development declares an inline
 /// `inner`, and returns its development file.
 pub(crate) fn install() -> PathBuf {
-    static INSTALLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    INSTALLED.get_or_init(install_once).clone()
-}
-
-fn install_once() -> PathBuf {
     let root = packs_dir().join("test.layout.voice").join("1.0.0");
     let file = root.join("voice.json");
-    {
-        write_json(
-            &root.join("fugue.pkg.json"),
-            &json!({ "id": "test.layout.voice", "version": "1.0.0", "kind": "development",
-                     "license": "MIT", "authors": [{ "name": "Test" }],
-                     "targets": ["external-agent"],
-                     "entry": { "development": "voice.json" } }),
-        );
-        let outer = json!({
-            "version": "1.0.0",
-            "developments": [ { "name": "inner", "definition": voice(220.0, 330.0) } ],
-            "modules": [ { "id": "body", "type": "inner" } ],
-            "connections": [],
-            "outputs": [ { "name": "audio", "from": "body", "from_port": "audio" } ],
-        });
-        write_json(&file, &outer);
-    }
+    write_json(
+        &root.join("fugue.pkg.json"),
+        &json!({ "id": "test.layout.voice", "version": "1.0.0", "kind": "development",
+                 "license": "MIT", "authors": [{ "name": "Test" }],
+                 "targets": ["external-agent"],
+                 "entry": { "development": "voice.json" } }),
+    );
+    let outer = json!({
+        "version": "1.0.0",
+        "developments": [ { "name": "inner", "definition": voice(220.0, 330.0) } ],
+        "modules": [ { "id": "body", "type": "inner" } ],
+        "connections": [],
+        "outputs": [ { "name": "audio", "from": "body", "from_port": "audio" } ],
+    });
+    write_json(&file, &outer);
     file
 }
 
@@ -53,6 +46,7 @@ fn assert_override(piece: &Piece, path: &[&str]) {
 
 #[test]
 fn a_move_inside_a_package_development_is_an_override_in_the_piece() {
+    needs_packs_dir!();
     let file = install();
     let bytes = std::fs::read(&file).unwrap();
     let mut piece = Piece::from_json(&shared_piece());
@@ -113,6 +107,7 @@ fn a_move_inside_a_package_development_is_an_override_in_the_piece() {
 
 #[test]
 fn null_removes_an_override_and_back_to_the_original_is_one_edit() {
+    needs_packs_dir!();
     install();
     let mut piece = Piece::from_json(&shared_piece());
     let path = ["shared", "inner"];
@@ -139,6 +134,7 @@ fn null_removes_an_override_and_back_to_the_original_is_one_edit() {
 
 #[test]
 fn an_override_move_is_sample_identical_and_rebuilds_nothing() {
+    needs_packs_dir!();
     install();
     let still = Piece::from_json(&shared_piece());
     let mut moved = Piece::from_json(&shared_piece());
@@ -174,6 +170,7 @@ fn an_override_move_is_sample_identical_and_rebuilds_nothing() {
 
 #[test]
 fn a_file_in_the_package_cache_declared_by_path_is_arranged_with_overrides() {
+    needs_packs_dir!();
     let file = install();
     let bytes = std::fs::read(&file).unwrap();
     let (_dir, dir) = temp();
@@ -201,6 +198,7 @@ fn a_file_in_the_package_cache_declared_by_path_is_arranged_with_overrides() {
 
 #[test]
 fn a_piece_that_is_an_installed_package_file_stays_read_only_inside() {
+    needs_packs_dir!();
     install();
     let root = packs_dir().join("test.layout.example").join("1.0.0");
     let file = root.join("example.json");
@@ -232,11 +230,6 @@ fn a_piece_that_is_an_installed_package_file_stays_read_only_inside() {
 /// Installs `test.layout.voice` 2.0.0, whose outer module is renamed from
 /// `body` to `core`.
 pub(crate) fn install_renamed() {
-    static INSTALLED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    INSTALLED.get_or_init(install_renamed_once);
-}
-
-fn install_renamed_once() {
     let root = packs_dir().join("test.layout.voice").join("2.0.0");
     write_json(
         &root.join("fugue.pkg.json"),
@@ -264,6 +257,7 @@ fn with_overrides(mut doc: Value, overrides: Value) -> Invention {
 
 #[test]
 fn a_reload_to_a_new_version_drops_overrides_naming_what_is_gone() {
+    needs_packs_dir!();
     install();
     install_renamed();
     let at = json!({ "x": 1, "y": 1 });
@@ -323,6 +317,7 @@ fn a_reload_to_a_new_version_drops_overrides_naming_what_is_gone() {
 
 #[test]
 fn a_timed_reload_lands_its_own_overrides_and_keeps_one_made_while_it_waits() {
+    needs_packs_dir!();
     install();
     let mut running = Piece::from_json(&shared_piece());
     running
