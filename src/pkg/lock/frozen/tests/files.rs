@@ -52,6 +52,24 @@ fn a_file_of_another_version_of_a_locked_package_is_refused_however_it_is_named(
     });
 }
 
+#[test]
+fn a_packages_dir_created_after_the_lock_is_found_is_governed_under_any_spelling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (packs, lock) = playable_kit(tmp.path());
+    let lockfile = lock.path().to_path_buf();
+    let away = tmp.path().join("not yet installed");
+    fs::rename(&packs, &away).unwrap();
+    let lock = FrozenLock::find(&[lockfile], &packs).unwrap().unwrap();
+    fs::rename(&away, &packs).unwrap();
+    let newer = packs.join("../packs").join(KIT).join("1.1.0/a.wav");
+    with_governing(lock, || {
+        let err = load_cached_sample(newer.to_str().unwrap(), 48_000)
+            .err()
+            .expect("a version the lockfile does not lock is refused");
+        assert!(err.contains("not in fugue.test.kit@1.0.0"), "{err}");
+    });
+}
+
 fn slicer(asset: &str) -> Invention {
     serde_json::from_value(json!({
         "modules": [{"id": "s", "type": "sample_slicer", "config": {"asset": asset}}],

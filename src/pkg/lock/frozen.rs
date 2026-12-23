@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use semver::{Version, VersionReq};
 
@@ -34,8 +34,8 @@ pub struct FrozenLock {
     path: PathBuf,
     lockfile: Lockfile,
     packages_dir: PathBuf,
-    /// `packages_dir` with every link resolved, when it exists.
-    canonical_packages: Option<PathBuf>,
+    /// `packages_dir` with every link resolved, once it exists.
+    canonical_packages: OnceLock<PathBuf>,
     /// Each locked package verified so far, by id.
     verified: Mutex<BTreeMap<String, Arc<Verified>>>,
 }
@@ -64,7 +64,7 @@ impl FrozenLock {
             lockfile: Lockfile::read(path)?,
             path: path.clone(),
             packages_dir: packages_dir.to_path_buf(),
-            canonical_packages: std::fs::canonicalize(packages_dir).ok(),
+            canonical_packages: OnceLock::new(),
             verified: Mutex::default(),
         }))
     }
@@ -267,7 +267,8 @@ impl FrozenLock {
                 if id.to_str().is_some_and(|id| self.lockfile.packages.contains_key(id)))
                 && parts.all(|part| matches!(part, Component::Normal(_)))
         };
-        let spellings = std::iter::once(&self.packages_dir).chain(&self.canonical_packages);
+        let canonical_packages = self.canonical_packages();
+        let spellings = std::iter::once(self.packages_dir.as_path()).chain(canonical_packages);
         for dir in spellings {
             match file.strip_prefix(dir) {
                 Ok(relative) if as_spelled(relative) => return Some(relative.to_path_buf()),
@@ -282,10 +283,19 @@ impl FrozenLock {
         let canonical = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
             .ok()?
             .join(file.file_name()?);
-        let relative = canonical
-            .strip_prefix(self.canonical_packages.as_ref()?)
-            .ok()?;
+        let relative = canonical.strip_prefix(canonical_packages?).ok()?;
         Some(relative.to_path_buf())
+    }
+
+    /// The packages dir with every link resolved. It may be created after
+    /// the lock was found (by a first install, say), so it is looked for
+    /// until it exists.
+    fn canonical_packages(&self) -> Option<&Path> {
+        if self.canonical_packages.get().is_none() {
+            let dir = std::fs::canonicalize(&self.packages_dir).ok()?;
+            let _ = self.canonical_packages.set(dir);
+        }
+        self.canonical_packages.get().map(PathBuf::as_path)
     }
 
     /// Whether `other` governs as this lock does: the same lockfile, the
