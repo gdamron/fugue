@@ -1,7 +1,6 @@
 use std::io::Write;
 
 use super::*;
-use crate::pkg::read_limit::test_override::with_document_limit;
 
 /// A one-note score called `title`.
 fn score(title: &str) -> String {
@@ -71,15 +70,17 @@ fn an_archive_without_a_readable_score_is_refused() {
 }
 
 #[test]
-fn an_archive_whose_score_expands_past_the_document_limit_is_refused() {
-    let padded = score("Long") + &" ".repeat(4_000);
-    let bytes = archive(&[("a.xml", &padded)]);
-    let limit = padded.len() as u64;
-    let read = |limit| with_document_limit(limit, || convert_musicxml_bytes(&bytes));
-    assert!(read(limit).is_ok());
-    let error = read(limit - 1).unwrap_err();
-    assert!(
-        error.contains("cannot read 'a.xml'") && error.contains("expands past"),
-        "{error}"
-    );
+fn an_entry_that_expands_past_its_limit_is_refused() {
+    assert_eq!(text_within(&b"score"[..], 5).unwrap(), "score");
+    let error = text_within(&b"score"[..], 4).unwrap_err();
+    assert!(error.contains("expands past"), "{error}");
+    // One that never ends is read no further than the limit.
+    assert!(text_within(std::io::repeat(b' '), 4).is_err());
+}
+
+#[test]
+fn an_archive_larger_than_a_document_may_be_imports() {
+    let padding = " ".repeat(crate::pkg::read_limit::DOCUMENT_READ_LIMIT as usize);
+    let bytes = archive(&[("a.xml", &(score("Long") + &padding))]);
+    assert_eq!(title(&bytes).as_deref(), Some("Long"));
 }

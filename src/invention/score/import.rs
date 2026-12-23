@@ -14,7 +14,7 @@ mod musicxml;
 pub use musicxml::{convert_musicxml, ConvertReport, BASE_NOTE, MAX_SCORE_STEPS};
 
 use super::Score;
-use crate::pkg::read_limit::{human_bytes, ReadKind};
+use crate::pkg::read_limit::human_bytes;
 
 /// Converts MusicXML bytes — raw `.musicxml`/`.xml` text or a compressed
 /// `.mxl` archive (detected by the zip magic, not the extension) — into a
@@ -56,20 +56,28 @@ fn read_mxl(bytes: &[u8]) -> Result<String, String> {
         .map_err(|err| format!("cannot read '{}' in the .mxl archive: {}", root_path, err))
 }
 
-/// The text of the entry `name`, held to the limit on documents, so a small
-/// archive that expands without end is refused once it passes it.
+/// The most an entry of an `.mxl` archive may expand to, so a small archive
+/// that expands without end is refused. MusicXML is wordy: a long orchestral
+/// movement passes the limit on the documents a piece is saved in.
+const ENTRY_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The text of the entry `name`, held to [`ENTRY_LIMIT`].
 fn read_entry<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     name: &str,
 ) -> Result<String, String> {
     let entry = archive.by_name(name).map_err(|err| err.to_string())?;
-    let limit = ReadKind::Document.limit();
+    text_within(entry, ENTRY_LIMIT)
+}
+
+/// The text `reader` gives, unless it is more than `limit` bytes.
+fn text_within(reader: impl std::io::Read, limit: u64) -> Result<String, String> {
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(entry, limit + 1), &mut bytes)
+    std::io::Read::read_to_end(&mut std::io::Read::take(reader, limit + 1), &mut bytes)
         .map_err(|err| err.to_string())?;
     if bytes.len() as u64 > limit {
         let limit = human_bytes(limit);
-        return Err(format!("it expands past the {limit} limit on documents"));
+        return Err(format!("it expands past the {limit} limit on an entry"));
     }
     String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_string())
 }
