@@ -326,6 +326,22 @@ fn a_position_past_the_last_is_ignored_with_a_warning_naming_the_limit() {
 }
 
 #[test]
+fn whole_lists_keep_degrees_and_weights_in_range() {
+    let config = serde_json::json!({ "degrees": [300, -300, 5], "note_weights": [-1, 12.5, 0.5] });
+    let built = built(config).unwrap();
+    assert_eq!(read(&built, "degrees"), "[127,-127,5]".into());
+    assert_eq!(read(&built, "degree.0"), ControlValue::Number(127.0));
+    // Over the 10 a single weight stops at, a listed weight stays.
+    assert_eq!(read(&built, "note_weights"), "[0.0,12.5,0.5]".into());
+
+    let mut melody = make_melody();
+    write_list(&mut melody, "degrees", "[300, 0]");
+    write_list(&mut melody, "note_weights", "[-2, 1]");
+    assert_eq!(melody.get_control("degree.0"), Ok(127.0));
+    assert_eq!(melody.get_control("note_weight.0"), Ok(0.0));
+}
+
+#[test]
 fn a_whole_float_root_note_and_seed_read_as_written() {
     let built = built(serde_json::json!({ "root_note": 72.0, "seed": 99.0 })).unwrap();
     assert_eq!(read(&built, "root_note"), ControlValue::Number(72.0));

@@ -170,12 +170,17 @@ pub(super) fn list<T>(
     Ok(list)
 }
 
+/// A degree in a whole scale, clamped as a single one is.
 pub(super) fn degree_of(value: &Value) -> Result<i32, String> {
-    whole_number::<i32>(value).map_err(|refusal| refusal.to_string())
+    let degree = whole_number::<i32>(value).map_err(|refusal| refusal.to_string())?;
+    Ok(degree.clamp(-127, 127))
 }
 
+/// A weight in whole weights. A negative one is 0, never chosen; one over the
+/// 10 a single weight stops at is kept, since it only counts next to the rest.
 pub(super) fn weight_of(value: &Value) -> Result<f32, String> {
-    finite_f32(value).map_err(|refusal| refusal.to_string())
+    let weight = finite_f32(value).map_err(|refusal| refusal.to_string())?;
+    Ok(weight.max(0.0))
 }
 
 /// A list as its control reads back: JSON text.
