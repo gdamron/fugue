@@ -19,8 +19,8 @@ fn bwv772_score_asset_validates() {
 fn full_metadata_score_validates() {
     let value = json!({
         "schema": "fugue.score.v1",
-        "title": "The Flow of Water",
-        "composer": "Grant Damron",
+        "title": "A Small Round",
+        "composer": "A. Composer",
         "key": "Ab major",
         "tempo": 120.0,
         "time_signature": { "beats_per_measure": 4, "beat_unit": 4 },
