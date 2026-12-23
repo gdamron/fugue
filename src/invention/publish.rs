@@ -39,6 +39,7 @@ use crate::control_request::{EventCounter, RequestId, RequestSender};
 use crate::modules::dac::Settle;
 use crate::ModuleRegistry;
 
+mod adopt;
 mod announce;
 mod authored;
 mod build;
@@ -254,7 +255,7 @@ impl LiveGraph {
     /// Starts freeing retired publications on a control thread every
     /// [`reclaim::RECLAIM_INTERVAL`], so a removed module (a sink finalizing
     /// its file, say) is dropped promptly rather than at the next change.
-    /// The same cadence adopts a timed edit once it lands (see `timed`), and
+    /// The same cadence adopts a timed edit once it lands (see `adopt`), and
     /// queues the note offs the request channel holds for want of room
     /// (see `reclaim::HeldFlush`).
     /// The thread ends once every clone of this graph is gone.
