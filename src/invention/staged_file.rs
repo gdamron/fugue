@@ -24,10 +24,7 @@ impl StagedFile {
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        let beside = beside(path);
-        // Made here or not at all, so the file removed on drop is this
-        // one's own.
-        let mut file = (fs::OpenOptions::new().write(true).create_new(true)).open(&beside)?;
+        let (beside, mut file) = make_beside(path)?;
         let staged = Self {
             path: path.to_owned(),
             beside,
@@ -58,6 +55,20 @@ impl Drop for StagedFile {
     fn drop(&mut self) {
         if !self.placed {
             let _ = fs::remove_file(&self.beside);
+        }
+    }
+}
+
+/// Makes a file beside `path`, under a name nothing has yet, so the file
+/// removed on drop is this one's own. A name can be taken by what a process
+/// killed while writing left, where process numbers repeat (in a container).
+fn make_beside(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    loop {
+        let beside = beside(path);
+        match (fs::OpenOptions::new().write(true).create_new(true)).open(&beside) {
+            Ok(file) => return Ok((beside, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
         }
     }
 }
@@ -106,6 +117,29 @@ mod tests {
         let path = dir.path().join("piece.json");
         drop(StagedFile::new(&path, b"new").unwrap());
         assert!(names(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_name_left_by_another_process_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("piece.json");
+        // The names next in line, whichever of them other tests take.
+        let next = StagedFile::new(&path, b"").unwrap().beside.clone();
+        let name = next.file_name().unwrap().to_str().unwrap().to_string();
+        let parts: Vec<&str> = name.rsplitn(3, '.').collect();
+        let count: u64 = parts[1].parse().unwrap();
+        for later in count + 1..count + 50 {
+            fs::write(
+                dir.path().join(format!("{}.{later}.staged", parts[2])),
+                "left",
+            )
+            .unwrap();
+        }
+
+        let staged = StagedFile::new(&path, b"new").unwrap();
+        staged.place().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(names(dir.path()).len(), 50, "what was left stays");
     }
 
     #[test]
