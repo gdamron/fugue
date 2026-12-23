@@ -1,4 +1,4 @@
-//! Structural edits timed like control requests (B6): a prepared change
+//! Structural edits timed like control requests: a prepared change
 //! (an ApplyEdits batch, a reload, a swap) that lands on the sample its
 //! time resolves to, rather than at the next block.
 //!
@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use indexmap::IndexMap;
 
 use super::change::BuiltModule;
+use super::publisher::Retain;
+use super::timed_chain::Chained;
 use super::timed_status::{CancelCause, EditStatus};
 use super::watch::{condition_of, Part};
 use super::{authored, rebind};
@@ -60,6 +62,40 @@ pub(crate) enum EditTime<'a> {
 /// Module types whose scripts or agents a commit starts and stops, which
 /// a timed edit cannot do yet as it lands.
 const FOLLOWED_UP: [&str; 2] = ["code", "agent"];
+
+/// When a timed edit lands, as a request is timed and as its status says.
+pub(super) struct Landing {
+    pub(super) when: When,
+    /// The sample it is timed on, when it names one.
+    pub(super) sample: Option<u64>,
+    /// Its beat, when it is timed in beats.
+    pub(super) beat: Option<LoggedBeat>,
+}
+
+impl Landing {
+    fn at(when: When) -> Self {
+        let sample = match when {
+            When::AtSample(sample) => Some(sample),
+            _ => None,
+        };
+        Self {
+            when,
+            sample,
+            beat: None,
+        }
+    }
+}
+
+/// What queueing a timed edit needs, resolved against the graph playing.
+struct ResolvedEdit {
+    /// The authored writes recorded since it was planned, which its
+    /// document lacks: folded in once it is queued.
+    since: authored::Since,
+    landing: Landing,
+    chain: Vec<Chained>,
+    /// What the request log records of it.
+    logged: Option<LoggedEdit>,
+}
 
 impl LiveGraph {
     /// Takes the publisher, first catching up with the audio thread: taking
@@ -134,9 +170,9 @@ impl LiveGraph {
 
     /// Queues `prepared` to land at `time`, refused once `ttl` samples have
     /// passed, and `retain` to run on the runtime state as it lands (a
-    /// reload's document, say). Returns the request's id, whose outcome
-    /// [`Self::take_outcomes`] reports: applied (at the sample it landed
-    /// on), or refused when another change published first.
+    /// reload's document, say). `writes` (module, control, value) to modules
+    /// it keeps play from the sample it lands on (see `timed_chain`).
+    /// Returns the request's id, which [`Self::timed_status`] reports on.
     ///
     /// Refused with nothing queued when `prepared` is stale or edits
     /// nothing, another timed edit waits, `time` names an unknown module or
@@ -144,8 +180,7 @@ impl LiveGraph {
     /// that runs a script or an agent (`ControlError`). Refused
     /// `TopologyMoved` too when a commit has adopted another registry than
     /// `built_with`, which its modules were built against, so no edit queues
-    /// an instance of a superseded definition. `writes` (module, control, value) to modules
-    /// it keeps play from the sample it lands on (see `timed_chain`).
+    /// an instance of a superseded definition.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_built_when(
         &self,
@@ -158,39 +193,76 @@ impl LiveGraph {
     ) -> Result<RequestId, GraphCommandError> {
         self.reclaim();
         let mut publisher = self.lock();
-        let superseded = built_with.is_some_and(|registry| !self.registry.is_current(registry));
-        let moved = prepared.base_generation != publisher.generation();
-        // The authored writes recorded since it was planned, which its
-        // document lacks: folded in once it is queued, or, when they are no
-        // longer all kept, planned again.
-        let Some(authored) = authored::Since::of(&prepared, &self.state) else {
-            drop(publisher);
-            drop(prepared);
-            return Err(GraphCommandError::TopologyMoved);
+        let queued = match self.resolve_timed(&publisher, &mut prepared, built_with, time, writes) {
+            Ok(resolved) => {
+                self.submit_timed(&mut publisher, prepared, ttl, Box::new(retain), resolved)
+            }
+            Err(error) => Err(Refused {
+                error,
+                change: prepared,
+            }),
         };
-        if superseded || moved {
-            drop(publisher);
-            drop(prepared);
+        drop(publisher);
+        // A refused change drops here, off the publisher.
+        let (id, unchained) = queued.map_err(|refused| refused.error)?;
+        self.settle();
+        if unchained {
+            return Err(GraphCommandError::QueueFull);
+        }
+        Ok(id)
+    }
+
+    /// Checks `prepared` and resolves what queueing it needs against the
+    /// graph playing, queueing nothing.
+    fn resolve_timed(
+        &self,
+        publisher: &Publisher,
+        prepared: &mut PreparedChange,
+        built_with: Option<&Arc<ModuleRegistry>>,
+        time: EditTime<'_>,
+        writes: &[(String, String, ControlValue)],
+    ) -> Result<ResolvedEdit, GraphCommandError> {
+        let superseded = built_with.is_some_and(|registry| !self.registry.is_current(registry));
+        if superseded || prepared.base_generation != publisher.generation() {
             return Err(GraphCommandError::TopologyMoved);
         }
+        let since =
+            authored::Since::of(prepared, &self.state).ok_or(GraphCommandError::TopologyMoved)?;
+        let landing = self.resolve_edit_time(publisher, prepared, time)?;
+        let chain = self.resolve_chain(publisher, writes)?;
         // Under the publisher, where a schedule write records itself, as a
         // commit packs them: each survivor re-resolves the schedule it will
         // be playing, handed over as the edit lands and recorded only once
         // it is adopted. A write racing it while it waits cancels it (see
         // `Publisher::timed_races`).
-        let result = self
-            .resolve_edit_time(&publisher, &prepared, time)
-            .and_then(|when| Ok((when, self.resolve_chain(&publisher, writes)?)))
-            .and_then(|resolved| rebind::pack(&mut prepared).map(|()| resolved));
-        let ((when, beat), chain) = match result {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                drop(publisher);
-                drop(prepared);
-                return Err(error);
-            }
-        };
-        let logged = logged_edit(&publisher, &prepared, time, beat.as_ref());
+        rebind::pack(prepared)?;
+        let logged = logged_edit(publisher, prepared, time, landing.beat.as_ref());
+        Ok(ResolvedEdit {
+            since,
+            landing,
+            chain,
+            logged,
+        })
+    }
+
+    /// Queues `prepared` under `publisher`, its writes ahead of it, and
+    /// notes it in the log and the ledger. Returns its id, and whether it
+    /// was cancelled again for want of room for its writes.
+    #[allow(clippy::result_large_err)] // as `Publisher::publish_timed`
+    fn submit_timed(
+        &self,
+        publisher: &mut Publisher,
+        prepared: PreparedChange,
+        ttl: Option<u64>,
+        retain: Retain,
+        resolved: ResolvedEdit,
+    ) -> Result<(RequestId, bool), Refused> {
+        let ResolvedEdit {
+            since,
+            landing,
+            chain,
+            logged,
+        } = resolved;
         let port = self.port();
         // The log is locked before the submission, as a write locks it, and
         // until the edit is registered in it: no outcome is received first.
@@ -204,49 +276,29 @@ impl LiveGraph {
             Ok(())
         };
         let carried = prepared.carried();
-        match publisher.publish_timed(prepared, when, ttl, Box::new(retain), port, before) {
-            Ok(id) => {
-                pending.timed(id, logged);
-                let (chained, short) = submitted;
-                publisher.chain_timed(chained);
-                authored.fold_into(&mut publisher);
-                let sample = match time {
-                    EditTime::AtSample(sample) => Some(sample),
-                    _ => None,
-                };
-                publisher.ledger().queued(id, sample, beat);
-                publisher.ledger().carries(id, carried);
-                // Short of its chain only if a submission raced this one
-                // outside the publisher, which none does: then the edit is
-                // cancelled, refusing the writes queued with it. One that
-                // landed already is adopted as it is, and reported as what
-                // it is, never as refused.
-                let unchained = short && publisher.cancel_timed(|| CancelCause::Unchained);
-                drop(pending);
-                drop(publisher);
-                self.settle();
-                if unchained {
-                    return Err(GraphCommandError::QueueFull);
-                }
-                Ok(id)
-            }
-            Err(Refused { error, change }) => {
-                drop(pending);
-                drop(publisher);
-                drop(change);
-                Err(error)
-            }
-        }
+        let id = publisher.publish_timed(prepared, landing.when, ttl, retain, port, before)?;
+        pending.timed(id, logged);
+        let (chained, short) = submitted;
+        publisher.chain_timed(chained);
+        since.fold_into(publisher);
+        let ledger = publisher.ledger();
+        ledger.queued(id, landing.sample, landing.beat);
+        ledger.carries(id, carried);
+        // Short of its chain only if a submission raced this one outside
+        // the publisher, which none does: then the edit is cancelled,
+        // refusing the writes queued with it. One that landed already is
+        // adopted as it is, and reported as what it is, never as refused.
+        let unchained = short && publisher.cancel_timed(|| CancelCause::Unchained);
+        Ok((id, unchained))
     }
 
-    /// The request time `time` resolves to, with its beat for the ledger
-    /// when it is timed in beats.
+    /// When `prepared`, timed at `time`, lands.
     fn resolve_edit_time(
         &self,
         publisher: &Publisher,
         prepared: &PreparedChange,
         time: EditTime<'_>,
-    ) -> Result<(When, Option<LoggedBeat>), GraphCommandError> {
+    ) -> Result<Landing, GraphCommandError> {
         let control = GraphCommandError::ControlError;
         let mirror = publisher.mirror();
         refuse_followed(&self.state.lock().unwrap(), mirror, prepared)?;
@@ -259,7 +311,7 @@ impl LiveGraph {
         }
         let surfaces = self.control_surfaces.lock().unwrap();
         let condition = condition_of(mirror, &surfaces, parts)?;
-        Ok((When::Condition(condition), None))
+        Ok(Landing::at(When::Condition(condition)))
     }
 }
 
@@ -285,14 +337,26 @@ pub(super) fn refuse_followed(
     Ok(())
 }
 
-/// The request time `time`, any but a condition, resolves to on the graph
-/// `mirror` describes, with its beat for the ledger when it is timed in
-/// beats: a beat counts on the clock it names, the clock its module counts
-/// on, or the first clock.
+/// Refuses timing a change while another timed edit `waits`, or one that
+/// `changes` no structure.
+pub(super) fn refuse_untimable(waits: bool, changes: bool) -> Result<(), GraphCommandError> {
+    let control = |message: &str| Err(GraphCommandError::ControlError(message.into()));
+    if waits {
+        return control("A timed edit already waits; try again once it lands");
+    }
+    if !changes {
+        return control("Only a structural edit can be timed");
+    }
+    Ok(())
+}
+
+/// When `time`, any but a condition, lands on the graph `mirror` describes:
+/// a beat counts on the clock it names, the clock its module counts on, or
+/// the first clock.
 pub(super) fn edit_when(
     mirror: &TopologyMirror,
     time: EditTime<'_>,
-) -> Result<(When, Option<LoggedBeat>), GraphCommandError> {
+) -> Result<Landing, GraphCommandError> {
     let beat = |clock: u32, spec: BeatSpec| {
         let id = mirror.modules.get_index(clock as usize).map(|(id, _)| id);
         let when = When::Beat(BeatTime {
@@ -300,11 +364,14 @@ pub(super) fn edit_when(
             spec,
             ramp: None,
         });
-        (when, id.map(|id| logged_beat(id, spec)))
+        Landing {
+            beat: id.map(|id| logged_beat(id, spec)),
+            ..Landing::at(when)
+        }
     };
     Ok(match time {
-        EditTime::AtSample(sample) => (When::AtSample(sample), None),
-        EditTime::AfterSamples(samples) => (When::AfterSamples(samples), None),
+        EditTime::AtSample(sample) => Landing::at(When::AtSample(sample)),
+        EditTime::AfterSamples(samples) => Landing::at(When::AfterSamples(samples)),
         EditTime::Beat { clock, spec } => beat(mirror.beat_clock(clock, Some(clock))?, spec),
         EditTime::BeatOf { module, spec } => beat(mirror.beat_clock(module, None)?, spec),
         EditTime::FirstClock(spec) => beat(mirror.first_clock()?, spec),

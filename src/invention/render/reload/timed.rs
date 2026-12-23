@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use super::super::timed_edits::status_of;
 use super::super::RenderEngine;
 use crate::invention::names::PresentationChanges;
-use crate::invention::publish::{queue_offline_adopting, OfflineRetain, QueueRefused};
+use crate::invention::publish::{queue_offline_adopting, QueueRefused, Retain};
 use crate::invention::reload::change::{Digest, DocumentPatch};
 use crate::invention::reload::commit::{stage, validate_control_updates};
 use crate::invention::reload::document::{self, Running};
@@ -156,14 +156,9 @@ impl RenderEngine {
             carried: Arc::clone(&carried),
             since: (epoch, origin),
         };
-        let retain: OfflineRetain = Box::new(move |state: &mut RuntimeState| landing.adopt(state));
+        let retain: Retain = Box::new(move |state: &mut RuntimeState| landing.adopt(state));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);
-        let targets = (
-            &self.control_surfaces,
-            &self.module_ports,
-            &self.state,
-            &self.handles,
-        );
+        let targets = self.targets();
         let mut built = Some(built);
         let queued = queue_offline_adopting(graph, targets, (time, ttl), Some(retain), |change| {
             let (swapped, added) = built.take().expect("staged once");

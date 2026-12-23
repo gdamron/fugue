@@ -1,7 +1,9 @@
 use crate::control_request::{RequestId, Source};
 use crate::invention::declared::{Queued, WriteOptions};
 use crate::invention::graph::SignalGraph;
-use crate::invention::publish::{edge, edit_offline, Authoring, Committed, GraphChange, LiveGraph};
+use crate::invention::publish::{
+    edge, edit_offline, Authoring, Committed, GraphChange, LiveGraph, Mirrors,
+};
 use crate::invention::runtime::controls::listed_controls;
 use crate::invention::runtime::{control_timing, ControlSurfaceInstance, GraphCommandError};
 use crate::registry::ModuleRegistry;
@@ -640,11 +642,11 @@ impl RuntimeController {
         // The authored timed writes the render applied are recorded before
         // the edit rewrites the document, as the daemon recorded them.
         self.snapshot.settle_offline_authored();
-        let mirrors = (
-            &self.snapshot.control_surfaces,
-            &*self.module_ports,
-            &*self.snapshot.state,
-        );
+        let mirrors = Mirrors {
+            surfaces: &self.snapshot.control_surfaces,
+            ports: &self.module_ports,
+            state: &self.snapshot.state,
+        };
         let settle = || self.snapshot.settle_offline_authored();
         edit_offline(graph, mirrors, (false, &settle), edit)
     }

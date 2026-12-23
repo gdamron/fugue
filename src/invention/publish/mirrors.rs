@@ -11,15 +11,15 @@ use super::{Contested, LiveGraph, TopologyMirror};
 use crate::invention::declared::Route;
 use crate::invention::graph::RoutingConnection;
 use crate::invention::orchestration::ModulePorts;
-use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo, RuntimeState};
+use crate::modules::control_scheduler::SurfaceDirectory;
 
 /// The runtime's mirrors of the graph a commit updates.
 #[derive(Clone, Copy)]
-pub(super) struct Mirrors<'a> {
-    pub(super) surfaces: &'a Mutex<IndexMap<String, ControlSurfaceInstance>>,
-    pub(super) ports: &'a Mutex<IndexMap<String, ModulePorts>>,
-    pub(super) state: &'a Mutex<RuntimeState>,
+pub(crate) struct Mirrors<'a> {
+    pub(crate) surfaces: &'a SurfaceDirectory,
+    pub(crate) ports: &'a Mutex<IndexMap<String, ModulePorts>>,
+    pub(crate) state: &'a Mutex<RuntimeState>,
 }
 
 /// What a committed change did, for the caller's follow-up work.

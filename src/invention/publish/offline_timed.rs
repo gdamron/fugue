@@ -7,20 +7,21 @@
 //! it is adopted: as the render's next control call settles it, once it
 //! has landed.
 
+use std::any::Any;
 use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::{IndexMap, IndexSet};
 
 use super::change::{commit_offline, payload_to_carried, prepare_offline, OfflinePrepared};
 use super::offline_chain::{resolve_offline_chain, submit_offline_chain, OfflineChained};
-use super::timed::{edit_when, refuse_followed};
+use super::publisher::Retain;
+use super::timed::{edit_when, refuse_followed, refuse_untimable, Landing};
 use super::timed_chain::{lists, touches};
-use super::{CancelCause, EditTime, GraphChange, PreparedChange, TopologyMirror, Touched};
-use crate::control_request::{QueueFull, Request, RequestId, When};
+use super::{CancelCause, EditTime, GraphChange, Mirrors, PreparedChange, TopologyMirror, Touched};
+use crate::control_request::{QueueFull, Request, RequestId};
 use crate::invention::graph::ended::EndGates;
 use crate::invention::graph::{Fate, SignalGraph, WaitingEdit, TIMED_EDIT_MODULE};
 use crate::invention::orchestration::ModulePorts;
-use crate::invention::request_log::LoggedBeat;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError};
 use crate::invention::state::RuntimeState;
 use crate::modules::control_scheduler::SurfaceDirectory;
@@ -31,12 +32,13 @@ use crate::InventionHandles;
 /// The runtime mirrors a timed offline edit commits to as it is adopted:
 /// the control-surface directory, module ports and runtime state, and the
 /// handles of the modules it builds.
-pub(crate) type OfflineTargets<'a> = (
-    &'a SurfaceDirectory,
-    &'a Arc<Mutex<IndexMap<String, ModulePorts>>>,
-    &'a Arc<Mutex<RuntimeState>>,
-    &'a Arc<Mutex<InventionHandles>>,
-);
+#[derive(Clone, Copy)]
+pub(crate) struct OfflineTargets<'a> {
+    pub(crate) surfaces: &'a SurfaceDirectory,
+    pub(crate) ports: &'a Arc<Mutex<IndexMap<String, ModulePorts>>>,
+    pub(crate) state: &'a Arc<Mutex<RuntimeState>>,
+    pub(crate) handles: &'a Arc<Mutex<InventionHandles>>,
+}
 
 /// What adopting a timed offline edit commits, and where: the mirrors are
 /// held weakly, so an edit waiting keeps no render's runtime alive.
@@ -51,7 +53,7 @@ pub(crate) struct OfflineAdoption {
     handles: Weak<Mutex<InventionHandles>>,
     /// What a reload adopts as it lands, in place of the document's own
     /// steps: its document and the configs it refreshes.
-    retain: Option<OfflineRetain>,
+    retain: Option<Retain>,
 }
 
 impl OfflineAdoption {
@@ -115,10 +117,9 @@ pub(crate) fn queue_offline_adopting(
     graph: &Arc<Mutex<SignalGraph>>,
     targets: OfflineTargets<'_>,
     (time, ttl): (EditTime<'_>, Option<u64>),
-    retain: Option<OfflineRetain>,
+    retain: Option<Retain>,
     edit: impl FnOnce(&mut GraphChange) -> Result<Vec<Write>, GraphCommandError>,
 ) -> Result<RequestId, QueueRefused> {
-    let (surfaces, _, state, _) = targets;
     let mut locked = graph.lock().unwrap();
     // Not retried: its one caller, the render engine, settles first, and
     // renders on the same thread, so none lands in between.
@@ -129,8 +130,8 @@ pub(crate) fn queue_offline_adopting(
     let running = TopologyMirror::of(&locked.modules, &locked.edges);
     let mut writes = Vec::new();
     let edit = |change: &mut GraphChange| edit(change).map(|staged| writes = staged);
-    let (prepared, discarded) = prepare_offline(&mut locked, surfaces, edit);
-    let mut prepared = match prepared {
+    let (prepared, discarded) = prepare_offline(&mut locked, targets.surfaces, edit);
+    let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             drop(locked);
@@ -138,135 +139,141 @@ pub(crate) fn queue_offline_adopting(
             return Err(QueueRefused::Prepare(error));
         }
     };
-    let mut unsent = None;
-    // In the order a live graph's publisher refuses it (see
-    // `LiveGraph::commit_built_when`).
-    let followed = |prepared: &OfflinePrepared| {
-        refuse_followed(&state.lock().unwrap(), &running, &prepared.prepared)
-    };
     // A change adopting its own document has its writes in it.
     let writes = (&writes[..], retain.is_none());
-    let queued = (prepared.as_ref().map_or(Ok(()), followed))
-        .and_then(|()| edit_when(&running, time))
-        .and_then(|resolved| Ok((resolved, resolve_offline_chain(&locked, surfaces, writes)?)))
-        .and_then(|((when, beat), chain)| {
-            refuse_timed(&locked, prepared.is_some())?;
-            let sample = match time {
-                EditTime::AtSample(sample) => Some(sample),
-                _ => None,
-            };
+    let resolved = resolve_offline(
+        &locked,
+        &running,
+        prepared.as_ref(),
+        targets,
+        (time, writes),
+    );
+    let queued = match (resolved, prepared) {
+        (Ok((landing, chain)), Some(prepared)) => {
             let timed = TimedEdit {
-                when,
-                sample,
-                beat,
+                landing,
                 ttl,
                 chain,
                 retain,
             };
-            submit(&mut locked, &mut prepared, timed, targets, &mut unsent)
-        });
+            submit(&mut locked, prepared, timed, targets)
+        }
+        (Ok(_), None) => unreachable!("a change of no structure was refused"),
+        (Err(error), change) => Err(Unqueued::new(error, change)),
+    };
     drop(locked);
-    drop((prepared, unsent, discarded));
-    queued.map_err(QueueRefused::Queue)
+    drop(discarded);
+    // A refused change drops here, off the lock.
+    queued.map_err(|refused| QueueRefused::Queue(refused.error))
 }
 
-/// Refuses timing a change, as a live graph's publisher does, when another
-/// timed edit waits on `locked`, or it changes no structure (`!changes`).
-fn refuse_timed(locked: &SignalGraph, changes: bool) -> Result<(), GraphCommandError> {
-    let control = |message: &str| Err(GraphCommandError::ControlError(message.into()));
-    let waits = (locked.offline.as_ref()).is_some_and(|offline| offline.edits.waiting().is_some());
-    match changes {
-        _ if waits => control("A timed edit already waits; try again once it lands"),
-        false => control("Only a structural edit can be timed"),
-        true => Ok(()),
+/// Checks `prepared` and resolves when it lands and what it writes then,
+/// queueing nothing. Refuses in the order a live graph does (see
+/// `LiveGraph::commit_built_when`).
+fn resolve_offline(
+    locked: &SignalGraph,
+    running: &TopologyMirror,
+    prepared: Option<&OfflinePrepared>,
+    targets: OfflineTargets<'_>,
+    (time, writes): (EditTime<'_>, (&[Write], bool)),
+) -> Result<(Landing, Vec<OfflineChained>), GraphCommandError> {
+    if let Some(prepared) = prepared {
+        refuse_followed(&targets.state.lock().unwrap(), running, &prepared.prepared)?;
     }
+    let landing = edit_when(running, time)?;
+    let chain = resolve_offline_chain(locked, targets.surfaces, writes)?;
+    let waits = (locked.offline.as_ref()).is_some_and(|offline| offline.edits.waiting().is_some());
+    refuse_untimable(waits, prepared.is_some())?;
+    Ok((landing, chain))
 }
 
 /// A control write a timed edit makes to a module it keeps as it lands.
 type Write = (String, String, ControlValue);
 
-/// What a timed reload adopts as it lands, in place of the document's own
-/// steps.
-pub(crate) type OfflineRetain = Box<dyn FnOnce(&mut RuntimeState) + Send>;
-
 /// How a prepared change is queued as a timed edit.
 struct TimedEdit {
-    when: When,
-    /// The sample it is timed on, or its beat, for its status.
-    sample: Option<u64>,
-    beat: Option<LoggedBeat>,
+    landing: Landing,
     /// How many samples it may wait.
     ttl: Option<u64>,
     /// Its writes to modules it keeps.
     chain: Vec<OfflineChained>,
-    retain: Option<OfflineRetain>,
+    retain: Option<Retain>,
 }
 
-/// Submits `prepared` as a timed edit request on `locked`'s queue, after
-/// the chain of writes waiting on it, and waits on it. Refused, it is
-/// left where it is, and a request the queue hands back in `unsent`, to
-/// drop off the lock.
+/// Why a change was not queued, with what was built for it, to drop off
+/// the graph's lock.
+struct Unqueued {
+    error: GraphCommandError,
+    _unsent: Box<dyn Any>,
+}
+
+impl Unqueued {
+    fn new(error: GraphCommandError, unsent: impl Any) -> Self {
+        let _unsent = Box::new(unsent);
+        Self { error, _unsent }
+    }
+}
+
+/// Submits `change` as a timed edit request on `locked`'s queue, after the
+/// chain of writes waiting on it, and waits on it.
 fn submit(
     locked: &mut SignalGraph,
-    prepared: &mut Option<OfflinePrepared>,
+    change: OfflinePrepared,
     timed: TimedEdit,
-    (surfaces, ports, state, handles): OfflineTargets<'_>,
-    unsent: &mut Option<(Request, PreparedChange)>,
-) -> Result<RequestId, GraphCommandError> {
-    let generation = (locked.request_generation(), locked.offline_edits + 1);
+    targets: OfflineTargets<'_>,
+) -> Result<RequestId, Unqueued> {
+    let (replaces, generation) = (locked.request_generation(), locked.offline_edits + 1);
     let Some(offline) = locked.offline.as_mut() else {
-        return Err(GraphCommandError::AudioThreadStopped);
+        return Err(Unqueued::new(GraphCommandError::AudioThreadStopped, change));
     };
     if !offline.sender.has_room_for(timed.chain.len() as u64 + 1) {
-        return Err(GraphCommandError::QueueFull);
+        return Err(Unqueued::new(GraphCommandError::QueueFull, change));
     }
     let id = offline.sender.take_id();
     // Queued ahead of the edit, so the render has them waiting as it lands.
-    let chained = submit_offline_chain(locked, id, timed.chain)?;
-    let offline = locked.offline.as_mut().expect("submitted to");
+    let chained = match submit_offline_chain(offline, id, timed.chain) {
+        Ok(chained) => chained,
+        Err(error) => return Err(Unqueued::new(error, change)),
+    };
     let OfflinePrepared {
         mut publication,
         prepared,
         previous,
-    } = prepared.take().expect("a structural change");
-    let carried = prepared.carried();
+    } = change;
     let fate = Fate::default();
-    publication.generation = generation.1;
+    publication.generation = generation;
     publication.fate = Some(fate.guard());
-    let outputs =
-        (prepared.mirror.modules.iter()).map(|(id, module)| (id, &module.ports.outputs[..]));
-    let gates = EndGates::of(outputs);
-    let mut request = Request::edit(generation.0, Payload::owned(publication));
+    let modules = prepared.mirror.modules.iter();
+    let gates = EndGates::of(modules.map(|(id, module)| (id, &module.ports.outputs[..])));
+    let mut request = Request::edit(replaces, Payload::owned(publication));
     request.target.module_idx = TIMED_EDIT_MODULE;
-    request.when = timed.when;
+    request.when = timed.landing.when;
     request.ttl = timed.ttl;
     // The queue had room under the graph's lock, which every submission
     // to it takes.
     if let Err(QueueFull(request)) = offline.sender.submit_as(id, request) {
         offline.sender.cancelled(id);
-        *unsent = Some((request, prepared));
-        return Err(GraphCommandError::QueueFull);
+        let unsent = (request, prepared);
+        return Err(Unqueued::new(GraphCommandError::QueueFull, unsent));
     }
-    let adoption = OfflineAdoption {
-        prepared,
-        previous,
-        surfaces: Arc::downgrade(surfaces),
-        ports: Arc::downgrade(ports),
-        state: Arc::downgrade(state),
-        handles: Arc::downgrade(handles),
-        retain: timed.retain,
-    };
-    let replaces = generation.0;
+    let carried = prepared.carried();
     let edit = WaitingEdit {
         id,
         fate,
-        adoption,
+        adoption: OfflineAdoption {
+            prepared,
+            previous,
+            surfaces: Arc::downgrade(targets.surfaces),
+            ports: Arc::downgrade(targets.ports),
+            state: Arc::downgrade(targets.state),
+            handles: Arc::downgrade(targets.handles),
+            retain: timed.retain,
+        },
         replaces,
         chained,
     };
-    offline
-        .edits
-        .queued(edit, gates, (timed.sample, timed.beat));
+    let Landing { sample, beat, .. } = timed.landing;
+    offline.edits.queued(edit, gates, (sample, beat));
     offline.edits.ledger.carries(id, carried);
     Ok(id)
 }
@@ -297,7 +304,11 @@ pub(crate) fn adopt_offline(graph: &Arc<Mutex<SignalGraph>>, landed: WaitingEdit
     // `edit_offline`), so a write checking its route under it reaches the
     // module its surface belongs to.
     let mut locked = graph.lock().unwrap();
-    let mirrors = (&surfaces, &*ports, &*state);
+    let mirrors = Mirrors {
+        surfaces: &surfaces,
+        ports: &ports,
+        state: &state,
+    };
     let mut committed = commit_offline(graph, previous, prepared, mirrors, retain);
     let built = std::mem::take(&mut committed.handles);
     if let Some(handles) = handles.upgrade() {

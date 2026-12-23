@@ -24,7 +24,7 @@ use crate::spsc::{Consumer, Producer, Ring};
 
 mod timed;
 
-pub(crate) use timed::{kept_until, Adopted};
+pub(crate) use timed::{kept_until, Adopted, Retain};
 
 /// Input writes that may wait for the audio thread before a write is
 /// refused with [`GraphCommandError::QueueFull`].

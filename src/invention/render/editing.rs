@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::RenderEngine;
 use crate::invention::graph::SignalGraph;
-use crate::invention::publish::{edge, edit_offline, Committed, GraphChange};
+use crate::invention::publish::{edge, edit_offline, Committed, GraphChange, Mirrors};
 use crate::invention::runtime::GraphCommandError;
 use crate::InventionHandles;
 
@@ -104,9 +104,17 @@ impl RenderEngine {
         landing: bool,
         edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
     ) -> Result<Committed, GraphCommandError> {
-        let mirrors = (&self.control_surfaces, &*self.module_ports, &*self.state);
         let settle = || self.settle_timed_writes();
-        edit_offline(graph, mirrors, (landing, &settle), edit)
+        edit_offline(graph, self.mirrors(), (landing, &settle), edit)
+    }
+
+    /// What an edit commits to with the graph.
+    pub(super) fn mirrors(&self) -> Mirrors<'_> {
+        Mirrors {
+            surfaces: &self.control_surfaces,
+            ports: &self.module_ports,
+            state: &self.state,
+        }
     }
 
     /// Stops the scripts, agents and handles of removed or replaced modules
