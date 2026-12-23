@@ -2,7 +2,7 @@
 //! block, and the pitch and spectrum measurements its suites share.
 
 // Each test binary includes this file and uses only part of it.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::f64::consts::TAU;
 
@@ -11,8 +11,11 @@ use serde_json::{json, Value};
 
 #[path = "signal.rs"]
 mod signal;
+#[path = "stress.rs"]
+mod stress;
 
 pub use signal::{cents, fft, max_step, peak};
+pub use stress::{assert_bounded, Input, Stress, Stressed};
 
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
@@ -206,6 +209,43 @@ impl Voice {
         }
         (audio, aux)
     }
+}
+
+impl Stressed for Voice {
+    fn controls(&self) -> Vec<ControlMeta> {
+        self.controls.clone()
+    }
+
+    fn set(&mut self, key: &str, value: f32) {
+        Voice::set(self, key, value);
+    }
+
+    fn input(&mut self, port: usize) -> &mut [f32] {
+        self.input_block(port)
+    }
+
+    fn process(&mut self, frames: usize) {
+        Voice::process(self, frames);
+    }
+
+    fn outputs(&self, frames: usize) -> Vec<(&'static str, &[f32])> {
+        vec![("audio", self.audio(frames)), ("aux", self.aux(frames))]
+    }
+}
+
+/// Every input of `v` over its full range, `trigger` driven as given or left
+/// unpatched, and all of them connected.
+pub fn full_range(v: &mut Voice, trigger: Option<Input>) -> Vec<(usize, Input)> {
+    let mut inputs = vec![
+        (v.frequency_in, Input::Audible),
+        (v.frequency_mod_in, Input::Between(-1.0, 1.0)),
+        (v.level_in, Input::Between(0.0, 1.0)),
+    ];
+    inputs.extend(trigger.map(|input| (v.trigger_in, input)));
+    for (port, _) in &inputs {
+        v.connect(*port);
+    }
+    inputs
 }
 
 pub fn seconds(s: f64) -> usize {

@@ -4,7 +4,10 @@
 mod macro_voice;
 
 pub use macro_voice::hann_peak_near as peak_near;
-pub use macro_voice::{cents, max_step, peak, seconds, voice, Voice, BLOCK, SRF};
+pub use macro_voice::{
+    assert_bounded, cents, full_range, max_step, peak, seconds, voice, Input, Stress, Voice, BLOCK,
+    SRF,
+};
 
 /// The fixed order in which the spec adds models.
 pub const MODEL_ORDER: [&str; 7] = [
