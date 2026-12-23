@@ -11,6 +11,8 @@
 //! changed.
 
 mod timed;
+#[cfg(test)]
+mod told_tests;
 
 use super::RenderEngine;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};

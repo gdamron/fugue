@@ -106,6 +106,33 @@ pub(super) fn scheduled(bpm: f32, fillers: usize, schedule: &str) -> String {
     )
 }
 
+/// A pad of `voices` voices, made by a development, playing an arpeggio.
+pub(super) fn pad(voices: usize) -> String {
+    let definition: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/voices/pad_voice.json"
+    ))
+    .unwrap();
+    serde_json::json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "pad", "definition": definition }],
+        "modules": [
+            { "id": "clock", "type": "clock", "config": { "bpm": 240.0 } },
+            { "id": "seq", "type": "step_sequencer", "config": {
+                "root_note": 48, "step_count": 4, "gate_length": 0.9,
+                "pattern": [{ "note": 0 }, { "note": 4 }, { "note": 7 }, { "note": 11 }] } },
+            { "id": "pad", "type": "pad", "config": { "voice_count": voices, "warmth": 900.0 } },
+            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+        ],
+        "connections": [
+            { "from": "clock", "from_port": "beat", "to": "seq", "to_port": "clock" },
+            { "from": "seq", "from_port": "frequency", "to": "pad", "to_port": "frequency" },
+            { "from": "seq", "from_port": "gate", "to": "pad", "to_port": "gate" },
+            { "from": "pad", "from_port": "audio", "to": "dac", "to_port": "audio" }
+        ]
+    })
+    .to_string()
+}
+
 /// A sine under a clock keeping bars at 480 BPM: a bar every 24,000
 /// samples.
 pub(super) const CLOCKED_SINE: &str = r#"{
