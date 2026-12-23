@@ -215,8 +215,7 @@ fn service_request(
     set_string(controller, module_id, "last_error", "");
     set_string(controller, module_id, "last_apply_error", "");
 
-    let limits = history_limits(config);
-    let packet = build_request_packet(module_id, config, controller, history, &limits)?;
+    let packet = build_request_packet(module_id, config, controller, history)?;
 
     set_string(controller, module_id, "status", "requesting");
     let backend = get_string(controller, module_id, "backend")
@@ -265,7 +264,7 @@ fn service_request(
         }
     });
     history.push(entry);
-    trim_history(history, &limits);
+    trim_history(history, &history_limits(config));
     set_string(
         controller,
         module_id,
