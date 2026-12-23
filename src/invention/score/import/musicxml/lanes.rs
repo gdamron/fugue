@@ -1,8 +1,8 @@
-//! A voice's notes to cells.
+//! A voice's notes to monophonic lanes of steps.
 
 use std::collections::BTreeMap;
 
-use super::{ConvertReport, BASE_NOTE};
+use super::{ConvertReport, Grid, BASE_NOTE};
 use crate::modules::{GraceChain, Step};
 use crate::music::Rat;
 
@@ -57,11 +57,10 @@ pub(super) fn merge_ties(mut events: Vec<NoteEvent>, report: &mut ConvertReport)
                 event.midi
             ));
         }
-        let idx = merged.len();
-        merged.push(event.clone());
         if event.tie_start {
-            open.insert(event.midi, idx);
+            open.insert(event.midi, merged.len());
         }
+        merged.push(event);
     }
     merged
 }
@@ -92,44 +91,31 @@ pub(super) fn assign_lanes(mut events: Vec<NoteEvent>) -> Vec<Vec<NoteEvent>> {
 /// Renders one lane's events onto the step grid.
 pub(super) fn emit_lane(
     events: &[NoteEvent],
-    grid: Rat,
-    steps_per_cell: usize,
+    grid: &Grid,
     label: &str,
 ) -> Result<Vec<Step>, String> {
-    let mut steps = vec![Step::rest(); steps_per_cell];
+    let mut steps = vec![Step::rest(); grid.steps];
     for event in events {
-        let start = event
-            .onset
-            .div_exact(grid)
-            .ok_or_else(|| format!("internal: {} onset off the rhythm grid", label))?
-            as usize;
-        let len = event
-            .duration
-            .div_exact(grid)
-            .ok_or_else(|| format!("internal: {} duration off the rhythm grid", label))?
-            as usize;
-        if len == 0 || start + len > steps_per_cell {
+        let start = grid.steps_in(event.onset)?;
+        let len = grid.steps_in(event.duration)?;
+        if len == 0 || start + len > grid.steps {
             return Err(format!(
                 "internal: {} event exceeds the piece length",
                 label
             ));
         }
-        let mut note = Step::note((event.midi - BASE_NOTE) as i8);
+        let mut note = Step::note(root_offset(event.midi));
         note.velocity = event.velocity;
-        if !event.grace.is_empty() {
-            // Chains longer than MAX_GRACE_NOTES were truncated (with a
-            // warning) before lane assignment.
-            let mut offsets: Vec<i8> = Vec::with_capacity(event.grace.len());
-            for &midi in &event.grace {
-                offsets.push((midi - BASE_NOTE) as i8);
-            }
-            note.grace = GraceChain::from_slice(&offsets)
-                .map_err(|err| format!("internal: {} grace chain: {}", label, err))?;
-        }
+        let grace: Vec<i8> = event.grace.iter().copied().map(root_offset).collect();
+        note.grace = GraceChain::from_slice(&grace)
+            .map_err(|err| format!("internal: {} grace chain: {}", label, err))?;
         steps[start] = note;
-        for step in steps.iter_mut().skip(start + 1).take(len - 1) {
-            *step = Step::held();
-        }
+        steps[start + 1..start + len].fill(Step::held());
     }
     Ok(steps)
+}
+
+/// A MIDI pitch as an offset from [`BASE_NOTE`], which every one fits.
+fn root_offset(midi: i64) -> i8 {
+    (midi - BASE_NOTE) as i8
 }

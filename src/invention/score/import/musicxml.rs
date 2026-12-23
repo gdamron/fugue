@@ -33,13 +33,14 @@ mod pedal;
 mod tempo;
 
 use crate::invention::score::{Score, SCORE_SCHEMA_V1};
-use crate::modules::{Step, MAX_GRACE_NOTES};
+use crate::invention::TimeSignature;
+use crate::modules::MAX_GRACE_NOTES;
 use crate::music::{note_value_name, Rat};
 
-use dynamics::{build_dynamic_curve, velocity_at};
-use lanes::{assign_lanes, emit_lane, merge_ties};
+use dynamics::{build_dynamic_curve, velocity_at, DynamicSegment};
+use lanes::{assign_lanes, emit_lane, merge_ties, NoteEvent};
 use metadata::extract_metadata;
-use part::convert_part;
+use part::{read_part, PartEvents};
 use pedal::build_pedal_lane;
 use tempo::build_tempo_map;
 
@@ -96,119 +97,54 @@ pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
     }
 
     let mut report = ConvertReport::default();
-    let mut parts = Vec::new();
-    for part in root.children().filter(|n| n.has_tag_name("part")) {
-        let id = part.attribute("id").unwrap_or("?").to_string();
-        parts.push(convert_part(part, id, &mut report)?);
-    }
+    let parts = root
+        .children()
+        .filter(|n| n.has_tag_name("part"))
+        .map(|part| read_part(part, &mut report))
+        .collect::<Result<Vec<_>, _>>()?;
     let first = parts.first().ok_or("MusicXML document has no parts")?;
     if first.capacities.is_empty() {
         return Err("MusicXML document has no measures".to_string());
     }
-    for other in &parts[1..] {
-        if other.capacities != first.capacities {
-            return Err(format!(
-                "parts '{}' and '{}' disagree on measure lengths",
-                first.id, other.id
-            ));
-        }
+    if let Some(other) = parts.iter().find(|p| p.capacities != first.capacities) {
+        return Err(format!(
+            "parts '{}' and '{}' disagree on measure lengths",
+            first.id, other.id
+        ));
     }
+
+    let grid = Grid::of(&parts)?;
     report.measures = first.capacities.len();
+    report.steps_per_cell = grid.steps;
+    report.rhythm_grid = note_value_name(grid.step);
 
-    // The grid is the GCD of every onset, duration, and measure length, so
-    // every event lands on an integer step index.
-    let mut grid: Option<Rat> = None;
-    let mut fold = |value: Rat| {
-        if !value.is_zero() {
-            grid = Some(match grid {
-                Some(current) => current.gcd(value),
-                None => value,
-            });
-        }
-    };
-    for capacity in &first.capacities {
-        fold(*capacity);
-    }
+    let mut cells = Vec::new();
     for part in &parts {
-        for events in part.voices.values() {
-            for event in events {
-                fold(event.onset);
-                fold(event.duration);
-            }
-        }
-    }
-    // Fold tempo-mark onsets in too, so every mark lands on an integer step
-    // (metric modulations sit on bar/beat boundaries, so in practice this
-    // never refines the grid; it only guarantees exactness).
-    for (onset, _) in &first.tempo_events {
-        fold(*onset);
-    }
-    let grid = grid.ok_or("MusicXML document has no notes")?;
-    let total: Rat = first
-        .capacities
-        .iter()
-        .fold(Rat::new(0, 1), |sum, c| sum + *c);
-    let steps_per_cell = total
-        .div_exact(grid)
-        .ok_or("internal: grid does not divide the piece length")?;
-    report.steps_per_cell = steps_per_cell as usize;
-    report.rhythm_grid = note_value_name(grid);
-
-    // Merge ties, split voices into lanes, and emit step cells.
-    let mut cells: Vec<Vec<Step>> = Vec::new();
-    let multi_part = parts.len() > 1;
-    for part in &parts {
-        // The part's dynamic curve; each merged note samples it at its onset
-        // (a tie chain keeps the level struck at its first note).
         let dynamics = build_dynamic_curve(&part.dynamic_events, &mut report);
-        for (key, events) in &part.voices {
-            let mut merged = merge_ties(events.clone(), &mut report);
-            for event in &mut merged {
-                event.velocity = velocity_at(&dynamics, event.onset);
-                if event.grace.len() > MAX_GRACE_NOTES {
-                    let excess = event.grace.len() - MAX_GRACE_NOTES;
-                    event.grace.truncate(MAX_GRACE_NOTES);
-                    report.grace_notes_skipped += excess;
-                    report.warnings.push(format!(
-                        "a chain of more than {} grace notes into pitch {} was truncated \
-                         ({} skipped)",
-                        MAX_GRACE_NOTES, event.midi, excess
-                    ));
-                }
-                report.grace_notes += event.grace.len();
-            }
-            let lanes = assign_lanes(merged);
-            let label = if multi_part {
-                format!("part {} voice {}", part.id, key.1)
+        for ((_, voice), events) in &part.voices {
+            let events = resolve_notes(events.clone(), &dynamics, &mut report);
+            let lanes = assign_lanes(events);
+            let label = if parts.len() > 1 {
+                format!("part {} voice {}", part.id, voice)
             } else {
-                format!("voice {}", key.1)
+                format!("voice {}", voice)
             };
-            report.lanes.push((label.clone(), lanes.len()));
-            for lane in lanes {
-                cells.push(emit_lane(&lane, grid, steps_per_cell as usize, &label)?);
+            for lane in &lanes {
+                cells.push(emit_lane(lane, &grid, &label)?);
             }
+            report.lanes.push((label, lanes.len()));
         }
     }
 
-    // Compile each part's pedal events into a gate lane on the same grid.
-    let mut pedal: Vec<Vec<Step>> = Vec::new();
-    for part in &parts {
-        if part.pedal_events.is_empty() {
-            continue;
-        }
-        pedal.push(build_pedal_lane(
-            &part.pedal_events,
-            grid,
-            steps_per_cell as usize,
-            &part.id,
-            &mut report,
-        )?);
+    let mut pedal = Vec::new();
+    for part in parts.iter().filter(|part| !part.pedal_events.is_empty()) {
+        let lane = build_pedal_lane(&part.pedal_events, &grid, &part.id, &mut report)?;
+        pedal.push(lane);
     }
     report.pedal_lanes = pedal.len();
 
-    // Compile positioned tempo marks (first part is authoritative, matching
-    // measure lengths) into an ordered tempo map on the step grid.
-    let (tempo, tempo_map) = build_tempo_map(&first.tempo_events, grid)?;
+    // The first part is authoritative for tempo, as for measure lengths.
+    let (tempo, tempo_map) = build_tempo_map(&first.tempo_events, &grid)?;
 
     let metadata = extract_metadata(root);
     let score = Score {
@@ -227,11 +163,89 @@ pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
     Ok((score, report))
 }
 
+/// The step grid every part is written on.
+struct Grid {
+    /// A step's length in quarter notes.
+    step: Rat,
+    /// Steps in the whole piece.
+    steps: usize,
+}
+
+impl Grid {
+    /// The coarsest grid on which everything in `parts` (whose measures
+    /// agree) falls on a step: the GCD of its times and lengths.
+    fn of(parts: &[PartEvents]) -> Result<Self, String> {
+        let first = &parts[0];
+        let notes = parts.iter().flat_map(|part| part.voices.values().flatten());
+        let step = (first.capacities.iter().copied())
+            .chain(notes.flat_map(|note| [note.onset, note.duration]))
+            .chain(first.tempo_events.iter().map(|(onset, _)| *onset))
+            .filter(|time| !time.is_zero())
+            .reduce(Rat::gcd)
+            .ok_or("MusicXML document has no notes")?;
+        let total = (first.capacities.iter()).fold(Rat::new(0, 1), |sum, c| sum + *c);
+        let mut grid = Self { step, steps: 0 };
+        grid.steps = grid.steps_in(total)?;
+        Ok(grid)
+    }
+
+    /// How many steps `time` spans.
+    fn steps_in(&self, time: Rat) -> Result<usize, String> {
+        let steps = time.div_exact(self.step);
+        steps.map(|steps| steps as usize).ok_or_else(|| {
+            let (num, den) = (time.num(), time.den());
+            format!("internal: {num}/{den} quarter notes is off the rhythm grid")
+        })
+    }
+}
+
+/// A voice's notes with their ties merged, each at its dynamic level (a tie
+/// chain keeps the one it was struck at) and with no more grace notes than a
+/// step holds.
+fn resolve_notes(
+    events: Vec<NoteEvent>,
+    dynamics: &[DynamicSegment],
+    report: &mut ConvertReport,
+) -> Vec<NoteEvent> {
+    let mut merged = merge_ties(events, report);
+    for event in &mut merged {
+        event.velocity = velocity_at(dynamics, event.onset);
+        if event.grace.len() > MAX_GRACE_NOTES {
+            let excess = event.grace.len() - MAX_GRACE_NOTES;
+            event.grace.truncate(MAX_GRACE_NOTES);
+            report.grace_notes_skipped += excess;
+            report.warnings.push(format!(
+                "a chain of more than {} grace notes into pitch {} was truncated \
+                 ({} skipped)",
+                MAX_GRACE_NOTES, event.midi, excess
+            ));
+        }
+        report.grace_notes += event.grace.len();
+    }
+    merged
+}
+
+/// The trimmed text of `node`'s first child element called `name`.
 fn child_text<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     node.children()
         .find(|n| n.has_tag_name(name))
         .and_then(|n| n.text())
         .map(str::trim)
+}
+
+/// Reads a `<time>` element; `None` unless both numbers are positive
+/// integers (an additive `3+2` is not read).
+fn read_time_signature(time: roxmltree::Node) -> Option<TimeSignature> {
+    let number = |name| {
+        child_text(time, name)?
+            .parse()
+            .ok()
+            .filter(|&n: &u32| n > 0)
+    };
+    Some(TimeSignature {
+        beats_per_measure: number("beats")?,
+        beat_unit: number("beat-type")?,
+    })
 }
 
 #[cfg(test)]

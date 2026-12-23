@@ -1,8 +1,27 @@
 //! Sustain-pedal marks to a gate lane.
 
-use super::ConvertReport;
+use super::{ConvertReport, Grid};
 use crate::modules::Step;
 use crate::music::Rat;
+
+/// A positioned sustain-pedal event scanned from a part, in document order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum PedalEvent {
+    /// `<pedal type="start">` — dampers up from this onset.
+    Down(Rat),
+    /// `<pedal type="stop">` — dampers back down at this onset.
+    Up(Rat),
+    /// `<pedal type="change">` — a retake: up and immediately down again.
+    Retake(Rat),
+}
+
+impl PedalEvent {
+    pub(super) fn onset(&self) -> Rat {
+        match self {
+            PedalEvent::Down(onset) | PedalEvent::Up(onset) | PedalEvent::Retake(onset) => *onset,
+        }
+    }
+}
 
 /// Compiles a part's pedal events into one gate lane on the step grid:
 /// pedal-down is a note-0 onset with `held` continuations for the span,
@@ -12,16 +31,15 @@ use crate::music::Rat;
 /// is ignored, and a span left open at the end holds to the final step.
 pub(super) fn build_pedal_lane(
     events: &[PedalEvent],
-    grid: Rat,
-    steps_per_cell: usize,
+    grid: &Grid,
     part: &str,
     report: &mut ConvertReport,
 ) -> Result<Vec<Step>, String> {
     let mut events = events.to_vec();
     // Stable: document order breaks ties at equal onsets.
-    events.sort_by_key(|event| event.onset());
+    events.sort_by_key(PedalEvent::onset);
 
-    let mut steps = vec![Step::rest(); steps_per_cell];
+    let mut steps = vec![Step::rest(); grid.steps];
     // Step index of the open pedal-down span, if any.
     let mut down_at: Option<usize> = None;
 
@@ -32,12 +50,7 @@ pub(super) fn build_pedal_lane(
     };
 
     for event in &events {
-        let at = event
-            .onset()
-            .div_exact(grid)
-            .ok_or_else(|| format!("internal: part {} pedal mark off the rhythm grid", part))?
-            as usize;
-        let at = at.min(steps_per_cell.saturating_sub(1));
+        let at = grid.steps_in(event.onset())?.min(grid.steps - 1);
 
         match event {
             PedalEvent::Down(_) => {
@@ -76,29 +89,10 @@ pub(super) fn build_pedal_lane(
 
     // A span left open holds to the end of the piece.
     if let Some(from) = down_at {
-        close_span(&mut steps, from, steps_per_cell);
+        close_span(&mut steps, from, grid.steps);
     }
 
     Ok(steps)
-}
-
-/// A positioned sustain-pedal event scanned from a part, in document order.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum PedalEvent {
-    /// `<pedal type="start">` — dampers up from this onset.
-    Down(Rat),
-    /// `<pedal type="stop">` — dampers back down at this onset.
-    Up(Rat),
-    /// `<pedal type="change">` — a retake: up and immediately down again.
-    Retake(Rat),
-}
-
-impl PedalEvent {
-    pub(super) fn onset(&self) -> Rat {
-        match self {
-            PedalEvent::Down(onset) | PedalEvent::Up(onset) | PedalEvent::Retake(onset) => *onset,
-        }
-    }
 }
 
 /// Scans a `<direction>` for `<pedal>` elements. `start`/`stop`/`change`

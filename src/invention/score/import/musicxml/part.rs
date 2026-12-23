@@ -2,19 +2,25 @@
 
 use std::collections::BTreeMap;
 
+use roxmltree::Node;
+
 use super::dynamics::{collect_dynamics, DynamicEvent};
 use super::lanes::NoteEvent;
 use super::pedal::{collect_pedal, PedalEvent};
 use super::tempo::{has_gradual_tempo_text, tempo_from};
-use super::{child_text, ConvertReport};
+use super::{child_text, read_time_signature, ConvertReport};
 use crate::invention::TimeSignature;
 use crate::music::{Note, Rat};
 
+/// `(numeric voice sort key, voice label)`, for a stable order.
+pub(super) type VoiceKey = (u32, String);
+
 /// One `<part>` reduced to per-voice note events plus measure lengths.
+#[derive(Default)]
 pub(super) struct PartEvents {
     pub(super) id: String,
-    /// Keyed by `(numeric voice sort key, voice label)` for stable ordering.
-    pub(super) voices: BTreeMap<(u32, String), Vec<NoteEvent>>,
+    pub(super) voices: BTreeMap<VoiceKey, Vec<NoteEvent>>,
+    /// The length of each measure, in quarter notes.
     pub(super) capacities: Vec<Rat>,
     /// Playback tempo marks as `(global onset in quarter notes, quarter-note
     /// BPM)`, in document order. Sourced from `<sound tempo>` elements, which
@@ -28,257 +34,247 @@ pub(super) struct PartEvents {
     pub(super) pedal_events: Vec<PedalEvent>,
 }
 
-pub(super) fn convert_part(
-    part: roxmltree::Node,
-    id: String,
-    report: &mut ConvertReport,
-) -> Result<PartEvents, String> {
-    let mut voices: BTreeMap<(u32, String), Vec<NoteEvent>> = BTreeMap::new();
-    // Grace notes awaiting the next pitched note in their voice.
-    let mut pending_graces: BTreeMap<(u32, String), Vec<i64>> = BTreeMap::new();
-    let mut capacities = Vec::new();
-    let mut tempo_events: Vec<(Rat, f32)> = Vec::new();
-    let mut dynamic_events: Vec<DynamicEvent> = Vec::new();
-    let mut pedal_events: Vec<PedalEvent> = Vec::new();
-    let mut divisions: i64 = 1;
-    let mut time_signature = TimeSignature::default();
-    let mut seen_time = false;
-    let mut measure_start = Rat::new(0, 1);
-
+/// Reads one part, its measures in order.
+pub(super) fn read_part(part: Node, report: &mut ConvertReport) -> Result<PartEvents, String> {
+    let start = Rat::new(0, 1);
+    let mut reader = PartReader {
+        events: PartEvents {
+            id: part.attribute("id").unwrap_or("?").to_string(),
+            ..PartEvents::default()
+        },
+        report,
+        pending_graces: BTreeMap::new(),
+        divisions: 1,
+        time_signature: None,
+        measure_start: start,
+        cursor: start,
+        high_water: start,
+        chord_onset: None,
+    };
     for measure in part.children().filter(|n| n.has_tag_name("measure")) {
         let number = measure.attribute("number").unwrap_or("?");
-        let mut cursor = Rat::new(0, 1);
-        let mut high_water = cursor;
-        // Onset of the most recent non-chord note, for `<chord/>` members.
-        let mut chord_onset: Option<Rat> = None;
+        reader
+            .measure(measure, number)
+            .map_err(|err| format!("measure {}: {}", number, err))?;
+    }
+    Ok(reader.finish())
+}
 
+/// What reading a part carries from element to element.
+struct PartReader<'r> {
+    events: PartEvents,
+    report: &'r mut ConvertReport,
+    /// Grace notes awaiting the next pitched note in their voice.
+    pending_graces: BTreeMap<VoiceKey, Vec<i64>>,
+    /// `<duration>` units in a quarter note.
+    divisions: i64,
+    /// `None` until the part gives one, which reads as 4/4.
+    time_signature: Option<TimeSignature>,
+    measure_start: Rat,
+    /// Where the next element falls in the measure.
+    cursor: Rat,
+    /// How far into the measure its content reaches.
+    high_water: Rat,
+    /// Onset of the most recent non-chord note, for `<chord/>` members.
+    chord_onset: Option<Rat>,
+}
+
+impl PartReader<'_> {
+    fn measure(&mut self, measure: Node, number: &str) -> Result<(), String> {
+        self.cursor = Rat::new(0, 1);
+        self.high_water = self.cursor;
+        self.chord_onset = None;
         for element in measure.children().filter(|n| n.is_element()) {
             match element.tag_name().name() {
-                "attributes" => {
-                    if let Some(text) = child_text(element, "divisions") {
-                        divisions = text.parse::<i64>().map_err(|_| {
-                            format!("measure {}: invalid <divisions> '{}'", number, text)
-                        })?;
-                        if divisions <= 0 {
-                            return Err(format!(
-                                "measure {}: <divisions> must be positive",
-                                number
-                            ));
-                        }
-                    }
-                    if let Some(time) = element.children().find(|n| n.has_tag_name("time")) {
-                        if let (Some(beats), Some(unit)) =
-                            (child_text(time, "beats"), child_text(time, "beat-type"))
-                        {
-                            if let (Ok(beats), Ok(unit)) =
-                                (beats.parse::<u32>(), unit.parse::<u32>())
-                            {
-                                if beats > 0 && unit > 0 {
-                                    let next = TimeSignature {
-                                        beats_per_measure: beats,
-                                        beat_unit: unit,
-                                    };
-                                    if seen_time && next != time_signature {
-                                        report.warnings.push(format!(
-                                            "time signature changes to {}/{} at measure {}; \
-                                             fugue.score.v1 metadata records only the initial \
-                                             one (measure lengths on the grid stay exact)",
-                                            beats, unit, number
-                                        ));
-                                    }
-                                    seen_time = true;
-                                    time_signature = next;
-                                }
-                            }
-                        }
-                    }
+                "attributes" => self.attributes(element, number)?,
+                "backup" => {
+                    let duration = self.duration(element)?;
+                    self.move_cursor(self.cursor - duration)?;
                 }
-                "backup" | "forward" => {
-                    let duration = required_duration(element, number, divisions)?;
-                    cursor = if element.has_tag_name("backup") {
-                        cursor - duration
-                    } else {
-                        cursor + duration
-                    };
-                    if cursor.is_negative() {
-                        return Err(format!(
-                            "measure {}: <backup> moved the cursor before the barline",
-                            number
-                        ));
-                    }
-                    high_water = high_water.max(cursor);
+                "forward" => {
+                    let duration = self.duration(element)?;
+                    self.move_cursor(self.cursor + duration)?;
                 }
-                "note" => {
-                    let voice = element
-                        .children()
-                        .find(|n| n.has_tag_name("voice"))
-                        .and_then(|n| n.text())
-                        .unwrap_or("1")
-                        .trim()
-                        .to_string();
-                    let sort = voice.parse::<u32>().unwrap_or(u32::MAX);
-
-                    if element.children().any(|n| n.has_tag_name("cue")) {
-                        report.grace_notes_skipped += 1;
-                        continue;
-                    }
-                    if element.children().any(|n| n.has_tag_name("grace")) {
-                        // A grace occupies no grid time; hold its pitch until
-                        // the next pitched note in this voice consumes it.
-                        match note_midi(element, number)? {
-                            Some(midi) => {
-                                pending_graces.entry((sort, voice)).or_default().push(midi)
-                            }
-                            None => report.grace_notes_skipped += 1,
-                        }
-                        continue;
-                    }
-                    let duration = required_duration(element, number, divisions)?;
-                    let is_chord = element.children().any(|n| n.has_tag_name("chord"));
-                    let onset = if is_chord {
-                        chord_onset.ok_or_else(|| {
-                            format!("measure {}: <chord/> note without a preceding note", number)
-                        })?
-                    } else {
-                        cursor
-                    };
-
-                    if let Some(midi) = note_midi(element, number)? {
-                        let (tie_start, tie_stop) = tie_flags(element);
-                        let grace = pending_graces
-                            .remove(&(sort, voice.clone()))
-                            .unwrap_or_default();
-                        voices.entry((sort, voice)).or_default().push(NoteEvent {
-                            onset: measure_start + onset,
-                            duration,
-                            midi,
-                            tie_start,
-                            tie_stop,
-                            velocity: None,
-                            grace,
-                        });
-                    } else if let Some(orphans) = pending_graces.remove(&(sort, voice)) {
-                        // A rest interrupts the voice before the graces could
-                        // resolve into a principal note.
-                        report.grace_notes_skipped += orphans.len();
-                        report.warnings.push(format!(
-                            "measure {}: {} grace note(s) precede a rest and could not attach \
-                             to a principal note; skipped",
-                            number,
-                            orphans.len()
-                        ));
-                    }
-
-                    if !is_chord {
-                        chord_onset = Some(cursor);
-                        cursor = cursor + duration;
-                        high_water = high_water.max(cursor);
-                    }
-                }
-                "direction" | "sound" => {
-                    // Tempo marks apply at the current time position.
-                    if let Some(bpm) = tempo_from(element) {
-                        tempo_events.push((measure_start + cursor, bpm));
-                    }
-                    collect_dynamics(
-                        element,
-                        measure_start + cursor,
-                        number,
-                        &mut dynamic_events,
-                        report,
-                    );
-                    collect_pedal(
-                        element,
-                        measure_start + cursor,
-                        number,
-                        &mut pedal_events,
-                        report,
-                    );
-                    // A gradual change (rit./accel.) is a text direction with
-                    // no target tempo, so it cannot be encoded faithfully.
-                    if has_gradual_tempo_text(element) {
-                        report.warnings.push(format!(
-                            "measure {}: a gradual tempo change (rit./accel.) is notated as text \
-                             with no target tempo; it is not encoded in the tempo_map — realize \
-                             it as a tempo_map ramp_steps glide or an invention interpretation",
-                            number
-                        ));
-                    }
-                }
+                "note" => self.note(element, number)?,
+                "direction" | "sound" => self.direction(element, number),
                 _ => {}
             }
         }
+        self.end_measure(measure.attribute("implicit") == Some("yes"))
+    }
 
-        // Nominal measure length comes from the time signature; pickup
-        // (implicit) measures are as long as their content.
-        let nominal = Rat::new(
-            i64::from(time_signature.beats_per_measure) * 4,
-            i64::from(time_signature.beat_unit),
-        );
-        let capacity = if measure.attribute("implicit") == Some("yes") {
-            high_water
-        } else {
-            nominal
+    fn attributes(&mut self, element: Node, number: &str) -> Result<(), String> {
+        if let Some(text) = child_text(element, "divisions") {
+            self.divisions = text
+                .parse::<i64>()
+                .map_err(|_| format!("invalid <divisions> '{}'", text))?;
+            if self.divisions <= 0 {
+                return Err("<divisions> must be positive".to_string());
+            }
+        }
+        let time = element.children().find(|n| n.has_tag_name("time"));
+        let Some(next) = time.and_then(read_time_signature) else {
+            return Ok(());
         };
-        if high_water > capacity {
+        if self.time_signature.is_some_and(|current| current != next) {
+            self.report.warnings.push(format!(
+                "time signature changes to {}/{} at measure {}; \
+                 fugue.score.v1 metadata records only the initial \
+                 one (measure lengths on the grid stay exact)",
+                next.beats_per_measure, next.beat_unit, number
+            ));
+        }
+        self.time_signature = Some(next);
+        Ok(())
+    }
+
+    fn move_cursor(&mut self, to: Rat) -> Result<(), String> {
+        if to.is_negative() {
+            return Err("<backup> moved the cursor before the barline".to_string());
+        }
+        self.cursor = to;
+        self.high_water = self.high_water.max(to);
+        Ok(())
+    }
+
+    fn note(&mut self, element: Node, number: &str) -> Result<(), String> {
+        let has = |name: &str| element.children().any(|n| n.has_tag_name(name));
+        let label = child_text(element, "voice").unwrap_or("1");
+        let voice: VoiceKey = (label.parse().unwrap_or(u32::MAX), label.to_string());
+
+        if has("cue") {
+            self.report.grace_notes_skipped += 1;
+            return Ok(());
+        }
+        if has("grace") {
+            // A grace occupies no grid time; hold its pitch until the next
+            // pitched note in this voice consumes it.
+            match note_midi(element)? {
+                Some(midi) => self.pending_graces.entry(voice).or_default().push(midi),
+                None => self.report.grace_notes_skipped += 1,
+            }
+            return Ok(());
+        }
+        let duration = self.duration(element)?;
+        let is_chord = has("chord");
+        let onset = if is_chord {
+            self.chord_onset
+                .ok_or("<chord/> note without a preceding note")?
+        } else {
+            self.cursor
+        };
+
+        let pitch = note_midi(element)?;
+        let grace = self.pending_graces.remove(&voice).unwrap_or_default();
+        if let Some(midi) = pitch {
+            let (tie_start, tie_stop) = tie_flags(element);
+            let events = self.events.voices.entry(voice).or_default();
+            events.push(NoteEvent {
+                onset: self.measure_start + onset,
+                duration,
+                midi,
+                tie_start,
+                tie_stop,
+                velocity: None,
+                grace,
+            });
+        } else if !grace.is_empty() {
+            // A rest interrupts the voice before the graces could resolve
+            // into a principal note.
+            self.report.grace_notes_skipped += grace.len();
+            self.report.warnings.push(format!(
+                "measure {}: {} grace note(s) precede a rest and could not attach \
+                 to a principal note; skipped",
+                number,
+                grace.len()
+            ));
+        }
+
+        if !is_chord {
+            self.chord_onset = Some(self.cursor);
+            self.move_cursor(self.cursor + duration)?;
+        }
+        Ok(())
+    }
+
+    /// Marks apply at the current time position.
+    fn direction(&mut self, element: Node, number: &str) {
+        let onset = self.measure_start + self.cursor;
+        let (events, report) = (&mut self.events, &mut *self.report);
+        if let Some(bpm) = tempo_from(element) {
+            events.tempo_events.push((onset, bpm));
+        }
+        collect_dynamics(element, onset, number, &mut events.dynamic_events, report);
+        collect_pedal(element, onset, number, &mut events.pedal_events, report);
+        // A gradual change (rit./accel.) is a text direction with no target
+        // tempo, so it cannot be encoded faithfully.
+        if has_gradual_tempo_text(element) {
+            report.warnings.push(format!(
+                "measure {}: a gradual tempo change (rit./accel.) is notated as text \
+                 with no target tempo; it is not encoded in the tempo_map — realize \
+                 it as a tempo_map ramp_steps glide or an invention interpretation",
+                number
+            ));
+        }
+    }
+
+    /// The length of a measure comes from the time signature, but a pickup
+    /// (`implicit`) is as long as its content.
+    fn end_measure(&mut self, implicit: bool) -> Result<(), String> {
+        let signature = self.time_signature.unwrap_or_default();
+        let capacity = if implicit {
+            self.high_water
+        } else {
+            Rat::new(
+                i64::from(signature.beats_per_measure) * 4,
+                i64::from(signature.beat_unit),
+            )
+        };
+        if self.high_water > capacity {
             return Err(format!(
-                "measure {}: content is longer than the {}/{} time signature allows",
-                number, time_signature.beats_per_measure, time_signature.beat_unit
+                "content is longer than the {}/{} time signature allows",
+                signature.beats_per_measure, signature.beat_unit
             ));
         }
         if !capacity.is_positive() {
-            return Err(format!("measure {}: empty implicit measure", number));
+            return Err("empty implicit measure".to_string());
         }
-        measure_start = measure_start + capacity;
-        capacities.push(capacity);
+        self.measure_start = self.measure_start + capacity;
+        self.events.capacities.push(capacity);
+        Ok(())
     }
 
-    for ((_, voice), orphans) in pending_graces {
-        report.grace_notes_skipped += orphans.len();
-        report.warnings.push(format!(
-            "{} grace note(s) at the end of voice {} have no principal note to attach to; \
-             skipped",
-            orphans.len(),
-            voice
-        ));
+    fn duration(&self, element: Node) -> Result<Rat, String> {
+        let text = child_text(element, "duration")
+            .ok_or_else(|| format!("<{}> is missing <duration>", element.tag_name().name()))?;
+        let value = text
+            .parse::<i64>()
+            .map_err(|_| format!("invalid <duration> '{}'", text))?;
+        if value < 0 {
+            return Err("negative <duration>".to_string());
+        }
+        Ok(Rat::new(value, self.divisions))
     }
 
-    Ok(PartEvents {
-        id,
-        voices,
-        capacities,
-        tempo_events,
-        dynamic_events,
-        pedal_events,
-    })
-}
-
-fn required_duration(
-    element: roxmltree::Node,
-    measure: &str,
-    divisions: i64,
-) -> Result<Rat, String> {
-    let text = child_text(element, "duration").ok_or_else(|| {
-        format!(
-            "measure {}: <{}> is missing <duration>",
-            measure,
-            element.tag_name().name()
-        )
-    })?;
-    let value = text
-        .parse::<i64>()
-        .map_err(|_| format!("measure {}: invalid <duration> '{}'", measure, text))?;
-    if value < 0 {
-        return Err(format!("measure {}: negative <duration>", measure));
+    fn finish(self) -> PartEvents {
+        for ((_, voice), orphans) in self.pending_graces {
+            self.report.grace_notes_skipped += orphans.len();
+            self.report.warnings.push(format!(
+                "{} grace note(s) at the end of voice {} have no principal note to attach to; \
+                 skipped",
+                orphans.len(),
+                voice
+            ));
+        }
+        self.events
     }
-    Ok(Rat::new(value, divisions))
 }
 
 /// MIDI note number for a pitched note; `None` for rests and unpitched notes.
 ///
 /// The XML extraction and error context live here; the spelled-pitch → MIDI
 /// mapping itself is [`Note::from_spelling`] in `crate::music`.
-fn note_midi(element: roxmltree::Node, measure: &str) -> Result<Option<i64>, String> {
+fn note_midi(element: Node) -> Result<Option<i64>, String> {
     if element.children().any(|n| n.has_tag_name("rest")) {
         return Ok(None);
     }
@@ -286,39 +282,36 @@ fn note_midi(element: roxmltree::Node, measure: &str) -> Result<Option<i64>, Str
         // `<unpitched>` percussion and similar carry no pitch to transcribe.
         return Ok(None);
     };
-    let step = child_text(pitch, "step")
-        .ok_or_else(|| format!("measure {}: <pitch> missing <step>", measure))?;
+    let step = child_text(pitch, "step").ok_or_else(|| "<pitch> missing <step>".to_string())?;
     let step = match step.chars().next() {
         Some(letter) if step.len() == 1 => letter,
-        _ => return Err(format!("measure {}: invalid <step> '{}'", measure, step)),
+        _ => return Err(format!("invalid <step> '{}'", step)),
     };
     let alter = child_text(pitch, "alter")
         .map(|t| {
             t.parse::<f32>()
-                .map_err(|_| format!("measure {}: invalid <alter> '{}'", measure, t))
+                .map_err(|_| format!("invalid <alter> '{}'", t))
         })
         .transpose()?
         .unwrap_or(0.0);
     if alter.fract() != 0.0 {
-        return Err(format!(
-            "measure {}: microtonal <alter> {} is not representable",
-            measure, alter
-        ));
+        return Err(format!("microtonal <alter> {} is not representable", alter));
     }
     let octave = child_text(pitch, "octave")
-        .ok_or_else(|| format!("measure {}: <pitch> missing <octave>", measure))?
+        .ok_or_else(|| "<pitch> missing <octave>".to_string())?
         .parse::<i32>()
-        .map_err(|_| format!("measure {}: invalid <octave>", measure))?;
+        .map_err(|_| "invalid <octave>".to_string())?;
     let note = Note::from_spelling(step, alter as i32, octave).ok_or_else(|| {
         format!(
-            "measure {}: '{}' (alter {}, octave {}) is not a MIDI pitch",
-            measure, step, alter, octave
+            "'{}' (alter {}, octave {}) is not a MIDI pitch",
+            step, alter, octave
         )
     })?;
     Ok(Some(i64::from(note.midi_note)))
 }
 
-fn tie_flags(element: roxmltree::Node) -> (bool, bool) {
+/// Whether a note starts a tie, and whether it ends one.
+fn tie_flags(element: Node) -> (bool, bool) {
     let mut start = false;
     let mut stop = false;
     for tie in element.children().filter(|n| n.has_tag_name("tie")) {
