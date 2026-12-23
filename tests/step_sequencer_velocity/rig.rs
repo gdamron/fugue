@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 #[path = "../step_sequencer_support/mod.rs"]
 mod support;
 
+pub use support::offline::RATE;
 pub use support::*;
 
 /// Values written through the device clamp: 1.0 reads back a hair below.

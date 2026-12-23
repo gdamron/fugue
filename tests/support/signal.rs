@@ -58,6 +58,18 @@ pub fn max_step(x: &[f32]) -> f32 {
     largest(x.windows(2).map(|w| (w[1] - w[0]).abs()))
 }
 
+/// Panics at the first sample where `a` and `b` are not the same bits.
+pub fn assert_identical(a: &[f32], b: &[f32], label: &str) {
+    assert_eq!(a.len(), b.len(), "{label}: length mismatch");
+    let differs = |(x, y): (&f32, &f32)| x.to_bits() != y.to_bits();
+    if let Some(i) = a.iter().zip(b).position(differs) {
+        panic!(
+            "{label}: first difference at sample {i} ({} vs {})",
+            a[i], b[i]
+        );
+    }
+}
+
 /// The largest difference between two signals at one sample.
 pub fn max_diff(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "signals of one length");

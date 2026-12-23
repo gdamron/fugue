@@ -10,8 +10,15 @@ pub const RATE: u32 = 48_000;
 
 /// Loads `doc` into a fresh engine.
 pub fn engine(doc: &Value) -> RenderEngine {
+    engine_from(&doc.to_string(), None)
+}
+
+/// Loads the document `json` into a fresh engine, its random sources seeded
+/// with `seed`.
+pub fn engine_from(json: &str, seed: Option<u64>) -> RenderEngine {
     let mut engine = RenderEngine::new(RATE);
-    (engine.load_json(&doc.to_string())).unwrap_or_else(|e| panic!("loads offline: {e}\n{doc:#}"));
+    engine.set_seed(seed);
+    (engine.load_json(json)).unwrap_or_else(|e| panic!("loads offline: {e}\n{json}"));
     engine
 }
 
@@ -20,6 +27,11 @@ pub fn interleaved(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; frames * 2];
     engine.render_interleaved(&mut out).expect("renders");
     out
+}
+
+/// Renders `frames` frames of the left channel.
+pub fn left(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
+    render(engine, frames).0
 }
 
 /// Renders `frames` frames, as (left, right).
