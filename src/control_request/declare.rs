@@ -405,6 +405,12 @@ impl ControlTable {
         self.0.iter().map(|decl| usize::from(decl.count)).sum()
     }
 
+    /// Every index's default, in index order: where a module's cells start
+    /// before it applies its own values.
+    pub(crate) fn defaults(&self) -> impl Iterator<Item = RtValue> + '_ {
+        (self.0.iter()).flat_map(|decl| std::iter::repeat_n(decl.default, usize::from(decl.count)))
+    }
+
     /// The declaration behind `index`, and the position within it.
     pub(crate) fn decl(&self, index: ControlIndex) -> Option<(&ControlDecl, u16)> {
         let mut first = 0usize;

@@ -125,7 +125,7 @@ impl ControlSchedulerControls {
     /// Creates controls holding an unresolved schedule. Resolution happens
     /// when the runtime attaches the scheduler (see [`Self::attach`]).
     pub(crate) fn new(spec: Vec<ScheduleEntry>) -> Self {
-        let cells = Arc::new(ControlCells::new(DECLS.iter().map(|decl| decl.default)));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self {
             declared: Arc::new(DeclaredSurface::new(TABLE.clone(), cells.clone())),
             cells,

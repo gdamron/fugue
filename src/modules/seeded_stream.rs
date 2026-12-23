@@ -4,10 +4,27 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde_json::Value;
 
+use crate::control_request::{ControlDecl, DeclKind, RtValue};
 use crate::module_config::{ConfigError, ConfigKey, ConfigReader};
 
 /// What a `seed` control holds, or is written, for no seed.
 pub(crate) const UNSEEDED: f32 = -1.0;
+
+/// The highest seed a control shows: an `f32` holds whole numbers exactly
+/// to 2^24.
+const SEED_LIMIT: f32 = 16_777_216.0;
+
+/// The `seed` control. It clamps only from below: the stream restarts from
+/// any number written.
+pub(crate) const fn seed_decl(description: &'static str) -> ControlDecl {
+    let kind = DeclKind::Number {
+        min: UNSEEDED,
+        max: SEED_LIMIT,
+    };
+    ControlDecl::new("seed", kind, RtValue::F32(UNSEEDED), description)
+        .clamped(UNSEEDED, f32::MAX)
+        .whole()
+}
 
 /// The seed `reader`'s config sets at `key`; a saved write of [`UNSEEDED`]
 /// is none.

@@ -86,7 +86,7 @@ impl ModuleFactory for CellSequencerFactory {
         let bank = parse::configured_bank(config.get("cells"))
             .map_err(|error| error.refused_by(&reader))?;
 
-        let cells = Arc::new(ControlCells::new(table::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         if let Some(count) = reader.int::<usize>(&STEP_COUNT_KEY)? {
             cells.publish(STEP_COUNT, RtValue::I32(count.min(MAX_STEPS) as i32));

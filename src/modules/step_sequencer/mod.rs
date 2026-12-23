@@ -159,7 +159,7 @@ pub struct StepSequencer {
 impl StepSequencer {
     /// Creates a new step sequencer with the given sample rate.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_parts(sample_rate, cells, Shared::new(Vec::new()))
     }
 

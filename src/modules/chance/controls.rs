@@ -3,7 +3,7 @@
 //! takes effect from the next step.
 
 use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
-use crate::modules::seeded_stream::UNSEEDED;
+use crate::modules::seeded_stream::seed_decl;
 use crate::music::scales::{KEY_NAMES, KEY_SPELLINGS, SCALE_NAMES};
 
 pub(super) const MODE: ControlIndex = ControlIndex(0);
@@ -30,9 +30,6 @@ pub(super) const RATES: &[&str] = &["div4", "div3", "div2", "x1", "x2", "x3", "x
 
 /// The longest repetition loop, in steps.
 pub(super) const MAX_LOOP: usize = 16;
-
-/// The seed as a number: f32 controls hold integers exactly to 2^24.
-const SEED_LIMIT: f32 = 16_777_216.0;
 
 const fn unit(key: &'static str, default: f32, description: &'static str) -> ControlDecl {
     ControlDecl::new(
@@ -126,19 +123,11 @@ const DECLS: &[ControlDecl] = &[
     )
     .clamped(1.0, MAX_LOOP as f32)
     .whole(),
-    ControlDecl::new(
-        "seed",
-        DeclKind::Number {
-            min: UNSEEDED,
-            max: SEED_LIMIT,
-        },
-        RtValue::F32(UNSEEDED),
+    seed_decl(
         "RNG seed: same seed, same output; setting it restarts the stream. \
          -1 is no seed (entropy). Controls hold 24 bits of integer: set a \
          full 64-bit seed in config.",
-    )
-    .clamped(UNSEEDED, f32::MAX)
-    .whole(),
+    ),
     ControlDecl::new(
         "rate",
         DeclKind::Choice(RATES),
@@ -155,8 +144,3 @@ const DECLS: &[ControlDecl] = &[
 ];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
-
-/// The table's defaults, in index order.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}

@@ -167,12 +167,6 @@ const DECLS: &[ControlDecl] = &[
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 
-/// The table's defaults, in index order: where every cell sequencer's
-/// cells start before it applies its own values.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    (DECLS.iter()).flat_map(|decl| std::iter::repeat_n(decl.default, usize::from(decl.count)))
-}
-
 /// A bank of cells, as the sequencer keeps it.
 pub(super) type Bank = Vec<Vec<Step>>;
 

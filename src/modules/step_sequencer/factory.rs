@@ -103,7 +103,7 @@ impl ModuleFactory for StepSequencerFactory {
         let pattern = parse::configured_pattern(config.get("pattern"))
             .map_err(|error| error.refused_by(&reader))?;
 
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         if let Some(count) = reader.int::<usize>(&STEP_COUNT_KEY)? {
             let count = count.min(MAX_STEPS as usize) as i32;

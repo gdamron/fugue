@@ -158,7 +158,7 @@ pub struct CellSequencer {
 impl CellSequencer {
     /// Creates a sequencer with default settings and no cells.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(table::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_parts(sample_rate, cells, Shared::new(Vec::new()), 0)
     }
 

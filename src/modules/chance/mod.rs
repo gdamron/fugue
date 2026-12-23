@@ -97,7 +97,7 @@ impl ModuleFactory for ChanceFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let seed = seeded_stream::configured(&reader, &SEED_KEY)?;
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         // Keys that are no control are left to the registry, which refuses
         // them by name.
