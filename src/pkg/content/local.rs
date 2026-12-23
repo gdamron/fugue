@@ -425,11 +425,11 @@ mod used;
 use cache::Hashing;
 pub use catalog::ContentCatalog;
 use closure::{OnDemand, Source, Walk};
-pub(crate) use storage::package_read_guard;
 use storage::{
-    canonical, contained, directory, hash, hash_audio_asset, open_audio_asset, read_file,
-    read_lock, read_receipt, revision_of, workspace_refs,
+    canonical, contained, hash, hash_audio_asset, open_audio_asset, read_file, read_lock,
+    revision_of, workspace_refs,
 };
+pub(crate) use storage::{directory, package_read_guard, read_receipt};
 pub use storage::{receipt_path, ContentReceipt};
 
 fn err(code: &str, message: impl ToString) -> ContentError {

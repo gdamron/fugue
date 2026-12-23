@@ -9,7 +9,7 @@ use super::{
     PackageInfo, PackageList, PackageListQuery, PackageSource, MAX_PACKAGE_DIAGNOSTICS,
     MAX_PACKAGE_LIST_BYTES, MAX_PACKAGE_SUMMARY_BYTES, PACKAGE_SCHEMA_VERSION,
 };
-use crate::pkg::content::{receipt_path, ContentError, ContentReceipt, ContentRef};
+use crate::pkg::content::{directory, package_read_guard, read_receipt, ContentError, ContentRef};
 use crate::pkg::PackageKind;
 use crate::ModuleRegistry;
 
@@ -124,16 +124,19 @@ impl PackageInfo {
 fn scan(packages_dir: &Path) -> Result<(Vec<PackageInfo>, Vec<ContentError>)> {
     // Installs commit under the exclusive half of this lock, so the scan
     // never sees a package before its dependencies and receipt.
-    let _guard = shared_cache_lock(packages_dir)?;
+    let _guard =
+        package_read_guard(packages_dir).map_err(|e| unavailable(packages_dir, e.message))?;
     let mut entries = Vec::new();
     let mut diagnostics = Vec::new();
     let mut candidates = 0usize;
-    for id_dir in read_dir(packages_dir)? {
+    for id_dir in directory(packages_dir).map_err(|e| unavailable(packages_dir, e.message))? {
         let id = id_dir.file_name().to_string_lossy().into_owned();
         if id.starts_with('.') || !is_dir(&id_dir)? {
             continue;
         }
-        for version_dir in read_dir(&id_dir.path())? {
+        for version_dir in
+            directory(&id_dir.path()).map_err(|e| unavailable(&id_dir.path(), e.message))?
+        {
             let version = version_dir.file_name().to_string_lossy().into_owned();
             if semver::Version::parse(&version).is_err() || !is_dir(&version_dir)? {
                 continue;
@@ -224,44 +227,9 @@ fn document_keywords(id: &str, version: &str, dir: &Path, entry: &str) -> Result
 /// `bundled` when the install receipt says so; any other or missing receipt
 /// is an ordinary install.
 fn provenance(packages_dir: &Path, id: &str, version: &str) -> PackageSource {
-    std::fs::read(receipt_path(packages_dir, id, version))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<ContentReceipt>(&bytes).ok())
+    (read_receipt(packages_dir, id, version).ok().flatten())
         .filter(|receipt| receipt.bundled)
         .map_or(PackageSource::Installed, |_| PackageSource::Bundled)
-}
-
-/// The shared half of the cache's `.catalog.lock`, as the content catalog
-/// takes it. A missing cache needs no lock.
-fn shared_cache_lock(packages_dir: &Path) -> Result<Option<std::fs::File>> {
-    if !packages_dir
-        .try_exists()
-        .map_err(|e| unavailable(packages_dir, e))?
-    {
-        return Ok(None);
-    }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(packages_dir.join(".catalog.lock"))
-        .map_err(|e| unavailable(packages_dir, e))?;
-    fs2::FileExt::lock_shared(&lock).map_err(|e| unavailable(packages_dir, e))?;
-    Ok(Some(lock))
-}
-
-fn read_dir(path: &Path) -> Result<Vec<std::fs::DirEntry>> {
-    let entries = match std::fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(unavailable(path, e)),
-    };
-    let mut entries = entries
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|e| unavailable(path, e))?;
-    entries.sort_by_key(|entry| entry.file_name());
-    Ok(entries)
 }
 
 fn is_dir(entry: &std::fs::DirEntry) -> Result<bool> {
@@ -271,7 +239,7 @@ fn is_dir(entry: &std::fs::DirEntry) -> Result<bool> {
         .map_err(|e| unavailable(&entry.path(), e))
 }
 
-fn unavailable(path: &Path, e: std::io::Error) -> ContentError {
+fn unavailable(path: &Path, e: impl std::fmt::Display) -> ContentError {
     error(
         "catalog_unavailable",
         format!("cannot read package cache {}: {e}", path.display()),
