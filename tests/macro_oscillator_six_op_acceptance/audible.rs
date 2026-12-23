@@ -7,7 +7,7 @@ use super::rig::*;
 /// Assumption: rms over 0.5 s after 0.3 s of settling.
 #[test]
 fn every_patch_is_audible_while_droning() {
-    let floor = 10f32.powf(-50.0 / 20.0);
+    let floor = 10f64.powf(-50.0 / 20.0);
     for morph in [0.0f32, 0.5] {
         for patch in 0..32 {
             let mut v = drone(patch, &[("morph", morph)]);
@@ -31,7 +31,7 @@ fn every_patch_is_audible_while_droning() {
 /// edge falls mid-block, 200 ms in.
 #[test]
 fn triggered_patches_are_silent_until_a_rising_edge_and_then_sound() {
-    let silent = 10f32.powf(-80.0 / 20.0);
+    let silent = 10f64.powf(-80.0 / 20.0);
     let edge = seconds(0.2) + 11;
     for patch in 0..32 {
         let mut v = triggered(patch, &[]);

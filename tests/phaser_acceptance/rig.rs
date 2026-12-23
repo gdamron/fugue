@@ -8,7 +8,7 @@ mod signal;
 #[path = "../support/unit.rs"]
 mod unit;
 
-pub use signal::{max_step, noise, peak, rms, sine};
+pub use signal::{amplitude_db, max_step, noise, peak, rms, sine};
 pub use unit::{secs, Unit, SR};
 
 pub fn build(config: Value) -> Unit {
@@ -84,10 +84,6 @@ pub fn rms_diff(a: &[f32], b: &[f32]) -> f64 {
 
 pub fn mono_fold(l: &[f32], r: &[f32]) -> Vec<f32> {
     l.iter().zip(r).map(|(a, b)| (a + b) / 2.0).collect()
-}
-
-pub fn db(ratio: f64) -> f64 {
-    20.0 * ratio.log10()
 }
 
 pub fn assert_finite(x: &[f32], what: &str) {

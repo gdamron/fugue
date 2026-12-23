@@ -12,7 +12,7 @@ const WINDOWS_PER_SEGMENT: usize = 20;
 /// How long the output is held to the bound after the deadline.
 const HOLD: f64 = 2.0;
 /// Absolute slack on envelope comparisons (RMS), far below audibility.
-const SLACK: f32 = 1e-6;
+const SLACK: f64 = 1e-6;
 
 /// Strikes `r` (already queued with `strike` or `impulse`) and checks the
 /// decay: every sample of `audio`, `odd` and `even` is below -90 dBFS from
@@ -28,7 +28,7 @@ fn check_decay(mut r: Reso, model: &str, damping: f32, how: &str) {
     let deadline = seconds(f64::from(ring) + 1.0);
     let total = deadline + seconds(HOLD);
     let window = seconds(WINDOW);
-    let mut env: Vec<f32> = Vec::new();
+    let mut env: Vec<f64> = Vec::new();
     let mut acc: Vec<f32> = Vec::with_capacity(window);
     let mut frame = 0usize;
     let mut loudest = 0.0f32;
@@ -73,7 +73,7 @@ fn check_decay(mut r: Reso, model: &str, damping: f32, how: &str) {
         .0;
     for j in k + 1..env.len() {
         let from = j.saturating_sub(WINDOWS_PER_SEGMENT).max(k);
-        let trailing = env[from..j].iter().fold(0.0f32, |m, v| m.max(*v));
+        let trailing = env[from..j].iter().fold(0.0f64, |m, v| m.max(*v));
         assert!(
             env[j] <= 1.5 * trailing + SLACK,
             "{model} d={damping} ({how}): envelope grows at {:.2} s ({} vs trailing max {})",
@@ -82,9 +82,9 @@ fn check_decay(mut r: Reso, model: &str, damping: f32, how: &str) {
             trailing
         );
     }
-    let seg: Vec<f32> = env
+    let seg: Vec<f64> = env
         .chunks(WINDOWS_PER_SEGMENT)
-        .map(|c| c.iter().fold(0.0f32, |m, v| m.max(*v)))
+        .map(|c| c.iter().fold(0.0f64, |m, v| m.max(*v)))
         .collect();
     for (s, pair) in seg.windows(2).enumerate() {
         assert!(

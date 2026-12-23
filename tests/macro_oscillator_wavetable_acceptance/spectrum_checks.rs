@@ -28,7 +28,7 @@ pub fn harmonic_to_other_db(p: &[f64], f0: f64) -> f64 {
             off += v;
         }
     }
-    db(on / off.max(1e-300))
+    power_db(on / off.max(1e-300))
 }
 
 /// Criterion A5: "at a fundamental of 48000/23.5 Hz and 48000/11.5 Hz, at the

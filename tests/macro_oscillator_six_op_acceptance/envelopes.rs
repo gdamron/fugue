@@ -4,7 +4,7 @@ use super::rig::*;
 
 const EDGE: usize = 960;
 
-fn rms_over(x: &[f32], from: f64, to: f64) -> f32 {
+fn rms_over(x: &[f32], from: f64, to: f64) -> f64 {
     rms(&x[EDGE + seconds(from)..EDGE + seconds(to)])
 }
 

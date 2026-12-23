@@ -46,7 +46,7 @@ pub fn octave_bands_db(p: &[f64], n: usize) -> Vec<f64> {
                 .filter(|(b, _)| (lo..hi).contains(&(*b as f64 * bin_hz)))
                 .map(|(_, v)| v)
                 .sum();
-            db((band + 1e-18 * total) / total.max(1e-300))
+            power_db((band + 1e-18 * total) / total.max(1e-300))
         })
         .collect()
 }

@@ -11,7 +11,7 @@ mod signal;
 
 use document::conn;
 pub use offline::{engine, render, RATE as SR};
-pub use signal::{max_step, noise, peak, sine};
+pub use signal::{max_step, noise, peak, rms, sine};
 
 pub const BLOCK: usize = 64;
 
@@ -143,10 +143,6 @@ pub fn gates(len: usize, edges: impl IntoIterator<Item = usize>, high: usize) ->
         }
     }
     x
-}
-
-pub fn rms(x: &[f32]) -> f32 {
-    (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
 /// Longest run of samples with magnitude at most `eps`.
