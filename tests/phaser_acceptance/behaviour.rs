@@ -50,7 +50,7 @@ fn an_unpatched_right_input_copies_the_left() {
     let config = json!({ "depth": 1.0, "feedback": 0.4 });
     let (l1, r1) = build(config.clone()).run_mono(&x);
     let both = [("audio_left", &x[..]), ("audio_right", &x[..])];
-    let (l2, r2) = build(config).run_with(&both, &mut |_, _| {});
+    let (l2, r2) = build(config).run_stereo(&both, &mut |_, _| {});
     assert!(rms_diff(&l1, &l2) < 1e-6, "left");
     assert!(rms_diff(&r1, &r2) < 1e-6, "right");
 }
@@ -60,7 +60,7 @@ fn an_unpatched_right_input_copies_the_left() {
 fn a_patched_right_input_is_processed_separately_from_the_left() {
     let (a, b) = (sine(secs(1.0), 220.0, 0.5), sine(secs(1.0), 660.0, 0.5));
     let mut unit = build(json!({ "mix": 1.0, "depth": 0.0, "feedback": 0.0 }));
-    let (l, r) = unit.run_with(&[("audio_left", &a), ("audio_right", &b)], &mut |_, _| {});
+    let (l, r) = unit.run_stereo(&[("audio_left", &a), ("audio_right", &b)], &mut |_, _| {});
     let tail = secs(0.5);
     assert!(
         (rms(&l[tail..]) / rms(&a[tail..]) - 1.0).abs() < 0.01,

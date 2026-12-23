@@ -17,11 +17,11 @@ use super::*;
 const AMP: f64 = 0.5;
 const F: f64 = 220.0;
 
-fn steady_step(shape: &str, drive: f64) -> f32 {
-    let mut rig = Rig::new(json!({ "shape": shape, "drive": drive, "mix": 1.0, "level": 1.0 }));
+fn steady_step(shape: &str, amount: f64) -> f32 {
+    let mut rig = drive(json!({ "shape": shape, "drive": amount, "mix": 1.0, "level": 1.0 }));
     let s = sine(AMP, F);
-    rig.run(secs(0.5), &s);
-    max_step(&rig.run(secs(0.2), &s))
+    rig.play(secs(0.5), &s);
+    max_step(&rig.play(secs(0.2), &s))
 }
 
 fn bound(steps: impl IntoIterator<Item = f32>) -> f32 {
@@ -34,13 +34,12 @@ fn cycling_shapes_quickly_does_not_click() {
     let steady = SHAPES.iter().map(|s| steady_step(s, 0.75));
     let limit = bound(steady);
     let s = sine(AMP, F);
-    let mut rig = Rig::new(json!({ "shape": "soft", "drive": 0.75, "mix": 1.0 }));
+    let mut rig = drive(json!({ "shape": "soft", "drive": 0.75, "mix": 1.0 }));
     rig.block = 64;
-    rig.run(secs(0.3), &s);
-    let out = rig.run_with(secs(1.2), &s, &mut |t, m| {
+    rig.play(secs(0.3), &s);
+    let out = rig.play_with(secs(1.2), &s, &mut |t, m| {
         if t % secs(0.05) < 64 {
-            m.set_control("shape", ((t / secs(0.05)) % 6) as f32)
-                .unwrap();
+            m.set("shape", ((t / secs(0.05)) % 6) as f32);
         }
     });
     let step = max_step(&out);
@@ -54,15 +53,14 @@ fn sweeping_drive_live_does_not_click() {
     let s = sine(AMP, F);
     for shape in SHAPES {
         let limit = bound([0.0, 0.25, 0.5, 0.75, 1.0].map(|d| steady_step(shape, d)));
-        let mut rig = Rig::new(json!({ "shape": shape, "drive": 0.0, "mix": 1.0 }));
+        let mut rig = drive(json!({ "shape": shape, "drive": 0.0, "mix": 1.0 }));
         rig.block = 64;
-        rig.run(secs(0.5), &s);
+        rig.play(secs(0.5), &s);
         let sweep = secs(1.0);
         let t0 = rig.t;
-        let out = rig.run_with(2 * sweep, &s, &mut |t, m| {
+        let out = rig.play_with(2 * sweep, &s, &mut |t, m| {
             let p = (t - t0) as f32 / sweep as f32;
-            m.set_control("drive", if p < 1.0 { p } else { 2.0 - p })
-                .unwrap();
+            m.set("drive", if p < 1.0 { p } else { 2.0 - p });
         });
         let step = max_step(&out);
         assert!(step <= limit, "{shape} drive sweep: step {step} > {limit}");

@@ -4,9 +4,6 @@
 //! heard: echo positions, bit-exactness, steps (clicks), pitch glide,
 //! stability and live control writes.
 //!
-//! The `delay` type is built by name, so this suite compiles before the atom
-//! exists and fails at runtime until it does.
-//!
 //! Spec summary: delay in samples = `time` x sample rate (division `off`) or
 //! beats x 60 / bpm x sample rate; a whole number of samples is exact; the
 //! `bpm` input overrides the `bpm` control; internal feedback spaces repeats

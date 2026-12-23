@@ -29,7 +29,7 @@ fn render_clock(clk: &mut GraphModule, frames: usize) -> Vec<Vec<f32>> {
 fn existing_gate_outputs_keep_their_timing() {
     let out = render_clock(&mut clock(json!({ "bpm": 120.0 })), 1_200 * BLOCK);
     for (port, period) in [(0, 24_000), (3, 12_000), (4, 6_000), (2, 48_000)] {
-        let edges = rising_edges(&out[port], 0.5);
+        let edges = rises_past(&out[port], 0.5);
         assert!(edges.len() >= 3, "port {port} rises");
         // The first gate rises on the clock's first sample; later gates are
         // exactly one period apart.
@@ -58,7 +58,7 @@ fn bpm_output_follows_a_tempo_change_in_an_invention() {
             conn("scale", "audio", "dac", "audio_left")
         ]
     });
-    let mut engine = engine(doc);
+    let mut engine = engine(&doc);
     let (before, _) = render(&mut engine, 48_000);
     set(&engine, "tempo", "bpm", 140.0f32);
     let (after, _) = render(&mut engine, 48_000);
@@ -95,13 +95,13 @@ fn echoes_follow_a_clock_tempo_change_from_90_to_140_bpm() {
             conn("d", "audio", "dac", "audio_right")
         ]
     });
-    let mut engine = engine(doc);
+    let mut engine = engine(&doc);
     let (mut dry, mut wet) = render(&mut engine, 48_000);
     set(&engine, "tempo", "bpm", 140.0f32);
     let (l, r) = render(&mut engine, 72_000);
     dry.extend(l);
     wet.extend(r);
-    let (gates, echoes) = (rising_edges(&dry, 0.2), rising_edges(&wet, 0.2));
+    let (gates, echoes) = (rises_past(&dry, 0.2), rises_past(&wet, 0.2));
     assert_eq!(
         (gates.len(), echoes.len()),
         (2, 2),

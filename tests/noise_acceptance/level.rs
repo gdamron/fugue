@@ -10,10 +10,10 @@ use super::rig::*;
 #[test]
 fn intermediate_level_scales_between_silence_and_full() {
     let mut n = seeded(7);
-    n.run(seconds(0.1));
+    n.render(seconds(0.1));
     let (full_w, full_p) = n.render(seconds(2.0));
-    n.set_level(0.5);
-    n.run(seconds(0.1));
+    n.set("level", 0.5);
+    n.render(seconds(0.1));
     let (half_w, half_p) = n.render(seconds(2.0));
     assert!(
         rms(&half_w) > 0.01 && rms(&half_w) < 0.95 * rms(&full_w),
@@ -25,8 +25,8 @@ fn intermediate_level_scales_between_silence_and_full() {
         "pink {}",
         rms(&half_p)
     );
-    n.set_level(1.0);
-    n.run(seconds(0.1));
+    n.set("level", 1.0);
+    n.render(seconds(0.1));
     let (back_w, _) = n.render(seconds(2.0));
     assert!(
         (rms(&back_w) - 0.577).abs() <= 0.02,

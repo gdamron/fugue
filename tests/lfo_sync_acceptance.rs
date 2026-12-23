@@ -15,79 +15,48 @@
 //! Assumptions beyond the spec are marked "Assumption" on the test that makes
 //! them. Run with `cargo test --release --test lfo_sync_acceptance`.
 
-use fugue::{ControlValue, GraphModule, Module, ModuleRegistry, RenderEngine};
+use fugue::{ControlValue, RenderEngine};
 use serde_json::{json, Value};
 
 #[path = "support/signal.rs"]
 mod signal;
+#[path = "support/unit.rs"]
+mod unit;
 
-use signal::{max_step, peak};
+use signal::{max_step, peak, upward_crossings};
+use unit::{secs, Unit, SR};
 
-const SR: u32 = 48_000;
 const BLOCK: usize = 128;
 
-fn secs(s: f64) -> usize {
-    (s * f64::from(SR)).round() as usize
-}
-
-fn lfo(config: Value) -> GraphModule {
-    let built = ModuleRegistry::default().build("lfo", SR, &config);
-    built
-        .unwrap_or_else(|err| panic!("lfo builds with {config}: {err}"))
-        .module
+fn lfo(config: Value) -> Unit {
+    unit::build("lfo", config)
 }
 
 /// The `bipolar` output of an lfo rendered for `frames`. `bpm_in` patches the
 /// `bpm` input with a value per block start; `hook(frame, lfo)` runs before
 /// each block.
 fn render_with(
-    m: &mut GraphModule,
+    mut unit: Unit,
     frames: usize,
     bpm_in: Option<&dyn Fn(usize) -> f32>,
-    mut hook: impl FnMut(usize, &mut dyn Module),
+    mut hook: impl FnMut(usize, &mut Unit),
 ) -> Vec<f32> {
-    let out_port = m
-        .module()
-        .output_port_index("bipolar")
-        .expect("bipolar output");
-    let bpm_port = bpm_in.map(|_| m.module().input_port_index("bpm").expect("bpm input"));
-    if let Some(port) = bpm_port {
-        m.module_mut().set_input_connected(port, true);
-    }
-    let mut out = Vec::with_capacity(frames);
-    let mut t = 0;
-    while t < frames {
-        let n = BLOCK.min(frames - t);
-        hook(t, m.module_mut());
-        if let (Some(port), Some(f)) = (bpm_port, bpm_in) {
-            m.module_mut().input_block_mut(port)[..n].fill(f(t));
-        }
-        assert!(m.module_mut().process(n), "lfo stays active");
-        out.extend_from_slice(&m.module().output_block(out_port)[..n]);
-        t += n;
-    }
-    out
+    let bipolar = unit.output("bipolar");
+    let held = |t: usize| bpm_in.map_or(0.0, |bpm| bpm(t - t % BLOCK));
+    let patched = [("bpm", &held as &dyn Fn(usize) -> f32)];
+    let inputs = if bpm_in.is_some() { &patched[..] } else { &[] };
+    unit.run_with(frames, inputs, &mut hook)
+        .swap_remove(bipolar)
 }
 
 fn render(config: Value, frames: usize) -> Vec<f32> {
-    render_with(&mut lfo(config), frames, None, |_, _| {})
-}
-
-/// Fractional positions where `x` crosses zero upward.
-fn rising_zero_crossings(x: &[f32]) -> Vec<f64> {
-    let mut found = Vec::new();
-    for n in 1..x.len() {
-        if x[n - 1] < 0.0 && x[n] >= 0.0 {
-            found.push((n - 1) as f64 + f64::from(-x[n - 1]) / f64::from(x[n] - x[n - 1]));
-        }
-    }
-    found
+    render_with(lfo(config), frames, None, |_, _| {})
 }
 
 /// Asserts the sine in `x` has cycles of `period` samples (within one
 /// sample), at least `cycles` of them.
 fn assert_period(x: &[f32], period: f64, cycles: usize, what: &str) {
-    let crossings = rising_zero_crossings(x);
+    let crossings = upward_crossings(x, 0..x.len());
     assert!(
         crossings.len() > cycles,
         "{what}: only {} cycles",
@@ -165,7 +134,7 @@ fn an_unusable_bpm_input_falls_back_to_the_control() {
     for bad in [0.0f32, -50.0, f32::NAN, f32::INFINITY] {
         let config = sine_config(json!({ "division": "quarter_note", "bpm": 120.0 }));
         let tempo = move |_: usize| bad;
-        let x = render_with(&mut lfo(config), secs(3.0), Some(&tempo), |_, _| {});
+        let x = render_with(lfo(config), secs(3.0), Some(&tempo), |_, _| {});
         assert_period(&x[BLOCK..], 24_000.0, 2, &format!("bpm input {bad}"));
     }
 }
@@ -177,7 +146,7 @@ fn division_off_runs_at_rate_whatever_the_tempo() {
     assert_period(&render(config, secs(3.0)), 16_000.0, 3, "3 Hz");
     let tempo = |_: usize| 90.0;
     let x = render_with(
-        &mut lfo(sine_config(json!({ "rate": 3.0 }))),
+        lfo(sine_config(json!({ "rate": 3.0 }))),
         secs(3.0),
         Some(&tempo),
         |_, _| {},
@@ -208,10 +177,10 @@ fn a_phase_offset_shifts_the_waveform_by_that_many_cycles() {
 #[test]
 fn a_phase_change_glides_without_a_step_and_settles_on_the_shift() {
     let base = render(sine_config(json!({ "rate": 2.0 })), secs(3.0));
-    let mut m = lfo(sine_config(json!({ "rate": 2.0 })));
-    let x = render_with(&mut m, secs(3.0), None, |t, module| {
+    let m = lfo(sine_config(json!({ "rate": 2.0 })));
+    let x = render_with(m, secs(3.0), None, |t, lfo| {
         if t >= secs(1.0) && t < secs(1.0) + BLOCK {
-            module.set_control("phase", 0.5).expect("phase accepts 0.5");
+            lfo.set("phase", 0.5);
         }
     });
     // A half-cycle in 20 ms is at most ~28 Hz, 2*pi*28/48000 = 3.7e-3 a step.
@@ -231,13 +200,11 @@ fn a_phase_change_glides_without_a_step_and_settles_on_the_shift() {
 #[test]
 fn a_bpm_control_change_keeps_the_output_continuous() {
     let config = sine_config(json!({ "division": "quarter_note", "bpm": 60.0 }));
-    let mut m = lfo(config);
-    let x = render_with(&mut m, secs(4.0), None, |t, module| {
+    let m = lfo(config);
+    let x = render_with(m, secs(4.0), None, |t, lfo| {
         for (at, bpm) in [(secs(1.0), 240.0), (secs(2.0), 30.0), (secs(3.0), 1000.0)] {
             if t >= at && t < at + BLOCK {
-                module
-                    .set_control("bpm", bpm)
-                    .expect("bpm accepts the write");
+                lfo.set("bpm", bpm);
             }
         }
     });
@@ -261,7 +228,7 @@ fn a_bpm_input_change_keeps_the_output_continuous() {
         1 => 240.0,
         _ => 90.0,
     };
-    let x = render_with(&mut lfo(config), secs(8.0), Some(&tempo), |_, _| {});
+    let x = render_with(lfo(config), secs(8.0), Some(&tempo), |_, _| {});
     let top = peak(&x);
     assert!(
         max_step(&x) <= 1.05 * top * 2.0 * std::f32::consts::PI * 4.0 / SR as f32,
@@ -269,7 +236,7 @@ fn a_bpm_input_change_keeps_the_output_continuous() {
         max_step(&x)
     );
     // Cycles wholly inside a tempo segment have that segment's length.
-    let crossings = rising_zero_crossings(&x);
+    let crossings = upward_crossings(&x, 0..x.len());
     for (from, to, period) in [
         (0, secs(2.0), 24_000.0),
         (secs(2.0), secs(4.0), 12_000.0),

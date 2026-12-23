@@ -5,44 +5,22 @@ use fugue::ControlMeta;
 
 #[path = "../support/signal.rs"]
 mod signal;
+#[path = "../support/unit.rs"]
+mod unit;
 
-pub use signal::{fft, max_step};
+pub use signal::{fft, max_step, rises};
+use unit::Input;
+pub use unit::{Unit, SR};
 
-pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 
 /// The four outputs, `contour.0` to `contour.3`.
 pub type Out = [Vec<f32>; 4];
 
-pub struct Contour {
-    pub module: GraphModule,
-    pub controls: Vec<ControlMeta>,
-    /// Frames per `process` call.
-    pub block: usize,
-    outs: [usize; 4],
-    pos: usize,
-}
-
-pub fn contour(config: Value) -> Contour {
-    let module = ModuleRegistry::default()
-        .build("contour", SR, &config)
-        .unwrap_or_else(|err| panic!("contour builds with {config}: {err}"))
-        .module;
-    let m = module.module();
-    let outs = ["contour.0", "contour.1", "contour.2", "contour.3"].map(|name| {
-        m.outputs()
-            .iter()
-            .position(|p| *p == name)
-            .unwrap_or_else(|| panic!("output {name} missing, have {:?}", m.outputs()))
-    });
-    let controls = m.controls();
-    Contour {
-        module,
-        controls,
-        block: 256,
-        outs,
-        pos: 0,
-    }
+pub fn contour(config: Value) -> Unit {
+    let mut unit = unit::build("contour", config);
+    unit.block = 256;
+    unit
 }
 
 /// Position of option `name` in choice control `key`.
@@ -59,52 +37,24 @@ pub fn option_position(controls: &[ControlMeta], key: &str, name: &str) -> f32 {
         .unwrap_or_else(|| panic!("{key} has option {name}, has {o:?}")) as f32
 }
 
-impl Contour {
-    pub fn set(&mut self, key: &str, value: f32) {
-        self.module
-            .module_mut()
-            .set_control(key, value)
-            .unwrap_or_else(|err| panic!("{key} accepts {value}: {err}"));
-    }
-
+impl Unit {
     pub fn choose(&mut self, key: &str, name: &str) {
-        let position = option_position(&self.controls, key, name);
+        let position = option_position(&self.m().controls(), key, name);
         self.set(key, position);
     }
 
     /// Renders `frames` frames, feeding each named input from `inputs` at the
     /// module's running sample position (so signals span several calls).
     pub fn render(&mut self, frames: usize, inputs: &[(&str, &[f32])]) -> Out {
-        let m = self.module.module_mut();
-        let ports: Vec<(usize, &[f32])> = inputs
-            .iter()
-            .map(|(name, signal)| {
-                let port = m
-                    .inputs()
-                    .iter()
-                    .position(|p| p == name)
-                    .unwrap_or_else(|| panic!("input {name} missing, have {:?}", m.inputs()));
-                (port, *signal)
-            })
+        let signals: Vec<_> = (inputs.iter())
+            .map(|&(name, x)| (name, move |t: usize| x[t]))
             .collect();
-        for (port, _) in &ports {
-            m.set_input_connected(*port, true);
-        }
-        let mut out: Out = Default::default();
-        let mut left = frames;
-        while left > 0 {
-            let n = left.min(self.block);
-            for (port, signal) in &ports {
-                m.input_block_mut(*port)[..n].copy_from_slice(&signal[self.pos..self.pos + n]);
-            }
-            assert!(m.process(n), "contour stays active");
-            for (k, channel) in out.iter_mut().enumerate() {
-                channel.extend_from_slice(&m.output_block(self.outs[k])[..n]);
-            }
-            self.pos += n;
-            left -= n;
-        }
-        out
+        let inputs: Vec<Input> = (signals.iter())
+            .map(|(name, signal)| (*name, signal as &dyn Fn(usize) -> f32))
+            .collect();
+        let outs = ["contour.0", "contour.1", "contour.2", "contour.3"].map(|n| self.output(n));
+        let mut played = self.run(frames, &inputs);
+        outs.map(|port| std::mem::take(&mut played[port]))
     }
 }
 
@@ -133,19 +83,6 @@ pub fn gate(len: usize, from: usize, to: usize) -> Vec<f32> {
 /// Gates `width` samples long every `period` samples, the first at sample 0.
 pub fn pulse_train(len: usize, period: usize, width: usize) -> Vec<f32> {
     (0..len).map(|i| f32::from(i % period < width)).collect()
-}
-
-/// Indices where `x` rises through 0.5 (from a start of 0).
-pub fn rising(x: &[f32]) -> Vec<usize> {
-    let mut prev = 0.0;
-    let mut edges = Vec::new();
-    for (i, v) in x.iter().enumerate() {
-        if *v > 0.5 && prev <= 0.5 {
-            edges.push(i);
-        }
-        prev = *v;
-    }
-    edges
 }
 
 /// Indices (>= 1) where a ramp restarts: a local minimum after a fall.

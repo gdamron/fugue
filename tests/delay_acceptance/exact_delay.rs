@@ -7,7 +7,9 @@ use super::*;
 
 fn assert_delayed_by(n: usize, time: f32, block: usize) {
     let input = noise(n + 6000, 0.75, 11);
-    let out = delay(json!({ "time": time, "feedback": 0.0 })).run(&input, block, |_, _| {});
+    let mut unit = delay(json!({ "time": time, "feedback": 0.0 }));
+    unit.block = block;
+    let out = unit.render(&input);
     assert!(
         out[..n].iter().all(|&v| v == 0.0),
         "N={n}: silence before the first sample"
@@ -36,7 +38,7 @@ fn time_of_arbitrary_n_over_sr_delays_by_exactly_n_samples() {
 /// delayed output equal to the dry output N samples earlier.
 #[test]
 fn invention_delay_matches_dry_signal_n_samples_earlier() {
-    let mut engine = engine(tap_doc(
+    let mut engine = engine(&tap_doc(
         noise_source(0.7),
         "white",
         json!({ "time": 0.03125 }),
@@ -54,9 +56,12 @@ fn invention_delay_matches_dry_signal_n_samples_earlier() {
 #[test]
 fn time_mod_adds_depth_seconds_of_delay() {
     let mut d = delay(json!({ "time": 0.0625, "time_mod_depth": 0.01 }));
-    d.mod_in = 1.0;
-    let out = d.render(&impulses(12_000, &[(100, 0.5)]));
-    assert_hits(&out, &[(100 + 3_000 + 480, 0.5)]);
+    let input = impulses(12_000, &[(100, 0.5)]);
+    let out = d.run(
+        input.len(),
+        &[("audio", &|t| input[t]), ("time_mod", &|_| 1.0)],
+    );
+    assert_hits(&out[0], &[(100 + 3_000 + 480, 0.5)]);
 }
 
 /// "Non-finite input is recorded as silence": the output stays finite, and

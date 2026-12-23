@@ -5,77 +5,44 @@ use std::f64::consts::PI;
 
 #[path = "../support/signal.rs"]
 mod signal;
+#[path = "../support/unit.rs"]
+mod unit;
 
 pub use signal::{max_step, rms};
+pub use unit::{sine, Unit, SR};
 
-pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 pub const SHAPES: [&str; 6] = ["soft", "hard", "fold", "asymmetric", "bits", "rate"];
 /// Shapes that keep level (everything but sample-rate reduction).
 pub const LEVEL_KEEPING: [&str; 5] = ["soft", "hard", "fold", "asymmetric", "bits"];
 
-pub struct Rig {
-    pub m: Box<dyn Module>,
-    pub t: usize,
-    pub block: usize,
+pub fn drive(config: Value) -> Unit {
+    drive_at(SR, config)
 }
 
-impl Rig {
-    pub fn new(config: Value) -> Self {
-        Self::at_rate(config, SR)
+pub fn drive_at(sample_rate: u32, config: Value) -> Unit {
+    let mut unit = unit::try_build_at("drive", sample_rate, config.clone())
+        .unwrap_or_else(|err| panic!("drive builds with {config}: {err}"));
+    unit.block = 256;
+    unit
+}
+
+impl Unit {
+    /// Renders `frames` frames of `sig(absolute index)`.
+    pub fn play(&mut self, frames: usize, sig: &dyn Fn(usize) -> f32) -> Vec<f32> {
+        self.play_with(frames, sig, &mut |_, _| {})
     }
 
-    pub fn at_rate(config: Value, sample_rate: u32) -> Self {
-        let built = ModuleRegistry::default()
-            .build("drive", sample_rate, &config)
-            .unwrap_or_else(|err| panic!("drive builds with {config}: {err}"));
-        let m = match built.module {
-            GraphModule::Module(m) => m,
-            _ => panic!("drive is a plain module"),
-        };
-        Rig {
-            m,
-            t: 0,
-            block: 256,
-        }
-    }
-
-    pub fn set(&mut self, key: &str, value: f32) {
-        self.m
-            .set_control(key, value)
-            .unwrap_or_else(|err| panic!("{key} accepts {value}: {err}"));
-    }
-
-    pub fn run(&mut self, frames: usize, sig: &dyn Fn(usize) -> f32) -> Vec<f32> {
-        self.run_with(frames, sig, &mut |_, _| {})
-    }
-
-    /// Renders `frames` frames of `sig(absolute index)`; `hook(index, module)`
-    /// runs before each block.
-    pub fn run_with(
+    /// As [`Self::play`], `hook(index, unit)` running before each block.
+    pub fn play_with(
         &mut self,
         frames: usize,
         sig: &dyn Fn(usize) -> f32,
-        hook: &mut dyn FnMut(usize, &mut dyn Module),
+        hook: &mut dyn FnMut(usize, &mut Unit),
     ) -> Vec<f32> {
-        self.m.set_input_connected(0, true);
-        let mut out = Vec::with_capacity(frames);
-        while out.len() < frames {
-            let n = self.block.min(frames - out.len());
-            hook(self.t, self.m.as_mut());
-            for k in 0..n {
-                self.m.input_block_mut(0)[k] = sig(self.t + k);
-            }
-            assert!(self.m.process(n), "drive stays active");
-            out.extend_from_slice(&self.m.output_block(0)[..n]);
-            self.t += n;
-        }
-        out
+        self.run_with(frames, &[("audio", sig)], hook)
+            .swap_remove(0)
     }
-}
-
-pub fn sine(amp: f64, freq: f64) -> impl Fn(usize) -> f32 {
-    sine_at(amp, freq, SRF)
 }
 
 pub fn sine_at(amp: f64, freq: f64, sample_rate: f64) -> impl Fn(usize) -> f32 {

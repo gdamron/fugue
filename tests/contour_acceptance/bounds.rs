@@ -13,8 +13,8 @@ use super::*;
 const CHUNK: usize = 1000;
 const CHUNKS: usize = 60;
 
-fn randomise(c: &mut Contour, rng: &mut Rng, keep: &[&str]) {
-    for meta in c.controls.clone() {
+fn randomise(c: &mut Unit, rng: &mut Rng, keep: &[&str]) {
+    for meta in c.m().controls() {
         if keep.contains(&meta.key.as_str()) {
             continue;
         }

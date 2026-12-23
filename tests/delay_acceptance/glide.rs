@@ -13,7 +13,8 @@ fn sweep_time(frame: usize) -> f32 {
 
 fn swept(glide: &str, input: &[f32]) -> Vec<f32> {
     let mut d = delay(json!({ "time": 0.05, "glide": glide }));
-    d.run(input, 64, |frame, d| d.set("time", sweep_time(frame)))
+    d.block = 64;
+    d.hooked(input, |frame, d| d.set("time", sweep_time(frame)))
 }
 
 /// Criterion 6, crossfade: no more than 1.5x the dry input's largest step.
@@ -45,7 +46,7 @@ fn crossfade_sweep_steps_no_more_than_1_5_times_the_dry_input() {
 fn slew_sweep_glides_the_read_position_without_a_step() {
     let input = sine(4 * SR as usize, 480.0, 0.5);
     let out = swept("slew", &input);
-    let crossings = rising_crossings(&out, 0.0);
+    let crossings = upward_crossings(&out, 0..out.len());
     let delays: Vec<f64> = crossings
         .iter()
         .enumerate()

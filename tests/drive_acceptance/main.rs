@@ -22,5 +22,4 @@ mod click_free;
 mod mean;
 mod steady_level;
 
-pub use fugue::{GraphModule, Module, ModuleRegistry};
 pub use serde_json::{json, Value};
