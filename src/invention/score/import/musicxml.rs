@@ -80,9 +80,9 @@ pub struct ConvertReport {
 }
 
 /// The most steps an imported score may hold, its cells and pedal lanes
-/// together. Written out, a score this long is close to the 16 MiB a
-/// document may be, so a longer one could not be loaded; and without a
-/// limit a small file could ask for more memory than a host has.
+/// together: some 1300 quarter notes of 32 lanes on a grid of 32nd
+/// triplets. A step takes up to about 700 bytes once the score is JSON, so
+/// without a limit a small file could ask for more memory than a host has.
 pub const MAX_SCORE_STEPS: usize = 1_000_000;
 
 /// Converts a MusicXML string into a validated-shape [`Score`].
