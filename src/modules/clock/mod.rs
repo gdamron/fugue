@@ -155,32 +155,32 @@ impl ModuleFactory for ClockFactory {
 /// what the note feed times notes by (see `crate::invention::notes`).
 pub struct Clock {
     sample_rate: u32,
-    // Controls, applied on the thread running the clock.
+    /// Applied on the thread running the clock, as `gate_length` is.
     bpm: f32,
     gate_length: f32,
     cells: Arc<ControlCells>,
     sample_count: u64,
-    // The tempo epoch.
+    /// The tempo epoch: the sample the tempo last changed at, and the beat
+    /// count there.
     epoch_sample: u64,
     epoch_beats: f64,
     last_bpm: f64,
-    // The beat count at the latest sample.
+    /// The beat count at the latest sample.
     beats: f64,
-    // Whether it has output a sample since it was built or reset, and the
-    // beats begun before the latest reset (see `Timeline::beats_before`).
+    /// Whether it has output a sample since it was built or reset.
     started: bool,
+    /// Beats begun before the latest reset (see `Timeline::beats_before`).
     beats_before: u64,
-    // The next sample's (sample, position, bpm) as predicted when latched
-    // (see `Timeline::latch`): a tempo change before it re-anchors there.
+    /// The next sample's (sample, position, bpm) as predicted when latched
+    /// (see `Timeline::latch`): a tempo change before it re-anchors there.
     latch: Option<(u64, f64, f32)>,
-    // Its bars, counted from the latest reset.
+    /// Its bars, counted from the latest reset.
     meter: Meter,
-    // Counts tempo changes (see `Timeline::tempo_changes`).
+    /// Counts tempo changes (see `Timeline::tempo_changes`).
     tempo_changes: u64,
-    // Cached output for modular routing
     outputs: OutputPorts<{ OUTPUTS.len() }>,
-    // Tells this clock from every other built in the process (see
-    // `Module::gate_beats`).
+    /// Tells this clock from every other built in the process (see
+    /// `Module::gate_beats`).
     instance: u64,
 }
 

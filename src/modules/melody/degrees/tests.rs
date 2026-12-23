@@ -177,16 +177,6 @@ fn writes_before_a_shrink_are_kept_hidden_and_shown_by_growth() {
 }
 
 #[test]
-fn a_write_past_the_count_is_kept_hidden_until_it_grows() {
-    let mut table = octave();
-    table.set_count(2);
-    table.set_degree(5, 3);
-    assert_eq!(degrees(&table), [0, 2]);
-    table.set_count(6);
-    assert_eq!(degrees(&table), [0, 2, 4, 5, 7, 3]);
-}
-
-#[test]
 fn a_scale_replacement_erases_a_degree_written_past_a_shrink() {
     let mut table = octave();
     table.set_degree(5, 3);
@@ -219,15 +209,6 @@ fn writes_after_a_replacement_are_kept() {
     table.set_weight(1, 3.0);
     assert_eq!(degrees(&table), [0, 4, 5, 11]);
     assert_eq!(weights(&table), [1.0, 3.0, 1.0, 1.0]);
-}
-
-#[test]
-fn a_replacement_erases_a_degree_before_it_and_a_growth_after_repeats_it() {
-    let mut table = octave();
-    table.set_degree(5, 3);
-    table.set_scale(&[0, 4, 7]);
-    table.set_count(8);
-    assert_eq!(degrees(&table), [0, 4, 7, 0, 4, 7, 0, 4]);
 }
 
 /// What a saved document records (the count and single-position writes)

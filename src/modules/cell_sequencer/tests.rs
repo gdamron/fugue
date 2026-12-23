@@ -51,18 +51,20 @@ fn follow_cell_length_wraps_the_cycle_at_the_selected_cell_length() {
 
 #[test]
 fn test_cell_sequencer_basic_playback() {
-    let mut seq = CellSequencer::new(44_100).with_cells(vec![
-        vec![Step::note(0), Step::rest(), Step::note(7)],
-        vec![Step::note(12)],
-    ]);
+    let mut seq = CellSequencer::new(44_100)
+        .with_step_count(3)
+        .with_cells(vec![
+            vec![Step::note(0), Step::rest(), Step::note(7)],
+            vec![Step::note(12)],
+        ]);
 
-    advance_gate(&mut seq);
-    assert!(seq.get_output("frequency").unwrap() > 0.0);
-    assert_eq!(seq.get_output("cell").unwrap(), 0.0);
-
-    advance_gate(&mut seq);
-    assert_eq!(seq.get_output("step").unwrap(), 1.0);
-    assert_eq!(seq.get_output("frequency").unwrap(), 0.0);
+    let pitch = |offset| Note::new(DEFAULT_ROOT_NOTE + offset).frequency();
+    for (step, frequency) in [(0, pitch(0)), (1, 0.0), (2, pitch(7)), (0, pitch(0))] {
+        advance_gate(&mut seq);
+        assert_eq!(seq.current_step(), step);
+        assert_eq!(seq.get_output("frequency").unwrap(), frequency);
+        assert_eq!(seq.get_output("cell").unwrap(), 0.0);
+    }
 }
 
 #[test]

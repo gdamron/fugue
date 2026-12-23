@@ -53,6 +53,66 @@ fn a_sweep_of_shift_writes_glides_instead_of_stepping() {
     assert!(worst < level * 0.02, "step {worst} at level {level}");
 }
 
+/// What outputs 0 to 3 give over `frames`.
+fn run_all(module: &mut dyn Module, frames: usize) -> [Vec<f32>; 4] {
+    let mut out: [Vec<f32>; 4] = Default::default();
+    for _ in 0..frames / 64 {
+        module.process(64);
+        for (port, heard) in out.iter_mut().enumerate() {
+            heard.extend_from_slice(&module.output_block(port)[..64]);
+        }
+    }
+    out
+}
+
+/// In `phase`, `shift` spreads the outputs over the cycle: together in the
+/// middle, and each lagging or leading the one before by up to a
+/// quarter cycle to either side.
+#[test]
+fn shift_spreads_the_phase_outputs_to_either_side() {
+    const CYCLE: isize = 4800;
+    for (shift, lag) in [
+        (0.5, 0),
+        (1.0, CYCLE / 4),
+        (0.75, CYCLE / 8),
+        (0.25, -CYCLE / 8),
+    ] {
+        let mut m = contour(serde_json::json!({
+            "output_mode": "phase", "frequency": 10.0, "shift": shift,
+        }));
+        let out = run_all(m.as_mut(), 4 * CYCLE as usize);
+        for (heard, j) in out.iter().zip(0..) {
+            for n in CYCLE..2 * CYCLE {
+                let (this, first) = (heard[n as usize], out[0][(n - j * lag) as usize]);
+                assert!(
+                    (this - first).abs() < 0.01,
+                    "shift {shift} output {j} at {n}"
+                );
+            }
+        }
+    }
+}
+
+/// `smoothness` rounds the contour off below the middle, and folds it into
+/// more turns above.
+#[test]
+fn smoothness_rounds_below_the_middle_and_folds_above() {
+    let measured = |smoothness: f32| {
+        let mut m = contour(serde_json::json!({ "frequency": 10.0, "smoothness": smoothness }));
+        let out = run(m.as_mut(), 9600, 64).split_off(4800);
+        let slopes: Vec<f32> = out.windows(2).map(|w| w[1] - w[0]).collect();
+        let bend = slopes
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        let turns = slopes.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+        (bend, turns)
+    };
+    let (plain, smooth, folded) = (measured(0.5), measured(0.2), measured(1.0));
+    assert!(smooth.0 < 0.5 * plain.0, "{smooth:?} {plain:?}");
+    assert!(folded.1 > plain.1, "{folded:?} {plain:?}");
+}
+
 /// A mode change crossfades: no output step larger than the cycle's own.
 #[test]
 fn a_mode_change_crossfades() {

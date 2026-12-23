@@ -55,7 +55,7 @@ const DECLS: &[ControlDecl] = &[
     unit(
         "bias",
         0.5,
-        "Rhythm: chance a gate fires on a step (complementary and independent)",
+        "Rhythm: chance a gate fires on a step (complementary and independent); in divider, how often the weaker beats join, from never at 0 to always at 1",
     ),
     unit(
         "spread",

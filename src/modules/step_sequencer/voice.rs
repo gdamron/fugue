@@ -117,7 +117,8 @@ pub(crate) struct StepVoice {
     /// The step length in samples: measured between clock edges, or handed
     /// over in `step_hint`.
     step_samples: u32,
-    since_edge: u32,
+    /// Counted in 64 bits, so a clock that stops never runs it over.
+    since_edge: u64,
     clocked: bool,
     step_hint: Option<u32>,
 
@@ -192,7 +193,7 @@ impl StepVoice {
         if let Some(hint) = self.step_hint.take() {
             self.step_samples = hint;
         } else if self.clocked && self.since_edge > 0 {
-            self.step_samples = self.since_edge;
+            self.step_samples = u32::try_from(self.since_edge).unwrap_or(u32::MAX);
         }
         self.since_edge = 0;
         std::mem::replace(&mut self.clocked, true)
@@ -374,7 +375,7 @@ impl StepVoice {
     /// samples later) still finds it high. `since_edge` already counts the
     /// sample being played.
     fn bridge_expired(&self) -> bool {
-        self.since_edge > self.step_samples.saturating_mul(2).saturating_add(2)
+        self.since_edge > 2 * u64::from(self.step_samples) + 2
     }
 
     fn frequency(&self, offset: i8) -> f32 {

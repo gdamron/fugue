@@ -367,19 +367,30 @@ fn a_whole_float_root_note_and_seed_read_as_written() {
     assert_eq!(read(&built, "seed"), ControlValue::Number(99.0));
 }
 
+/// It loaded and played as the highest note before, so it still does.
+#[test]
+fn a_root_note_past_the_highest_plays_as_it_with_a_warning() {
+    for (note, warned) in [(127, 0), (128, 1), (255, 1)] {
+        let (built, warnings) = collected(|| built(serde_json::json!({ "root_note": note })));
+        let held = read(&built.unwrap(), "root_note");
+        assert_eq!(held, ControlValue::Number(127.0), "{note}");
+        assert_eq!(warnings.len(), warned, "{note}: {warnings:?}");
+    }
+}
+
 #[test]
 fn a_fractional_or_out_of_range_root_note_is_refused() {
     assert_eq!(
         built(serde_json::json!({ "root_note": 72.5 }))
             .err()
             .as_deref(),
-        Some("melody config 'root_note' expects a whole number from 0 to 255, got 72.5")
+        Some("melody config 'root_note' expects a whole number from 0 to 127, got 72.5")
     );
     assert_eq!(
         built(serde_json::json!({ "root_note": 256 }))
             .err()
             .as_deref(),
-        Some("melody config 'root_note' expects a whole number from 0 to 255, got 256")
+        Some("melody config 'root_note' expects a whole number from 0 to 127, got 256")
     );
 }
 

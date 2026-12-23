@@ -1,4 +1,10 @@
-//! Melody generation module.
+//! The melody generator: on each rising edge of its `gate` it picks the next
+//! note at random from a scale, each degree as likely as its weight.
+//!
+//! The scale is `degrees`, semitones above `root_note`. `degree_count` of them
+//! are in play: growing it past the scale repeats the scale (see `degrees`),
+//! and shrinking it hides degrees without forgetting them. The same `seed`
+//! gives the same melody.
 
 use std::sync::Arc;
 
@@ -11,7 +17,7 @@ use crate::control_request::{
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::invention::load_warnings::{warn, Warning};
-use crate::module_config::{finite_f32, ConfigKey, ConfigReader};
+use crate::module_config::{finite_f32, whole_number_in, ConfigError, ConfigKey, ConfigReader};
 use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
 use crate::traits::ControlMeta;
@@ -21,8 +27,8 @@ use super::ports::{rises, InputPorts, OutputPorts};
 use super::seeded_stream::{self, SeededStream};
 
 use self::declared::{
-    degree_index, weight_index, Scale as ScalePayload, Weights, DEGREES, DEGREE_COUNT, MAX_DEGREES,
-    NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE,
+    degree_index, weight_index, Position, Scale as ScalePayload, Weights, DEGREES, DEGREE_COUNT,
+    MAX_DEGREES, NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE,
 };
 use self::degrees::Degrees;
 
@@ -42,7 +48,8 @@ const OUTPUTS: [&str; 2] = ["frequency", "gate"];
 pub struct MelodyFactory;
 
 pub(crate) const TYPE_ID: &str = "melody";
-const ROOT_NOTE_KEY: ConfigKey = ConfigKey::int::<u8>("root_note");
+const ROOT_NOTE_KEY: ConfigKey = ConfigKey::integer("root_note", 0, HIGHEST_NOTE as i128);
+const HIGHEST_NOTE: u8 = 127;
 const SEED_KEY: ConfigKey = ConfigKey::seed("seed");
 const DEFAULT_SCALE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
 
@@ -93,7 +100,7 @@ impl ModuleFactory for MelodyFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let refused = |refusal: String| format!("{TYPE_ID} config {refusal}");
-        let root_note = reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60);
+        let root_note = configured_root(&reader)?;
         let seed = seeded_stream::configured(&reader, &SEED_KEY)?;
         let scale = match reader.get("degrees") {
             Some(value) => {
@@ -128,6 +135,21 @@ impl ModuleFactory for MelodyFactory {
             sink: None,
         })
     }
+}
+
+/// The root note `reader`'s config sets. One from 128 to 255 plays as the
+/// highest note, with a load warning: documents hold them.
+fn configured_root(reader: &ConfigReader) -> Result<u8, ConfigError> {
+    let past = (reader.get(ROOT_NOTE_KEY.key))
+        .and_then(|value| whole_number_in::<u8>(value, i128::from(HIGHEST_NOTE) + 1, 255).ok());
+    if let Some(note) = past {
+        warn(Warning::new(format!(
+            "{TYPE_ID} config 'root_note' is {note}, past the highest note, {HIGHEST_NOTE}, \
+             which it plays as"
+        )));
+        return Ok(HIGHEST_NOTE);
+    }
+    Ok(reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60))
 }
 
 /// The whole weights `value` lists. Those below 0 play as 0, with one load
@@ -250,7 +272,7 @@ impl MelodyGenerator {
         let current_note = Note::new(60);
         let melody = Self {
             degrees,
-            root_note: root_note.min(127),
+            root_note: root_note.min(HIGHEST_NOTE),
             stream: SeededStream::new(seed),
             cells,
             current_note,
@@ -355,14 +377,14 @@ impl Module for MelodyGenerator {
         };
         let held = match control {
             ROOT_NOTE => {
-                self.root_note = (value as u8).min(127);
+                self.root_note = (value as u8).min(HIGHEST_NOTE);
                 f32::from(self.root_note)
             }
             DEGREE_COUNT => self.degrees.set_count(value as usize) as f32,
             SEED => self.stream.restart(value, |_| {}),
             control => match declared::position(control) {
-                Some((false, position)) => self.degrees.set_degree(position, value as i32) as f32,
-                Some((true, position)) => self.degrees.set_weight(position, value),
+                Some(Position::Degree(at)) => self.degrees.set_degree(at, value as i32) as f32,
+                Some(Position::Weight(at)) => self.degrees.set_weight(at, value),
                 None => return Err(Refusal::Unsupported),
             },
         };

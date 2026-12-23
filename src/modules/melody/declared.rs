@@ -107,14 +107,21 @@ pub(super) fn weight_index(position: usize) -> ControlIndex {
     ControlIndex(FIRST_WEIGHT + position as u16)
 }
 
-/// Which position a single-position control is: `(false, i)` for
-/// `degree.i`, `(true, i)` for `note_weight.i`.
-pub(super) fn position(control: ControlIndex) -> Option<(bool, usize)> {
+/// A control of a single position.
+pub(super) enum Position {
+    /// `degree.N`, at N.
+    Degree(usize),
+    /// `note_weight.N`, at N.
+    Weight(usize),
+}
+
+/// Which position a single-position control is of, if it is one.
+pub(super) fn position(control: ControlIndex) -> Option<Position> {
     let index = usize::from(control.0);
     let first = usize::from(FIRST_DEGREE);
     match index.checked_sub(first)? {
-        offset if offset < MAX_DEGREES => Some((false, offset)),
-        offset if offset < 2 * MAX_DEGREES => Some((true, offset - MAX_DEGREES)),
+        offset if offset < MAX_DEGREES => Some(Position::Degree(offset)),
+        offset if offset < 2 * MAX_DEGREES => Some(Position::Weight(offset - MAX_DEGREES)),
         _ => None,
     }
 }
