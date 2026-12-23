@@ -4,6 +4,7 @@ use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::invention::graph::MasterObservers;
 use crate::invention::runtime::module_ports;
+use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
 use crate::{Invention, InventionBuilder};
 
 mod alloc;

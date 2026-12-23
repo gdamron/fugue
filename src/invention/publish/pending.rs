@@ -222,9 +222,10 @@ impl PendingLog {
     }
 
     /// Receives every outcome waiting, settling the writes they belong to.
-    /// When the audio thread had to drop outcomes, which writes they
-    /// settled cannot be known, so the log forgets every write it holds
-    /// rather than list one as pending for ever. Then settles expired each
+    /// When the audio thread had to drop outcomes, which untimed writes
+    /// they settled cannot be known, so the log takes them all to have
+    /// applied rather than list one as pending for ever; a timed write
+    /// waits on for its own outcome. Then settles expired each
     /// write whose ttl the audio thread has rendered past with no outcome
     /// (see [`Self::expire`]), and, once the audio side has sent its last
     /// outcome, every write and timed edit still waiting (see
@@ -284,10 +285,6 @@ impl PendingLog {
         let Some((id, edit)) = self.timed.remove(at) else {
             return;
         };
-        let landed = matches!(
-            outcome,
-            Outcome::Applied { .. } | Outcome::AppliedLate { .. }
-        );
         match edit {
             Some(edit) => {
                 // Refused on its beat, it latched its clock there.
@@ -298,7 +295,7 @@ impl PendingLog {
             }
             // One the log cannot replay counts as a commit, if it landed or
             // latched a clock.
-            None if landed || latched.is_some() => self.log.edited(),
+            None if applied(outcome) || latched.is_some() => self.log.edited(),
             None => {}
         }
         if self.timed_outcomes.len() == TIMED_CAPACITY {

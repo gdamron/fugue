@@ -119,17 +119,9 @@ impl LiveGraph {
         }
     }
 
-    /// Queues `prepared` to land at `time`, refused once `ttl` samples have
-    /// passed, and `retain` to run on the runtime state as it lands (a
-    /// reload's document, say). Returns the request's id, whose outcome
-    /// [`Self::take_outcomes`] reports: applied (at the sample it landed
-    /// on), or refused when another change published first.
-    ///
-    /// Refused with nothing queued when `prepared` is stale or edits
-    /// nothing, another timed edit waits, `time` names an unknown module or
-    /// a part that can never be met, or the change adds or removes a module
-    /// that runs a script or an agent (`ControlError`).
-    #[cfg_attr(not(test), allow(dead_code))] // the runtime builds through `commit_built_when`
+    /// [`Self::commit_built_when`] for a change that writes nothing,
+    /// whichever registry its modules were built against.
+    #[cfg(test)]
     pub(crate) fn commit_when(
         &self,
         prepared: PreparedChange,
@@ -140,10 +132,19 @@ impl LiveGraph {
         self.commit_built_when(prepared, None, time, ttl, retain, &[])
     }
 
-    /// [`Self::commit_when`] for a change whose modules were built against
-    /// `built_with`: refused `TopologyMoved` when a commit has adopted
-    /// another registry since, so no edit queues an instance of a
-    /// superseded definition. `writes` (module, control, value) to modules
+    /// Queues `prepared` to land at `time`, refused once `ttl` samples have
+    /// passed, and `retain` to run on the runtime state as it lands (a
+    /// reload's document, say). Returns the request's id, whose outcome
+    /// [`Self::take_outcomes`] reports: applied (at the sample it landed
+    /// on), or refused when another change published first.
+    ///
+    /// Refused with nothing queued when `prepared` is stale or edits
+    /// nothing, another timed edit waits, `time` names an unknown module or
+    /// a part that can never be met, or the change adds or removes a module
+    /// that runs a script or an agent (`ControlError`). Refused
+    /// `TopologyMoved` too when a commit has adopted another registry than
+    /// `built_with`, which its modules were built against, so no edit queues
+    /// an instance of a superseded definition. `writes` (module, control, value) to modules
     /// it keeps play from the sample it lands on (see `timed_chain`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_built_when(
@@ -317,9 +318,8 @@ pub(super) fn edit_when(
 
 /// Adopts the timed edit the audio thread landed, if any, under
 /// `publisher`: the publisher's side, then the runtime's mirrors and
-/// document, as a commit does.
-/// Commits the runtime mirrors and document for a timed edit the audio
-/// thread has landed, as `LiveGraph::commit_with` commits a change.
+/// document, as `LiveGraph::commit_with` commits a change. `later` lists
+/// the steps still to be recorded after it.
 pub(super) fn adopt_into(
     publisher: &mut Publisher,
     (pending, mirrors): (&Mutex<PendingLog>, Mirrors<'_>),
@@ -450,6 +450,8 @@ pub(super) struct Adopter {
 }
 
 impl Adopter {
+    /// Adopts and records what is due, if the publisher is free. Called on
+    /// the reclaimer thread.
     pub(super) fn tick(&self) {
         let Some(pending) = self.pending.upgrade() else {
             return;

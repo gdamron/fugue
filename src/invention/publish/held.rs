@@ -18,6 +18,8 @@ pub(crate) struct HeldFlush {
 }
 
 impl HeldFlush {
+    /// Queues what is held, if the publisher is free. Called on the
+    /// reclaimer thread.
     pub(crate) fn tick(&self) {
         if !self.holding.any() {
             return;
