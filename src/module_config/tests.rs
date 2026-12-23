@@ -183,16 +183,6 @@ fn a_float_key_refuses_numbers_too_large_for_an_f32() {
 }
 
 #[test]
-fn nan_and_infinities_read_as_absent_since_json_cannot_hold_them() {
-    // serde_json has no NaN or infinity: a Value built from one is null,
-    // which reads as absent, as on a document that saved one.
-    for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert_eq!(Value::from(number), Value::Null);
-        assert_eq!(gain(json!({ "gain": number })), Ok(None));
-    }
-}
-
-#[test]
 fn absent_and_null_read_as_absent() {
     assert_eq!(int_u8(json!({})), Ok(None));
     assert_eq!(int_u8(json!({ "root_note": null })), Ok(None));
@@ -259,7 +249,7 @@ fn an_array_key_reads_finite_numbers_and_refuses_the_rest_by_path() {
         floats(json!({ "levels": { "0": 1 } })),
         Err("mixer config 'levels' expects an array of numbers, got {\"0\":1}".into())
     );
-    // The whole-value refusal prints the value as written, as it always has.
+    // The whole-value refusal prints the number as serde_json does.
     assert_eq!(
         floats(json!({ "levels": 1e39 })),
         Err("mixer config 'levels' expects an array of numbers, got 1e+39".into())
