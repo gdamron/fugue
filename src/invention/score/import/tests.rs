@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use super::*;
+use crate::pkg::read_limit::test_override::with_document_limit;
 
 /// A one-note score called `title`.
 fn score(title: &str) -> String {
@@ -67,4 +68,18 @@ fn an_archive_without_a_readable_score_is_refused() {
     let missing = archive(&[("META-INF/container.xml", &container("gone.xml"))]);
     assert!(refusal(&missing).contains("cannot read 'gone.xml'"));
     assert!(refusal(b"PK\x03\x04 cut short").contains("not a readable .mxl"));
+}
+
+#[test]
+fn an_archive_whose_score_expands_past_the_document_limit_is_refused() {
+    let padded = score("Long") + &" ".repeat(4_000);
+    let bytes = archive(&[("a.xml", &padded)]);
+    let limit = padded.len() as u64;
+    let read = |limit| with_document_limit(limit, || convert_musicxml_bytes(&bytes));
+    assert!(read(limit).is_ok());
+    let error = read(limit - 1).unwrap_err();
+    assert!(
+        error.contains("cannot read 'a.xml'") && error.contains("expands past"),
+        "{error}"
+    );
 }
