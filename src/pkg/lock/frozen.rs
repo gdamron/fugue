@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use semver::{Version, VersionReq};
 
@@ -34,8 +34,9 @@ pub struct FrozenLock {
     path: PathBuf,
     lockfile: Lockfile,
     packages_dir: PathBuf,
-    /// `packages_dir` with every link resolved, once it exists.
-    canonical_packages: OnceLock<PathBuf>,
+    /// `packages_dir` with every link resolved as the lock was found, if it
+    /// existed then.
+    canonical_packages: Option<PathBuf>,
     /// Each locked package verified so far, by id.
     verified: Mutex<BTreeMap<String, Arc<Verified>>>,
 }
@@ -64,7 +65,7 @@ impl FrozenLock {
             lockfile: Lockfile::read(path)?,
             path: path.clone(),
             packages_dir: packages_dir.to_path_buf(),
-            canonical_packages: OnceLock::new(),
+            canonical_packages: std::fs::canonicalize(packages_dir).ok(),
             verified: Mutex::default(),
         }))
     }
@@ -252,50 +253,47 @@ impl FrozenLock {
         )
     }
 
-    /// `file` relative to the packages dir, when it lies in it: as spelled,
-    /// when that is the configured or the canonical spelling of the dir
-    /// followed by a locked id and plain names, else as the filesystem
-    /// names it, with its parent's links, `..` and case resolved
-    /// (`packs/../packs/<id>`, `packs/<ID>` on a case-insensitive volume, a
-    /// path relative to the working dir).
+    /// `file` relative to the packages dir, when it lies in the dir of a
+    /// locked package there: as spelled, else as the filesystem names it,
+    /// with its parent's links, `..` and case resolved (`packs/../packs/<id>`,
+    /// `packs/<ID>` on a case-insensitive volume, a path relative to the
+    /// working dir).
     /// Only the parent is resolved, so a link inside a package still names
     /// a file the integrity skipped.
+    ///
+    /// The packages dir is the configured one, what it resolved to as the
+    /// lock was found and what it resolves to now, since it may be made, or a
+    /// link to it pointed elsewhere, after that. A dir that a link named only
+    /// in between is not remembered.
     fn package_relative(&self, file: &Path) -> Option<PathBuf> {
-        let as_spelled = |relative: &Path| {
-            let mut parts = relative.components();
-            matches!(parts.next(), Some(Component::Normal(id))
-                if id.to_str().is_some_and(|id| self.lockfile.packages.contains_key(id)))
-                && parts.all(|part| matches!(part, Component::Normal(_)))
+        let now = std::fs::canonicalize(&self.packages_dir).ok();
+        let dirs = [
+            Some(&self.packages_dir),
+            self.canonical_packages.as_ref(),
+            now.as_ref(),
+        ];
+        let in_locked_package = |file: &Path| {
+            (dirs.iter().flatten())
+                .filter_map(|dir| file.strip_prefix(dir).ok())
+                .find(|relative| self.names_locked_package(relative))
+                .map(Path::to_path_buf)
         };
-        let canonical_packages = self.canonical_packages();
-        let spellings = std::iter::once(self.packages_dir.as_path()).chain(canonical_packages);
-        for dir in spellings {
-            match file.strip_prefix(dir) {
-                Ok(relative) if as_spelled(relative) => return Some(relative.to_path_buf()),
-                Ok(_) => break,
-                Err(_) => {}
-            }
-        }
-        // A bare file name's parent is the working dir.
-        let parent = file
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let canonical = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
-            .ok()?
-            .join(file.file_name()?);
-        let relative = canonical.strip_prefix(canonical_packages?).ok()?;
-        Some(relative.to_path_buf())
+        in_locked_package(file).or_else(|| {
+            // A bare file name's parent is the working dir.
+            let parent = file
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty());
+            let canonical = std::fs::canonicalize(parent.unwrap_or(Path::new("."))).ok()?;
+            in_locked_package(&canonical.join(file.file_name()?))
+        })
     }
 
-    /// The packages dir with every link resolved. It may be created after
-    /// the lock was found (by a first install, say), so it is looked for
-    /// until it exists.
-    fn canonical_packages(&self) -> Option<&Path> {
-        if self.canonical_packages.get().is_none() {
-            let dir = std::fs::canonicalize(&self.packages_dir).ok()?;
-            let _ = self.canonical_packages.set(dir);
-        }
-        self.canonical_packages.get().map(PathBuf::as_path)
+    /// Whether `relative` is a locked id followed by plain names.
+    fn names_locked_package(&self, relative: &Path) -> bool {
+        let mut parts = relative.components();
+        matches!(parts.next(), Some(Component::Normal(id))
+            if id.to_str().is_some_and(|id| self.lockfile.packages.contains_key(id)))
+            && parts.all(|part| matches!(part, Component::Normal(_)))
     }
 
     /// Whether `other` governs as this lock does: the same lockfile, the
