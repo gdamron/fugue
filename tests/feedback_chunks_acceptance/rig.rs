@@ -3,17 +3,20 @@
 //! include this file with `#[path]`.
 #![allow(dead_code)]
 
-use fugue::{
-    AudioBackend, GraphModule, Invention, InventionBuilder, ModuleRegistry, RenderEngine,
-    RunningInvention,
-};
+use fugue::{GraphModule, Invention, ModuleRegistry, RenderEngine, RunningInvention};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
 
-pub const SR: u32 = 48_000;
-/// The live pump's block, in frames (the largest a backend callback may be
-/// given for these tests to stay frame-exact).
-pub const BLOCK: usize = 64;
+#[path = "../support/pump.rs"]
+mod pump;
+#[path = "../support/signal.rs"]
+mod signal;
+
+// The kill-switch binary uses only the rate.
+#[allow(unused_imports)]
+pub use pump::{BLOCK, RATE as SR};
+#[allow(unused_imports)]
+pub use signal::{max_step, noise};
+
 /// Level an echo's rising edge must cross to count as heard.
 pub const EDGE: f32 = 0.02;
 
@@ -198,52 +201,21 @@ pub fn offline(doc: &Doc, frames: usize, block: usize) -> (Vec<f32>, Vec<f32>) {
     render(&mut engine, frames)
 }
 
-type Callback = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-struct Capture(Arc<Mutex<Option<Callback>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        SR
-    }
-    fn start(&mut self, render: Callback) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 /// A running invention whose audio callback the test calls by hand, one
 /// `BLOCK` at a time, so an edit's timing is exact.
 pub struct Live {
     pub running: RunningInvention,
-    slot: Arc<Mutex<Option<Callback>>>,
+    pump: pump::Pump,
 }
 
 impl Live {
     pub fn start(doc: &Doc) -> Live {
-        let (runtime, _) = InventionBuilder::new(SR)
-            .build(doc.invention())
-            .expect("builds");
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime
-            .start_with_backend(Capture(slot.clone()))
-            .expect("starts");
-        Live { running, slot }
+        let (running, pump) = pump::play(doc.invention());
+        Live { running, pump }
     }
     /// Renders `blocks` blocks and returns (left, right).
     pub fn render(&self, blocks: usize) -> (Vec<f32>, Vec<f32>) {
-        let mut slot = self.slot.lock().unwrap();
-        let render = slot.as_mut().expect("started");
-        let (mut l, mut r) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-        let (mut left, mut right) = (Vec::new(), Vec::new());
-        for _ in 0..blocks {
-            render(&mut l, &mut r);
-            left.extend_from_slice(&l);
-            right.extend_from_slice(&r);
-        }
-        (left, right)
+        self.pump.render(blocks)
     }
     pub fn reload(&mut self, doc: &Doc) {
         self.running
@@ -288,10 +260,6 @@ pub fn per_sample(d: usize, n: usize) -> Vec<usize> {
     (1..=n).map(|k| k * d + (k - 1)).collect()
 }
 
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
-}
-
 pub fn assert_bits(a: &[f32], b: &[f32], label: &str) {
     assert_eq!(a.len(), b.len(), "{label}: lengths differ");
     if let Some(i) = a
@@ -326,16 +294,4 @@ pub fn built_delay(config: Value) -> GraphModule {
         .build("delay", SR, &config)
         .unwrap_or_else(|e| panic!("delay builds with {config}: {e}"))
         .module
-}
-
-pub fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
-    let mut s = seed;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            ((s as f32 / u32::MAX as f32) * 2.0 - 1.0) * amp
-        })
-        .collect()
 }

@@ -7,17 +7,21 @@
 //! (a simple decaying path) came to.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fugue::module_config::ConfigKey;
 use fugue::{
-    AudioBackend, GraphModule, Invention, InventionBuilder, Module, ModuleBuildResult,
-    ModuleFactory, ModuleRegistry, RunningInvention, MAX_BLOCK,
+    GraphModule, Invention, InventionBuilder, Module, ModuleBuildResult, ModuleFactory,
+    ModuleRegistry, RunningInvention, MAX_BLOCK,
 };
 
 use super::*;
 
-pub const SAMPLE_RATE: u32 = 48_000;
+#[path = "../support/pump.rs"]
+mod pump;
+
+pub use pump::RATE as SAMPLE_RATE;
+
 const OUTPUTS: [&str; 3] = ["audio", "audio_left", "audio_right"];
 
 #[derive(Default)]
@@ -138,28 +142,11 @@ impl ModuleFactory for SourceFactory {
     }
 }
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        SAMPLE_RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 /// A scripted source wired to a dac, playing through a capturing backend.
 pub struct Live {
     pub running: RunningInvention,
     pub log: Arc<Log>,
-    slot: Arc<Mutex<Option<Render>>>,
+    pump: pump::Pump,
 }
 
 impl Live {
@@ -183,17 +170,15 @@ impl Live {
         let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
             .build(doc)
             .unwrap();
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime.start_with_backend(Capture(slot.clone())).unwrap();
-        Live { running, log, slot }
+        let (running, pump) = pump::start(runtime);
+        Live { running, log, pump }
     }
 
     /// One callback of `frames` frames (at most 64): the (left, right) it filled.
     pub fn callback(&self, frames: usize) -> (Vec<f32>, Vec<f32>) {
         assert!(frames <= 64);
         let (mut l, mut r) = ([f32::MAX; 64], [f32::MAX; 64]);
-        let mut slot = self.slot.lock().unwrap();
-        (slot.as_mut().expect("backend started"))(&mut l[..frames], &mut r[..frames]);
+        self.pump.callback(&mut l[..frames], &mut r[..frames]);
         (l[..frames].to_vec(), r[..frames].to_vec())
     }
 

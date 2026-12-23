@@ -10,19 +10,15 @@
 //! the parsers, the offline engine, and the commands a daemon deserializes
 //! for a live load or reload.
 
-use std::sync::{Arc, Mutex};
-
 use fugue::rpc::{EditTiming, RpcCommand, RpcRequest};
-use fugue::{
-    AudioBackend, ControlValue, Invention, InventionBuilder, RenderEngine, RunningInvention,
-};
+use fugue::{ControlValue, Invention, InventionBuilder, RenderEngine, RunningInvention};
 use serde_json::{json, Value};
 
 mod minimum_core_version_support;
 use minimum_core_version_support::*;
-
-const RATE: u32 = 48_000;
-const BLOCK: usize = 64;
+#[path = "support/pump.rs"]
+mod pump;
+use pump::{BLOCK, RATE};
 
 // -- entry points --------------------------------------------------------------------
 
@@ -328,54 +324,19 @@ fn a_document_without_the_field_loads() {
 
 // -- nothing changes in the running session ---------------------------------------------
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 struct Session {
     running: RunningInvention,
-    slot: Arc<Mutex<Option<Render>>>,
+    pump: pump::Pump,
 }
 
 impl Session {
     fn start(doc: &Value) -> Session {
-        let (runtime, _) = InventionBuilder::new(RATE)
-            .build(parse(doc))
-            .expect("builds");
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime
-            .start_with_backend(Capture(slot.clone()))
-            .expect("a capturing backend starts");
-        Session { running, slot }
-    }
-
-    fn render(&self, blocks: usize) -> Vec<f32> {
-        let mut slot = self.slot.lock().unwrap();
-        let render = slot.as_mut().expect("backend started");
-        let (mut left, mut right) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-        let mut out = Vec::new();
-        for _ in 0..blocks {
-            render(&mut left, &mut right);
-            out.extend_from_slice(&left);
-        }
-        out
+        let (running, pump) = pump::play(parse(doc));
+        Session { running, pump }
     }
 
     fn frequency(&self) -> f32 {
-        self.render(4);
+        self.pump.render(4);
         (self.running.get_control("osc", "frequency").unwrap())
             .as_number()
             .unwrap()
@@ -418,7 +379,7 @@ fn a_refused_load_or_reload_leaves_the_running_session_untouched() {
 
     assert_eq!(session.document(), document_before, "the document changed");
     assert_eq!(session.frequency(), 330.0, "a control changed");
-    let heard = session.render(16);
+    let heard = session.pump.left(16);
     assert!(
         heard.iter().any(|s| s.abs() > 1e-3),
         "the session stopped sounding"

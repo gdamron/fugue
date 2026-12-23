@@ -11,31 +11,13 @@
 //!
 //! Run with `cargo test --test main_clock_acceptance`.
 
-use std::sync::{Arc, Mutex};
-
-use fugue::{
-    AudioBackend, ControlValue, Invention, InventionBuilder, InventionRuntime, RunningInvention,
-};
+use fugue::{ControlValue, Invention, InventionBuilder, InventionRuntime, RunningInvention};
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
+#[path = "support/pump.rs"]
+mod pump;
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
+use pump::{Pump, RATE};
 
 /// Clocks `first`, `second` and `third`, with an oscillator between them.
 fn document(main_clock: Option<&str>) -> Value {
@@ -69,20 +51,8 @@ fn build(main_clock: Option<&str>) -> InventionRuntime {
         .0
 }
 
-fn start(main_clock: Option<&str>) -> (RunningInvention, Arc<Mutex<Option<Render>>>) {
-    let slot = Arc::new(Mutex::new(None));
-    let running = build(main_clock)
-        .start_with_backend(Capture(slot.clone()))
-        .unwrap();
-    (running, slot)
-}
-
-fn blocks(slot: &Mutex<Option<Render>>, count: usize) {
-    let mut slot = slot.lock().unwrap();
-    let render = slot.as_mut().expect("backend started");
-    for _ in 0..count {
-        render(&mut [0.0; 64], &mut [0.0; 64]);
-    }
+fn start(main_clock: Option<&str>) -> (RunningInvention, Pump) {
+    pump::start(build(main_clock))
 }
 
 fn position(running: &RunningInvention, clock: &str) -> f32 {
@@ -127,8 +97,7 @@ fn an_unknown_or_non_clock_main_clock_is_dropped_with_a_warning_naming_it() {
             warnings.iter().any(|w| w.contains(bad)),
             "a warning names {bad}: {warnings:?}"
         );
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime.start_with_backend(Capture(slot)).unwrap();
+        let (running, _pump) = pump::start(runtime);
         let document = running.document().expect("a retained document");
         assert_eq!(document.main_clock, None, "{bad} is dropped");
         assert_eq!(document.summary_clocks(), ["first", "second", "third"]);
@@ -156,7 +125,7 @@ fn a_main_clock_is_saved_with_the_piece_and_left_out_when_unset() {
     let saved: Value = serde_json::from_str(&plain.to_json().unwrap()).unwrap();
     assert!(saved.get("main_clock").is_none(), "{saved}");
 
-    let (running, _slot) = start(Some("second"));
+    let (running, _pump) = start(Some("second"));
     let document = running.document().unwrap();
     assert_eq!(document.main_clock.as_deref(), Some("second"));
     running.stop();
@@ -167,8 +136,8 @@ fn a_main_clock_is_saved_with_the_piece_and_left_out_when_unset() {
 /// document carries the new value (and then none again).
 #[test]
 fn changing_only_the_main_clock_in_a_reload_rebuilds_nothing() {
-    let (mut running, slot) = start(None);
-    blocks(&slot, 500);
+    let (mut running, pump) = start(None);
+    pump.render(500);
     let before = position(&running, "first");
     assert!(before > 1.0, "{before}");
 
@@ -178,7 +147,7 @@ fn changing_only_the_main_clock_in_a_reload_rebuilds_nothing() {
         assert!(report.removed.is_empty(), "{report:?}");
         assert!(report.swapped.is_empty(), "{report:?}");
         assert!(report.controls_updated.is_empty(), "{report:?}");
-        blocks(&slot, 10);
+        pump.render(10);
         assert_eq!(running.document().unwrap().main_clock.as_deref(), expected);
     }
     let after = position(&running, "first");

@@ -1,33 +1,12 @@
 //! A "next bar" write waiting on a clock whose bar lines move before it
 //! lands: it follows them.
 
-use std::sync::{Arc, Mutex};
-
 use fugue::rpc::{ControlTiming, ControlWhen};
-use fugue::{
-    AudioBackend, ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder,
-    RunningInvention,
-};
+use fugue::{ControlValue, ControlWrite, ControlWriteIntent, Invention, RunningInvention};
 use serde_json::json;
 
-const RATE: u32 = 48_000;
-
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
+#[path = "support/pump.rs"]
+mod pump;
 
 fn number(running: &RunningInvention, module: &str, key: &str) -> f32 {
     match running.get_control(module, key) {
@@ -51,14 +30,16 @@ fn a_waiting_next_bar_write_follows_a_meter_set_on_a_clock_without_one() {
         ]
     }))
     .unwrap();
-    let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    let slot = Arc::new(Mutex::new(None));
-    let running = runtime.start_with_backend(Capture(slot.clone())).unwrap();
+    let (running, pump) = pump::play(invention);
     let run_to = |beat: f32| {
-        while number(&running, "clock", "position") < beat {
-            let mut slot = slot.lock().unwrap();
-            (slot.as_mut().unwrap())(&mut [0.0; 64], &mut [0.0; 64]);
+        // Ten beats' worth of blocks: far past every beat asked for.
+        for _ in 0..2000 {
+            if number(&running, "clock", "position") >= beat {
+                return;
+            }
+            pump.render(1);
         }
+        panic!("the clock never reached beat {beat}");
     };
 
     run_to(4.5);

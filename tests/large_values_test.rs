@@ -5,37 +5,19 @@
 //! such value is as it was, byte for byte.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use fugue::rpc::{
     DescribeModuleQuery, ModuleDescription, MAX_DESCRIBED_VALUE_BYTES, MAX_DISCOVERY_RESPONSE_BYTES,
 };
-use fugue::{AudioBackend, ControlValue, Invention, InventionBuilder, RunningInvention};
+use fugue::{ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention};
 use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-/// A backend that never renders: nothing here needs audio.
-struct Silent(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Silent {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
+/// Starts `invention` on a backend that never renders: nothing here needs
+/// audio.
 fn start(invention: Invention) -> RunningInvention {
     let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    let slot = Arc::new(Mutex::new(None));
-    runtime.start_with_backend(Silent(slot)).unwrap()
+    runtime.start_with_backend(NullBackend::new(RATE)).unwrap()
 }
 
 fn describe(running: &RunningInvention, module: &str) -> (ModuleDescription, String) {

@@ -4,15 +4,18 @@
 //! records how many frames each `process` call was given.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fugue::{
-    AudioBackend, GraphModule, Invention, InventionBuilder, Module, ModuleBuildResult,
-    ModuleFactory, ModuleRegistry, MAX_BLOCK,
+    GraphModule, Invention, InventionBuilder, Module, ModuleBuildResult, ModuleFactory,
+    ModuleRegistry, MAX_BLOCK,
 };
 use serde_json::{json, Value};
 
-pub const SAMPLE_RATE: u32 = 48_000;
+#[path = "../support/pump.rs"]
+mod pump;
+
+pub use pump::RATE as SAMPLE_RATE;
 
 // ---------------------------------------------------------------------------
 // Documents
@@ -109,24 +112,6 @@ pub fn offline(doc: Invention, frames: usize, block: usize) -> Vec<f32> {
     out
 }
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-/// A backend that hands its render callback to the test.
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        SAMPLE_RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 /// Plays `doc` live through a capture backend for `blocks` callbacks of
 /// `block` frames each (`block <= 64`), interleaved stereo.
 pub fn live(registry: ModuleRegistry, doc: Invention, blocks: usize, block: usize) -> Vec<f32> {
@@ -134,18 +119,13 @@ pub fn live(registry: ModuleRegistry, doc: Invention, blocks: usize, block: usiz
     let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
         .build(doc)
         .unwrap();
-    let slot = Arc::new(Mutex::new(None));
-    let running = runtime.start_with_backend(Capture(slot.clone())).unwrap();
+    let (running, pump) = pump::start(runtime);
     let mut out = Vec::with_capacity(blocks * block * 2);
-    {
-        let mut slot = slot.lock().unwrap();
-        let render = slot.as_mut().unwrap();
-        let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
-        for _ in 0..blocks {
-            render(&mut left[..block], &mut right[..block]);
-            for i in 0..block {
-                out.extend([left[i], right[i]]);
-            }
+    let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+    for _ in 0..blocks {
+        pump.callback(&mut left[..block], &mut right[..block]);
+        for i in 0..block {
+            out.extend([left[i], right[i]]);
         }
     }
     running.stop();
