@@ -6,6 +6,7 @@ use super::controls::{get_path, set_string};
 use crate::control_request::Source;
 use crate::invention::declared::WriteOptions;
 use crate::invention::RuntimeController;
+use crate::modules::AgentControls;
 use crate::{ControlValue, ControlWriteIntent};
 
 /// The JSON in `text`: all of it, or its outermost braces when a model wraps
@@ -86,7 +87,7 @@ fn validate_step_pattern(pattern: &Value) -> Result<(), String> {
 /// module, control key, and value type. Every mapping is read before the
 /// first write, so one that cannot be read writes nothing.
 pub(super) fn apply_response(
-    module_id: &str,
+    controls: &AgentControls,
     config: &Value,
     controller: &RuntimeController,
     response: &Value,
@@ -109,7 +110,7 @@ pub(super) fn apply_response(
             .submit_control(target, control, value, perform, options)
             .map_err(|err| {
                 let message = err.to_string();
-                set_string(controller, module_id, "last_apply_error", &message);
+                set_string(controls, "last_apply_error", &message);
                 message
             })?;
     }

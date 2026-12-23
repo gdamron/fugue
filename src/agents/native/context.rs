@@ -2,10 +2,9 @@
 
 use serde_json::{json, Value};
 
-use super::controls::{
-    control_value_to_json, get_path, get_string, key_matches, string_config, whole,
-};
+use super::controls::{control_value_to_json, get_path, get_string, key_matches, whole};
 use crate::invention::RuntimeController;
+use crate::modules::AgentControls;
 
 /// How much history is kept and sent, from the `history_limits` config.
 #[derive(Clone, Debug)]
@@ -21,21 +20,15 @@ pub(super) struct HistoryLimits {
 /// not need to scrape prose to recover structured data.
 pub(super) fn build_request_packet(
     module_id: &str,
+    controls: &AgentControls,
     config: &Value,
     controller: &RuntimeController,
     history: &[Value],
 ) -> Result<Value, String> {
-    let prompt = get_string(controller, module_id, "prompt")
-        .or_else(|| string_config(config, "prompt"))
-        .unwrap_or_default();
-    let system = get_string(controller, module_id, "system_prompt")
-        .or_else(|| string_config(config, "system_prompt"))
-        .unwrap_or_default();
-
     let mut packet = json!({
         "module_id": module_id,
-        "system": system,
-        "task": prompt,
+        "system": get_string(controls, "system_prompt"),
+        "task": get_string(controls, "prompt"),
         "context": build_context(config, controller)?,
         "history": history,
         "response": config.get("response").cloned().unwrap_or(Value::Null)

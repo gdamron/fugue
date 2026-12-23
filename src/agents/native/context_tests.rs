@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::{build_request_packet, history_limits, trim_history, HistoryLimits};
+use crate::modules::AgentControls;
 use crate::{Invention, InventionBuilder, NullBackend};
 
 /// The packet an agent with `config` sends about a piece of a mixer, `mix`.
@@ -16,7 +17,9 @@ fn packet(config: Value) -> Result<Value, String> {
     let piece = Invention::from_json(&document.to_string()).unwrap();
     let (runtime, _) = InventionBuilder::new(48_000).build(piece).unwrap();
     let running = (runtime.start_with_backend(NullBackend::new(48_000))).unwrap();
-    build_request_packet("agent", &config, &running.controller(), &[json!("earlier")])
+    let agent = AgentControls::new(true, "p".into(), "s".into(), "test:echo".into(), 0.0);
+    let history = [json!("earlier")];
+    build_request_packet("agent", &agent, &config, &running.controller(), &history)
 }
 
 fn context(binding: Value) -> Result<Value, String> {
@@ -81,7 +84,7 @@ fn a_binding_that_cannot_be_read_says_why() {
 
 #[test]
 fn a_packet_holds_the_prompts_the_history_and_the_graph_only_when_asked() {
-    let asked = json!({ "prompt": "p", "system_prompt": "s", "response": { "format": "json" } });
+    let asked = json!({ "response": { "format": "json" } });
     let bare = packet(asked).unwrap();
     assert_eq!(
         bare,

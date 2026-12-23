@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::{apply_response, parse_json_response, validate_response};
+use crate::modules::AgentControls;
 use crate::{ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention};
 
 #[test]
@@ -79,7 +80,8 @@ fn piece() -> RunningInvention {
 
 fn apply(running: &RunningInvention, mappings: Value, response: Value) -> Result<(), String> {
     let config = json!({ "apply": mappings });
-    apply_response("agent", &config, &running.controller(), &response)
+    let agent = AgentControls::new(true, "".into(), "".into(), "test:echo".into(), 0.0);
+    apply_response(&agent, &config, &running.controller(), &response)
 }
 
 #[test]

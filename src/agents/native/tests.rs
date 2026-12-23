@@ -1,0 +1,74 @@
+//! An agent's worker, served by backends that need no program or service.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::test_support::wait_until;
+use crate::{
+    AgentControls, ControlSurface, ControlValue, Invention, InventionBuilder, NullBackend,
+    RunningInvention,
+};
+
+/// A running piece of one `agent` with `config`, and that agent's controls.
+fn piece(config: Value) -> (RunningInvention, AgentControls) {
+    let document = json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "agent", "type": "agent", "config": config }, { "id": "dac", "type": "dac" }],
+        "connections": []
+    });
+    let piece = Invention::from_json(&document.to_string()).unwrap();
+    let (runtime, handles) = InventionBuilder::new(48_000).build(piece).unwrap();
+    let running = (runtime.start_with_backend(NullBackend::new(48_000))).unwrap();
+    (running, handles.get("agent.controls").unwrap())
+}
+
+/// The config of an agent whose command creates `asked`, then answers once
+/// `answer` exists.
+#[cfg(unix)]
+fn waiting_command(asked: &Path, answer: &Path) -> Value {
+    let script = r#": > "$0"; until [ -e "$1" ]; do sleep 0.01; done; echo done"#;
+    json!({ "backend": "local_command", "command": "sh", "args": ["-c", script, asked, answer] })
+}
+
+fn answered(controls: &AgentControls) -> bool {
+    controls.get_control("request_count") == Ok(ControlValue::Number(1.0))
+        && controls.get_control("status") == Ok("idle".to_string().into())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_request_answered_after_its_module_is_replaced_is_the_old_modules() {
+    let files = tempfile::tempdir().unwrap();
+    let (asked, answer) = (files.path().join("asked"), files.path().join("answer"));
+    let (running, old) = piece(waiting_command(&asked, &answer));
+    old.increment_trigger();
+    assert!(wait_until(|| asked.exists()), "no request was made");
+
+    // Replaced with the old module's worker left running, as it is until a
+    // swap has landed.
+    let controller = running.controller();
+    controller.remove_module("agent").unwrap();
+    controller
+        .add_module("agent", "agent", &json!({ "backend": "test:echo" }))
+        .unwrap();
+    std::fs::write(&answer, "").unwrap();
+    assert!(wait_until(|| answered(&old)), "the request never ended");
+
+    assert_eq!(
+        old.get_control("last_response"),
+        Ok("done".to_string().into())
+    );
+    for (key, untouched) in [
+        ("history", "[]".to_string().into()),
+        ("last_response", String::new().into()),
+        ("request_count", ControlValue::Number(0.0)),
+    ] {
+        assert_eq!(
+            running.get_control("agent", key).unwrap(),
+            untouched,
+            "{key}"
+        );
+    }
+    running.stop();
+}
