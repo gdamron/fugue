@@ -12,15 +12,13 @@ pub(crate) enum RampMode {
 }
 
 impl RampMode {
-    /// The choice at `position` in the control's list.
-    pub(super) fn from_position(position: u32) -> Option<Self> {
-        match position {
-            0 => Some(Self::Ad),
-            1 => Some(Self::Looping),
-            2 => Some(Self::Ar),
-            _ => None,
-        }
-    }
+    /// Each choice under the name the control gives it, in the order it
+    /// lists them.
+    pub(super) const CHOICES: [(&'static str, Self); 3] = [
+        ("ad", Self::Ad),
+        ("looping", Self::Looping),
+        ("ar", Self::Ar),
+    ];
 }
 
 /// The speed the ramp is tuned for.
@@ -33,14 +31,10 @@ pub(crate) enum Range {
 }
 
 impl Range {
-    /// The choice at `position` in the control's list.
-    pub(super) fn from_position(position: u32) -> Option<Self> {
-        match position {
-            0 => Some(Self::Control),
-            1 => Some(Self::Audio),
-            _ => None,
-        }
-    }
+    /// Each choice under the name the control gives it, in the order it
+    /// lists them.
+    pub(super) const CHOICES: [(&'static str, Self); 2] =
+        [("control", Self::Control), ("audio", Self::Audio)];
 }
 
 /// What the four outputs carry.
@@ -58,14 +52,12 @@ pub(crate) enum OutputMode {
 }
 
 impl OutputMode {
-    /// The choice at `position` in the control's list.
-    pub(super) fn from_position(position: u32) -> Option<Self> {
-        match position {
-            0 => Some(Self::Envelope),
-            1 => Some(Self::Amplitude),
-            2 => Some(Self::Phase),
-            3 => Some(Self::Ratio),
-            _ => None,
-        }
-    }
+    /// Each choice under the name the control gives it, in the order it
+    /// lists them.
+    pub(super) const CHOICES: [(&'static str, Self); 4] = [
+        ("envelope", Self::Envelope),
+        ("amplitude", Self::Amplitude),
+        ("phase", Self::Phase),
+        ("ratio", Self::Ratio),
+    ];
 }

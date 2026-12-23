@@ -2,6 +2,7 @@
 //! of the pattern, an allocation or a free, and a written pattern is taken
 //! whole, the one it replaces handed back to be retired.
 
+use super::listen::{every, listen};
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::music::Note;
@@ -11,19 +12,11 @@ fn notes(offsets: &[i8]) -> Vec<Step> {
     offsets.iter().map(|&offset| Step::note(offset)).collect()
 }
 
-/// Feeds `edges` clock periods of `period` samples, one sample at a time,
-/// returning the frequency at each edge.
-fn clocked(seq: &mut StepSequencer, edges: usize, period: usize) -> Vec<f32> {
-    let mut heard = Vec::with_capacity(edges);
-    for edge in 0..edges * period {
-        seq.set_input("clock", if edge % period < period / 2 { 1.0 } else { 0.0 })
-            .unwrap();
-        seq.process(1);
-        if edge % period == 0 {
-            heard.push(seq.get_output("frequency").unwrap());
-        }
-    }
-    heard
+/// Plays `edges` clock periods of 10 samples, returning the frequency at
+/// each edge.
+fn clocked(seq: &mut StepSequencer, edges: usize) -> Vec<f32> {
+    let heard = listen(seq, &every(10, edges), 10 * edges);
+    heard.iter().step_by(10).map(|h| h.frequency).collect()
 }
 
 fn hz(offset: i16) -> f32 {
@@ -67,7 +60,7 @@ fn a_written_pattern_plays_from_the_next_edge() {
     let mut seq = StepSequencer::new(1000)
         .with_step_count(4)
         .with_pattern(notes(&[0, 2, 4, 5]));
-    assert_eq!(clocked(&mut seq, 2, 10), [hz(0), hz(2)]);
+    assert_eq!(clocked(&mut seq, 2), [hz(0), hz(2)]);
     let pattern = Payload::new(notes(&[10, 11, 12, 13]));
     let replaced = seq.apply_payload(controls::PATTERN, pattern).unwrap();
     assert_eq!(
@@ -75,7 +68,7 @@ fn a_written_pattern_plays_from_the_next_edge() {
         hz(2),
         "step 1 sounds on"
     );
-    assert_eq!(clocked(&mut seq, 3, 10), [hz(12), hz(13), hz(10)]);
+    assert_eq!(clocked(&mut seq, 3), [hz(12), hz(13), hz(10)]);
     drop(replaced);
 }
 
@@ -86,13 +79,13 @@ fn a_pattern_shorter_than_the_step_playing_rests_past_its_end() {
     let mut seq = StepSequencer::new(1000)
         .with_step_count(6)
         .with_pattern(notes(&[0, 1, 2, 3, 4, 5]));
-    clocked(&mut seq, 5, 10);
+    clocked(&mut seq, 5);
     assert_eq!(seq.current_step(), 4);
     let replaced = seq.apply_payload(controls::PATTERN, Payload::new(notes(&[7, 9])));
     drop(replaced.unwrap());
     assert_eq!(seq.step_count(), 6);
     assert_eq!(seq.get_control("step_count").unwrap(), 6.0);
-    let heard = clocked(&mut seq, 4, 10);
+    let heard = clocked(&mut seq, 4);
     assert_eq!(
         heard,
         [0.0, hz(7), hz(9), 0.0],
@@ -114,7 +107,7 @@ fn a_payload_of_another_kind_is_refused_and_handed_back() {
         panic!("refused");
     };
     assert_eq!(refusal, Refusal::Unsupported);
-    assert_eq!(clocked(&mut seq, 1, 10), [hz(3)]);
+    assert_eq!(clocked(&mut seq, 1), [hz(3)]);
 }
 
 /// The pattern reads back as JSON text, listed after `gate_length` as it
@@ -154,25 +147,6 @@ fn the_controls_are_listed_in_order_and_show_the_pattern() {
     let module = built.module.module();
     assert!(module.controls().iter().all(|meta| meta.key != "pattern"));
     assert!(module.get_control("pattern").is_err());
-}
-
-/// The hand-numbered indices name the controls the table declares.
-#[test]
-fn control_indices_follow_the_table() {
-    let named = [
-        ("root_note", controls::ROOT_NOTE),
-        ("step_count", controls::STEP_COUNT),
-        ("gate_length", controls::GATE_LENGTH),
-        ("pattern", controls::PATTERN),
-        ("mode", controls::MODE),
-        ("grace_duration", controls::GRACE_DURATION),
-        ("grace_placement", controls::GRACE_PLACEMENT),
-        ("ended", controls::ENDED),
-    ];
-    for (key, index) in named {
-        assert_eq!(TABLE.resolve(key), Some(index), "{key}");
-    }
-    assert_eq!(TABLE.len(), named.len());
 }
 
 /// One development key cannot fan a pattern out to two sequencers: each

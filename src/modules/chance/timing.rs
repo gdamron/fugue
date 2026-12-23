@@ -11,20 +11,22 @@ pub(super) struct Rate {
 }
 
 impl Rate {
-    pub(super) const ONE: Rate = Rate { every: 1, per: 1 };
+    pub(super) const ONE: Self = Self::new(1, 1);
 
-    pub(super) fn from_position(position: u32) -> Option<Self> {
-        let (every, per) = match position {
-            0 => (4, 1),
-            1 => (3, 1),
-            2 => (2, 1),
-            3 => (1, 1),
-            4 => (1, 2),
-            5 => (1, 3),
-            6 => (1, 4),
-            _ => return None,
-        };
-        Some(Self { every, per })
+    /// Each rate under the name the control gives it: a step every 4th, 3rd
+    /// or 2nd pulse, one per pulse, or 2 to 4 per pulse.
+    pub(super) const CHOICES: [(&'static str, Self); 7] = [
+        ("div4", Self::new(4, 1)),
+        ("div3", Self::new(3, 1)),
+        ("div2", Self::new(2, 1)),
+        ("x1", Self::ONE),
+        ("x2", Self::new(1, 2)),
+        ("x3", Self::new(1, 3)),
+        ("x4", Self::new(1, 4)),
+    ];
+
+    const fn new(every: u32, per: u32) -> Self {
+        Self { every, per }
     }
 }
 
@@ -190,9 +192,9 @@ mod tests {
     use super::*;
 
     /// Steps over `pulses` pulses `period` samples apart.
-    fn steps(rate: u32, period: usize, pulses: usize) -> Vec<(usize, Step)> {
+    fn steps(rate: usize, period: usize, pulses: usize) -> Vec<(usize, Step)> {
         let mut clock = Clock::new();
-        clock.rate = Rate::from_position(rate).unwrap();
+        clock.rate = Rate::CHOICES[rate].1;
         (0..period * pulses)
             .filter_map(|i| clock.tick(i % period == 0).map(|step| (i, step)))
             .collect()
@@ -216,7 +218,7 @@ mod tests {
     #[test]
     fn a_pulse_counts_the_subdivisions_the_last_one_missed() {
         let mut clock = Clock::new();
-        clock.rate = Rate::from_position(6).unwrap();
+        clock.rate = Rate::CHOICES[6].1;
         clock.tick(true);
         assert_eq!(clock.missed, 0);
         (1..8).for_each(|_| assert!(clock.tick(false).is_none()));
@@ -233,7 +235,7 @@ mod tests {
         let at: Vec<usize> = (0..400)
             .filter_map(|i| {
                 if i == 290 {
-                    clock.set_rate(Rate::from_position(6).unwrap());
+                    clock.set_rate(Rate::CHOICES[6].1);
                 }
                 clock.tick(i % 100 == 0).map(|_| i)
             })
@@ -245,7 +247,7 @@ mod tests {
     #[test]
     fn a_pulse_after_a_pause_forgets_the_period() {
         let mut clock = Clock::new();
-        clock.rate = Rate::from_position(6).unwrap();
+        clock.rate = Rate::CHOICES[6].1;
         let mut at = Vec::new();
         for i in 0..1400 {
             let rose = i % 100 == 0 && !(200..1000).contains(&i);

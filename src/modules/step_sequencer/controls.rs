@@ -3,8 +3,8 @@
 //! sequencer; the pattern it replaces is retired off the audio thread.
 
 use crate::control_request::{
-    ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec, Prepared,
-    RtValue,
+    index_of, ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec,
+    Prepared, RtValue,
 };
 use crate::payload::Payload;
 use crate::{ControlValue, StoredNotes};
@@ -16,14 +16,14 @@ use super::voice_controls::{
 };
 use super::{Step, DEFAULT_STEPS};
 
-pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
-pub(super) const STEP_COUNT: ControlIndex = ControlIndex(1);
-pub(super) const GATE_LENGTH: ControlIndex = ControlIndex(2);
-pub(super) const PATTERN: ControlIndex = ControlIndex(3);
-pub(super) const MODE: ControlIndex = ControlIndex(4);
-pub(super) const GRACE_DURATION: ControlIndex = ControlIndex(5);
-pub(super) const GRACE_PLACEMENT: ControlIndex = ControlIndex(6);
-pub(super) const ENDED: ControlIndex = ControlIndex(7);
+pub(super) const ROOT_NOTE: ControlIndex = index_of(DECLS, "root_note");
+pub(super) const STEP_COUNT: ControlIndex = index_of(DECLS, "step_count");
+pub(super) const GATE_LENGTH: ControlIndex = index_of(DECLS, "gate_length");
+pub(super) const PATTERN: ControlIndex = index_of(DECLS, "pattern");
+pub(super) const MODE: ControlIndex = index_of(DECLS, "mode");
+pub(super) const GRACE_DURATION: ControlIndex = index_of(DECLS, "grace_duration");
+pub(super) const GRACE_PLACEMENT: ControlIndex = index_of(DECLS, "grace_placement");
+pub(super) const ENDED: ControlIndex = index_of(DECLS, "ended");
 
 /// The most steps a pattern holds, and so the most `step_count` takes.
 pub(super) const MAX_STEPS: i32 = 64;

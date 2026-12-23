@@ -9,8 +9,8 @@
 //! advances.
 
 use crate::control_request::{
-    ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec, Prepared,
-    RtValue,
+    index_of, ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec,
+    Prepared, RtValue,
 };
 use crate::payload::Payload;
 use crate::ControlValue;
@@ -21,25 +21,22 @@ use crate::modules::step_sequencer::voice_controls::{
     ROOT_NOTE_DECL,
 };
 
-pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
-pub(super) const STEP_COUNT: ControlIndex = ControlIndex(1);
-pub(super) const FOLLOW_CELL_LENGTH: ControlIndex = ControlIndex(2);
-pub(super) const GATE_LENGTH: ControlIndex = ControlIndex(3);
-pub(super) const SELECT_CELL: ControlIndex = ControlIndex(4);
-pub(super) const WAIT_FOR_CYCLE_END: ControlIndex = ControlIndex(5);
-pub(super) const CELLS: ControlIndex = ControlIndex(6);
-pub(super) const MODE: ControlIndex = ControlIndex(7);
-pub(super) const LOOP_COUNT: ControlIndex = ControlIndex(8);
-pub(super) const CELL: ControlIndex = ControlIndex(9);
-pub(super) const CELL_COUNT: ControlIndex = ControlIndex(10);
-pub(super) const NEXT_CELL: ControlIndex = ControlIndex(11);
-pub(super) const GRACE_DURATION: ControlIndex = ControlIndex(12);
-pub(super) const GRACE_VELOCITY: ControlIndex = ControlIndex(13);
-pub(super) const GRACE_PLACEMENT: ControlIndex = ControlIndex(14);
-pub(super) const ENDED: ControlIndex = ControlIndex(15);
-/// `cells.0`, the first of the cells written one at a time.
-#[cfg(test)]
-pub(super) const CELL_PARTS: ControlIndex = ControlIndex(16);
+pub(super) const ROOT_NOTE: ControlIndex = index_of(DECLS, "root_note");
+pub(super) const STEP_COUNT: ControlIndex = index_of(DECLS, "step_count");
+pub(super) const FOLLOW_CELL_LENGTH: ControlIndex = index_of(DECLS, "follow_cell_length");
+pub(super) const GATE_LENGTH: ControlIndex = index_of(DECLS, "gate_length");
+pub(super) const SELECT_CELL: ControlIndex = index_of(DECLS, "select_cell");
+pub(super) const WAIT_FOR_CYCLE_END: ControlIndex = index_of(DECLS, "wait_for_cycle_end");
+pub(super) const CELLS: ControlIndex = index_of(DECLS, "cells");
+pub(super) const MODE: ControlIndex = index_of(DECLS, "mode");
+pub(super) const LOOP_COUNT: ControlIndex = index_of(DECLS, "loop_count");
+pub(super) const CELL: ControlIndex = index_of(DECLS, "cell");
+pub(super) const CELL_COUNT: ControlIndex = index_of(DECLS, "cell_count");
+pub(super) const NEXT_CELL: ControlIndex = index_of(DECLS, "next_cell");
+pub(super) const GRACE_DURATION: ControlIndex = index_of(DECLS, "grace_duration");
+pub(super) const GRACE_VELOCITY: ControlIndex = index_of(DECLS, "grace_velocity");
+pub(super) const GRACE_PLACEMENT: ControlIndex = index_of(DECLS, "grace_placement");
+pub(super) const ENDED: ControlIndex = index_of(DECLS, "ended");
 
 /// The controls shared with the step sequencer.
 pub(super) const SHARED: VoiceControls = VoiceControls {
@@ -152,7 +149,7 @@ const DECLS: &[ControlDecl] = &[
     )
     .telemetry(),
     // One cell of `cells`, written as the whole bank it makes and read
-    // from the bank as it reads back (see `part`). Last, so no other control's index moves.
+    // from the bank as it reads back (see `part`).
     ControlDecl::new(
         "cells",
         DeclKind::Payload,

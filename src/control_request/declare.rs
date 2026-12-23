@@ -25,8 +25,10 @@ use crate::{ControlMeta, ControlScale, ControlValue, NumberFormat};
 mod bounds;
 mod hints;
 mod labels;
+mod lookup;
 mod part;
 
+pub(crate) use lookup::{choice, index_of, options};
 pub(crate) use part::WholePart;
 
 /// What a declared control holds, and so which [`RtValue`] carries it.

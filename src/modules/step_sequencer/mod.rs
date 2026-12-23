@@ -379,6 +379,8 @@ impl Module for StepSequencer {
 #[cfg(test)]
 mod held_gate_tests;
 #[cfg(test)]
+pub(crate) mod listen;
+#[cfg(test)]
 mod one_shot_tests;
 #[cfg(test)]
 mod parse_tests;

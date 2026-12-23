@@ -1,17 +1,19 @@
 //! The Clock's declared controls.
 
-use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
+use crate::control_request::{
+    index_of, ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue,
+};
 use crate::ControlWidget;
 
-pub(super) const BPM: ControlIndex = ControlIndex(0);
-pub(super) const GATE_LENGTH: ControlIndex = ControlIndex(1);
-pub(super) const RESET: ControlIndex = ControlIndex(2);
-pub(super) const POSITION: ControlIndex = ControlIndex(3);
-pub(super) const ELAPSED: ControlIndex = ControlIndex(4);
-pub(super) const BEATS_PER_BAR: ControlIndex = ControlIndex(5);
-pub(super) const BAR: ControlIndex = ControlIndex(6);
-pub(super) const BEAT_IN_BAR: ControlIndex = ControlIndex(7);
-pub(super) const METER: ControlIndex = ControlIndex(8);
+pub(super) const BPM: ControlIndex = index_of(DECLS, "bpm");
+pub(super) const GATE_LENGTH: ControlIndex = index_of(DECLS, "gate_length");
+pub(super) const RESET: ControlIndex = index_of(DECLS, "reset");
+pub(super) const POSITION: ControlIndex = index_of(DECLS, "position");
+pub(super) const ELAPSED: ControlIndex = index_of(DECLS, "elapsed");
+pub(super) const BEATS_PER_BAR: ControlIndex = index_of(DECLS, "beats_per_bar");
+pub(super) const BAR: ControlIndex = index_of(DECLS, "bar");
+pub(super) const BEAT_IN_BAR: ControlIndex = index_of(DECLS, "beat_in_bar");
+pub(super) const METER: ControlIndex = index_of(DECLS, "meter");
 
 /// The most beats a bar may have.
 pub(super) const MAX_BEATS_PER_BAR: i32 = 32;

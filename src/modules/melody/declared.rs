@@ -7,8 +7,8 @@
 use serde_json::Value;
 
 use crate::control_request::{
-    ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec, Prepared,
-    RtValue,
+    index_of, ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec,
+    Prepared, RtValue,
 };
 use crate::module_config::{finite_f32, whole_number};
 use crate::modules::seeded_stream::seed_decl;
@@ -18,13 +18,13 @@ use crate::ControlValue;
 /// Maximum number of scale positions a melody can choose between.
 pub(crate) const MAX_DEGREES: usize = 128;
 
-pub(super) const ROOT_NOTE: ControlIndex = ControlIndex(0);
-pub(super) const DEGREE_COUNT: ControlIndex = ControlIndex(1);
-pub(super) const SEED: ControlIndex = ControlIndex(2);
-pub(super) const DEGREES: ControlIndex = ControlIndex(3);
-pub(super) const NOTE_WEIGHTS: ControlIndex = ControlIndex(4);
-const FIRST_DEGREE: u16 = 5;
-const FIRST_WEIGHT: u16 = FIRST_DEGREE + MAX_DEGREES as u16;
+pub(super) const ROOT_NOTE: ControlIndex = index_of(DECLS, "root_note");
+pub(super) const DEGREE_COUNT: ControlIndex = index_of(DECLS, "degree_count");
+pub(super) const SEED: ControlIndex = index_of(DECLS, "seed");
+pub(super) const DEGREES: ControlIndex = index_of(DECLS, "degrees");
+pub(super) const NOTE_WEIGHTS: ControlIndex = index_of(DECLS, "note_weights");
+const FIRST_DEGREE: u16 = index_of(DECLS, "degree").0;
+const FIRST_WEIGHT: u16 = index_of(DECLS, "note_weight").0;
 
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(
@@ -117,13 +117,13 @@ pub(super) enum Position {
 
 /// Which position a single-position control is of, if it is one.
 pub(super) fn position(control: ControlIndex) -> Option<Position> {
-    let index = usize::from(control.0);
-    let first = usize::from(FIRST_DEGREE);
-    match index.checked_sub(first)? {
-        offset if offset < MAX_DEGREES => Some(Position::Degree(offset)),
-        offset if offset < 2 * MAX_DEGREES => Some(Position::Weight(offset - MAX_DEGREES)),
-        _ => None,
-    }
+    let within = |first: u16| {
+        let offset = control.0.checked_sub(first).map(usize::from);
+        offset.filter(|&offset| offset < MAX_DEGREES)
+    };
+    within(FIRST_DEGREE)
+        .map(Position::Degree)
+        .or_else(|| within(FIRST_WEIGHT).map(Position::Weight))
 }
 
 /// A whole scale, as written: its first [`MAX_DEGREES`] degrees.
