@@ -59,7 +59,12 @@ impl EncoderSession for FfmpegSession {
 fn start_session(shared: Arc<FfmpegStreamBackend>) -> Result<FfmpegSession, String> {
     let (audio_listener, audio_port) = listen("audio")?;
     let (video_listener, video_port) = listen("video")?;
-    let spec = FfmpegCommandSpec::for_ports(&shared.config, audio_port, video_port);
+    let spec = FfmpegCommandSpec::for_ports(
+        &shared.config,
+        shared.constant_video_bitrate,
+        audio_port,
+        video_port,
+    );
 
     let mut child = Command::new(&spec.program)
         .args(&spec.args)

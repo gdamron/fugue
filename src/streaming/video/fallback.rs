@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::clock::{wait_on, ClockWaiter, VideoClock, WorkerExit};
 use super::VideoFrameTarget;
+use crate::streaming::rgba_frame_bytes;
 
 /// Emits paced black RGBA frames until an external video producer takes over.
 ///
@@ -51,10 +52,7 @@ impl BlackVideoFallback {
         if fps == 0 {
             return Err("black video fps must be greater than zero".into());
         }
-        let frame_bytes = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or("black video dimensions are too large")?;
+        let frame_bytes = rgba_frame_bytes(width, height)?;
         let shared = Arc::new(BlackVideoFallbackShared {
             stopping: AtomicBool::new(false),
             external_video: AtomicBool::new(false),

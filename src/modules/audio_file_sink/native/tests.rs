@@ -85,9 +85,9 @@ fn frames_that_find_the_ring_full_are_dropped_and_counted() {
     release.send(()).unwrap();
 
     let stats = handle.finish();
-    assert_eq!((stats.frames_written, stats.frames_dropped), (7, 3));
+    assert_eq!((stats.frames_written, stats.frames_dropped), (8, 2));
     assert_eq!(handle.error(), None);
-    assert_eq!(read_wav(&path).1.len(), 14);
+    assert_eq!(read_wav(&path).1.len(), 16);
 }
 
 #[test]
@@ -95,8 +95,11 @@ fn a_write_that_fails_ends_the_recording_and_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     let (mut sink, handle) = wav_sink(&path, 4_096);
-    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(|file| {
-        if file.is_some() {
+    let mut swapped = false;
+    *handle.shared.after_activation_check.lock().unwrap() = Some(Box::new(move |file| {
+        // Once: a fresh writer each pass might never fill its buffer.
+        if file.is_some() && !swapped {
+            swapped = true;
             *file = Some(read_only_writer());
         }
     }));

@@ -305,14 +305,11 @@ mod tests {
         #[test]
         #[ignore = "requires an operator-created YouTube broadcast and explicit opt-in"]
         fn real_youtube_ingestion_smoke() {
-            if std::env::var("FUGUE_YOUTUBE_SINK_REAL_FFMPEG")
-                .ok()
-                .as_deref()
-                != Some("1")
-            {
-                eprintln!("set FUGUE_YOUTUBE_SINK_REAL_FFMPEG=1 to enable this smoke test");
-                return;
-            }
+            assert_eq!(
+                std::env::var("FUGUE_YOUTUBE_SINK_REAL_FFMPEG").as_deref(),
+                Ok("1"),
+                "set FUGUE_YOUTUBE_SINK_REAL_FFMPEG=1 to stream to a real broadcast"
+            );
 
             let config =
                 from_json_with_env(&json!({}), 48_000, |name| std::env::var(name).ok()).unwrap();

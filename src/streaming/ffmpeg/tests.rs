@@ -1,11 +1,11 @@
-//! Backend tests over the recording fake encoder, plus opt-in real-ffmpeg
-//! smoke tests.
+//! Backend tests over the recording fake encoder, plus real-ffmpeg smoke tests
+//! ignored by default.
 
 use super::fake::{stop_when_idle, FakeEncoder, FakeSession};
 use super::*;
 
-fn fake_config(audio_buffer_frames: usize) -> FfmpegStreamConfig {
-    FfmpegStreamConfig {
+pub(super) fn fake_config(buffer_frames: usize) -> RtmpSinkConfig {
+    RtmpSinkConfig {
         ffmpeg_path: "ffmpeg".to_string(),
         url: "rtmp://example.test/live/secret-key".to_string(),
         tee_to_disk: None,
@@ -18,9 +18,11 @@ fn fake_config(audio_buffer_frames: usize) -> FfmpegStreamConfig {
         video_bitrate: "2500k".to_string(),
         audio_bitrate: "128k".to_string(),
         gop_duration: 2,
-        constant_video_bitrate: false,
-        audio_buffer_frames,
+        buffer_frames,
         video_queue_frames: 2,
+        monitor: false,
+        soft_clip: false,
+        background_video: None,
     }
 }
 
@@ -30,17 +32,6 @@ fn fake_stream(fake: &FakeEncoder, audio_buffer_frames: usize) -> FfmpegStreamHa
         Arc::new(fake.clone()),
         stop_when_idle,
     )
-}
-
-#[test]
-fn production_waits_are_unchanged() {
-    use std::time::Duration;
-    assert_eq!(Pause::Idle.duration(), Duration::from_millis(1));
-    assert_eq!(Pause::AfterExit.duration(), Duration::from_millis(100));
-    assert_eq!(
-        Pause::AfterStartFailure.duration(),
-        Duration::from_millis(250)
-    );
 }
 
 #[test]
@@ -90,8 +81,7 @@ fn finish_delivers_every_queued_frame_across_writes() {
 #[test]
 fn full_audio_ring_drops_newest_frames() {
     let fake = FakeEncoder::default();
-    // A ring of four slots holds three frames.
-    let backend = fake_stream(&fake, 4);
+    let backend = fake_stream(&fake, 3);
     for i in 0..5 {
         backend.push_audio(i as f32, 0.0);
     }
@@ -223,20 +213,27 @@ fn missing_ffmpeg_error_is_clear() {
     assert!(err.to_string().contains("requires ffmpeg in PATH"));
 }
 
-/// Opt-in: set `FUGUE_RTMP_SINK_REAL_FFMPEG=1` to stream through real ffmpeg.
+/// Run with `--ignored` where ffmpeg is installed.
 #[cfg(unix)]
 mod real_ffmpeg {
     use super::*;
     use std::fs;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::path::Path;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("fugue-rtmp-sink-{name}-{nanos}"))
+    fn start_real(output: &Path, archive: Option<&Path>) -> FfmpegStreamHandle {
+        FfmpegStreamBackend::validate_ffmpeg("ffmpeg").unwrap();
+        let config = RtmpSinkConfig {
+            url: output.to_string_lossy().into_owned(),
+            tee_to_disk: archive.map(|path| path.to_string_lossy().into_owned()),
+            width: 16,
+            height: 16,
+            fps: 5,
+            video_bitrate: "200k".to_string(),
+            audio_bitrate: "64k".to_string(),
+            video_queue_frames: 8,
+            ..fake_config(512)
+        };
+        FfmpegStreamBackend::start(config, false).unwrap()
     }
 
     fn push_smoke_media(backend: &FfmpegStreamBackend) {
@@ -259,34 +256,11 @@ mod real_ffmpeg {
     }
 
     #[test]
-    fn real_ffmpeg_writes_local_flv_when_enabled() {
-        if std::env::var("FUGUE_RTMP_SINK_REAL_FFMPEG").ok().as_deref() != Some("1") {
-            eprintln!("set FUGUE_RTMP_SINK_REAL_FFMPEG=1 to run real ffmpeg smoke");
-            return;
-        }
-
-        FfmpegStreamBackend::validate_ffmpeg("ffmpeg").unwrap();
-        let dir = temp_dir("real-ffmpeg");
-        fs::create_dir_all(&dir).unwrap();
-        let output = dir.join("smoke.flv");
-        let backend = FfmpegStreamBackend::start(FfmpegStreamConfig {
-            ffmpeg_path: "ffmpeg".to_string(),
-            url: output.to_string_lossy().into_owned(),
-            tee_to_disk: None,
-            width: 16,
-            height: 16,
-            fps: 5,
-            sample_rate: 48_000,
-            video_encoder: "libx264".to_string(),
-            audio_encoder: "aac".to_string(),
-            video_bitrate: "200k".to_string(),
-            audio_bitrate: "64k".to_string(),
-            gop_duration: 2,
-            constant_video_bitrate: false,
-            audio_buffer_frames: 512,
-            video_queue_frames: 8,
-        })
-        .unwrap();
+    #[ignore = "streams through real ffmpeg"]
+    fn real_ffmpeg_writes_local_flv() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("smoke.flv");
+        let backend = start_real(&output, None);
 
         push_smoke_media(&backend);
 
@@ -299,36 +273,14 @@ mod real_ffmpeg {
     }
 
     #[test]
-    fn real_ffmpeg_tees_stream_to_local_archive_when_enabled() {
-        if std::env::var("FUGUE_RTMP_SINK_REAL_FFMPEG").ok().as_deref() != Some("1") {
-            eprintln!("set FUGUE_RTMP_SINK_REAL_FFMPEG=1 to run real ffmpeg smoke");
-            return;
-        }
-
-        FfmpegStreamBackend::validate_ffmpeg("ffmpeg").unwrap();
-        let dir = temp_dir("real-ffmpeg-tee");
-        let archive_dir = dir.join("archive captures");
+    #[ignore = "streams through real ffmpeg"]
+    fn real_ffmpeg_tees_stream_to_local_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive_dir = dir.path().join("archive captures");
         fs::create_dir_all(&archive_dir).unwrap();
-        let stream_output = dir.join("stream.flv");
+        let stream_output = dir.path().join("stream.flv");
         let archive_output = archive_dir.join("session's [mix].mkv");
-        let backend = FfmpegStreamBackend::start(FfmpegStreamConfig {
-            ffmpeg_path: "ffmpeg".to_string(),
-            url: stream_output.to_string_lossy().into_owned(),
-            tee_to_disk: Some(archive_output.to_string_lossy().into_owned()),
-            width: 16,
-            height: 16,
-            fps: 5,
-            sample_rate: 48_000,
-            video_encoder: "libx264".to_string(),
-            audio_encoder: "aac".to_string(),
-            video_bitrate: "200k".to_string(),
-            audio_bitrate: "64k".to_string(),
-            gop_duration: 2,
-            constant_video_bitrate: false,
-            audio_buffer_frames: 512,
-            video_queue_frames: 8,
-        })
-        .unwrap();
+        let backend = start_real(&stream_output, Some(&archive_output));
 
         push_smoke_media(&backend);
         backend.finish();

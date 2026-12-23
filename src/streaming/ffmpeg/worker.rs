@@ -104,7 +104,7 @@ fn run_session(
     pause: PauseHook<'_>,
 ) -> SessionOutcome {
     let mut audio_bytes = Vec::with_capacity(4096 * 8);
-    let mut video_frame = vec![0; shared.config.video_frame_bytes()];
+    let mut video_frame = vec![0; shared.frame_bytes];
     loop {
         if shared.stopping.load(Ordering::Acquire) && queues_drained(shared) {
             return SessionOutcome::GracefulStop;

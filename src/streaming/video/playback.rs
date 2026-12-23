@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::clock::{wait_on, ClockWaiter, WorkerExit};
 use super::decoder::{DecoderProcess, LaunchedDecoder};
 use super::{VideoFrameTarget, VideoRuntime};
+use crate::streaming::rgba_frame_bytes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VideoPlaybackConfig {
@@ -28,15 +29,6 @@ pub(crate) struct VideoPlaybackConfig {
 }
 
 impl VideoPlaybackConfig {
-    fn frame_bytes(&self) -> Result<usize, String> {
-        let pixels = (self.width as usize)
-            .checked_mul(self.height as usize)
-            .ok_or_else(|| "background video dimensions are too large".to_string())?;
-        pixels
-            .checked_mul(4)
-            .ok_or_else(|| "background video dimensions are too large".to_string())
-    }
-
     fn frame_duration(&self) -> Duration {
         Duration::from_secs_f64(1.0 / self.fps as f64)
     }
@@ -51,7 +43,7 @@ pub(crate) struct VideoPlaybackStats {
 
 #[derive(Clone)]
 pub(crate) struct VideoPlaybackHandle {
-    pub(super) shared: Arc<VideoPlaybackShared>,
+    shared: Arc<VideoPlaybackShared>,
 }
 
 pub(crate) struct VideoPlayback;
@@ -69,7 +61,7 @@ impl VideoPlayback {
         if config.fps == 0 {
             return Err("background video fps must be greater than zero".into());
         }
-        config.frame_bytes()?;
+        let frame_bytes = rgba_frame_bytes(config.width, config.height)?;
         let metadata = fs::metadata(&config.path).map_err(|err| {
             format!(
                 "could not open background video {}: {err}",
@@ -98,6 +90,7 @@ impl VideoPlayback {
             loops: AtomicUsize::new(0),
             last_error: Mutex::new(None),
             config,
+            frame_bytes,
             target,
             runtime: runtime.clone(),
         });
@@ -105,7 +98,7 @@ impl VideoPlayback {
         runtime.clock.on_advance(waiter);
 
         let worker_shared = shared.clone();
-        let join_handle = thread::spawn(move || playback_worker(worker_shared));
+        let join_handle = thread::spawn(move || playback_worker(&worker_shared));
         *shared.join_handle.lock().unwrap() = Some(join_handle);
 
         Ok(VideoPlaybackHandle { shared })
@@ -130,10 +123,8 @@ impl VideoPlaybackHandle {
         control.restart_generation = control.restart_generation.wrapping_add(1);
         control.playing = true;
         self.shared.wake.notify_all();
-        // Kill under the control lock, and only an older generation's
-        // decoder: once the lock is released the worker may already have
-        // started the new generation's decoder, which must keep running.
-        self.shared.kill_stale_decoder(control.restart_generation);
+        // Under the lock, so the decoder is one started before this restart.
+        self.shared.kill_decoder();
     }
 
     pub(crate) fn set_loop_enabled(&self, enabled: bool) {
@@ -143,11 +134,9 @@ impl VideoPlaybackHandle {
     }
 
     pub(crate) fn stop(&self) {
-        {
-            let mut control = self.shared.control.lock().unwrap();
-            control.stopping = true;
-            self.shared.wake.notify_all();
-        }
+        let mut control = self.shared.control.lock().unwrap();
+        control.stopping = true;
+        self.shared.wake.notify_all();
         self.shared.kill_decoder();
     }
 
@@ -169,12 +158,14 @@ impl VideoPlaybackHandle {
 
 pub(super) struct VideoPlaybackShared {
     config: VideoPlaybackConfig,
+    frame_bytes: usize,
     target: VideoFrameTarget,
     runtime: VideoRuntime,
     control: Mutex<PlaybackControl>,
     wake: Condvar,
-    /// The running decoder and the restart generation it was started for.
-    pub(super) child: Mutex<Option<(u64, Box<dyn DecoderProcess>)>>,
+    /// The running decoder. Started and killed under the `control` lock, so a
+    /// stop or restart always finds the one it is to end.
+    child: Mutex<Option<Box<dyn DecoderProcess>>>,
     join_handle: Mutex<Option<JoinHandle<()>>>,
     frames_emitted: AtomicUsize,
     loops: AtomicUsize,
@@ -189,29 +180,14 @@ impl ClockWaiter for VideoPlaybackShared {
 }
 
 impl VideoPlaybackShared {
-    pub(super) fn kill_decoder(&self) {
-        if let Some((_, child)) = self.child.lock().unwrap().as_mut() {
+    fn kill_decoder(&self) {
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
             child.kill();
         }
     }
 
-    /// Kills the running decoder unless it was started for `generation`.
-    pub(super) fn kill_stale_decoder(&self, generation: u64) {
-        if let Some((started_for, child)) = self.child.lock().unwrap().as_mut() {
-            if *started_for != generation {
-                child.kill();
-            }
-        }
-    }
-
-    fn set_error(&self, error: impl Into<String>) {
-        *self.last_error.lock().unwrap() = Some(error.into());
-    }
-
-    fn set_playing(&self, playing: bool) {
-        let mut control = self.control.lock().unwrap();
-        control.playing = playing;
-        self.wake.notify_all();
+    fn set_error(&self, error: String) {
+        *self.last_error.lock().unwrap() = Some(error);
     }
 }
 
@@ -219,203 +195,124 @@ impl VideoPlaybackShared {
 struct PlaybackControl {
     playing: bool,
     loop_enabled: bool,
+    /// Counts restarts, so a pass over the video can tell it is out of date.
     restart_generation: u64,
     stopping: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ControlSnapshot {
-    loop_enabled: bool,
-    restart_generation: u64,
-    stopping: bool,
-}
+/// The raw frames a decoder writes.
+type Frames = Box<dyn Read + Send>;
 
-enum DecodeOutcome {
-    End,
-    Restart,
-    Stop,
-    Failed(String),
-}
-
-enum FrameRead {
-    Frame,
-    End,
-}
-
-fn playback_worker(shared: Arc<VideoPlaybackShared>) {
+fn playback_worker(shared: &VideoPlaybackShared) {
     let _exit = WorkerExit(&*shared.runtime.clock);
-    let mut preserve_deadline = false;
-    let mut next_frame_at = shared.runtime.clock.now();
+    // When the next frame is due. None until the first one has decoded:
+    // decoder startup is outside the media timeline.
+    let mut next_frame_at = None;
 
-    loop {
-        let snapshot = wait_until_playing(&shared);
-        if snapshot.stopping {
+    while let Some((generation, frames)) = start_when_playing(shared) {
+        let played =
+            frames.and_then(|frames| play_once(shared, frames, generation, &mut next_frame_at));
+
+        let mut control = shared.control.lock().unwrap();
+        if control.stopping {
             break;
         }
-        let mut decoder = match spawn_decoder(&shared, snapshot.restart_generation) {
-            Ok(decoder) => decoder,
-            Err(err) => {
-                shared.set_error(err);
-                shared.set_playing(false);
-                preserve_deadline = false;
-                continue;
-            }
-        };
-        let current = control_snapshot(&shared);
-        if current.stopping || current.restart_generation != snapshot.restart_generation {
-            shared.kill_decoder();
-            let _ = reap_decoder(&shared);
-            preserve_deadline = false;
-            if current.stopping {
-                break;
-            }
+        if control.restart_generation != generation {
+            next_frame_at = None;
             continue;
         }
-        let emitted_before = shared.frames_emitted.load(Ordering::Relaxed);
-        let outcome = decode_frames(
-            &shared,
-            &mut *decoder,
-            snapshot.restart_generation,
-            &mut next_frame_at,
-            !preserve_deadline,
-        );
-        let status = reap_decoder(&shared);
-
-        match outcome {
-            DecodeOutcome::Stop => break,
-            DecodeOutcome::Restart => preserve_deadline = false,
-            DecodeOutcome::Failed(err) => {
-                shared.set_error(err);
-                shared.set_playing(false);
-                preserve_deadline = false;
-            }
-            DecodeOutcome::End => {
-                let current = control_snapshot(&shared);
-                if current.stopping {
-                    break;
-                }
-                if current.restart_generation != snapshot.restart_generation {
-                    preserve_deadline = false;
-                    continue;
-                }
-                if let Some(Err(status)) = status {
-                    shared.set_error(format!(
-                        "background video decoder exited with status: {status}"
-                    ));
-                    shared.set_playing(false);
-                    preserve_deadline = false;
-                    continue;
-                }
-                if shared.frames_emitted.load(Ordering::Relaxed) == emitted_before {
-                    // Looping a video with no frames would relaunch the
-                    // decoder as fast as it can exit.
-                    shared.set_error("background video decoder produced no frames");
-                    shared.set_playing(false);
-                    preserve_deadline = false;
-                    continue;
-                }
-                if current.loop_enabled {
-                    shared.loops.fetch_add(1, Ordering::Relaxed);
-                    preserve_deadline = true;
-                } else {
-                    shared.set_playing(false);
-                    preserve_deadline = false;
-                }
-            }
+        if played.is_ok() && control.loop_enabled {
+            shared.loops.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        control.playing = false;
+        next_frame_at = None;
+        if let Err(error) = played {
+            shared.set_error(error);
         }
     }
-
-    shared.kill_decoder();
-    let _ = reap_decoder(&shared);
 }
 
-fn wait_until_playing(shared: &VideoPlaybackShared) -> ControlSnapshot {
+/// Waits to be played, then starts a decoder for that restart generation.
+/// None once stopped.
+fn start_when_playing(shared: &VideoPlaybackShared) -> Option<(u64, Result<Frames, String>)> {
     let mut control = shared.control.lock().unwrap();
     while !control.playing && !control.stopping {
         control = wait_on(&*shared.runtime.clock, &shared.wake, control, None);
     }
-    ControlSnapshot {
-        loop_enabled: control.loop_enabled,
-        restart_generation: control.restart_generation,
-        stopping: control.stopping,
+    if control.stopping {
+        return None;
     }
+    let launched = shared.runtime.decoders.launch(&shared.config);
+    let frames = launched.map(|LaunchedDecoder { frames, process }| {
+        *shared.child.lock().unwrap() = Some(process);
+        frames
+    });
+    Some((control.restart_generation, frames))
 }
 
-fn control_snapshot(shared: &VideoPlaybackShared) -> ControlSnapshot {
-    let control = shared.control.lock().unwrap();
-    ControlSnapshot {
-        loop_enabled: control.loop_enabled,
-        restart_generation: control.restart_generation,
-        stopping: control.stopping,
-    }
-}
-
-fn spawn_decoder(
+/// Plays the running decoder's `frames` to their end, and waits for it to
+/// exit. A stop or restart ends it early, whatever it then returns.
+fn play_once(
     shared: &VideoPlaybackShared,
+    mut frames: Frames,
     generation: u64,
-) -> Result<Box<dyn Read + Send>, String> {
-    let LaunchedDecoder { frames, process } = shared.runtime.decoders.launch(&shared.config)?;
-    *shared.child.lock().unwrap() = Some((generation, process));
-    Ok(frames)
+    next_frame_at: &mut Option<Instant>,
+) -> Result<(), String> {
+    let emitted = deliver_frames(shared, &mut *frames, generation, next_frame_at);
+    // Closed first: a decoder still writing would never exit.
+    drop(frames);
+    let child = shared.child.lock().unwrap().take();
+    let status = child.and_then(|mut child| child.wait());
+    let emitted = emitted?;
+    if let Some(Err(status)) = status {
+        return Err(format!(
+            "background video decoder exited with status: {status}"
+        ));
+    }
+    if emitted == 0 {
+        // Looping a video with no frames would relaunch the decoder as fast
+        // as it can exit.
+        return Err("background video decoder produced no frames".to_string());
+    }
+    Ok(())
 }
 
-fn decode_frames(
+/// Delivers each frame as it falls due, until the last or a stop or restart.
+/// Returns how many it delivered.
+fn deliver_frames(
     shared: &VideoPlaybackShared,
-    decoder: &mut dyn Read,
-    restart_generation: u64,
-    next_frame_at: &mut Instant,
-    mut reset_deadline_on_first_frame: bool,
-) -> DecodeOutcome {
-    let frame_bytes = match shared.config.frame_bytes() {
-        Ok(frame_bytes) => frame_bytes,
-        Err(err) => return DecodeOutcome::Failed(err),
-    };
-    let frame_duration = shared.config.frame_duration();
-    let mut frame = vec![0; frame_bytes];
-
-    loop {
-        match read_frame(decoder, &mut frame) {
-            Ok(FrameRead::Frame) => {}
-            Ok(FrameRead::End) => {
-                return changed_outcome(shared, restart_generation, DecodeOutcome::End)
-            }
-            Err(err) => {
-                return changed_outcome(
-                    shared,
-                    restart_generation,
-                    DecodeOutcome::Failed(format!(
-                        "background video decoder produced an incomplete frame: {err}"
-                    )),
-                )
-            }
+    frames: &mut dyn Read,
+    generation: u64,
+    next_frame_at: &mut Option<Instant>,
+) -> Result<usize, String> {
+    let mut frame = vec![0; shared.frame_bytes];
+    let mut emitted = 0;
+    while read_frame(frames, &mut frame)
+        .map_err(|err| format!("background video decoder produced an incomplete frame: {err}"))?
+    {
+        let due = next_frame_at.get_or_insert_with(|| shared.runtime.clock.now());
+        if !wait_until_due(shared, generation, due) {
+            break;
         }
-        if reset_deadline_on_first_frame {
-            // Decoder startup is outside the media timeline. Anchor initial
-            // playback to the first decoded frame, not process spawn time.
-            *next_frame_at = shared.runtime.clock.now();
-            reset_deadline_on_first_frame = false;
-        }
-
-        match wait_for_delivery(shared, restart_generation, next_frame_at) {
-            DecodeOutcome::End => {}
-            outcome => return outcome,
-        }
-
         if let Err(err) = (shared.target)(&frame) {
             shared.set_error(format!("could not deliver background video frame: {err}"));
         }
         shared.frames_emitted.fetch_add(1, Ordering::Relaxed);
+        emitted += 1;
         // Advance from the media deadline so decoding and delivery overhead
         // does not lower the effective frame rate over time.
-        *next_frame_at += frame_duration;
+        *due += shared.config.frame_duration();
     }
+    Ok(emitted)
 }
 
-fn read_frame(reader: &mut dyn Read, frame: &mut [u8]) -> io::Result<FrameRead> {
+/// Fills `frame` from `reader`; false at the end of the video.
+fn read_frame(reader: &mut dyn Read, frame: &mut [u8]) -> io::Result<bool> {
     let mut filled = 0;
     while filled < frame.len() {
         match reader.read(&mut frame[filled..])? {
-            0 if filled == 0 => return Ok(FrameRead::End),
+            0 if filled == 0 => return Ok(false),
             0 => {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -425,52 +322,25 @@ fn read_frame(reader: &mut dyn Read, frame: &mut [u8]) -> io::Result<FrameRead> 
             count => filled += count,
         }
     }
-    Ok(FrameRead::Frame)
+    Ok(true)
 }
 
-fn wait_for_delivery(
-    shared: &VideoPlaybackShared,
-    restart_generation: u64,
-    deadline: &mut Instant,
-) -> DecodeOutcome {
+/// Waits for `due`, which a pause moves to the moment it ends. False when a
+/// stop or restart comes first.
+fn wait_until_due(shared: &VideoPlaybackShared, generation: u64, due: &mut Instant) -> bool {
+    let clock = &*shared.runtime.clock;
     let mut control = shared.control.lock().unwrap();
     loop {
-        if control.stopping {
-            return DecodeOutcome::Stop;
+        if control.stopping || control.restart_generation != generation {
+            return false;
         }
-        if control.restart_generation != restart_generation {
-            return DecodeOutcome::Restart;
-        }
-        let clock = &*shared.runtime.clock;
         if !control.playing {
             control = wait_on(clock, &shared.wake, control, None);
-            *deadline = clock.now();
-            continue;
+            *due = clock.now();
+        } else if clock.now() >= *due {
+            return true;
+        } else {
+            control = wait_on(clock, &shared.wake, control, Some(*due));
         }
-
-        if clock.now() >= *deadline {
-            return DecodeOutcome::End;
-        }
-        control = wait_on(clock, &shared.wake, control, Some(*deadline));
     }
-}
-
-fn changed_outcome(
-    shared: &VideoPlaybackShared,
-    restart_generation: u64,
-    unchanged: DecodeOutcome,
-) -> DecodeOutcome {
-    let current = control_snapshot(shared);
-    if current.stopping {
-        DecodeOutcome::Stop
-    } else if current.restart_generation != restart_generation {
-        DecodeOutcome::Restart
-    } else {
-        unchanged
-    }
-}
-
-fn reap_decoder(shared: &VideoPlaybackShared) -> Option<Result<(), String>> {
-    let child = shared.child.lock().unwrap().take();
-    child.and_then(|(_, mut child)| child.wait())
 }

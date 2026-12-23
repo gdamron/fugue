@@ -68,7 +68,7 @@ pub(crate) mod sample_loading;
 pub mod sample_player;
 pub mod sample_slicer;
 pub mod step_sequencer;
-pub(crate) mod stereo_sink_ports;
+pub(crate) mod stereo_tap;
 pub mod struck_string;
 pub mod sustain;
 pub mod vca;
