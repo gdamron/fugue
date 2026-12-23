@@ -1,6 +1,7 @@
 //! What building a module sets aside (a starting value its development's
 //! control refuses) comes back from every live edit that builds one, not
-//! only from a load or a reload.
+//! only from a load or a reload; and a reload reports it for a module it
+//! keeps playing, which it does not build.
 
 use super::*;
 use crate::invention::manual_backend::{start_manual, Pump};
@@ -81,4 +82,78 @@ fn an_edit_batch_reports_what_its_builds_set_aside() {
     engine.load_json(DOCUMENT).unwrap();
     let report = engine.apply_edits(&batch).unwrap();
     assert_names_the_note(&report.batch.warnings, "bass");
+}
+
+/// `lead` at `note`, and a code module `script` switched `enabled`.
+fn scripted(enabled: serde_json::Value, note: f32) -> Invention {
+    let mut document: serde_json::Value = serde_json::from_str(DOCUMENT).unwrap();
+    document["modules"][0]["config"]["note"] = note.into();
+    let script = serde_json::json!({
+        "id": "script", "type": "code", "config": { "enabled": enabled }
+    });
+    document["modules"].as_array_mut().unwrap().push(script);
+    Invention::from_json(&document.to_string()).unwrap()
+}
+
+#[test]
+fn a_reload_reports_once_what_it_set_aside_of_a_module_it_keeps() {
+    let playing = || scripted(true.into(), 60.0);
+    let edited = |note| scripted("false".into(), note);
+    let (cold, _) = InventionBuilder::new(48_000).build(edited(60.0)).unwrap();
+    let said = cold.load_warnings();
+    let [warning] = &said[..] else {
+        panic!("one warning expected: {said:?}");
+    };
+    assert!(warning.starts_with("module 'script':"), "{warning}");
+
+    let (runtime, _) = InventionBuilder::new(48_000).build(playing()).unwrap();
+    let (mut running, _pump) = start_manual(runtime);
+    let report = running.reload(edited(60.0)).unwrap();
+    assert_eq!(report.controls_updated, ["script.enabled"]);
+    assert_eq!(report.warnings, said);
+    // Left alone by the next reload, it says nothing more.
+    let report = running.reload(edited(62.0)).unwrap();
+    assert_eq!(report.controls_updated, ["lead.note"]);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // Rebuilt, its live build says it, and the check does not again.
+    let mut rebuilt = edited(62.0);
+    rebuilt.modules[2].config["script"] = "let x = 1;".into();
+    let report = running.reload(rebuilt).unwrap();
+    assert_eq!(report.swapped, ["script"]);
+    assert_eq!(report.warnings, said);
+
+    // A render says it too, as does one making the same change.
+    let [mut planning, mut following] = [(); 2].map(|()| {
+        let mut engine = RenderEngine::new(48_000);
+        engine.load_invention(playing()).unwrap();
+        engine
+    });
+    let reloaded = planning.reload(edited(60.0)).unwrap();
+    assert_eq!(reloaded.report.warnings, said);
+    let report = following.apply_reload(reloaded.change).unwrap();
+    assert_eq!(report.warnings, said);
+}
+
+#[test]
+fn a_module_a_timed_reload_rebuilds_leaves_its_warning_to_its_build() {
+    let plan = |rate: Option<f32>| {
+        let mut playing = scripted(true.into(), 60.0);
+        if let Some(rate) = rate {
+            playing.modules[2].config["tick_rate"] = rate.into();
+        }
+        let mut engine = RenderEngine::new(48_000);
+        engine.load_invention(playing).unwrap();
+        engine.plan_reload(scripted("false".into(), 60.0)).unwrap()
+    };
+    // Kept, no build says it.
+    let kept = plan(None);
+    assert!(kept.swapped.is_empty(), "{:?}", kept.swapped);
+    assert_eq!(kept.unplaced.len(), 1, "{:?}", kept.unplaced);
+    // A script's controls cannot be timed, so removing a key rebuilds it.
+    let rebuilt = plan(Some(5.0));
+    let [script] = &rebuilt.swapped[..] else {
+        panic!("one module rebuilt: {:?}", rebuilt.swapped);
+    };
+    assert_eq!(script.id, "script");
+    assert!(rebuilt.unplaced.is_empty(), "{:?}", rebuilt.unplaced);
 }

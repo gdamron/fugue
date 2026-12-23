@@ -55,10 +55,11 @@ pub struct ReloadReport {
     pub connections_removed: usize,
     /// Modules untouched by the diff; they keep their phase and state.
     pub unchanged: usize,
-    /// What building the added and rebuilt modules set aside without
-    /// refusing the reload: a development's starting value its control
-    /// refuses, say, which starts where its definition starts it, or a
-    /// layout entry placing a module the document does not have.
+    /// What the reload set aside rather than be refused: a value in the
+    /// config of a module it adds, rebuilds or keeps under a new config (a
+    /// development's starting value its control refuses, which starts where
+    /// its definition starts it), or a layout entry placing a module the
+    /// document does not have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

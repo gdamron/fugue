@@ -62,7 +62,8 @@ pub struct ReloadChange {
     pub(crate) refreshed: Vec<(String, serde_json::Value)>,
     /// How many modules it leaves as they are.
     pub(crate) unchanged: usize,
-    /// What settling the document set aside, for the report.
+    /// What settling the document set aside, and the new configs of modules
+    /// it keeps, for the report.
     pub(crate) unplaced: Vec<String>,
     /// The document's development definitions changed: the engine making
     /// it loads them from the patched document.
@@ -85,8 +86,9 @@ impl ReloadChange {
         plan: &ReloadPlan,
         from: Digest,
         document: DocumentPatch,
-        (developments, dropped, unplaced): (bool, Vec<String>, Vec<String>),
+        (developments, dropped, mut unplaced): (bool, Vec<String>, Vec<String>),
     ) -> Self {
+        unplaced.extend(plan.set_aside.iter().map(|(_, warning)| warning.clone()));
         Self {
             from,
             added: plan.added.clone(),
@@ -118,6 +120,7 @@ impl ReloadChange {
             kept: std::mem::take(&mut self.kept),
             control_updates: std::mem::take(&mut self.control_updates),
             refreshed_configs: std::mem::take(&mut self.refreshed),
+            set_aside: Vec::new(),
             removed_connections: std::mem::take(&mut self.connections_removed),
             added_connections: std::mem::take(&mut self.connections_added),
             unchanged: Vec::new(),

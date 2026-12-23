@@ -15,6 +15,7 @@ use super::{
 };
 use crate::control_request::Writer;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
+use crate::invention::load_warnings;
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::state::RuntimeState;
 use crate::module_config::ConfigKind;
@@ -39,6 +40,9 @@ pub(crate) struct ValidatedDocument {
     /// dropped (see [`Invention::settle_presentation`]), for the reload's
     /// report.
     pub(crate) unplaced: Vec<String>,
+    /// What the validation build set aside of each module's config, by
+    /// module id.
+    set_aside: Vec<(String, String)>,
 }
 
 /// Validates `invention` for a reload of a graph at `sample_rate` built
@@ -65,12 +69,17 @@ pub(crate) fn validate(
         DevelopmentDefinitions::of(loaded.clone()).settling(&mut document);
     unplaced.extend(overridden);
 
-    // The built runtime is discarded but for its control surfaces.
-    let (built, _) = InventionBuilder::with_registry(sample_rate, base.for_validation())
+    // The built runtime is discarded but for its control surfaces and what
+    // it set aside, which the reload's report says rather than stderr.
+    let builder = InventionBuilder::with_registry(sample_rate, base.for_validation())
         .with_loaded(loaded.clone())
-        .build(resolved.clone())
-        .map_err(invalid)?;
+        .reporting_checks();
+    let (built, _) = load_warnings::collected(|| builder.build(resolved.clone()));
+    let (built, _) = built.map_err(invalid)?;
     let fresh = built.control_surfaces.clone();
+    let set_aside = (built.state.lock().unwrap().load_warnings.iter())
+        .filter_map(|warning| Some((warning.modules.first()?.clone(), warning.to_string())))
+        .collect();
     drop(built);
     // What the reload adopts: the document's development factories,
     // registered live from the same loaded definitions.
@@ -86,6 +95,7 @@ pub(crate) fn validate(
         definitions,
         fresh,
         unplaced,
+        set_aside,
     })
 }
 
@@ -194,6 +204,17 @@ pub(crate) fn plan(
     if running.governed {
         super::governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
     }
+    // A build reports what it set aside; a module kept with a new config
+    // gets none but the validation build's.
+    let changed = |id: &String| {
+        let running = current_modules.get(id).map(|info| &info.config);
+        (plan.refreshed_configs.iter())
+            .any(|(refreshed, config)| refreshed == id && running != Some(config))
+    };
+    plan.set_aside = (validated.set_aside.iter())
+        .filter(|(id, _)| changed(id))
+        .cloned()
+        .collect();
     // A kept module's reload writes (a clock that resets on reload)
     // land after its config's, so they act on the new values. Only a
     // reload makes them: an edit batch keeps the clock's position, and

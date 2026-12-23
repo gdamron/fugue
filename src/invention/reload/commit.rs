@@ -96,7 +96,9 @@ impl RunningInvention {
         let warnings = swapped
             .iter()
             .chain(&added)
-            .flat_map(|built| built.warnings.iter().cloned())
+            .flat_map(|built| built.warnings.iter())
+            .chain(plan.set_aside.iter().map(|(_, warning)| warning))
+            .cloned()
             .collect();
 
         let writes = plan
@@ -324,7 +326,7 @@ pub(crate) fn stage<'a>(
 
 /// What a reload that `plan` makes reports before it commits: the
 /// controls it updates are `control_updates`, already validated, and
-/// `warnings` what building its modules set aside.
+/// `warnings` what its modules' configs had set aside.
 pub(crate) fn planned_report(
     plan: &ReloadPlan,
     control_updates: &[(String, String, ControlValue)],
