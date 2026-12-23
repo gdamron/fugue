@@ -181,7 +181,7 @@ impl LiveGraph {
 
         // Opened before the document changes and closed after: the authored
         // writes not yet recorded that the change replaced are forgotten.
-        let fence = authored::Fence::open(&self.pending, &self.state, (&VecDeque::new(), None));
+        let fence = authored::Fence::open(&self.pending, &self.state, None, &VecDeque::new());
         let mut retain = |state: &mut RuntimeState| {
             if let Some(retain) = retain.take() {
                 retain(state);
@@ -199,12 +199,8 @@ impl LiveGraph {
             }
         };
         let discarded = committed.discarded();
-        since.rebase(&self.state, (&discarded, &writes));
-        fence.close(
-            (&self.pending, &self.state),
-            (&discarded, &writes),
-            (&mut VecDeque::new(), None),
-        );
+        since.rebase(&self.state, &discarded, &writes);
+        fence.close(&discarded, &writes, &mut VecDeque::new());
         committed.contested = self.contested(&discarded, &writes);
         Ok(committed)
     }

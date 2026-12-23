@@ -179,131 +179,129 @@ pub(super) fn catch_up(
 /// or wrote the control itself. Then what plays is the commit's: the write
 /// applied, if at all, to the module replaced, or before the commit's own
 /// write. So it is forgotten (see [`Fence::close`]).
-pub(super) struct Fence(Vec<((String, String), Option<serde_json::Value>)>);
+pub(super) struct Fence<'a> {
+    pending: &'a Mutex<PendingLog>,
+    state: &'a Mutex<RuntimeState>,
+    /// The timed edit being adopted, if the commit is one's. The writes
+    /// safe from it follow its own, so they are not fenced.
+    adopting: Option<RequestId>,
+    held: Vec<((String, String), Option<serde_json::Value>)>,
+}
 
-impl Fence {
-    /// Every authored write waiting in `pending`, and every one listed in
-    /// `later`, yet to be recorded, but those safe from the timed edit
-    /// being adopted, `except` (a write kept over it, or made once it had
-    /// landed, which follows its writes).
+impl<'a> Fence<'a> {
+    /// Before the document changes: fences every authored write waiting in
+    /// `pending`, and every one listed in `later`, yet to be recorded.
     pub(super) fn open(
-        pending: &Mutex<PendingLog>,
-        state: &Mutex<RuntimeState>,
-        (later, except): (&VecDeque<DocumentStep>, Option<RequestId>),
+        pending: &'a Mutex<PendingLog>,
+        state: &'a Mutex<RuntimeState>,
+        adopting: Option<RequestId>,
+        later: &VecDeque<DocumentStep>,
     ) -> Self {
-        let mut keys = PendingLog::lock(pending).authored_keys(except);
-        keys.extend(later.iter().filter_map(|step| match step {
-            DocumentStep::Authored {
-                module_id,
-                key,
-                authoring,
-            } if !authoring.timed && (except.is_none() || authoring.safe != except) => {
-                Some((module_id.clone(), key.clone()))
-            }
-            _ => None,
-        }));
-        let state = state.lock().unwrap();
-        Self(
-            keys.into_iter()
-                .map(|key| {
-                    let held = held(&state, &key);
-                    (key, held)
-                })
-                .collect(),
-        )
+        let keys = fenced_keys(pending, adopting, later);
+        let held = {
+            let state = state.lock().unwrap();
+            let with_held = |key| {
+                let held = held(&state, &key);
+                (key, held)
+            };
+            keys.into_iter().map(with_held).collect()
+        };
+        Self {
+            pending,
+            state,
+            adopting,
+            held,
+        }
     }
 
-    /// Forgets, in `pending` and `later`, each write the commit replaced:
-    /// to a module it `stopped` (rebuilt or removed), to a control it
-    /// `writes` (to any value, the one the document holds included), or to
-    /// a control whose document value it changed otherwise. Each kept one
-    /// is followed by the commit's writes it would hide, made after it
-    /// (see [`overtaken`]), as the document holds them now.
+    /// Forgets, in the log and `later`, each write the commit replaced: to
+    /// a module it `stopped` (rebuilt or removed), to a control it `writes`
+    /// (to any value, the one the document holds included), or to a control
+    /// whose document value it changed otherwise. Each kept one is followed
+    /// by the commit's writes it would hide, made after it (see
+    /// [`overtaken`]), as the document holds them now.
     pub(super) fn close(
         self,
-        (pending, state): (&Mutex<PendingLog>, &Mutex<RuntimeState>),
-        (stopped, writes): (&[String], &[(String, String)]),
-        (later, except): (&mut VecDeque<DocumentStep>, Option<RequestId>),
+        stopped: &[String],
+        writes: &[(String, String)],
+        later: &mut VecDeque<DocumentStep>,
     ) {
-        // A timed write the commit replaced only by rebuilding or removing
-        // its module: one to a control the commit writes is ordered by when
-        // each applies (see `Committed::contested`).
-        if self.0.is_empty() && stopped.is_empty() {
+        if self.held.is_empty() && stopped.is_empty() {
             return;
         }
+        let (pending, adopting) = (self.pending, self.adopting);
         let replaced: Vec<_> = {
-            let state = state.lock().unwrap();
-            (self.0.into_iter())
+            let state = self.state.lock().unwrap();
+            (self.held.into_iter())
                 .filter(|(key, was)| {
                     stopped.contains(&key.0) || writes.contains(key) || held(&state, key) != *was
                 })
                 .map(|(key, _)| key)
                 .collect()
         };
-        let is_replaced = |module_id: &str, key: &str, authoring: &Authoring| match authoring.timed
-        {
-            true => stopped.iter().any(|stopped| stopped == module_id),
-            false => replaced.iter().any(|(m, k)| m == module_id && k == key),
+        let is_replaced = |module_id: &str, key: &str, authoring: &Authoring| {
+            if authoring.safe_from(adopting) {
+                false
+            } else if authoring.timed {
+                // One to a control the commit writes is ordered by when
+                // each applies (see `Committed::contested`).
+                stopped.iter().any(|stopped| stopped == module_id)
+            } else {
+                replaced.iter().any(|(m, k)| m == module_id && k == key)
+            }
         };
-        let safe = |authoring: &Authoring| except.is_some() && authoring.safe == except;
-        later.retain(|step| match step {
-            DocumentStep::Authored {
-                module_id,
-                key,
-                authoring,
-            } => safe(authoring) || !is_replaced(module_id, key, authoring),
-            DocumentStep::Timed => true,
-        });
-        PendingLog::lock(pending).forget_authored(is_replaced, except);
+        later.retain(|step| !(step.authored()).is_some_and(|(m, k, a)| is_replaced(m, k, a)));
+        PendingLog::lock(pending).forget_authored(is_replaced);
+
         // Those kept, with the commit's writes each would hide, read with
         // the log unlocked (the state is locked first elsewhere).
-        let kept = PendingLog::lock(pending).authored_keys(except);
+        let kept = fenced_keys(pending, adopting, later);
         let follows: Vec<_> = {
-            let state = state.lock().unwrap();
-            let earlier = |(module_id, key): &(String, String)| {
-                [(module_id.clone(), key.clone(), ControlValue::Bool(false))]
-            };
-            let later_keys = later.iter().filter_map(|step| match step {
-                DocumentStep::Authored {
-                    module_id,
-                    key,
-                    authoring,
-                } if !safe(authoring) && !authoring.timed => Some((module_id.clone(), key.clone())),
-                _ => None,
-            });
-            (kept.into_iter().chain(later_keys))
-                .map(|written| {
-                    let overtaken = overtaken(&state, &earlier(&written), writes);
-                    let then: Vec<_> = (overtaken.into_iter())
+            let state = self.state.lock().unwrap();
+            (kept.into_iter())
+                .map(|(module_id, key)| {
+                    let then: Vec<_> = overtaken(&state, &[(&module_id, &key)], writes)
+                        .into_iter()
                         .map(|(_, key, value)| (key, value))
                         .collect();
-                    (written, then)
+                    (module_id, key, then)
                 })
-                .filter(|(_, then)| !then.is_empty())
+                .filter(|(_, _, then)| !then.is_empty())
                 .collect()
         };
         if follows.is_empty() {
             return;
         }
-        let follows = |module_id: &str, key: &str| {
-            (follows.iter())
-                .find(|((m, k), _)| m == module_id && k == key)
-                .map_or_else(Vec::new, |(_, then)| then.clone())
-        };
-        for step in later.iter_mut() {
-            if let DocumentStep::Authored {
-                module_id,
-                key,
-                authoring,
-            } = step
-            {
-                if !safe(authoring) && !authoring.timed {
-                    authoring.then.extend(follows(module_id, key));
-                }
+        let follow = |(module_id, key, authoring): (&str, &str, &mut Authoring)| {
+            let follows = (follows.iter()).find(|(m, k, _)| m == module_id && k == key);
+            if let Some((_, _, then)) = follows.filter(|_| authoring.fenced(adopting)) {
+                authoring.then.extend_from_slice(then);
             }
-        }
-        PendingLog::lock(pending).follow_authored(follows, except);
+        };
+        (later.iter_mut().filter_map(DocumentStep::authored_mut)).for_each(follow);
+        PendingLog::lock(pending)
+            .authored_writes_mut()
+            .for_each(follow);
     }
+}
+
+/// The control of each write a commit fences, in `pending` and `later`
+/// (see [`Authoring::fenced`]).
+fn fenced_keys(
+    pending: &Mutex<PendingLog>,
+    adopting: Option<RequestId>,
+    later: &VecDeque<DocumentStep>,
+) -> Vec<(String, String)> {
+    let key = |(module_id, key, authoring): (&str, &str, &Authoring)| {
+        let fenced = authoring.fenced(adopting);
+        fenced.then(|| (module_id.to_string(), key.to_string()))
+    };
+    let mut keys: Vec<_> = PendingLog::lock(pending)
+        .authored_writes()
+        .filter_map(key)
+        .collect();
+    keys.extend((later.iter().filter_map(DocumentStep::authored)).filter_map(key));
+    keys
 }
 
 /// The authored writes the retained document recorded after a change was
@@ -338,7 +336,8 @@ impl Since {
     pub(super) fn rebase(
         self,
         state: &Mutex<RuntimeState>,
-        (stopped, writes): (&[String], &[(String, String)]),
+        stopped: &[String],
+        writes: &[(String, String)],
     ) {
         if self.writes.is_empty() {
             return;
@@ -350,7 +349,10 @@ impl Since {
         };
         let mut earlier = self.writes;
         earlier.retain(|(module_id, key, _)| !replaced(module_id, key));
-        let overtaken = overtaken(&state, &earlier, writes);
+        let made: Vec<_> = (earlier.iter())
+            .map(|(module_id, key, _)| (module_id.as_str(), key.as_str()))
+            .collect();
+        let overtaken = overtaken(&state, &made, writes);
         for (module_id, key, value) in earlier {
             let (from, to) = (self.origin.as_deref(), state.source_path());
             let asset = state.names_audio(&module_id, &key);
@@ -376,15 +378,15 @@ impl Since {
     }
 }
 
-/// The controls a change writes (`writes`) that applied after `earlier`
-/// authored writes to their module where one of the two replaces the other
+/// The controls a change writes (`writes`) that applied after authored
+/// writes to the controls `earlier` of their module where one of the two replaces the other
 /// (see [`ConfigKey::replacing`](crate::module_config::ConfigKey::replacing)),
 /// with the values `state`'s document holds for them: recorded again after
 /// `earlier` is, so the document records them in the order they applied.
 /// One no control takes is left as the document holds it.
 pub(super) fn overtaken(
     state: &RuntimeState,
-    earlier: &[(String, String, ControlValue)],
+    earlier: &[(&str, &str)],
     writes: &[(String, String)],
 ) -> Vec<(String, String, ControlValue)> {
     let Some(document) = state.document.as_ref() else {
@@ -401,7 +403,7 @@ pub(super) fn overtaken(
     };
     let hidden = |module_id: &str, key: &str| {
         (earlier.iter())
-            .any(|(m, k, _)| m == module_id && (replaces(m, k, key) || replaces(m, key, k)))
+            .any(|(m, k)| *m == module_id && (replaces(m, k, key) || replaces(m, key, k)))
     };
     (writes.iter())
         .filter(|(module_id, key)| hidden(module_id, key))
@@ -420,18 +422,19 @@ fn held(state: &RuntimeState, (module_id, key): &(String, String)) -> Option<ser
     spec.config.get(key).cloned()
 }
 
-/// Records an authored write that applied, under the publisher: in the
-/// retained document and the module's stored config, and in the document
-/// of a timed edit waiting that keeps its module and does not write the
-/// control as it lands, which records it again as it is adopted rather
-/// than lose it: the write plays on past the landing. One the edit
-/// rebuilds or writes is replaced as it lands, in what plays and in the
-/// document both (a timed one the edit writes, as the edit's write applies:
-/// kept, should that lose its sample) (a write kept over the edit's is recorded again as its
-/// copy applies, see `Publisher::keep_authored`). A relative asset path is recorded
-/// as it names, from the retained document's directory, the file it named
-/// from the one it was resolved against (see
+/// Records an authored write that applied, under the publisher, in the
+/// retained document and the module's stored config. A relative asset path
+/// is recorded relative to the retained document's directory (see
 /// `audio_assets::rebase_asset_write`).
+///
+/// It is recorded in the document of a timed edit waiting too, which would
+/// otherwise lose it as it is adopted, unless what plays loses it then:
+///
+/// - The edit rebuilds or removes the module, or replaces the control.
+/// - The edit writes the control as it lands. A write kept over the edit's
+///   is recorded again as its copy applies (see `Publisher::keep_authored`).
+///   A timed one is recorded all the same: the edit's write, recorded as it
+///   applies, replaces it then, and leaves it should it never apply.
 fn record(
     publisher: &mut Publisher,
     state: &Mutex<RuntimeState>,
@@ -448,9 +451,6 @@ fn record(
     let asset = state.names_audio(module_id, key);
     let value =
         audio_assets::rebase_asset_write(origin, state.source_path(), asset, &authoring.value);
-    // A timed write is folded into a waiting edit's document even for a
-    // control the edit writes as it lands: the edit's own write, recorded
-    // as it applies, replaces it then, and leaves it should it never apply.
     let mut record = |key: &str, value: &ControlValue| {
         let chained = !authoring.timed && publisher.timed_chains(module_id, key);
         if publisher.timed_replaces(module_id, key).is_none() && !chained {
