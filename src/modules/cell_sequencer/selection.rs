@@ -26,12 +26,9 @@ impl CellSequencer {
 
     fn apply_sequence_change(&mut self, sequence_index: usize) {
         let sequence_index = normalize_sequence_index(sequence_index, self.sequences.len());
-        // An explicit cell selection re-arms a finished one-shot sequencer.
-        self.set_finished(false);
         self.pending_sequence = None;
         self.switch_to_cell(sequence_index);
-        self.voice.silence();
-        self.restart = true;
+        self.transport.restart(&mut self.voice);
     }
 
     /// Plays `cell` from its first step.
@@ -53,7 +50,7 @@ impl CellSequencer {
         let sequence_index = normalize_sequence_index(sequence_index, self.sequences.len());
         self.selected = sequence_index;
 
-        if self.effective_wait_for_cycle_end(i) && !self.finished {
+        if self.effective_wait_for_cycle_end(i) && !self.transport.finished() {
             self.pending_sequence = Some(sequence_index);
         } else {
             self.apply_sequence_change(sequence_index);

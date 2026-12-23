@@ -67,6 +67,7 @@ use crate::Module;
 
 use super::ports::{rises, InputPorts, OutputPorts};
 use super::step_sequencer::grace::DEFAULT_GRACE_VELOCITY;
+use super::step_sequencer::transport::{Edge, Transport};
 use super::step_sequencer::voice::{StepCue, StepVoice};
 use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
@@ -158,16 +159,8 @@ pub struct CellSequencer {
     current_sequence: usize,
     pending_sequence: Option<usize>,
     current_step: usize,
-    /// A reset or an immediate cell change since the last clock edge: the
-    /// next edge plays step 0 rather than advancing past it (the step period
-    /// is still measured).
-    restart: bool,
-    /// One-shot playback of the bank has completed; `ended` latches high and
-    /// clock edges are ignored until reset or an explicit cell selection.
-    finished: bool,
+    transport: Transport,
     voice: StepVoice,
-    last_gate_in: f32,
-    last_reset_in: f32,
     last_next_cell_in: f32,
     last_previous_cell_in: f32,
     inputs: InputPorts<{ INPUTS.len() }>,
@@ -195,6 +188,7 @@ impl CellSequencer {
             follow_cell_length: false,
             wait_for_cycle_end: false,
             loop_count: 0,
+            transport: Transport::new(cells.clone(), ENDED),
             cells,
             sequences: bank,
             selected: current_sequence,
@@ -203,11 +197,7 @@ impl CellSequencer {
             current_sequence,
             pending_sequence: None,
             current_step: 0,
-            restart: false,
-            finished: false,
             voice: StepVoice::new(sample_rate),
-            last_gate_in: 0.0,
-            last_reset_in: 0.0,
             last_next_cell_in: 0.0,
             last_previous_cell_in: 0.0,
             inputs: InputPorts::new(&INPUTS),

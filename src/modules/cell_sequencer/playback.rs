@@ -48,19 +48,6 @@ impl CellSequencer {
         });
     }
 
-    /// Ends one-shot playback: silence the voice and latch the `ended` gate.
-    pub(super) fn finish(&mut self) {
-        self.set_finished(true);
-        self.voice.silence();
-    }
-
-    /// Updates `finished` and publishes it as the read-only `ended`
-    /// control (an event-rate store, not per sample).
-    pub(super) fn set_finished(&mut self, finished: bool) {
-        self.finished = finished;
-        self.cells.publish(ENDED, RtValue::Bool(finished));
-    }
-
     /// Steps in a cycle: the playing cell's own when following its length,
     /// or the `step_count` control, also for an empty cell, so never 0.
     pub(super) fn step_count(&self) -> usize {
@@ -86,11 +73,8 @@ impl CellSequencer {
             }
         }
 
-        if rises(reset, self.last_reset_in) {
+        if self.transport.reset(reset, &mut self.voice) {
             self.current_step = 0;
-            self.restart = true;
-            self.voice.silence();
-            self.set_finished(false);
         }
 
         let advances = std::mem::take(&mut self.next_requested)
@@ -105,19 +89,8 @@ impl CellSequencer {
             self.request_sequence_change(i, target);
         }
 
-        // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.voice.one_shot {
-            self.set_finished(false);
-        }
-
-        if rises(clock, self.last_gate_in) {
-            // Edges a finished one-shot bank ignores still keep time, so
-            // the first step after it plays at the clock's length.
-            let advances = self.voice.clock_edge() && !self.restart;
-            if !self.finished {
-                self.restart = false;
-                self.play_edge(advances);
-            }
+        if let Some(edge) = self.transport.clock(clock, &mut self.voice) {
+            self.play_edge(edge);
         }
 
         let sounding = self.voice.next_sample();
@@ -129,23 +102,20 @@ impl CellSequencer {
                 sounding.velocity,
                 self.current_step as f32,
                 self.current_sequence as f32,
-                f32::from(self.finished),
+                f32::from(self.transport.finished()),
             ],
         );
 
-        self.last_gate_in = clock;
-        self.last_reset_in = reset;
         self.last_next_cell_in = next_cell;
         self.last_previous_cell_in = previous_cell;
     }
 
-    /// Plays the step a clock edge starts: the next one when it `advances`,
-    /// or the current one.
-    fn play_edge(&mut self, advances: bool) {
-        if advances {
+    /// Plays the step a clock edge starts, if the bank does not end on it.
+    fn play_edge(&mut self, edge: Edge) {
+        if edge == Edge::Advance {
             self.advance_step();
         }
-        if !self.finished {
+        if !self.transport.finished() {
             self.start_step();
         }
     }
@@ -165,7 +135,7 @@ impl CellSequencer {
         } else if self.current_sequence + 1 < self.sequences.len() {
             self.switch_to_cell(self.current_sequence + 1);
         } else {
-            self.finish();
+            self.transport.finish(&mut self.voice);
         }
     }
 }
