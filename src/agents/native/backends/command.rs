@@ -47,7 +47,10 @@ fn check_runs(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let missing = || format!("missing command '{command}'");
-    let mut probe = Watched::start(&mut probe).map_err(|_| missing())?;
+    let mut probe = Watched::start(&mut probe).map_err(|err| match err.kind() {
+        ErrorKind::NotFound => missing(),
+        _ => format!("'{command}' did not start: {err}"),
+    })?;
     let shown = format!("'{command} {}'", args.join(" "));
     let status = wait(&shown, &mut probe, limit, stopped, || true)?;
     status.success().then_some(()).ok_or_else(missing)

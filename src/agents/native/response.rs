@@ -166,7 +166,9 @@ fn planned_write<'a>(
     if !(listed.iter().flat_map(|(_, controls)| controls)).any(|meta| meta.key == control) {
         return Err(format!("unknown apply control '{target}:{control}'"));
     }
-    let surfaces = controller.snapshot.control_surfaces.lock().unwrap();
+    // Checked outside the directory's lock, as writes are made: a
+    // scheduler's `schedule` resolves its targets against it.
+    let surfaces = (controller.snapshot.control_surfaces.lock().unwrap()).clone();
     check_write(&surfaces, target, control, &value, false).map_err(|refusal| refusal.message)?;
     Ok((target, control, value))
 }

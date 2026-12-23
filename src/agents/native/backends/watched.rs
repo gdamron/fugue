@@ -31,12 +31,12 @@ impl Watched {
         };
         match watcher {
             Ok(watcher) => watched.watcher = Some(watcher),
-            // The group is gone: the command has exited already.
+            // Its group is gone: the command has moved to one of its own.
             Err(err) if err.raw_os_error() == Some(libc::EPERM) => {}
             // Unwatched, it could go on spending tokens after fugue.
             Err(err) => {
                 watched.kill();
-                return Err(err);
+                return Err(io::Error::other(format!("cannot watch it: {err}")));
             }
         }
         Ok(watched)
@@ -70,7 +70,7 @@ struct Watcher(Child);
 impl Watcher {
     /// Ignores what a terminal can send the group: a command that reads the
     /// terminal has the whole group stopped.
-    const SCRIPT: &str = "trap '' HUP INT TERM TSTP TTIN TTOU; read _; kill -9 0";
+    const SCRIPT: &str = "trap '' HUP INT QUIT TERM TSTP TTIN TTOU; read _; kill -9 0";
 
     fn start(group: u32) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
@@ -79,6 +79,8 @@ impl Watcher {
         let mut shell = Command::new("/bin/sh");
         shell
             .args(["-c", Self::SCRIPT])
+            // An exported shell function could stand in for `read` or `kill`.
+            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
