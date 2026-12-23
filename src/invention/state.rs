@@ -12,7 +12,7 @@ use crate::invention::reload::scalar_control_value;
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::shown_controls::surface_has;
 use crate::invention::{audio_assets, authored_document};
-use crate::module_config::{names, replaced_by};
+use crate::module_config::{names, replaced_by, ConfigKey};
 use std::collections::HashMap;
 
 use crate::modules::AudioDiagnosticsSnapshot;
@@ -200,6 +200,31 @@ impl WrittenSince {
     /// The controls of `id` written that its stored config does not record.
     pub(crate) fn unrecorded(&self, id: &str) -> &[String] {
         self.unrecorded.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Notes a write to `key` of module `id`, whose type declares `keys`,
+    /// when it is a whole value. Answers whether `key` lies within a whole
+    /// value written before.
+    ///
+    /// Within a whole value written since the config was taken from a
+    /// document, a key is played as that value rewrote it, so it is recorded
+    /// whether or not it was stored. Within one the document holds, it is
+    /// not: it is noted as unrecorded, as any write to a key the config does
+    /// not hold is, and a reload restores it.
+    fn write_whole(&mut self, id: &str, keys: &[ConfigKey], key: &str) -> bool {
+        let written = self.wholes.get(id).map_or(&[][..], Vec::as_slice);
+        let within = keys.iter().any(|whole| {
+            written.contains(&whole.key)
+                && whole.replaces.iter().any(|replaced| names(replaced, key))
+        });
+        let whole = (keys.iter()).find(|whole| whole.key == key && !whole.replaces.is_empty());
+        if let Some(whole) = whole {
+            let written = self.wholes.entry(id.to_string()).or_default();
+            if !written.contains(&whole.key) {
+                written.push(whole.key);
+            }
+        }
+        within
     }
 
     fn mark_unrecorded(&mut self, id: &str, key: &str) {
@@ -439,54 +464,36 @@ impl RuntimeState {
     /// An asset is stored resolved, as the load resolved it: a reload
     /// compares the file a write names, not its spelling.
     pub(crate) fn write_stored_control(&mut self, id: &str, key: &str, value: &ControlValue) {
-        let asset = self.names_audio(id, key);
-        let value =
-            &audio_assets::resolve_checked_asset_write(self.source_path(), (key, asset), value);
+        let names_audio = self.names_audio(id, key);
+        let write = (key, names_audio);
+        let loaded = audio_assets::resolve_checked_asset_write(self.source_path(), write, value);
+        let stored = &*audio_assets::stored_asset_write(names_audio, &loaded);
         let Some(info) = self.modules.get_mut(id) else {
             return;
         };
         let keys = self.replacing.config_keys(&info.module_type);
-        // Within a whole value written since the config was taken from a
-        // document, a key is played as that value rewrote it, so it is
-        // recorded whether or not it was stored. Within one the document
-        // holds, it is not: it is noted as unrecorded, as any write to a key
-        // the config does not hold is, and a reload restores it.
-        let written = (self.written_since.wholes.get(id)).map_or(&[][..], Vec::as_slice);
-        let within = keys.iter().any(|whole| {
-            written.contains(&whole.key)
-                && whole.replaces.iter().any(|replaced| names(replaced, key))
-        });
-        if let Some(whole) = keys
-            .iter()
-            .find(|whole| whole.key == key && !whole.replaces.is_empty())
-        {
-            let written = self.written_since.wholes.entry(id.to_string()).or_default();
-            if !written.contains(&whole.key) {
-                written.push(whole.key);
-            }
-        }
+        let within = self.written_since.write_whole(id, keys, key);
         if authored_document::forget_replaced(&mut info.config, replaced_by(keys, key)) || within {
-            authored_document::write_config_control(&mut info.config, key, value);
+            authored_document::write_config_control(&mut info.config, key, stored);
             return;
         }
-        let value = &*audio_assets::stored_asset_write(asset, value);
-        let asset = authored_document::control_json(value);
-        if authored_document::write_entry_asset(&mut info.config, key, &asset) {
+        let json = authored_document::control_json(stored);
+        if authored_document::write_entry_asset(&mut info.config, key, &json) {
             return;
         }
-        let Some(stored) = (info.config.as_object_mut())
+        let Some(held) = (info.config.as_object_mut())
             .and_then(|config| config.get_mut(key))
-            .filter(|stored| scalar_control_value(stored).is_some())
+            .filter(|held| scalar_control_value(held).is_some())
         else {
             self.written_since.mark_unrecorded(id, key);
             return;
         };
-        if let (ControlValue::Number(number), Some(previous)) = (value, stored.as_f64()) {
+        if let (ControlValue::Number(number), Some(previous)) = (stored, held.as_f64()) {
             if previous as f32 == *number {
                 return;
             }
         }
-        *stored = authored_document::control_json(value);
+        *held = json;
     }
 
     /// The file the retained document was loaded from or saved to, if any.

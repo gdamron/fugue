@@ -1,4 +1,5 @@
 use super::*;
+use crate::module_config::ConfigKey;
 use crate::pkg::audio_asset::with_packs_dir;
 use crate::pkg::{Lockfile, LOCKFILE_NAME};
 use std::fs;
@@ -288,4 +289,63 @@ fn a_lockfile_reached_by_a_link_is_written_where_it_lies() {
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     let lock = Lockfile::read(&kept).unwrap();
     assert!(lock.packages.contains_key("fugue.drums.808"));
+}
+
+/// A looper whose recording carries the level it was made at.
+struct Looper;
+
+impl crate::ModuleFactory for Looper {
+    fn type_id(&self) -> &'static str {
+        "looper"
+    }
+
+    fn config_keys(&self) -> &'static [ConfigKey] {
+        const {
+            &[
+                ConfigKey::float("gain"),
+                ConfigKey::json("asset").replacing(&["gain"]),
+            ]
+        }
+    }
+
+    fn build(
+        &self,
+        _sample_rate: u32,
+        _config: &serde_json::Value,
+    ) -> Result<crate::ModuleBuildResult, Box<dyn std::error::Error>> {
+        Err("never built here".into())
+    }
+}
+
+#[test]
+fn a_package_ref_written_over_other_keys_is_stored_resolved_as_any_is() {
+    let dir = tempfile::tempdir().unwrap();
+    install_pack(dir.path(), "fugue.test.kit", "1.0.0", &["kick.wav"]);
+    let kick = (dir.path().join("fugue.test.kit"))
+        .join("1.0.0")
+        .join("kick.wav");
+    let mut registry = crate::ModuleRegistry::default();
+    registry.register(Looper);
+    let mut state = crate::RuntimeState {
+        replacing: crate::registry::ReplacingKeys::of(&registry),
+        ..Default::default()
+    };
+    state.modules.insert(
+        "loop".to_string(),
+        crate::RuntimeModuleInfo {
+            id: "loop".to_string(),
+            module_type: "looper".to_string(),
+            config: serde_json::json!({ "asset": "/a.wav", "gain": 0.5 }),
+            name: None,
+        },
+    );
+    let written = crate::ControlValue::String("fugue.test.kit@1.0.0:kick.wav".to_string());
+    with_packs_dir(dir.path(), || {
+        state.write_stored_control("loop", "asset", &written);
+    });
+    let stored = &state.modules["loop"].config;
+    assert_eq!(
+        stored,
+        &serde_json::json!({ "asset": kick.to_string_lossy() })
+    );
 }
