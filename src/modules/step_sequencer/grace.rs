@@ -101,6 +101,16 @@ impl GracePlayer {
         self.active
     }
 
+    /// Whether the chain ends with the next sample, one of its last release.
+    pub fn ends_next(&self) -> bool {
+        self.active && self.remaining == 1 && self.index + 1 == self.chain.len()
+    }
+
+    /// The offset the latest chain ends on.
+    pub fn last_offset(&self) -> Option<i8> {
+        self.chain.get(self.chain.len().checked_sub(1)?)
+    }
+
     /// Advances one sample, returning what should sound now; `None` once the
     /// chain has finished (or was never started).
     pub fn tick(&mut self) -> Option<GraceVoice> {

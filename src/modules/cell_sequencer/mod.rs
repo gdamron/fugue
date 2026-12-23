@@ -5,9 +5,10 @@
 //!
 //! # Dynamics
 //!
-//! The `velocity` output carries the velocity of the grace sounding, or else
-//! of the latest note struck: its step's `velocity`, or 1.0 when it has none.
-//! Held steps, rests and releases keep it. Patch it into a voice's level or
+//! The `velocity` output carries the velocity of the latest attack: a note's
+//! is its step's `velocity`, or 1.0 when it has none, and a grace's a share of
+//! it. It changes on the sample the gate rises; held steps, rests, releases
+//! and steps whose gate never opens keep it. Patch it into a voice's level or
 //! brightness (a VCA's `level`, say) to realize the score's dynamic marks.
 //!
 //! # Grace notes
@@ -16,7 +17,7 @@
 //! release before the next so that envelopes and voice allocators (`divisi`)
 //! see them all. A chain takes at most half a step, its graces shrinking to
 //! fit. With `grace_placement` at `before` it takes the end of the previous
-//! step and the note lands on the beat; at `on_beat` it starts on the beat
+//! step, up to the beat, and the note lands on the beat; at `on_beat` it starts on the beat
 //! and delays the note, as it also does where there is no previous step in
 //! the cell. A clock edge that comes early cuts the chain short.
 //!
@@ -49,6 +50,9 @@
 //! cell playing) switches to it, at once or at the cycle end. A request
 //! past the bank's end plays its last cell: it is clamped against the bank
 //! as it is acted on, so a selection written with a new bank finds it.
+//!
+//! An immediate change silences the note, and the next clock edge plays the
+//! new cell's first step.
 
 use serde_json::Value;
 use std::sync::Arc;
@@ -115,8 +119,8 @@ pub const MAX_STEPS: usize = 1024;
 /// # Inputs
 ///
 /// - `clock` - A rising edge plays the next step
-/// - `reset` - A rising edge silences the note, returns to step 0 and re-arms
-///   one-shot playback; the next clock edge advances from step 0
+/// - `reset` - A rising edge silences the note, returns to step 0, which the
+///   next clock edge plays, and re-arms one-shot playback
 /// - `next_cell`, `previous_cell` - A rising edge selects the next or the
 ///   previous cell, wrapping around the bank
 /// - `select_cell` - The cell to play, rounded; while connected it owns the
@@ -128,7 +132,7 @@ pub const MAX_STEPS: usize = 1024;
 ///
 /// - `frequency` - Pitch in Hz (0.0 during a rest)
 /// - `gate` - High while a note sounds
-/// - `velocity` - Velocity of the grace sounding, or else of the latest note
+/// - `velocity` - Velocity of the latest attack, set as the gate rises
 /// - `step` - Current step, from 0
 /// - `cell` - Cell playing, from 0
 /// - `ended` - Latches to 1.0 when a one-shot bank has played through
@@ -154,6 +158,10 @@ pub struct CellSequencer {
     current_sequence: usize,
     pending_sequence: Option<usize>,
     current_step: usize,
+    /// A reset or an immediate cell change since the last clock edge: the
+    /// next edge plays step 0 rather than advancing past it (the step period
+    /// is still measured).
+    restart: bool,
     /// One-shot playback of the bank has completed; `ended` latches high and
     /// clock edges are ignored until reset or an explicit cell selection.
     finished: bool,
@@ -195,6 +203,7 @@ impl CellSequencer {
             current_sequence,
             pending_sequence: None,
             current_step: 0,
+            restart: false,
             finished: false,
             voice: StepVoice::new(sample_rate),
             last_gate_in: 0.0,
@@ -377,3 +386,5 @@ mod request_tests;
 mod selection_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod velocity_tests;
