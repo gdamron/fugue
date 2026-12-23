@@ -131,6 +131,7 @@ impl PlayedNotes {
         self.names = names;
     }
 
+    /// How many keys it has an id for.
     pub fn names_known(&self) -> usize {
         self.names.len()
     }

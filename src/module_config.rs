@@ -40,8 +40,13 @@ const EXACT_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
 /// What a declared config key holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigKind {
-    /// A whole number from `min` to `max`, inclusive.
-    Integer { min: i128, max: i128 },
+    /// A whole number.
+    Integer {
+        /// The least it may be.
+        min: i128,
+        /// The most it may be.
+        max: i128,
+    },
     /// A number that is finite as an `f32`.
     Float,
     /// Text, such as an option name or a path.
@@ -59,8 +64,7 @@ impl ConfigKind {
     /// float beyond 2^53 never equals an integer (the reader refuses it). A
     /// float compares as the `f32` the reader makes, bit for bit. A value
     /// the reader refuses is never the same as another. A structured value
-    /// compares number by number (see [`same_spelled`]); text and booleans
-    /// compare as written.
+    /// compares number by number; text and booleans compare as written.
     pub fn same_value(self, a: &Value, b: &Value) -> bool {
         match self {
             Self::Integer { min, max } => {
