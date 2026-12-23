@@ -35,19 +35,8 @@ fn score(cells: Vec<Vec<(Option<i8>, usize)>>) -> Score {
             beats_per_measure: 4,
             beat_unit: 4,
         }),
+        cells,
         ..Default::default()
-    }
-    .with_cells(cells)
-}
-
-trait WithCells {
-    fn with_cells(self, cells: Vec<Vec<Step>>) -> Score;
-}
-
-impl WithCells for Score {
-    fn with_cells(mut self, cells: Vec<Vec<Step>>) -> Score {
-        self.cells = cells;
-        self
     }
 }
 
@@ -71,6 +60,35 @@ fn different_lane_decompositions_compare_equal() {
     let candidate = score(vec![vec![(Some(4), 16)], vec![(Some(0), 16)]]);
     let report = compare_scores(&candidate, &reference).expect("comparable");
     assert!(report.exact, "lane order must not matter: {:?}", report);
+}
+
+#[test]
+fn doubled_pitches_pair_the_same_way_whatever_lane_holds_them() {
+    // C4 struck in two lanes at once: one candidate note agrees with the
+    // reference in duration, the other with neither of its notes.
+    let long = vec![(Some(0), 8), (None, 8)];
+    let half = vec![(Some(0), 4), (None, 12)];
+    let short = vec![(Some(0), 2), (None, 14)];
+    let reference = score(vec![half.clone(), long]);
+    for lanes in [[short.clone(), half.clone()], [half, short]] {
+        let candidate = score(lanes.to_vec());
+        for (candidate, reference) in [(&candidate, &reference), (&reference, &candidate)] {
+            let report = compare_scores(candidate, reference).expect("comparable");
+            assert_eq!(report.matched, 2);
+            assert_eq!(report.duration_matches, 1);
+        }
+    }
+}
+
+#[test]
+fn doubled_pitches_pair_by_grace_chain_when_durations_agree() {
+    let lane = vec![(Some(0), 8)];
+    let plain = score(vec![lane.clone(), lane]);
+    let first = with_grace(plain.clone(), 0, 0, &[2]);
+    let second = with_grace(plain, 1, 0, &[2]);
+    let report = compare_scores(&first, &second).expect("comparable");
+    assert_eq!((report.grace_matches, report.grace_mismatches), (1, 0));
+    assert!(report.exact);
 }
 
 #[test]

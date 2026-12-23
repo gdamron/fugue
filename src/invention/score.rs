@@ -268,35 +268,32 @@ pub fn validate_score(value: &Value) -> Result<(), String> {
     if cells.is_empty() {
         return Err("score.cells must not be empty".to_string());
     }
-    for (index, cell) in cells.iter().enumerate() {
-        let steps = cell
-            .as_array()
-            .ok_or_else(|| format!("score.cells[{}] must be an array of steps", index))?;
-        if steps.is_empty() {
-            return Err(format!("score.cells[{}] must not be empty", index));
-        }
-        for step in steps {
-            validate_step(step).map_err(|err| format!("score.cells[{}]: {}", index, err))?;
-        }
-    }
+    validate_lanes("cells", cells)?;
 
     if let Some(pedal) = object.get("pedal").filter(|v| !v.is_null()) {
         let lanes = pedal
             .as_array()
             .ok_or_else(|| "score.pedal must be an array of lanes".to_string())?;
-        for (index, lane) in lanes.iter().enumerate() {
-            let steps = lane
-                .as_array()
-                .ok_or_else(|| format!("score.pedal[{}] must be an array of steps", index))?;
-            if steps.is_empty() {
-                return Err(format!("score.pedal[{}] must not be empty", index));
-            }
-            for step in steps {
-                validate_step(step).map_err(|err| format!("score.pedal[{}]: {}", index, err))?;
-            }
-        }
+        validate_lanes("pedal", lanes)?;
     }
 
+    Ok(())
+}
+
+/// Validates each of `lanes`, the entries of the score's `field`: a
+/// non-empty array of steps.
+fn validate_lanes(field: &str, lanes: &[Value]) -> Result<(), String> {
+    for (index, lane) in lanes.iter().enumerate() {
+        let steps = lane
+            .as_array()
+            .ok_or_else(|| format!("score.{field}[{index}] must be an array of steps"))?;
+        if steps.is_empty() {
+            return Err(format!("score.{field}[{index}] must not be empty"));
+        }
+        for step in steps {
+            validate_step(step).map_err(|err| format!("score.{field}[{index}]: {err}"))?;
+        }
+    }
     Ok(())
 }
 
