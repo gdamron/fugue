@@ -328,3 +328,10 @@ fn reset_makes_the_next_clock_edge_step_zero() {
         "reset must change the phase of the bar"
     );
 }
+
+#[test]
+fn the_pattern_generator_names_its_sources_and_licenses() {
+    let script = include_str!("../scripts/generate_drum_map.py");
+    let header = script.split("\"\"\"").nth(1).expect("a header");
+    assert!(header.contains("Sources and licences"), "{header}");
+}

@@ -148,6 +148,31 @@ fn a_curve_that_lifts_zero_keeps_its_voice_awake() {
     );
 }
 
+/// A muted channel after the curve leaves the voice nothing to play either
+/// way, so whether it rests is the curve's word alone.
+#[test]
+fn a_curve_says_it_is_silent_only_when_its_line_maps_zero_to_zero() {
+    let rested = |middle: f32| {
+        let points = json!([[-1.0, -0.5], [0.0, middle], [1.0, 0.5]]);
+        let muted = voice(
+            saw(),
+            vec![
+                json!({ "id": "curve", "type": "curve", "config": { "points": points } }),
+                json!({ "id": "mute", "type": "mixer", "config": { "levels": [0.0] } }),
+            ],
+            &[
+                ("osc.audio", "vca.audio"),
+                ("vca.audio", "curve.value"),
+                ("curve.value", "mute.audio.0"),
+            ],
+            "mute.audio_left",
+        );
+        blocks_rested(&render(&piece(muted, 3), true, 4.0).1)
+    };
+    assert!(rested(0.0) > 100, "{} blocks", rested(0.0));
+    assert_eq!(rested(0.2), 0, "the curve plays 0.2 into the mute");
+}
+
 #[test]
 fn shapers_holding_a_tail_or_keeping_time_keep_their_voice_awake() {
     let drive = json!({ "id": "shaper", "type": "drive", "config": { "drive": 0.6 } });

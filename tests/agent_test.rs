@@ -71,9 +71,10 @@ impl Piece {
     }
 
     /// Asserts the agent has completed `requests` requests and has no other
-    /// waiting. A reset is claimed ahead of a waiting trigger, so once the
-    /// history is empty a stray trigger has been taken; it would then count
-    /// beside the one made here.
+    /// waiting. A reset is claimed ahead of a waiting trigger, so once it
+    /// shows, a stray trigger is served by itself. The request made here
+    /// carries a prompt of its own, so it is that one the count is read
+    /// after.
     fn assert_settled_at(&self, requests: f32) {
         self.wait_for_requests(requests);
         let reset = ControlValue::Bool(true);
@@ -81,8 +82,13 @@ impl Piece {
         self.wait_until("the reset", |piece| {
             piece.text("agent", "history") == "[]" || piece.requests() > requests
         });
+        let marker = ControlValue::String("settled?".into());
+        self.running.set_control("agent", "prompt", marker).unwrap();
         self.agent.increment_trigger();
-        self.wait_for_requests(requests + 1.0);
+        self.wait_until("the marked request", |piece| {
+            piece.text("agent", "history").contains("settled?")
+                && piece.text("agent", "status") == "idle"
+        });
         assert_eq!(self.requests(), requests + 1.0, "a request nobody made");
     }
 }
