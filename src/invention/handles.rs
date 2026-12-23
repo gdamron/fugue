@@ -61,9 +61,9 @@ impl InventionHandles {
     /// What building the modules of a live edit set aside so they still
     /// play (a starting value a development's control refuses, say), each
     /// naming its module. Empty for a load, whose own warnings
-    /// [`RunningInvention::load_warnings`] has.
+    /// [`InventionRuntime::load_warnings`] has.
     ///
-    /// [`RunningInvention::load_warnings`]: crate::RunningInvention::load_warnings
+    /// [`InventionRuntime::load_warnings`]: crate::InventionRuntime::load_warnings
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
