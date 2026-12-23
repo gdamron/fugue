@@ -9,11 +9,11 @@ use crate::pkg::lock::{changes_policy, govern, govern_here, Governance};
 pub(super) struct Candidate(pub(super) Governance);
 
 impl ReloadPolicy for Candidate {
-    fn prepare(&mut self, body: &mut dyn FnMut()) {
+    fn prepare<T>(&self, body: impl FnOnce() -> T) -> T {
         govern_here(self.0.clone(), body)
     }
 
-    fn adopt(&mut self) {
+    fn adopt(&self) {
         govern(self.0.clone());
     }
 }

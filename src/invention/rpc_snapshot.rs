@@ -3,7 +3,7 @@
 use crate::rpc::{
     RuntimeControlSnapshot, RuntimeFullSnapshot, RuntimeModuleSnapshot, RuntimePortInfo,
 };
-use crate::{Connection, ControlSurface, ControlValue, Invention, ModuleSpec, RuntimeSnapshot};
+use crate::{ControlSurface, ControlValue, Invention, ModuleSpec, RuntimeSnapshot};
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
@@ -24,7 +24,7 @@ impl RuntimeFullSnapshot {
     /// config each was built from (assets resolved), plus later authored
     /// control writes to keys it contains and reload control updates.
     /// Connections are mapped back to the file-format
-    /// [`Connection`] shape (empty port strings become `None`).
+    /// [`Connection`](crate::Connection) shape (empty port strings become `None`).
     ///
     /// The result builds only when every module is of a registered type: a
     /// snapshot does not hold the developments the piece declares. Nor does
@@ -46,12 +46,7 @@ impl RuntimeFullSnapshot {
         let connections = self
             .connections
             .iter()
-            .map(|connection| Connection {
-                from: connection.from.clone(),
-                to: connection.to.clone(),
-                from_port: optional_port(&connection.from_port),
-                to_port: optional_port(&connection.to_port),
-            })
+            .map(crate::RuntimeConnectionInfo::to_connection)
             .collect();
 
         Invention {
@@ -92,16 +87,6 @@ impl RuntimeFullSnapshot {
                 })
             })
             .collect()
-    }
-}
-
-/// Maps a runtime port string to the file-format optional port: empty means
-/// "default/unnamed port", which the format represents as `None`.
-fn optional_port(port: &str) -> Option<String> {
-    if port.is_empty() {
-        None
-    } else {
-        Some(port.to_string())
     }
 }
 

@@ -27,38 +27,36 @@ pub(crate) fn module_ports(
         .collect()
 }
 
-/// Validates that a module has the specified output port.
+/// The index of `module`'s output `port`, or a refusal naming those it has.
 pub(crate) fn validate_output_port(
     module: &ModuleInstance,
     port: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<usize, Box<dyn std::error::Error>> {
     let m = module.module();
-    if !m.outputs().contains(&port) {
-        return Err(format!(
+    let index = m.output_port_index(port).ok_or_else(|| {
+        format!(
             "Module '{}' does not have output port '{}'. Available: {:?}",
             m.name(),
             port,
             m.outputs()
         )
-        .into());
-    }
-    Ok(())
+    })?;
+    Ok(index)
 }
 
-/// Validates that a module has the specified input port.
+/// The index of `module`'s input `port`, or a refusal naming those it has.
 pub(crate) fn validate_input_port(
     module: &ModuleInstance,
     port: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<usize, Box<dyn std::error::Error>> {
     let m = module.module();
-    if !m.inputs().contains(&port) {
-        return Err(format!(
+    let index = m.input_port_index(port).ok_or_else(|| {
+        format!(
             "Module '{}' does not have input port '{}'. Available: {:?}",
             m.name(),
             port,
             m.inputs()
         )
-        .into());
-    }
-    Ok(())
+    })?;
+    Ok(index)
 }

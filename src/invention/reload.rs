@@ -124,7 +124,7 @@ impl RunningInvention {
     /// again from the same validated document, up to three times in all.
     /// Any error leaves the running invention untouched.
     pub fn reload(&mut self, invention: Invention) -> Result<ReloadReport, ReloadError> {
-        self.reload_in(invention, &mut Ungoverned)
+        self.reload_in(invention, &Ungoverned)
     }
 
     /// [`Self::reload`] for a session whose package resolution a lockfile
@@ -139,21 +139,15 @@ impl RunningInvention {
         invention: Invention,
         lock: crate::pkg::lock::Governance,
     ) -> Result<ReloadReport, ReloadError> {
-        self.reload_in(invention, &mut governed::Candidate(lock))
+        self.reload_in(invention, &governed::Candidate(lock))
     }
 
     fn reload_in(
         &mut self,
         invention: Invention,
-        policy: &mut dyn ReloadPolicy,
+        policy: &impl ReloadPolicy,
     ) -> Result<ReloadReport, ReloadError> {
-        let (mut invention, mut validated) = (Some(invention), None);
-        policy.prepare(&mut || {
-            validated = invention
-                .take()
-                .map(|invention| self.validate_document(invention))
-        });
-        let validated = validated.expect("prepare runs its body")?;
+        let validated = policy.prepare(|| self.validate_document(invention))?;
         let mut attempt = 1;
         loop {
             // Read before planning: the plan reads state that commits under
@@ -161,16 +155,13 @@ impl RunningInvention {
             // when the prepared change publishes, at worst spuriously.
             let base = self.live.generation();
             let authored = self.live.authored_epoch();
-            let mut prepared = None;
-            policy.prepare(&mut || {
-                prepared = Some(self.plan_document(&validated).map(|plan| {
-                    let adopt = (validated.registry.clone(), validated.definitions.clone());
-                    let document = Some(validated.document.clone());
-                    let prepared = self.prepare_plan(base, plan, document, Some(adopt));
-                    prepared.map(|prepared| prepared.planned_at(authored))
-                }))
-            });
-            let prepared = prepared.expect("prepare runs its body")?;
+            let prepared = policy.prepare(|| {
+                let plan = self.plan_document(&validated)?;
+                let adopt = (validated.registry.clone(), validated.definitions.clone());
+                let document = Some(validated.document.clone());
+                let prepared = self.prepare_plan(base, plan, document, Some(adopt));
+                Ok::<_, ReloadError>(prepared.map(|prepared| prepared.planned_at(authored)))
+            })?;
             // The candidate's lock becomes the session's only once its graph
             // has: the graph's own modules and live edits load under the
             // lock it was built under meanwhile (see `BuildPolicy`).
@@ -231,17 +222,21 @@ mod tests;
 /// How a reload governs package resolution: what its document is validated
 /// and prepared under, and what the session adopts as it commits.
 trait ReloadPolicy {
-    fn prepare(&mut self, body: &mut dyn FnMut());
-    fn adopt(&mut self) {}
+    /// Runs `body`, which validates or prepares the document, under it.
+    fn prepare<T>(&self, body: impl FnOnce() -> T) -> T;
+    /// Makes it the session's, the reload having committed.
+    fn adopt(&self);
 }
 
 /// Resolution as the session's governing lock, if any, has it.
 struct Ungoverned;
 
 impl ReloadPolicy for Ungoverned {
-    fn prepare(&mut self, body: &mut dyn FnMut()) {
+    fn prepare<T>(&self, body: impl FnOnce() -> T) -> T {
         body()
     }
+
+    fn adopt(&self) {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
