@@ -143,8 +143,9 @@ pub unsafe extern "C" fn fugue_engine_reset(engine: *mut FugueEngine) -> i32 {
 ///
 /// `engine` must be null or a live handle from [`fugue_engine_new`] that has
 /// not been passed to [`fugue_engine_free`], and must not be used from another
-/// thread during the call. Unless `frame_count` is 0, `output` must be null or point to at
-/// least `frame_count * 2` writable `f32` values.
+/// thread during the call. Unless `frame_count` is 0, `output` must be null, or
+/// be aligned for `f32` and point to at least `frame_count * 2` writable values
+/// that nothing else reads or writes during the call.
 #[no_mangle]
 pub unsafe extern "C" fn fugue_engine_render_interleaved(
     engine: *mut FugueEngine,
@@ -158,7 +159,9 @@ pub unsafe extern "C" fn fugue_engine_render_interleaved(
         if output.is_null() {
             return Err("output buffer was null".into());
         }
-        let samples = frame_count.checked_mul(2).ok_or("frame count overflowed")?;
+        let samples = (frame_count.checked_mul(2))
+            .filter(|samples| *samples <= isize::MAX as usize / size_of::<f32>())
+            .ok_or("frame count overflowed")?;
         engine.render_interleaved(std::slice::from_raw_parts_mut(output, samples))
     })
 }
