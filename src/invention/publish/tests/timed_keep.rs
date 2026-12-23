@@ -122,7 +122,7 @@ fn a_write_kept_as_it_is_queued_plays_through_a_landing_and_is_recorded() {
     let id = queue_writing(&rig, 440.0);
     let authoring = authoring_660();
     let options = WriteOptions::default();
-    let queued = front_door(&rig).make_authored(
+    let queued = front_door(&rig).submit_transient(
         "osc2",
         "frequency",
         authoring.value.clone(),
@@ -152,7 +152,8 @@ fn a_write_queued_once_the_edit_has_landed_plays_and_is_recorded() {
     let options = WriteOptions::default();
     let door = front_door(&rig);
     let value = authoring.value.clone();
-    let queued = door.make_authored("osc2", "frequency", value, &options.authored_as(&authoring));
+    let queued =
+        door.submit_transient("osc2", "frequency", value, &options.authored_as(&authoring));
     let queued = queued.unwrap();
     assert_eq!(queued.safe, Some(id), "queued after the landing");
     rig.render(1);

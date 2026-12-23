@@ -433,7 +433,8 @@ impl RuntimeSnapshot {
             timed: options.time.is_some(),
             chained: false,
         };
-        let queued = self.make_authored(module_id, key, load, &options.authored_as(&authoring))?;
+        let queued =
+            self.submit_transient(module_id, key, load, &options.authored_as(&authoring))?;
         // A timed write is ordered against a timed edit by when each
         // applies, not reconciled with it (see `publish::timed_write`).
         if !authoring.timed {
