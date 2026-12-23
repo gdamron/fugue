@@ -18,12 +18,11 @@ use std::sync::{Arc, Mutex};
 
 use super::super::timed_edits::status_of;
 use super::super::RenderEngine;
-use super::{document_patch, Built};
+use super::{document_patch, stage_plan};
 use crate::invention::layout::InlineLayouts;
 use crate::invention::names::PresentationChanges;
 use crate::invention::publish::{queue_offline_adopting, QueueRefused, Retain};
 use crate::invention::reload::change::{Digest, DocumentPatch};
-use crate::invention::reload::commit::{stage, validate_control_updates};
 use crate::invention::reload::document;
 use crate::invention::reload::timed::{Unchained, TIMED_DEFINITIONS};
 use crate::invention::runtime::control_timing::ttl_samples;
@@ -145,12 +144,10 @@ impl RenderEngine {
         let targets = self.targets();
         let mut built = Some(built);
         let queued = queue_offline_adopting(graph, targets, (time, ttl), Some(retain), |change| {
-            let Built { swapped, added } = built.take().expect("staged once");
-            let writes =
-                (updates.iter()).map(|(id, key, value)| (id.as_str(), key.as_str(), value));
-            stage(change, &plan, swapped, added, writes)?;
+            let built = built.take().expect("staged once");
+            let updates = stage_plan(change, &plan, built, updates)?;
             *carried.lock().unwrap() = change.carried().map(String::from).collect();
-            validate_control_updates(change.surfaces(), updates.clone())
+            Ok(updates)
         });
         // Modules built for a change that never got its turn drop here,
         // after the graph's lock.
@@ -164,7 +161,7 @@ impl RenderEngine {
 
 /// What a timed reload changes of the layout and names, and the inline
 /// layouts it was planned against.
-type Presentation = (PresentationChanges, InlineLayouts);
+pub(super) type Presentation = (PresentationChanges, InlineLayouts);
 
 /// What a timed reload's render adopts as it lands, beside the graph's
 /// mirrors (see `publish::offline_timed`).

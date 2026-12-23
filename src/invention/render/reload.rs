@@ -106,9 +106,7 @@ impl RenderEngine {
 
         plan.refreshed_configs = refreshed;
         let change = ReloadChange::of(&plan, from, patch, (developments, dropped, unplaced));
-        let (committed, mut report, kept) = self.write_updates(&plan, made);
-        keep_failed(&self.state, kept, previous, true);
-        self.follow_up(committed);
+        let mut report = self.finish(&plan, made, |_| previous);
         report.warnings.extend(change.unplaced.iter().cloned());
         Ok(Reloaded { report, change })
     }
@@ -142,62 +140,54 @@ impl RenderEngine {
     pub fn apply_reload(&mut self, mut change: ReloadChange) -> Result<ReloadReport, ReloadError> {
         let graph = self.loaded().map_err(ReloadError::Apply)?.clone();
         self.settle_timed_writes();
-        let (mut plan, patch, whole, definitions, replaced) = {
-            let state = self.state.lock().unwrap();
-            let (plan, patch) = self.accept(&mut change, &state)?;
-            // Only a change to the developments reads the whole document.
-            let whole = change.developments.then(|| state.document.clone());
-            let replaced = patch.held(state.document.as_ref(), &plan.control_updates);
-            let definitions = state.developments.with_dropped(change.dropped.clone());
-            (plan, patch, whole, definitions, replaced)
-        };
-        let mut patch = Some(patch);
-        let refreshed = std::mem::take(&mut plan.refreshed_configs);
-        let (adopted, registry) = match whole {
-            None => (Adopted::new(None, Some(definitions), None, refreshed), None),
-            Some(mut document) => {
-                if let Some(patch) = patch.take() {
-                    patch.apply(&mut document);
-                }
-                let document = document.expect("a whole patch makes a document");
-                let (registry, definitions) = self.redefined(&document, change.dropped.clone())?;
-                let adopted = Adopted::new(
-                    Some(&registry),
-                    Some(definitions),
-                    Some(document),
-                    refreshed,
-                );
-                (adopted, Some(registry))
-            }
-        };
-        let built = self.build(registry.as_ref().unwrap_or(&self.registry), &plan)?;
-        let mut previous = None;
-        let presentation = change.presentation.take();
-        let adopt = |state: &mut RuntimeState| {
-            previous = adopted.adopt(state);
-            if let Some(patch) = patch {
-                // Every module's config is the document's now.
-                state.written_since.clear();
-                timed::patch_document(state, patch, presentation.as_deref());
-            }
-        };
+        let (mut plan, adoption) = self.take_change(&mut change)?;
+        let registry = adoption.registry().unwrap_or(&self.registry).clone();
+        let built = self.build(&registry, &plan)?;
         let updates = std::mem::take(&mut plan.control_updates);
+        let mut held = None;
+        let adopt = |state: &mut RuntimeState| held = Some(adoption.adopt(state));
         let made = self.commit(&graph, &plan, updates, built, adopt)?;
-        if let Some(registry) = registry {
-            self.registry = registry;
-        }
+        self.registry = registry;
 
-        let (committed, mut report, kept) = self.write_updates(&plan, made);
+        let mut report = self.finish(&plan, made, |state| held?.document(state));
         report.unchanged = change.unchanged;
-        if previous.is_none() && !kept.is_empty() {
-            // What the document held before, only for a write that failed.
-            let state = self.state.lock().unwrap();
-            previous = state.document.as_ref().map(|now| before(now, replaced));
-        }
-        keep_failed(&self.state, kept, previous, true);
-        self.follow_up(committed);
         report.warnings.extend(change.unplaced);
         Ok(report)
+    }
+
+    /// Takes the plan out of `change` (see [`Self::accept`]), and what this
+    /// render adopts with it.
+    fn take_change(
+        &self,
+        change: &mut ReloadChange,
+    ) -> Result<(ReloadPlan, Adoption), ReloadError> {
+        let state = self.state.lock().unwrap();
+        let (mut plan, patch) = self.accept(change, &state)?;
+        let refreshed = std::mem::take(&mut plan.refreshed_configs);
+        let dropped = std::mem::take(&mut change.dropped);
+        if !change.developments {
+            let definitions = state.developments.with_dropped(dropped);
+            let adoption = Adoption::Patch {
+                held: patch.held(state.document.as_ref(), &plan.control_updates),
+                adopted: Adopted::new(None, Some(definitions), None, refreshed),
+                patch: Box::new(patch),
+                presentation: change.presentation.take(),
+            };
+            return Ok((plan, adoption));
+        }
+        // Only a change to the developments reads the whole document.
+        let mut document = state.document.clone();
+        drop(state);
+        patch.apply(&mut document);
+        let document = document.expect("a whole patch makes a document");
+        let (registry, definitions) = self.redefined(&document, dropped)?;
+        let adopted = Adopted::new(
+            Some(&registry),
+            Some(definitions),
+            Some(document),
+            refreshed,
+        );
+        Ok((plan, Adoption::Whole { adopted, registry }))
     }
 
     /// What `validated` changes of the loaded graph, planned once what the
@@ -271,20 +261,17 @@ impl RenderEngine {
         graph: &Arc<Mutex<SignalGraph>>,
         plan: &ReloadPlan,
         updates: Vec<ControlUpdate>,
-        Built { swapped, added }: Built,
+        built: Built,
         adopt: impl FnOnce(&mut RuntimeState),
     ) -> Result<Made, ReloadError> {
-        let warnings = (swapped.iter().chain(&added))
+        let warnings = (built.swapped.iter().chain(&built.added))
             .flat_map(|module| module.warnings.iter().cloned())
             .collect();
         let mut control_updates = Vec::new();
         let mirrors = self.mirrors();
         let settle = || self.settle_timed_writes();
         let edit = |change: &mut GraphChange| {
-            let writes =
-                (updates.iter()).map(|(id, key, value)| (id.as_str(), key.as_str(), value));
-            stage(change, plan, swapped, added, writes)?;
-            control_updates = validate_control_updates(change.surfaces(), updates)?;
+            control_updates = stage_plan(change, plan, built, updates)?;
             Ok(())
         };
         let committed = edit_offline_adopting(graph, mirrors, (false, &settle), edit, Some(adopt))
@@ -296,14 +283,16 @@ impl RenderEngine {
         })
     }
 
-    /// Writes the control updates of `plan`, as `made`, and reports it all,
-    /// each write that fails among the report's failures; returns those too
-    /// with the value each module keeps, for [`keep_failed`].
-    fn write_updates(
+    /// Finishes a reload `made` from `plan`: writes its control updates and
+    /// reports it all. A write that fails is among the report's failures,
+    /// and the retained document takes back what it held for the control,
+    /// read from the document before the reload, which `previous` gives.
+    fn finish(
         &self,
         plan: &ReloadPlan,
         made: Made,
-    ) -> (Committed, ReloadReport, Vec<ControlUpdate>) {
+        previous: impl FnOnce(&RuntimeState) -> Option<Invention>,
+    ) -> ReloadReport {
         let Made {
             committed,
             control_updates,
@@ -322,8 +311,90 @@ impl RenderEngine {
         };
         let contested = &committed.contested;
         let kept = write_updates(&snapshot, &read, control_updates, contested, &mut report);
-        (committed, report, kept)
+        if !kept.is_empty() {
+            let previous = previous(&self.state.lock().unwrap());
+            keep_failed(&self.state, kept, previous, true);
+        }
+        self.follow_up(committed);
+        report
     }
+}
+
+/// What a render told a change adopts in the same step as its graph.
+enum Adoption {
+    /// The document patched ahead, for a change to the development
+    /// definitions, with those definitions and their registry loaded from it.
+    Whole {
+        adopted: Adopted,
+        registry: Arc<ModuleRegistry>,
+    },
+    /// The retained document patched in place, as any other change is made.
+    Patch {
+        adopted: Adopted,
+        patch: Box<DocumentPatch>,
+        presentation: Option<Box<timed::Presentation>>,
+        /// The specs the patch replaces of the modules the change writes.
+        held: Vec<ModuleSpec>,
+    },
+}
+
+/// What an [`Adoption`] replaced: enough to say what the document held for a
+/// control whose write fails.
+enum Replaced {
+    Document(Option<Box<Invention>>),
+    Specs(Vec<ModuleSpec>),
+}
+
+impl Adoption {
+    /// The registry the change's modules are built from, when it is new.
+    fn registry(&self) -> Option<&Arc<ModuleRegistry>> {
+        match self {
+            Self::Whole { registry, .. } => Some(registry),
+            Self::Patch { .. } => None,
+        }
+    }
+
+    fn adopt(self, state: &mut RuntimeState) -> Replaced {
+        match self {
+            Self::Whole { adopted, .. } => Replaced::Document(adopted.adopt(state).map(Box::new)),
+            Self::Patch {
+                adopted,
+                patch,
+                presentation,
+                held,
+            } => {
+                adopted.adopt(state);
+                // Every module's config is the document's now.
+                state.written_since.clear();
+                timed::patch_document(state, *patch, presentation.as_deref());
+                Replaced::Specs(held)
+            }
+        }
+    }
+}
+
+impl Replaced {
+    /// The document before the change that `state` has adopted.
+    fn document(self, state: &RuntimeState) -> Option<Invention> {
+        match self {
+            Self::Document(document) => document.map(|document| *document),
+            Self::Specs(held) => state.document.as_ref().map(|now| before(now, held)),
+        }
+    }
+}
+
+/// Makes `plan`'s structural changes in `change`, with the modules `built`
+/// for it, and returns `updates`, its control updates, checked against the
+/// graph it leaves.
+fn stage_plan(
+    change: &mut GraphChange,
+    plan: &ReloadPlan,
+    Built { swapped, added }: Built,
+    updates: Vec<ControlUpdate>,
+) -> Result<Vec<ControlUpdate>, GraphCommandError> {
+    let writes = (updates.iter()).map(|(id, key, value)| (id.as_str(), key.as_str(), value));
+    stage(change, plan, swapped, added, writes)?;
+    validate_control_updates(change.surfaces(), updates)
 }
 
 /// What `plan`, made to turn the document `state` retains into `document`,
