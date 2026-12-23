@@ -250,6 +250,17 @@ mod tests {
         // would refuse its own saves.
         assert!(CoreVersion::DEVELOPMENT_CONTROL_RANGES <= CoreVersion::running());
         assert!(CoreVersion::DEVELOPMENT_CONTROL_MAPS <= CoreVersion::running());
+        assert!(CoreVersion::DEVELOPMENT_VOICES <= CoreVersion::running());
+    }
+
+    #[test]
+    fn a_document_needing_a_newer_core_is_refused() {
+        let json = r#"{"minimum_core_version":"9999.1.0","modules":[],"connections":[]}"#;
+        let error = Invention::from_json(json).unwrap_err().to_string();
+        assert!(
+            error.contains("needs Fugue core 9999.1.0 or newer"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -31,7 +31,8 @@ pub(super) fn external_inputs(
     Ok(routes)
 }
 
-/// The inner output each of the development's outputs reads.
+/// The inner output each of the development's outputs reads. `ports` holds
+/// each output name once, so a name given twice is where the two differ.
 pub(super) fn external_outputs(
     definition: &Invention,
     ports: &[&'static str],
@@ -41,11 +42,14 @@ pub(super) fn external_outputs(
     let outputs = definition.outputs.iter().enumerate();
     outputs
         .map(|(index, output)| {
+            let port = ports.get(index).filter(|port| **port == output.name);
+            let name =
+                port.ok_or_else(|| format!("Development output '{}' is given twice", output.name))?;
             let module_index = *indexes
                 .get(&output.from)
                 .ok_or_else(|| format!("Unknown output source module: {}", output.from))?;
             Ok(ExternalOutputRoute {
-                name: ports[index],
+                name,
                 module_index,
                 port_index: validate_output_port(&modules[module_index].1, &output.from_port)?,
             })
