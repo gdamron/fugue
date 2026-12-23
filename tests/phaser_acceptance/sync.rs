@@ -26,7 +26,7 @@ fn assert_sweep_period(config: Value, bpm_input: Option<f32>, tone: f64, period:
     let mut unit = build(config.clone());
     let bpm = vec![bpm_input.unwrap_or(0.0); x.len()];
     let (l, r) = match bpm_input {
-        Some(_) => unit.run_with(&[("audio_left", &x), ("bpm", &bpm)], &mut |_, _| {}),
+        Some(_) => unit.run_stereo(&[("audio_left", &x), ("bpm", &bpm)], &mut |_, _| {}),
         None => unit.run_mono(&x),
     };
     let (start, len) = (secs(1.0), period.min(secs(0.5)));

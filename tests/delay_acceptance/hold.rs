@@ -11,7 +11,7 @@ const L: usize = 24_000;
 const FRAMES: usize = S + 4 * L;
 
 fn held_noise() -> (Vec<f32>, Vec<f32>) {
-    let mut engine = engine(tap_doc(
+    let mut engine = engine(&tap_doc(
         noise_source(0.7),
         "white",
         json!({ "division": "quarter_note", "bpm": 120.0 }),
@@ -76,7 +76,7 @@ fn entering_and_leaving_hold_do_not_click() {
         .as_array_mut()
         .unwrap()
         .push(conn("osc", "audio", "src", "audio"));
-    let mut engine = engine(doc);
+    let mut engine = engine(&doc);
     let mut out = (Vec::new(), Vec::new());
     for (frames, hold) in [(S, false), (2 * L, true), (2 * L, false)] {
         set(&engine, "d", "hold", hold);

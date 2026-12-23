@@ -4,81 +4,41 @@ use super::*;
 
 #[path = "../support/signal.rs"]
 mod signal;
+#[path = "../support/unit.rs"]
+mod unit;
 
 use signal::fft;
 pub use signal::{peak, rms};
+pub use unit::{Unit, SR};
 
-pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
-pub const BLOCK: usize = 256;
 
-/// A noise module built through the public registry, with its output ports
-/// resolved by name.
-pub struct Noise {
-    module: GraphModule,
-    white: usize,
-    pink: usize,
-}
-
-/// Builds `noise` with `config` through the default registry.
-pub fn noise(config: Value) -> Noise {
-    let built = ModuleRegistry::default()
-        .build("noise", SR, &config)
-        .unwrap_or_else(|err| panic!("noise builds with {config}: {err}"));
-    let module = built.module;
-    let outputs = module.module().outputs().to_vec();
-    let find = |name: &str| {
-        outputs
-            .iter()
-            .position(|port| *port == name)
-            .unwrap_or_else(|| panic!("noise has an output named {name}, has {outputs:?}"))
-    };
-    let (white, pink) = (find("white"), find("pink"));
-    Noise {
-        module,
-        white,
-        pink,
-    }
+pub fn noise(config: Value) -> Unit {
+    let mut unit = unit::build("noise", config);
+    unit.block = 256;
+    unit
 }
 
 /// Noise seeded with `seed`.
-pub fn seeded(seed: u64) -> Noise {
+pub fn seeded(seed: u64) -> Unit {
     noise(json!({ "seed": seed }))
 }
 
-impl Noise {
-    /// Renders `frames` frames in `BLOCK`-sized calls (or `block`-sized, with
-    /// [`Noise::render_blocks`]); returns (white, pink).
+impl Unit {
+    /// Renders `frames` frames; returns (white, pink).
     pub fn render(&mut self, frames: usize) -> (Vec<f32>, Vec<f32>) {
-        self.render_blocks(frames, BLOCK)
+        let (white, pink) = (self.output("white"), self.output("pink"));
+        let mut out = self.run(frames, &[]);
+        (
+            std::mem::take(&mut out[white]),
+            std::mem::take(&mut out[pink]),
+        )
     }
 
+    /// As [`Self::render`], in `block`-sized calls.
     pub fn render_blocks(&mut self, frames: usize, block: usize) -> (Vec<f32>, Vec<f32>) {
-        assert!((1..=fugue::MAX_BLOCK).contains(&block));
-        let mut white = Vec::with_capacity(frames);
-        let mut pink = Vec::with_capacity(frames);
-        let mut left = frames;
-        while left > 0 {
-            let n = left.min(block);
-            let module = self.module.module_mut();
-            assert!(module.process(n), "noise stays active");
-            white.extend_from_slice(&module.output_block(self.white)[..n]);
-            pink.extend_from_slice(&module.output_block(self.pink)[..n]);
-            left -= n;
-        }
-        (white, pink)
-    }
-
-    /// Renders and discards `frames` frames (lets a control glide settle).
-    pub fn run(&mut self, frames: usize) {
-        let _ = self.render(frames);
-    }
-
-    pub fn set_level(&mut self, level: f32) {
-        self.module
-            .module_mut()
-            .set_control("level", level)
-            .unwrap_or_else(|err| panic!("level accepts {level}: {err}"));
+        self.block = block;
+        self.render(frames)
     }
 }
 

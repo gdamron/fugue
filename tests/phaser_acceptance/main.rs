@@ -4,9 +4,6 @@
 //! steps (clicks), peak level, level against the dry input, exactness at the
 //! documented identities, and the tempo-synced sweep period.
 //!
-//! The `phaser` type is built by name, so this suite compiles before the
-//! module exists and fails at runtime until it does.
-//!
 //! Criteria:
 //! - sweeping `rate` and `depth` over their full range in 1 s, a fast
 //!   `feedback` sweep and a `stage_count` change (4, 12, 4) keep the largest

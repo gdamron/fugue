@@ -10,7 +10,7 @@ use super::*;
 fn controls_start_from_config_and_can_be_written_live() {
     let config = json!({ "time": 0.5, "division": "dotted_8th_note", "bpm": 90.0, "feedback": 0.25,
         "glide": "slew", "hold": false, "time_mod_depth": 0.02 });
-    let engine = engine(tap_doc(noise_source(0.5), "white", config));
+    let engine = engine(&tap_doc(noise_source(0.5), "white", config));
     let get = |key: &str| {
         engine
             .get_control("d", key)

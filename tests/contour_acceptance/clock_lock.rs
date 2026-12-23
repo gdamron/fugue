@@ -62,7 +62,7 @@ fn run(clock: &[f32], shift: f32) -> (Vec<usize>, Out) {
                                 "slope": 0.98, "frequency": 1.5, "shift": shift }),
     );
     c.block = 100;
-    (rising(clock), c.render(FRAMES, &[("clock", clock)]))
+    (rises(clock), c.render(FRAMES, &[("clock", clock)]))
 }
 
 /// Index into `edges` of the edge within 1 sample of `at`, if any.

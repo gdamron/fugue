@@ -8,10 +8,10 @@ use super::*;
 const F: f64 = 240.0;
 
 fn window_mean(config: Value, amp: f64) -> f64 {
-    let mut rig = Rig::new(config);
+    let mut rig = drive(config);
     let s = sine(amp, F);
-    rig.run(secs(1.0), &s);
-    mean(&rig.run(secs(1.0), &s))
+    rig.play(secs(1.0), &s);
+    mean(&rig.play(secs(1.0), &s))
 }
 
 /// Shape `asymmetric`, across bias, drive, input level and auto level: the
@@ -40,10 +40,10 @@ fn asymmetric_shape_has_near_zero_mean_after_one_second() {
 /// The 2nd harmonic is at least 1% of the fundamental at drive 1, bias 0.5.
 #[test]
 fn asymmetric_shape_generates_even_harmonics() {
-    let mut rig = Rig::new(json!({ "shape": "asymmetric", "drive": 1.0, "bias": 0.5 }));
+    let mut rig = drive(json!({ "shape": "asymmetric", "drive": 1.0, "bias": 0.5 }));
     let s = sine(0.5, F);
-    rig.run(secs(1.0), &s);
-    let x = rig.run(secs(1.0), &s);
+    rig.play(secs(1.0), &s);
+    let x = rig.play(secs(1.0), &s);
     let ratio = tone_amp(&x, 2.0 * F) / tone_amp(&x, F);
     assert!(ratio > 0.01, "2nd/1st harmonic ratio {ratio}");
 }

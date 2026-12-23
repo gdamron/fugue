@@ -19,8 +19,13 @@ pub struct Unit {
 pub type Input<'a> = (&'a str, &'a dyn Fn(usize) -> f32);
 
 pub fn try_build(ty: &str, config: Value) -> Result<Unit, String> {
+    try_build_at(ty, SR, config)
+}
+
+/// As [`try_build`], at another sample rate.
+pub fn try_build_at(ty: &str, sample_rate: u32, config: Value) -> Result<Unit, String> {
     let built = ModuleRegistry::default()
-        .build(ty, SR, &config)
+        .build(ty, sample_rate, &config)
         .map_err(|err| err.to_string())?;
     Ok(Unit {
         module: built.module,
@@ -80,6 +85,30 @@ impl Unit {
             done += n;
         }
         out
+    }
+
+    /// As [`Self::run_with`], each input a slice that starts at the frame the
+    /// unit is on, for as many frames as the shortest has.
+    pub fn run_slices(
+        &mut self,
+        inputs: &[(&str, &[f32])],
+        hook: &mut dyn FnMut(usize, &mut Unit),
+    ) -> Vec<Vec<f32>> {
+        let start = self.t;
+        let frames = inputs.iter().map(|(_, x)| x.len()).min().unwrap();
+        let signals: Vec<_> = (inputs.iter())
+            .map(|&(name, x)| (name, move |t: usize| x[t - start]))
+            .collect();
+        let inputs: Vec<Input> = (signals.iter())
+            .map(|(name, signal)| (*name, signal as &dyn Fn(usize) -> f32))
+            .collect();
+        self.run_with(frames, &inputs, hook)
+    }
+
+    /// The position of the output called `name` in what a run returns.
+    pub fn output(&self, name: &str) -> usize {
+        (self.m().output_port_index(name))
+            .unwrap_or_else(|| panic!("has an output {name}, has {:?}", self.m().outputs()))
     }
 
     pub fn run(&mut self, frames: usize, inputs: &[Input]) -> Vec<Vec<f32>> {

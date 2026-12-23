@@ -31,16 +31,16 @@ fn aliased_power(x: &[f32], sample_rate: f64, max_hz: f64) -> f64 {
 /// fundamental power).
 fn measure(sample_rate: u32, oversampling: u32, amp: f64, max_hz: f64) -> (f64, f64) {
     let sr = f64::from(sample_rate);
-    let mut rig = Rig::at_rate(
+    let mut rig = drive_at(
+        sample_rate,
         json!({
             "shape": "hard", "drive": 1.0, "oversampling": oversampling,
             "mix": 1.0, "level": 1.0, "pre_tone": 0.0, "post_tone": 0.0, "bias": 0.0
         }),
-        sample_rate,
     );
     let s = sine_at(amp, 5_000.0, sr);
-    rig.run((0.5 * sr) as usize, &s);
-    let x = rig.run(N, &s);
+    rig.play((0.5 * sr) as usize, &s);
+    let x = rig.play(N, &s);
     let fundamental = power_spectrum(&x)[(5_000.0 / (sr / N as f64)).round() as usize];
     (aliased_power(&x, sr, max_hz), fundamental)
 }

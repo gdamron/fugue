@@ -5,85 +5,32 @@ use super::*;
 
 #[path = "../support/signal.rs"]
 mod signal;
+#[path = "../support/unit.rs"]
+mod unit;
 
 pub use signal::{max_step, noise, peak, rms, sine};
-
-pub const SR: u32 = 48_000;
-
-pub struct Unit {
-    module: GraphModule,
-    pub block: usize,
-    pub t: usize,
-}
-
-/// An input: port name and its whole signal.
-pub type Input<'a> = (&'a str, &'a [f32]);
-
-pub fn try_build(config: Value) -> Result<Unit, String> {
-    let built = ModuleRegistry::default()
-        .build("phaser", SR, &config)
-        .map_err(|err| err.to_string())?;
-    Ok(Unit {
-        module: built.module,
-        block: 128,
-        t: 0,
-    })
-}
+pub use unit::{secs, Unit, SR};
 
 pub fn build(config: Value) -> Unit {
-    try_build(config.clone()).unwrap_or_else(|err| panic!("phaser builds with {config}: {err}"))
+    unit::build("phaser", config)
 }
 
 impl Unit {
-    pub fn m(&self) -> &dyn Module {
-        self.module.module()
-    }
-
-    pub fn set(&mut self, key: &str, value: f32) {
-        (self.module.module_mut().set_control(key, value))
-            .unwrap_or_else(|err| panic!("{key} accepts {value}: {err}"));
-    }
-
-    /// Renders as many frames as the shortest input has; only the listed
-    /// inputs are connected. Returns the (left, right) outputs.
-    /// `hook(t, unit)` runs before each block starting at frame `t`.
-    pub fn run_with(
+    /// Renders the listed inputs, the only ones connected, as (left, right).
+    pub fn run_stereo(
         &mut self,
-        inputs: &[Input],
+        inputs: &[(&str, &[f32])],
         hook: &mut dyn FnMut(usize, &mut Unit),
     ) -> (Vec<f32>, Vec<f32>) {
         assert_eq!(self.m().outputs(), ["audio_left", "audio_right"]);
-        let frames = inputs.iter().map(|(_, x)| x.len()).min().unwrap();
-        let ports: Vec<(usize, &[f32])> = (inputs.iter())
-            .map(|(name, sig)| {
-                let idx = self.m().input_port_index(name);
-                (idx.unwrap_or_else(|| panic!("has an input {name}")), *sig)
-            })
-            .collect();
-        for &(idx, _) in &ports {
-            self.module.module_mut().set_input_connected(idx, true);
-        }
-        let (mut left, mut right) = (Vec::with_capacity(frames), Vec::with_capacity(frames));
-        let mut done = 0;
-        while done < frames {
-            let n = self.block.min(frames - done);
-            hook(self.t, self);
-            let m = self.module.module_mut();
-            for &(idx, sig) in &ports {
-                m.input_block_mut(idx)[..n].copy_from_slice(&sig[done..done + n]);
-            }
-            assert!(m.process(n), "phaser stays active");
-            left.extend_from_slice(&m.output_block(0)[..n]);
-            right.extend_from_slice(&m.output_block(1)[..n]);
-            self.t += n;
-            done += n;
-        }
-        (left, right)
+        let mut out = self.run_slices(inputs, hook);
+        let right = out.pop().unwrap();
+        (out.pop().unwrap(), right)
     }
 
     /// A mono source on `audio_left` only (`audio_right` unpatched).
     pub fn run_mono(&mut self, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
-        self.run_with(&[("audio_left", x)], &mut |_, _| {})
+        self.run_stereo(&[("audio_left", x)], &mut |_, _| {})
     }
 
     /// A mono source on `audio_left`, with per-block control writes.
@@ -92,12 +39,8 @@ impl Unit {
         x: &[f32],
         mut hook: impl FnMut(usize, &mut Unit),
     ) -> (Vec<f32>, Vec<f32>) {
-        self.run_with(&[("audio_left", x)], &mut hook)
+        self.run_stereo(&[("audio_left", x)], &mut hook)
     }
-}
-
-pub fn secs(s: f64) -> usize {
-    (s * f64::from(SR)).round() as usize
 }
 
 /// A smooth pad: two detuned copies of a 1/n harmonic stack (12 partials) on

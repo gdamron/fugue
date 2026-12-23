@@ -29,9 +29,9 @@ fn outside_feedback_loop_spaces_repeats_exactly_time() {
             conn("d", "audio", "dac", "audio_right")
         ]
     });
-    let (dry, wet) = render(&mut engine(doc), 96_000);
-    let start = rising_edges(&dry, 0.02)[0];
-    let echoes = rising_edges(&wet, 0.02);
+    let (dry, wet) = render(&mut engine(&doc), 96_000);
+    let start = rises_past(&dry, 0.02)[0];
+    let echoes = rises_past(&wet, 0.02);
     assert!(echoes.len() >= 5, "five echoes heard, edges at {echoes:?}");
     let want: Vec<usize> = (0..5).map(|k| start + 12_000 * (k + 1)).collect();
     assert_eq!(echoes[..5], want[..], "edge of the dry gate at {start}");
@@ -79,7 +79,7 @@ fn outside_loop_at_unity_gain_stays_within_unity() {
             conn("tap", "audio", "dac", "audio_left")
         ]
     });
-    let mut engine = engine(doc);
+    let mut engine = engine(&doc);
     for _ in 0..10 {
         let (left, _) = render(&mut engine, 48_000);
         assert!(
