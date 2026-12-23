@@ -2,14 +2,14 @@
 //! runtime mutations update it, and saving then reloading reproduces an
 //! equivalent graph — developments intact, not flattened.
 
-mod support;
-
 use std::path::{Path, PathBuf};
 
 use fugue::{ControlValue, Invention, InventionBuilder, RunningInvention};
-use support::NullAudioBackend;
 
-const SAMPLE_RATE: u32 = 48_000;
+#[path = "support/pump.rs"]
+mod pump;
+
+use pump::{Pump, RATE};
 
 const VOICE_DEVELOPMENT: &str = r#"{
     "version": "1.0.0",
@@ -45,19 +45,15 @@ fn invention_with_path_development(dir: &Path) -> PathBuf {
     path
 }
 
-fn start_from_file(path: &Path) -> RunningInvention {
-    let invention = Invention::from_file(path.to_str().unwrap()).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    runtime
-        .start_with_backend(NullAudioBackend::new(SAMPLE_RATE))
-        .unwrap()
+fn start_from_file(path: &Path) -> (RunningInvention, Pump) {
+    pump::play(Invention::from_file(path.to_str().unwrap()).unwrap())
 }
 
 #[test]
 fn unmodified_invention_saves_with_developments_intact() {
     let dir = tempfile::tempdir().unwrap();
     let source = invention_with_path_development(dir.path());
-    let running = start_from_file(&source);
+    let (running, _pump) = start_from_file(&source);
 
     let document = running.document().expect("document retained");
     running.stop();
@@ -89,7 +85,7 @@ fn unmodified_invention_saves_with_developments_intact() {
 fn mutated_invention_round_trips_to_an_equivalent_graph() {
     let dir = tempfile::tempdir().unwrap();
     let source = invention_with_path_development(dir.path());
-    let running = start_from_file(&source);
+    let (running, pump) = start_from_file(&source);
 
     // Mutate live: add a module, wire it, tweak controls — including a
     // development-exposed control.
@@ -108,6 +104,7 @@ fn mutated_invention_round_trips_to_an_equivalent_graph() {
         .unwrap();
 
     // What a save writes: every authored write made, once applied.
+    pump.render(1);
     let document = running.document_to_save().expect("document retained");
     running.stop();
 
@@ -133,7 +130,7 @@ fn mutated_invention_round_trips_to_an_equivalent_graph() {
     // survives through the development instance's config.
     let saved = dir.path().join("saved.json");
     document.save_to_file(&saved).unwrap();
-    let reloaded = start_from_file(&saved);
+    let (reloaded, _pump) = start_from_file(&saved);
 
     let snapshot = reloaded.full_snapshot();
     assert_eq!(snapshot.modules.len(), 3);
@@ -149,11 +146,12 @@ fn mutated_invention_round_trips_to_an_equivalent_graph() {
 fn integral_control_values_save_as_json_integers() {
     let dir = tempfile::tempdir().unwrap();
     let source = invention_with_path_development(dir.path());
-    let running = start_from_file(&source);
+    let (running, pump) = start_from_file(&source);
 
     running
         .set_control("lead", "level", ControlValue::Number(16.0))
         .unwrap();
+    pump.render(1);
     let document = running.document_to_save().expect("document retained");
     running.stop();
 
@@ -172,7 +170,7 @@ fn integral_control_values_save_as_json_integers() {
 fn transient_control_writes_stay_out_of_the_document() {
     let dir = tempfile::tempdir().unwrap();
     let source = invention_with_path_development(dir.path());
-    let running = start_from_file(&source);
+    let (running, pump) = start_from_file(&source);
 
     running
         .snapshot()
@@ -191,12 +189,7 @@ fn transient_control_writes_stay_out_of_the_document() {
         lead.config
     );
     // The live control still changed, once the audio thread applied it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while running.get_control("lead", "level").unwrap() != ControlValue::Number(0.9)
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    pump.render(1);
     assert_eq!(
         running.get_control("lead", "level").unwrap(),
         ControlValue::Number(0.9)
@@ -208,7 +201,7 @@ fn transient_control_writes_stay_out_of_the_document() {
 fn removed_module_disappears_from_the_document() {
     let dir = tempfile::tempdir().unwrap();
     let source = invention_with_path_development(dir.path());
-    let running = start_from_file(&source);
+    let (running, _pump) = start_from_file(&source);
 
     running.remove_module("lead").unwrap();
     let document = running.document().expect("document retained");
@@ -236,7 +229,7 @@ fn development_config_initializes_exposed_controls() {
     let path = dir.path().join("piece.json");
     std::fs::write(&path, invention).unwrap();
 
-    let running = start_from_file(&path);
+    let (running, _pump) = start_from_file(&path);
     assert_eq!(
         running.get_control("lead", "level").unwrap(),
         ControlValue::Number(0.25)
@@ -258,7 +251,7 @@ fn development_config_rejects_unknown_keys() {
     std::fs::write(&path, invention).unwrap();
 
     let invention = Invention::from_file(path.to_str().unwrap()).unwrap();
-    let err = InventionBuilder::new(SAMPLE_RATE)
+    let err = InventionBuilder::new(RATE)
         .build(invention)
         .err()
         .expect("unknown development config key is a build error");
