@@ -105,7 +105,7 @@ fn call_local_harness_backend(
 ) -> Result<BackendResult, String> {
     if harness_name == "auto" {
         for harness in local_harnesses().iter().copied() {
-            if command_available(harness.command, stopped) {
+            if command_available(harness.command, stopped)? {
                 eprintln!("[agent] auto-selected harness '{}'", harness.name);
                 return call_local_harness(harness, config, packet, stopped);
             }
@@ -130,7 +130,7 @@ fn call_local_harness_backend(
         .copied()
         .find(|harness| harness.name == harness_name)
         .ok_or_else(|| format!("unknown local agent harness '{}'", harness_name))?;
-    if !command_available(harness.command, stopped) {
+    if !command_available(harness.command, stopped)? {
         return Err(format!(
             "local agent harness '{}' is not available (missing command '{}')",
             harness.name, harness.command
@@ -424,6 +424,16 @@ mod tests {
                 call_backend("local_command", &config, &packet(), &Stopped::default()).unwrap_err(),
                 "local_command backend expects config.args to be an array of text"
             );
+        }
+    }
+
+    #[test]
+    fn a_stopped_agent_looks_for_no_harness() {
+        let stopped = Stopped::default();
+        stopped.set();
+        for backend in ["local:auto", "local:claude"] {
+            let refusal = call_backend(backend, &json!({}), &packet(), &stopped).unwrap_err();
+            assert_eq!(refusal, "claude was stopped", "{backend}");
         }
     }
 

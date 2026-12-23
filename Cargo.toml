@@ -64,6 +64,11 @@ wasmtime = { version = "49.0.1", optional = true, features = [
 ] }
 wasmtime-wasi = { version = "49.0.1", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# Killing an agent's command with what it started (src/agents). Already in the
+# tree through cpal.
+libc = "0.2"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
 wasm-bindgen = "0.2"
