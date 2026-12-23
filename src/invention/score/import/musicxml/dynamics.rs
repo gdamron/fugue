@@ -1,4 +1,4 @@
-//! Dynamic marks and hairpins to a velocity curve.
+//! Dynamics: marks and hairpins to a level for each note.
 
 use super::ConvertReport;
 use crate::music::Rat;
@@ -57,7 +57,7 @@ pub(super) enum DynamicEvent {
 }
 
 impl DynamicEvent {
-    pub(super) fn onset(&self) -> Rat {
+    fn onset(&self) -> Rat {
         match self {
             DynamicEvent::Mark { onset, .. }
             | DynamicEvent::WedgeStart { onset, .. }
@@ -69,10 +69,10 @@ impl DynamicEvent {
 /// One linear span of a part's dynamic level: `from` at `start`, arriving at
 /// `to` by `end`, then constant `to` until the next segment begins.
 pub(super) struct DynamicSegment {
-    pub(super) start: Rat,
-    pub(super) end: Rat,
-    pub(super) from: f32,
-    pub(super) to: f32,
+    start: Rat,
+    end: Rat,
+    from: f32,
+    to: f32,
 }
 
 /// Compiles a part's dynamics events into an ordered piecewise-linear curve.
@@ -88,93 +88,73 @@ pub(super) fn build_dynamic_curve(
 ) -> Vec<DynamicSegment> {
     let mut events = events.to_vec();
     // Stable: document order breaks ties at equal onsets.
-    events.sort_by_key(|event| event.onset());
+    events.sort_by_key(DynamicEvent::onset);
 
     let mut segments: Vec<DynamicSegment> = Vec::new();
-    let mut current: Option<f32> = None;
-    let mut index = 0;
-    while index < events.len() {
-        match events[index] {
-            DynamicEvent::Mark { onset, velocity } => {
-                segments.push(DynamicSegment {
-                    start: onset,
-                    end: onset,
-                    from: velocity,
-                    to: velocity,
-                });
-                current = Some(velocity);
+    for (index, event) in events.iter().enumerate() {
+        match *event {
+            DynamicEvent::Mark { onset, velocity } => segments.push(DynamicSegment {
+                start: onset,
+                end: onset,
+                from: velocity,
+                to: velocity,
+            }),
+            DynamicEvent::WedgeStart { onset, crescendo } => {
+                report.hairpins += 1;
+                let level = segments.last().map(|segment| segment.to);
+                match hairpin(onset, crescendo, level, &events[index + 1..]) {
+                    Ok(segment) => segments.push(segment),
+                    Err(reason) => report.warnings.push(format!("{reason}; ignored")),
+                }
             }
             // A stop is consumed by its opening wedge; a stray one is inert.
             DynamicEvent::WedgeStop { .. } => {}
-            DynamicEvent::WedgeStart {
-                onset: start,
-                crescendo,
-            } => {
-                report.hairpins += 1;
-                let mut end: Option<Rat> = None;
-                let mut target: Option<f32> = None;
-                for later in &events[index + 1..] {
-                    match later {
-                        DynamicEvent::WedgeStop { onset } => {
-                            if end.is_none() {
-                                end = Some(*onset);
-                            }
-                        }
-                        DynamicEvent::Mark { onset, velocity } => {
-                            // A mark interrupting an unstopped wedge ends it.
-                            if end.is_none() {
-                                end = Some(*onset);
-                            }
-                            target = Some(*velocity);
-                            break;
-                        }
-                        DynamicEvent::WedgeStart { .. } => {
-                            if end.is_some() {
-                                // The next mark belongs to the next wedge.
-                                break;
-                            }
-                            // Overlapping wedges: keep looking for our stop.
-                        }
-                    }
-                }
-                let Some(end) = end else {
-                    report.warnings.push(
-                        "a hairpin has no stop event and no following dynamic mark; ignored"
-                            .to_string(),
-                    );
-                    index += 1;
-                    continue;
-                };
-                let from = match (current, target) {
-                    (Some(level), _) => level,
-                    // No anchor before the wedge: start one level away from
-                    // the target, against the hairpin's direction.
-                    (None, Some(mark)) => adjacent_mark_level(mark, !crescendo),
-                    (None, None) => {
-                        report.warnings.push(
-                            "a hairpin has no dynamic mark before or after it; ignored".to_string(),
-                        );
-                        index += 1;
-                        continue;
-                    }
-                };
-                let to = match target {
-                    // The target must agree with the hairpin's direction.
-                    Some(mark) if crescendo == (mark > from) => mark,
-                    _ => adjacent_mark_level(from, crescendo),
-                };
-                segments.push(DynamicSegment {
-                    start,
-                    end: end.max(start),
-                    from,
-                    to,
-                });
-                current = Some(to);
-            }
         }
-        index += 1;
     }
     segments
+}
+
+/// The span of a hairpin opening at `start` over `level`, the level before
+/// it, read from the events after it; or why it has none.
+fn hairpin(
+    start: Rat,
+    crescendo: bool,
+    level: Option<f32>,
+    later: &[DynamicEvent],
+) -> Result<DynamicSegment, &'static str> {
+    let mut end: Option<Rat> = None;
+    let mut target: Option<f32> = None;
+    for event in later {
+        match *event {
+            DynamicEvent::WedgeStop { onset } => end = end.or(Some(onset)),
+            DynamicEvent::Mark { onset, velocity } => {
+                // A mark interrupting an unstopped wedge ends it.
+                end = end.or(Some(onset));
+                target = Some(velocity);
+                break;
+            }
+            // Once stopped, the next mark belongs to the next wedge; until
+            // then the two overlap, and the stop is still to come.
+            DynamicEvent::WedgeStart { .. } if end.is_some() => break,
+            DynamicEvent::WedgeStart { .. } => {}
+        }
+    }
+    let end = end.ok_or("a hairpin has no stop event and no following dynamic mark")?;
+    // With no level before the wedge, it starts one away from its target,
+    // against its direction.
+    let from = level
+        .or_else(|| target.map(|mark| adjacent_mark_level(mark, !crescendo)))
+        .ok_or("a hairpin has no dynamic mark before or after it")?;
+    let to = target
+        // The target must agree with the hairpin's direction.
+        .filter(|&mark| crescendo == (mark > from))
+        .unwrap_or_else(|| adjacent_mark_level(from, crescendo));
+    Ok(DynamicSegment {
+        start,
+        end: end.max(start),
+        from,
+        to,
+    })
 }
 
 /// The part's dynamic level at `onset`: linear inside a hairpin span, the

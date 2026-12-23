@@ -6,7 +6,7 @@
 
 use crate::invention::TimeSignature;
 
-use super::child_text;
+use super::{child_text, read_time_signature};
 use crate::music::{key_signature_name, KeyMode};
 
 pub(super) struct Metadata {
@@ -64,34 +64,24 @@ pub(super) fn extract_metadata(root: roxmltree::Node) -> Metadata {
             })
     });
 
-    let mut key = None;
-    let mut time_signature = None;
-    for node in root.descendants() {
-        if key.is_none() && node.has_tag_name("key") {
-            if let Some(fifths) = child_text(node, "fifths").and_then(|t| t.parse::<i32>().ok()) {
-                // MusicXML <mode> is free-form; anything but "minor" (church
-                // modes, "major", absent) is named from the major-key tonic.
-                let mode = match child_text(node, "mode") {
-                    Some("minor") => KeyMode::Minor,
-                    _ => KeyMode::Major,
-                };
-                key = key_signature_name(fifths, mode);
-            }
-        }
-        if time_signature.is_none() && node.has_tag_name("time") {
-            if let (Some(Ok(beats)), Some(Ok(unit))) = (
-                child_text(node, "beats").map(str::parse::<u32>),
-                child_text(node, "beat-type").map(str::parse::<u32>),
-            ) {
-                if beats > 0 && unit > 0 {
-                    time_signature = Some(TimeSignature {
-                        beats_per_measure: beats,
-                        beat_unit: unit,
-                    });
-                }
-            }
-        }
-    }
+    // The first the document gives, whichever part and measure it is in.
+    let key = root
+        .descendants()
+        .filter(|n| n.has_tag_name("key"))
+        .find_map(|key| {
+            let fifths = child_text(key, "fifths")?.parse::<i32>().ok()?;
+            // MusicXML <mode> is free-form; anything but "minor" (church
+            // modes, "major", absent) is named from the major-key tonic.
+            let mode = match child_text(key, "mode") {
+                Some("minor") => KeyMode::Minor,
+                _ => KeyMode::Major,
+            };
+            key_signature_name(fifths, mode)
+        });
+    let time_signature = root
+        .descendants()
+        .filter(|n| n.has_tag_name("time"))
+        .find_map(read_time_signature);
 
     Metadata {
         title,
