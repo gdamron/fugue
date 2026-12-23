@@ -60,11 +60,9 @@ pub(crate) use publication::{
     vacant, AudioLink, Fate, Handover, InputWrite, Publication, SurvivorRemap, MAX_INPUT_PORT_NAME,
     MAX_INSTALLS_PER_BLOCK, TIMED_EDIT_MODULE,
 };
-#[cfg(test)]
-pub(crate) use requests::link_requests;
-#[cfg(test)]
-pub(crate) use requests::offline_requests;
 pub(crate) use requests::RequestDrain;
+#[cfg(test)]
+pub(crate) use requests::{link_requests, offline_requests};
 
 /// An incremental mutation applied directly to a graph no audio thread owns,
 /// for tests. A live graph changes only by publication, and an offline
