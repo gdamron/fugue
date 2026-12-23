@@ -17,6 +17,10 @@ fn route(from: usize, to: usize, port: usize) -> Edge {
     }
 }
 
+fn cut_modules(chunks: &Chunks) -> Vec<usize> {
+    chunks.cuts.iter().map(|cut| cut.module).collect()
+}
+
 fn ordering(from: usize, to: usize) -> Edge {
     Edge {
         from,
@@ -32,7 +36,7 @@ fn a_loop_through_a_delay_runs_in_chunks_of_it() {
     let cuts = |m| (m == 0).then(|| cut(48)).flatten();
     let chunks = plan(&[0, 1, 2], &edges, cuts).expect("chunked");
     assert_eq!(chunks.frames, 48);
-    assert_eq!(chunks.cuts, vec![0]);
+    assert_eq!(cut_modules(&chunks), [0]);
     assert_eq!(chunks.rest, vec![1, 2]);
 }
 
@@ -60,7 +64,7 @@ fn the_shortest_of_several_delays_sets_the_chunk() {
     };
     let chunks = plan(&[0, 1, 2], &edges, cuts).expect("chunked");
     assert_eq!(chunks.frames, 30);
-    assert_eq!(chunks.cuts, vec![0, 2]);
+    assert_eq!(cut_modules(&chunks), [0, 2]);
 }
 
 #[test]
@@ -151,16 +155,19 @@ fn only_feedback_groups_are_planned_and_only_their_own_edges_count() {
             chunks: None,
         },
     ];
-    // 0 feeds the delay's time modulation from outside the loop: fine.
-    let edges = [route(0, 1, 1), route(1, 2, 0), route(2, 1, 0)];
-    let cuts = |m| (m == 1).then(|| cut(16)).flatten();
-    plan_groups(true, &mut groups, &[0, 1, 1], edges, cuts);
-    assert!(groups[0].chunks.is_none());
-    let chunks = groups[1].chunks.as_ref().expect("chunked");
-    assert_eq!(
-        (chunks.frames, &chunks.cuts, &chunks.rest),
-        (16, &vec![1], &vec![2])
-    );
+    // 0 feeds the delay from outside the loop, into its audio, which it
+    // reads as it absorbs, or its time modulation, which it reads as it
+    // emits.
+    for (port, emit_reads) in [(0, false), (1, true)] {
+        let edges = [route(0, 1, port), route(1, 2, 0), route(2, 1, 0)];
+        let cuts = |m| (m == 1).then(|| cut(16)).flatten();
+        plan_groups(true, &mut groups, &[0, 1, 1], edges, cuts);
+        assert!(groups[0].chunks.is_none());
+        let chunks = groups[1].chunks.as_ref().expect("chunked");
+        let module = 1;
+        assert_eq!(chunks.cuts, [Cut { module, emit_reads }]);
+        assert_eq!((chunks.frames, &chunks.rest[..]), (16, &[2][..]));
+    }
 }
 
 #[test]
