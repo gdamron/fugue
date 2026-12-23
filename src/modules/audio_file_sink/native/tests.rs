@@ -106,7 +106,8 @@ fn a_write_that_fails_ends_the_recording_and_is_reported() {
     sink.process(1_000);
 
     let stats = handle.finish();
-    assert!(stats.frames_written < 1_000, "{stats:?}");
+    assert!(stats.frames_dropped > 0, "{stats:?}");
+    assert_eq!(stats.frames_written + stats.frames_dropped, 1_000);
     let error = handle.error().expect("the write failed");
     assert!(error.starts_with("Failed to write '"), "{error}");
     assert!(error.contains("take.wav"), "{error}");
@@ -165,7 +166,7 @@ fn a_file_that_cannot_be_created_is_reported_through_the_handle() {
     };
     sink.process(8);
     drop(sink);
-    handle.finish();
+    assert_eq!(handle.finish().frames_dropped, 8);
     let error = handle.error().expect("the file could not be created");
     assert!(error.contains("nothing was recorded"), "{error}");
     assert!(!path.exists());

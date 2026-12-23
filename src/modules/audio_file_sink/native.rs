@@ -188,8 +188,14 @@ impl NativeAudioFileSinkShared {
         self.stopping.store(true, Ordering::Release);
     }
 
+    /// Frames lost. Those still waiting when a recording failed are too:
+    /// nothing will write them.
     pub(super) fn frames_dropped(&self) -> usize {
-        self.ring.dropped()
+        let abandoned = match self.error.lock().unwrap().is_some() {
+            true => self.ring.len(),
+            false => 0,
+        };
+        self.ring.dropped() + abandoned
     }
 }
 
@@ -220,6 +226,7 @@ fn write_worker(shared: Arc<NativeAudioFileSinkShared>, destination: Destination
         if let Some(writer) = writer.as_mut() {
             while let Some((left, right)) = shared.ring.pop() {
                 if let Err(error) = writer.write_frame(left, right) {
+                    shared.ring.lose_one();
                     let path = destination.path.display();
                     shared.fail(format!("Failed to write '{path}': {error}"));
                     return;

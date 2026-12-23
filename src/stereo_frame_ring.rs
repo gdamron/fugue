@@ -58,7 +58,19 @@ impl StereoFrameRing {
         self.read_index.load(Ordering::Acquire) == self.write_index.load(Ordering::Acquire)
     }
 
-    /// Frames dropped so far because the ring was full.
+    /// Frames waiting.
+    pub(crate) fn len(&self) -> usize {
+        let read = self.read_index.load(Ordering::Acquire);
+        let write = self.write_index.load(Ordering::Acquire);
+        (write + self.slots.len() - read) % self.slots.len()
+    }
+
+    /// Consumer: counts a frame it took and could not keep as dropped.
+    pub(crate) fn lose_one(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Frames dropped so far, most because the ring was full.
     pub(crate) fn dropped(&self) -> usize {
         self.dropped.load(Ordering::Relaxed)
     }
