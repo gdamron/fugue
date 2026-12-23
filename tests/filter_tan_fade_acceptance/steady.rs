@@ -304,7 +304,7 @@ const SLOPE_24: [(&str, f64, f64, [f32; 8]); 12] = [
 ];
 
 #[test]
-fn slope_24db_at_low_cutoffs_renders_as_on_main() {
+fn slope_24db_at_low_cutoffs_renders_as_recorded() {
     let sr = 48_000;
     let x = input(sr);
     let mut misses = Vec::new();

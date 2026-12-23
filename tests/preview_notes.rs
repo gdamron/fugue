@@ -184,7 +184,7 @@ fn a_seeded_melody_lists_what_plays_live() {
 }
 
 #[test]
-fn a_preview_leaves_nothing_running_and_repeats_exactly() {
+fn a_preview_repeats_exactly() {
     let document = melody();
     let request = r#"{"bars":4,"seed":3}"#;
     let first = NotePreview::run(&document, request, SAMPLE_RATE).unwrap();

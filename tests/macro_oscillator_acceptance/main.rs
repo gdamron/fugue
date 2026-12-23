@@ -2,13 +2,13 @@
 //! alone. They drive only the public API (`ModuleRegistry`, `GraphModule`,
 //! `Module`) and measure what is heard.
 //!
-//! The module gains synthesis models a few at a time across a stack of PRs,
-//! so every test enumerates the models from the `model` control's options at
-//! runtime and tests each one present.
+//! Every test but the pitch ones takes the models from the `model` control's
+//! options, so it covers each one there is.
 //!
 //! Criteria: (1) fundamental within +-2 cents per model at 110/440/1760 Hz;
 //! (2) bounded, finite, normal output under random modulation; (3) no click
-//! when `model` changes; (4) level 0 is below -80 dBFS. Plus the project
+//! when `model` changes; (4) level 0 is below -80 dBFS, and both
+//! outputs play at full level. Plus the project
 //! definition of done: no-config build, declared controls and ports, and an
 //! example invention. Assumptions beyond the spec are marked "Assumption" in
 //! the doc comment of the test that makes them.

@@ -6,6 +6,9 @@ use fugue::ffi::*;
 
 /// `frames` frames through the C interface in calls of `chunk` frames.
 fn render_c(json: &str, frames: usize, chunk: usize) -> Vec<f32> {
+    // SAFETY: `engine` is checked non-null, used by this thread alone, and
+    // freed once, after its last use. `json` is valid UTF-8 for the length
+    // given, and each `out` holds the `n` stereo frames asked for.
     unsafe {
         let engine = fugue_engine_new(RATE);
         assert!(!engine.is_null());

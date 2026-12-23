@@ -305,7 +305,7 @@ fn a_loadable_minimum_changes_nothing_else_about_the_document() {
     }
 }
 
-// -- 3. a document without the field loads as today ------------------------------------
+// -- 3. a document without the field loads ------------------------------------
 
 #[test]
 fn a_document_without_the_field_loads() {

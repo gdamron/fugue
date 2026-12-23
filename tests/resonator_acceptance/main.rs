@@ -2,9 +2,8 @@
 //! They drive only the public API (`ModuleRegistry`, `GraphModule`, `Module`)
 //! and measure what is heard.
 //!
-//! The module gains models across a stack of PRs, so every test enumerates the
-//! models from the `model` control's options at runtime and tests each one
-//! present.
+//! Every test takes the models from the `model` control's options, so it
+//! covers each one there is.
 //!
 //! Criteria: (1) pitch within +-3 cents per model at 110/440/1760 Hz; (2) at
 //! every damping an impulse decays below -90 dBFS within the stated ring time

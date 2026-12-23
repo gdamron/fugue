@@ -58,7 +58,7 @@ fn render(mode: &str, resonance: f32) -> Vec<f32> {
 }
 
 #[test]
-fn lowpass_highpass_bandpass_render_as_on_main() {
+fn lowpass_highpass_bandpass_render_as_recorded() {
     let mut misses = Vec::new();
     for (mode, resonance, golden) in GOLDEN {
         let got = hash(&render(mode, resonance));
