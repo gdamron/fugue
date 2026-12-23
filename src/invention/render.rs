@@ -200,7 +200,7 @@ impl RenderEngine {
 
     /// Loads an invention from JSON text.
     pub fn load_json(&mut self, json: &str) -> Result<(), Box<dyn std::error::Error>> {
-        self.load_invention(serde_json::from_str(json)?)
+        self.load_invention(Invention::from_json(json)?)
     }
 
     /// Reloads the most recently loaded invention and clears runtime state.

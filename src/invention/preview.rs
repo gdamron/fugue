@@ -99,10 +99,9 @@ impl NotePreview {
     /// engine cannot load (with the error loading it gives), an unknown
     /// module, and a range past the limits.
     pub fn new(document: &str, request: &str, sample_rate: u32) -> Result<Self, String> {
-        // Read exactly as `RenderEngine::load_json` reads it, so a document
-        // it refuses is refused here with the same words.
-        let invention =
-            serde_json::from_str::<Invention>(document).map_err(|error| error.to_string())?;
+        // Read as `RenderEngine::load_json` reads it, so a document it
+        // refuses is refused here with the same words.
+        let invention = Invention::from_json(document).map_err(|error| error.to_string())?;
         Self::starting(invention, document, request, sample_rate)
     }
 
@@ -126,6 +125,9 @@ impl NotePreview {
         request: &str,
         sample_rate: u32,
     ) -> Result<Self, String> {
+        if sample_rate == 0 {
+            return Err("the sample rate must be at least 1 Hz".to_string());
+        }
         let request = Request::parse(request)?;
         let fingerprint = request.fingerprint(document, sample_rate);
         if let Some(cursor) = &request.cursor {
