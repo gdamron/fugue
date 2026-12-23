@@ -1,21 +1,8 @@
 //! The gate bridged into a held step holds through a late held edge. (Its
 //! release on a stopped clock is in `tests/step_sequencer_held_gate`.)
 
+use super::listen::listen;
 use super::*;
-
-/// Drives `seq` at one sample per call with clock edges at `edges`, and
-/// returns the gate.
-fn drive(seq: &mut StepSequencer, edges: &[usize], samples: usize) -> Vec<bool> {
-    (0..samples)
-        .map(|n| {
-            let high = edges.iter().any(|&e| n >= e && n < e + 10);
-            seq.set_input("clock", if high { 1.0 } else { 0.0 })
-                .unwrap();
-            seq.process(1);
-            seq.get_output("gate").unwrap() > 0.5
-        })
-        .collect()
-}
 
 fn note_then_held() -> StepSequencer {
     StepSequencer::new(1000)
@@ -35,9 +22,9 @@ fn note_then_held() -> StepSequencer {
 fn a_bridge_survives_an_edge_two_steps_later() {
     for late in [200, 201, 202] {
         let mut seq = note_then_held();
-        let gate = drive(&mut seq, &[0, 100, 100 + late], 100 + late + 50);
+        let heard = listen(&mut seq, &[0, 100, 100 + late], 100 + late + 50);
         assert!(
-            gate[100..100 + late + 50].iter().all(|&g| g),
+            heard[100..].iter().all(|h| h.gate),
             "the gate stays high into a held edge {late} samples later"
         );
     }
