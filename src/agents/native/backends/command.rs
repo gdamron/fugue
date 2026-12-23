@@ -1,13 +1,12 @@
 //! Local commands run to their end, or killed.
 
-use std::convert::Infallible;
 use std::io::{self, ErrorKind, Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::http::{MAX_TEXT_BODY_BYTES, REPLY_TIMEOUT};
+use crate::module_workers::Stopped;
 
 /// A started command, killed and waited for when dropped.
 struct Running(Child);
@@ -20,13 +19,13 @@ impl Drop for Running {
 }
 
 /// What `command` prints, trimmed, once it has read `stdin_payload` and
-/// exited. It is killed when `stopped` disconnects, and is held to the limits
+/// exited. It is killed when `stopped` is set, and is held to the limits
 /// of a provider's reply.
 pub(super) fn run_command(
     command: &str,
     args: &[String],
     stdin_payload: Option<&str>,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<String, String> {
     run_within(command, args, stdin_payload, stopped, REPLY_TIMEOUT)
 }
@@ -35,7 +34,7 @@ fn run_within(
     command: &str,
     args: &[String],
     stdin_payload: Option<&str>,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
     limit: Duration,
 ) -> Result<String, String> {
     let deadline = Instant::now() + limit;
@@ -77,10 +76,10 @@ fn run_within(
         if Instant::now() >= deadline {
             return Err(format!("{command} did not finish in {limit:?}"));
         }
-        let waited = stopped.recv_timeout(Duration::from_millis(10));
-        if waited == Err(RecvTimeoutError::Disconnected) {
+        if stopped.is_set() {
             return Err(format!("{command} was stopped"));
         }
+        thread::sleep(Duration::from_millis(10));
     };
 
     let failed = |err| format!("failed to read from '{command}': {err}");
@@ -123,20 +122,17 @@ fn joined<T>(thread: JoinHandle<io::Result<T>>) -> io::Result<T> {
 }
 
 /// Whether `command` runs, by asking its version.
-pub(super) fn command_available(command: &str, stopped: &Receiver<Infallible>) -> bool {
+pub(super) fn command_available(command: &str, stopped: &Stopped) -> bool {
     run_command(command, &["--version".to_string()], None, stopped).is_ok()
 }
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::sync::mpsc;
-
     use super::*;
 
     fn run(command: &str, args: &[&str], payload: &str, limit: Duration) -> Result<String, String> {
-        let (_running, stopped) = mpsc::channel();
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-        run_within(command, &args, Some(payload), &stopped, limit)
+        run_within(command, &args, Some(payload), &Stopped::default(), limit)
     }
 
     #[test]
@@ -177,8 +173,8 @@ mod tests {
             run("sleep", &["600"], "", limit).unwrap_err(),
             "sleep did not finish in 20ms"
         );
-        let (running, stopped) = mpsc::channel();
-        drop(running);
+        let stopped = Stopped::default();
+        stopped.set();
         // `sh` leaves its `sleep` holding the pipes.
         let args = ["-c".to_string(), "sleep 5; echo done".to_string()];
         assert_eq!(

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
-use crate::module_workers::ModuleWorkers;
+use crate::module_workers::{ModuleWorkers, Stopped};
 use crate::modules::AgentControls;
 use crate::ControlValue;
 
@@ -71,8 +71,8 @@ impl AgentManager {
             return;
         };
         let stubbed = self.stubbed.load(Ordering::Relaxed);
-        self.hosts.start(id.clone(), move |stopped| {
-            run_host(id, controls, config, controller, stopped, stubbed)
+        self.hosts.start(id.clone(), move |commands, stopped| {
+            run_host(id, controls, config, controller, commands, stopped, stubbed)
         });
     }
 
@@ -93,7 +93,7 @@ impl AgentManager {
     }
 }
 
-/// Serves one `agent` module's trigger and reset edges until `stopped`
+/// Serves one `agent` module's trigger and reset edges until `commands`
 /// disconnects.
 ///
 /// It reads and writes the `controls` of the module it was started for, never
@@ -104,7 +104,8 @@ fn run_host(
     controls: AgentControls,
     config: Value,
     controller: RuntimeController,
-    stopped: Receiver<Infallible>,
+    commands: Receiver<Infallible>,
+    stopped: Stopped,
     stubbed: bool,
 ) {
     let controls = &controls;
@@ -115,7 +116,7 @@ fn run_host(
     let mut history: Vec<Value> = Vec::new();
 
     loop {
-        let waited = stopped.recv_timeout(Duration::from_millis(25));
+        let waited = commands.recv_timeout(Duration::from_millis(25));
         if waited == Err(RecvTimeoutError::Disconnected) {
             set_string(controls, "status", "stopped");
             return;
@@ -156,6 +157,9 @@ fn run_host(
             stubbed,
             &stopped,
         ) {
+            if stopped.is_set() {
+                continue;
+            }
             eprintln!("[agent:{}] error: {}", module_id, error);
             set_string(controls, "status", "error");
             set_string(controls, "last_error", &error);
@@ -200,7 +204,7 @@ fn service_request(
     controller: &RuntimeController,
     history: &mut Vec<Value>,
     stubbed: bool,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<(), String> {
     set_string(controls, "status", "building_context");
     set_string(controls, "last_error", "");
