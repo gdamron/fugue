@@ -368,3 +368,73 @@ fn refuses_the_old_field_names() {
         assert!(err.contains(field), "{err}");
     }
 }
+
+/// The validator and the typed model agree on what a score is: whatever
+/// validates also reads, and what was read validates once written again.
+#[test]
+fn what_validates_reads_and_can_be_written_again() {
+    let values = [
+        json!(null),
+        json!(0),
+        json!(1),
+        json!(-1),
+        json!(4.5),
+        json!(5_000_000_000_u64),
+        json!(1e39),
+        json!(1e-50),
+        json!("fugue.score.v1"),
+        json!([]),
+        json!({}),
+        json!([[0, null, { "note": 0, "gate_length": null, "velocity": 0.1, "grace": null }]]),
+        json!([[{ "note": 1e30 }]]),
+        json!([{ "at_step": 0, "bpm": 1e39 }]),
+        json!([{ "at_step": 0, "bpm": 60, "ramp_steps": null }]),
+        json!({ "beats_per_measure": 5_000_000_000_u64, "beat_unit": 4 }),
+        json!({ "beats_per_measure": 3, "beat_unit": 4 }),
+    ];
+    let mut accepted = 0;
+    for field in [
+        "schema",
+        "title",
+        "composer",
+        "key",
+        "tempo",
+        "tempo_map",
+        "time_signature",
+        "root_note",
+        "rhythm_grid",
+        "cells",
+        "pedal",
+    ] {
+        for value in &values {
+            let mut score = json!({ "cells": [[0]] });
+            score[field] = value.clone();
+            if validate_score(&score).is_err() {
+                continue;
+            }
+            accepted += 1;
+            let read: Score = serde_json::from_value(score.clone())
+                .unwrap_or_else(|error| panic!("{score} validates but does not read: {error}"));
+            let written = serde_json::to_value(&read).unwrap();
+            validate_score(&written).unwrap_or_else(|error| panic!("{score}: {error}"));
+            // Every field but the ones left out is still there.
+            assert_eq!(
+                written.get(field).is_some(),
+                !(value.is_null() || value == &json!([])),
+                "{score} was written as {written}"
+            );
+        }
+    }
+    assert!(accepted > 20, "{accepted} accepted");
+}
+
+#[test]
+fn rejects_a_tempo_too_large_to_hold() {
+    for score in [
+        json!({ "tempo": 1e39, "cells": [[0]] }),
+        json!({ "tempo_map": [{ "at_step": 0, "bpm": 1e39 }], "cells": [[0]] }),
+    ] {
+        let err = validate_score(&score).unwrap_err();
+        assert!(err.contains("must be a positive number"), "{err}");
+    }
+}
