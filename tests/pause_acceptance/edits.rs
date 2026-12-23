@@ -43,13 +43,13 @@ fn a_control_write_made_while_paused_is_heard_after_resume() {
 fn a_structural_edit_made_while_paused_is_heard_after_resume() {
     for mode in MODES {
         let mut rig = paused(mode, &document(TONE_HZ, false));
-        rig.connect("osc", "dac");
+        rig.connect("osc", "audio", "dac", "audio");
         assert!(all_zero(&rig.render(128)), "{mode:?}: held");
         let heard = heard_after_resume(&mut rig);
         assert!(max_abs(&heard) > 0.1, "{mode:?}: connected tone heard");
 
         let mut rig = paused(mode, &document(TONE_HZ, true));
-        rig.disconnect("osc", "dac");
+        rig.disconnect("osc", "audio", "dac", "audio");
         assert!(all_zero(&rig.render(128)), "{mode:?}: held");
         let heard = heard_after_resume(&mut rig);
         assert!(

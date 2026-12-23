@@ -1,14 +1,14 @@
-//! One rig over both ways of rendering: the offline engine and a live
-//! invention driven by hand through a capturing backend. Both render the
-//! left channel of the `dac`, in 64-frame blocks.
+//! Edits on the rig over both ways of rendering, the documents, and the
+//! measurements.
 
-use std::sync::{Arc, Mutex};
-
-use fugue::{AudioBackend, Invention, InventionBuilder, RenderEngine, RunningInvention};
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
-pub const BLOCK: usize = 64;
+#[path = "../support/either_way.rs"]
+mod either_way;
+
+use either_way::parse;
+pub use either_way::{Mode, Rig, BLOCK, RATE};
+
 /// Samples in 1 ms.
 pub const MS: usize = RATE as usize / 1000;
 
@@ -22,12 +22,6 @@ pub const BEFORE: usize = 64 + 256 * 20;
 pub const AFTER: usize = 38 * BLOCK;
 /// Frames rendered after an edit when watching a source fall silent (100 ms).
 pub const AFTER_LONG: usize = 75 * BLOCK;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mode {
-    Offline,
-    Live,
-}
 
 /// A connection, as (from module, from port, to module, to port).
 #[derive(Clone, Copy, Debug)]
@@ -54,111 +48,19 @@ pub enum Edit {
     Reload(Value),
 }
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
-enum Inner {
-    Offline(RenderEngine),
-    Live {
-        running: RunningInvention,
-        slot: Arc<Mutex<Option<Render>>>,
-    },
-}
-
-pub struct Rig(Inner);
-
 impl Rig {
-    pub fn start(mode: Mode, doc: &Value) -> Rig {
-        match mode {
-            Mode::Offline => {
-                let mut engine = RenderEngine::new(RATE);
-                engine
-                    .load_json(&doc.to_string())
-                    .unwrap_or_else(|e| panic!("document loads offline: {e}\n{doc:#}"));
-                engine.set_block_size(BLOCK);
-                Rig(Inner::Offline(engine))
-            }
-            Mode::Live => {
-                let invention: Invention = serde_json::from_value(doc.clone())
-                    .unwrap_or_else(|e| panic!("document parses: {e}\n{doc:#}"));
-                let (runtime, _) = InventionBuilder::new(RATE)
-                    .build(invention)
-                    .unwrap_or_else(|e| panic!("document builds live: {e}\n{doc:#}"));
-                let slot = Arc::new(Mutex::new(None));
-                let running = runtime
-                    .start_with_backend(Capture(slot.clone()))
-                    .expect("a capturing backend starts");
-                Rig(Inner::Live { running, slot })
-            }
-        }
-    }
-
-    /// The left channel of `frames` frames (a multiple of 64).
-    pub fn render(&mut self, frames: usize) -> Vec<f32> {
-        assert_eq!(frames % BLOCK, 0, "render whole blocks");
-        match &mut self.0 {
-            Inner::Offline(engine) => {
-                let mut buffer = vec![0.0f32; frames * 2];
-                engine.render_interleaved(&mut buffer).expect("renders");
-                buffer
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|frame| frame[0])
-                    .collect()
-            }
-            Inner::Live { slot, .. } => {
-                let mut out = Vec::with_capacity(frames);
-                let (mut left, mut right) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-                let mut slot = slot.lock().unwrap();
-                let render = slot.as_mut().expect("backend started");
-                for _ in 0..frames / BLOCK {
-                    render(&mut left, &mut right);
-                    out.extend_from_slice(&left);
-                }
-                out
-            }
-        }
-    }
-
     /// Makes `edit`, to land at the next block boundary.
     pub fn apply(&mut self, edit: &Edit) {
-        match (&mut self.0, edit) {
-            (Inner::Offline(e), Edit::Disconnect(Edge(a, b, c, d))) => {
-                e.disconnect(a, b, c, d).expect("disconnects offline")
+        match edit {
+            Edit::Disconnect(Edge(a, b, c, d)) => self.disconnect(a, b, c, d),
+            Edit::Connect(Edge(a, b, c, d)) => self.connect(a, b, c, d),
+            Edit::Remove(id) => match self {
+                Rig::Offline(engine) => engine.remove_module(id).expect("removes offline"),
+                Rig::Live(running, _) => running.remove_module(*id).expect("removes live"),
+            },
+            Edit::Reload(doc) => {
+                self.running().reload(parse(doc)).expect("reloads");
             }
-            (Inner::Offline(e), Edit::Connect(Edge(a, b, c, d))) => {
-                e.connect(a, b, c, d).expect("connects offline")
-            }
-            (Inner::Offline(e), Edit::Remove(id)) => e.remove_module(id).expect("removes offline"),
-            (Inner::Live { running, .. }, Edit::Disconnect(Edge(a, b, c, d))) => {
-                running.disconnect(a, b, c, d).expect("disconnects live")
-            }
-            (Inner::Live { running, .. }, Edit::Connect(Edge(a, b, c, d))) => {
-                running.connect(a, b, c, d).expect("connects live")
-            }
-            (Inner::Live { running, .. }, Edit::Remove(id)) => {
-                running.remove_module(*id).expect("removes live")
-            }
-            (Inner::Live { running, .. }, Edit::Reload(doc)) => {
-                let invention: Invention = serde_json::from_value(doc.clone()).expect("parses");
-                running.reload(invention).expect("reloads");
-            }
-            (Inner::Offline(_), Edit::Reload(_)) => panic!("no offline reload"),
         }
     }
 }

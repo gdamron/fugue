@@ -1,18 +1,16 @@
-//! One rig over both ways of rendering: the offline engine and a live
-//! invention driven by hand through a capturing backend. Both render the
-//! left channel of the `dac`, in 64-frame blocks.
-
-use std::sync::{Arc, Mutex};
+//! Pausing on the rig over both ways of rendering, the documents, and the
+//! measurements.
 
 use fugue::rpc::{ControlTiming, ControlWhen};
-use fugue::{
-    AudioBackend, ControlValue, ControlWrite, Invention, InventionBuilder, RenderEngine,
-    RunningInvention, RuntimeStatus,
-};
+use fugue::{ControlValue, ControlWrite, RuntimeStatus};
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
-pub const BLOCK: usize = 64;
+#[path = "../support/either_way.rs"]
+mod either_way;
+
+use either_way::parse;
+pub use either_way::{Mode, Rig, BLOCK, MODES, RATE};
+
 /// A sine of exactly 256 samples a cycle.
 pub const TONE_HZ: f64 = 187.5;
 /// Frames of steady tone before a pause: 64 + 256 * 20.
@@ -24,163 +22,38 @@ pub const HOLD_BY: usize = 640;
 pub const BPM: f64 = 450.0;
 pub const BEAT: usize = 100 * BLOCK;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mode {
-    Offline,
-    Live,
-}
-pub const MODES: [Mode; 2] = [Mode::Offline, Mode::Live];
-
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
-enum Inner {
-    Offline(RenderEngine),
-    Live {
-        running: RunningInvention,
-        slot: Arc<Mutex<Option<Render>>>,
-    },
-}
-
-pub struct Rig(Inner);
-
 impl Rig {
-    pub fn start(mode: Mode, doc: &Value) -> Rig {
-        match mode {
-            Mode::Offline => {
-                let mut engine = RenderEngine::new(RATE);
-                engine.load_json(&doc.to_string()).expect("loads offline");
-                engine.set_block_size(BLOCK);
-                Rig(Inner::Offline(engine))
-            }
-            Mode::Live => {
-                let invention: Invention = serde_json::from_value(doc.clone()).expect("parses");
-                let (runtime, _) = InventionBuilder::new(RATE)
-                    .build(invention)
-                    .expect("builds");
-                let slot = Arc::new(Mutex::new(None));
-                let backend = Capture(slot.clone());
-                let running = runtime.start_with_backend(backend).expect("starts");
-                Rig(Inner::Live { running, slot })
-            }
-        }
-    }
-
-    /// The left channel of `frames` frames (a multiple of 64).
-    pub fn render(&mut self, frames: usize) -> Vec<f32> {
-        assert_eq!(frames % BLOCK, 0, "render whole blocks");
-        match &mut self.0 {
-            Inner::Offline(engine) => {
-                let mut buffer = vec![0.0f32; frames * 2];
-                engine.render_interleaved(&mut buffer).expect("renders");
-                buffer.chunks(2).map(|frame| frame[0]).collect()
-            }
-            Inner::Live { slot, .. } => {
-                let mut out = Vec::with_capacity(frames);
-                let (mut left, mut right) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-                let mut slot = slot.lock().unwrap();
-                let render = slot.as_mut().expect("backend started");
-                for _ in 0..frames / BLOCK {
-                    render(&mut left, &mut right);
-                    out.extend_from_slice(&left);
-                }
-                out
-            }
-        }
-    }
-
     pub fn pause(&self) {
-        match &self.0 {
-            Inner::Offline(e) => e.pause(),
-            Inner::Live { running, .. } => running.pause(),
+        match self {
+            Rig::Offline(e) => e.pause(),
+            Rig::Live(running, _) => running.pause(),
         }
     }
 
     pub fn resume(&self) {
-        match &self.0 {
-            Inner::Offline(e) => e.resume(),
-            Inner::Live { running, .. } => running.resume(),
+        match self {
+            Rig::Offline(e) => e.resume(),
+            Rig::Live(running, _) => running.resume(),
         }
     }
 
     pub fn is_paused(&self) -> bool {
-        match &self.0 {
-            Inner::Offline(e) => e.is_paused(),
-            Inner::Live { running, .. } => running.is_paused(),
+        match self {
+            Rig::Offline(e) => e.is_paused(),
+            Rig::Live(running, _) => running.is_paused(),
         }
     }
 
     pub fn status(&self) -> RuntimeStatus {
-        match &self.0 {
-            Inner::Offline(e) => e.full_snapshot().status,
-            Inner::Live { running, .. } => running.full_snapshot().status,
-        }
-    }
-
-    pub fn set(&self, module: &str, key: &str, value: f32) {
-        let value = ControlValue::Number(value);
-        match &self.0 {
-            Inner::Offline(e) => e.set_control(module, key, value).expect("sets"),
-            Inner::Live { running, .. } => running.set_control(module, key, value).expect("sets"),
-        }
-    }
-
-    pub fn get(&self, module: &str, key: &str) -> f32 {
-        let value = match &self.0 {
-            Inner::Offline(e) => e.get_control(module, key).expect("gets"),
-            Inner::Live { running, .. } => {
-                running.announce_applied();
-                running.get_control(module, key).expect("gets")
-            }
-        };
-        value.as_number().expect("a number")
-    }
-
-    pub fn connect(&mut self, from: &str, to: &str) {
-        match &mut self.0 {
-            Inner::Offline(e) => e.connect(from, "audio", to, "audio").expect("connects"),
-            Inner::Live { running, .. } => running
-                .connect(from, "audio", to, "audio")
-                .expect("connects"),
-        }
-    }
-
-    pub fn disconnect(&mut self, from: &str, to: &str) {
-        match &mut self.0 {
-            Inner::Offline(e) => e
-                .disconnect(from, "audio", to, "audio")
-                .expect("disconnects"),
-            Inner::Live { running, .. } => running
-                .disconnect(from, "audio", to, "audio")
-                .expect("disconnects"),
-        }
-    }
-
-    fn live(&mut self) -> &mut RunningInvention {
-        match &mut self.0 {
-            Inner::Live { running, .. } => running,
-            Inner::Offline(_) => panic!("live only"),
+        match self {
+            Rig::Offline(e) => e.full_snapshot().status,
+            Rig::Live(running, _) => running.full_snapshot().status,
         }
     }
 
     /// Reloads the running invention with `doc`.
     pub fn reload(&mut self, doc: &Value) {
-        let invention: Invention = serde_json::from_value(doc.clone()).expect("parses");
-        self.live().reload(invention).expect("reloads");
+        self.running().reload(parse(doc)).expect("reloads");
     }
 
     /// Writes `value` to `module`'s `key` at `when`.
@@ -194,15 +67,15 @@ impl Rig {
             timing,
             ..ControlWrite::performed(module, key, number)
         };
-        let acks = self.live().write_controls(&[write]);
+        let acks = self.running().write_controls(&[write]);
         assert!(acks.error.is_none(), "{:?}", acks.error);
     }
 
     /// Unloads the piece, as the daemon does.
     pub fn unload(self) {
-        match self.0 {
-            Inner::Live { running, .. } => running.stop(),
-            Inner::Offline(_) => panic!("live only"),
+        match self {
+            Rig::Live(running, _) => running.stop(),
+            Rig::Offline(_) => panic!("live only"),
         }
     }
 }
