@@ -62,6 +62,19 @@ impl Handover {
             ..Self::new(module_idx, control, payload)
         }
     }
+
+    /// Applies the payload, if it still waits, to `instance`. Never drops
+    /// one: what it replaced is kept, and one refused goes back in place.
+    fn deliver(&mut self, instance: &mut ModuleInstance) {
+        let Some(payload) = self.payload.take() else {
+            return;
+        };
+        debug_assert!(nothing_staged(instance), "handed over past a staged write");
+        match instance.module_mut().apply_payload(self.control, payload) {
+            Ok(replaced) => self.replaced = Some(replaced),
+            Err((_, payload)) => self.payload = Some(payload),
+        }
+    }
 }
 
 impl SignalGraph {
@@ -83,16 +96,8 @@ impl SignalGraph {
             }
             let id = publication.modules.get_index(handover.module_idx);
             let running = id.and_then(|(id, _)| self.modules.get_mut(id.as_str()));
-            let (Some(instance), Some(payload)) = (running, handover.payload.take()) else {
-                continue;
-            };
-            debug_assert!(nothing_staged(instance), "handed over past a staged write");
-            match instance
-                .module_mut()
-                .apply_payload(handover.control, payload)
-            {
-                Ok(replaced) => handover.replaced = Some(replaced),
-                Err((_, payload)) => handover.payload = Some(payload),
+            if let Some(instance) = running {
+                handover.deliver(instance);
             }
         }
     }
@@ -105,20 +110,8 @@ impl SignalGraph {
             if publication.survivor.get(handover.module_idx) != Some(&true) {
                 continue;
             }
-            let Some((_, instance)) = self.modules.get_index_mut(handover.module_idx) else {
-                continue;
-            };
-            // Never dropped here: one refused goes back in its place.
-            let Some(payload) = handover.payload.take() else {
-                continue;
-            };
-            debug_assert!(nothing_staged(instance), "handed over past a staged write");
-            match instance
-                .module_mut()
-                .apply_payload(handover.control, payload)
-            {
-                Ok(replaced) => handover.replaced = Some(replaced),
-                Err((_, payload)) => handover.payload = Some(payload),
+            if let Some((_, instance)) = self.modules.get_index_mut(handover.module_idx) {
+                handover.deliver(instance);
             }
         }
     }
