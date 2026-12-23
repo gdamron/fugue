@@ -69,7 +69,7 @@ const DECLS: &[ControlDecl] = &[
         "follow_cell_length",
         DeclKind::Bool,
         RtValue::Bool(false),
-        "Wrap each cycle at the selected cell's own length instead of steps",
+        "Wrap each cycle at the selected cell's own length instead of step_count",
     ),
     ControlDecl::new(
         "gate_length",

@@ -71,9 +71,8 @@ fn selections_and_bank_changes_neither_allocate_nor_free() {
     assert_eq!(retired.len(), 16);
 }
 
-/// The old race: one-shot playback falling into the next cell wrote the
-/// cell it fell into back over the selection. A selection that lands as
-/// the cycle ends plays, and is still the cell asked for afterwards.
+/// A selection that lands as one-shot playback's cycle ends plays, and is
+/// still the cell asked for afterwards.
 #[test]
 fn a_selection_landing_as_one_shot_falls_into_the_next_cell_plays() {
     let mut seq = CellSequencer::new(1000)

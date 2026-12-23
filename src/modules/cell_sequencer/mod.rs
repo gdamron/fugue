@@ -5,33 +5,20 @@
 //!
 //! # Dynamics
 //!
-//! The `velocity` output carries the most recently struck step's `velocity`
-//! (1.0 when the step has none), updating only at note onsets — holds, rests,
-//! and releases keep the struck level so a ringing tail never jumps. Patch it
-//! into a voice's level/brightness (e.g. a VCA `cv`) to realize the score's
-//! dynamic marks.
+//! The `velocity` output carries the velocity of the grace sounding, or else
+//! of the latest note struck: its step's `velocity`, or 1.0 when it has none.
+//! Held steps, rests and releases keep it. Patch it into a voice's level or
+//! brightness (a VCA's `level`, say) to realize the score's dynamic marks.
 //!
 //! # Grace notes
 //!
-//! A step's `grace` chain (see the score module docs) is realized as short
-//! separate attacks on the same mono frequency/gate/velocity stream, each
-//! followed by a real release gap so downstream envelopes and voice
-//! allocators (`divisi`) see distinct rising edges. Realization is a
-//! performance decision, deterministic given three controls:
-//!
-//! - `grace_duration` (default 0.06 s): duration of each grace. The whole
-//!   chain is clamped to half the measured step duration, shrinking
-//!   proportionally rather than dropping graces.
-//! - `grace_velocity` (default 0.8): velocity scale relative to the
-//!   decorated step's `velocity`.
-//! - `grace_placement` (default `before`): `before` steals the tail of the
-//!   previous step so the principal lands on the grid (acciaccatura);
-//!   `on_beat` starts the chain at the step edge and delays the principal
-//!   (appoggiatura-leaning). With `before`, a decorated step that has no
-//!   previous step to steal from (cold start, or step 0 after a cell
-//!   boundary — the look-ahead never crosses cells) falls back to on-beat
-//!   realization; if the real clock edge arrives while a chain is still
-//!   sounding (accelerando), the chain is truncated and the principal wins.
+//! A step's `grace` chain is played as short attacks of its own, each with a
+//! release before the next so that envelopes and voice allocators (`divisi`)
+//! see them all. A chain takes at most half a step, its graces shrinking to
+//! fit. With `grace_placement` at `before` it takes the end of the previous
+//! step and the note lands on the beat; at `on_beat` it starts on the beat
+//! and delays the note, as it also does where there is no previous step in
+//! the cell. A clock edge that comes early cuts the chain short.
 //!
 //! # Held steps
 //!
@@ -92,6 +79,7 @@ mod apply;
 mod factory;
 mod parse;
 mod part;
+mod playback;
 mod selection;
 mod table;
 
@@ -114,9 +102,13 @@ const SELECT_CELL_IN: usize = 4;
 const WAIT_FOR_CYCLE_END_IN: usize = 5;
 const OUTPUTS: [&str; 6] = ["frequency", "gate", "velocity", "step", "cell", "ended"];
 
+/// Default number of steps in a cycle.
 pub const DEFAULT_STEPS: usize = 16;
+/// Default gate length as a ratio of step duration (0.0-1.0).
 pub const DEFAULT_GATE_LENGTH: f32 = 0.5;
+/// Default base MIDI note (C3).
 pub const DEFAULT_ROOT_NOTE: u8 = 48;
+/// The most cells a bank holds.
 pub const MAX_SEQUENCES: usize = 64;
 /// Upper bound on steps per cell. This sanity-bounds `cells` input (a bank
 /// is built on a control thread and handed over whole), not playback cost —
@@ -124,6 +116,29 @@ pub const MAX_SEQUENCES: usize = 64;
 /// through-composed lane live in a single cell.
 pub const MAX_STEPS: usize = 1024;
 
+/// Plays one cell of a bank at a time, a step per clock gate, and moves
+/// between cells on request or, in one-shot playback, on its own.
+///
+/// # Inputs
+///
+/// - `clock` - A rising edge plays the next step
+/// - `reset` - A rising edge silences the note, returns to step 0 and re-arms
+///   one-shot playback; the next clock edge advances from step 0
+/// - `next_cell`, `previous_cell` - A rising edge selects the next or the
+///   previous cell, wrapping around the bank
+/// - `select_cell` - The cell to play, rounded; while connected it owns the
+///   selection
+/// - `wait_for_cycle_end` - Above 0.5, a selection waits for the cycle's end;
+///   while connected it replaces the control
+///
+/// # Outputs
+///
+/// - `frequency` - Pitch in Hz (0.0 during a rest)
+/// - `gate` - High while a note sounds
+/// - `velocity` - Velocity of the grace sounding, or else of the latest note
+/// - `step` - Current step, from 0
+/// - `cell` - Cell playing, from 0
+/// - `ended` - Latches to 1.0 when a one-shot bank has played through
 pub struct CellSequencer {
     step_count: usize,
     follow_cell_length: bool,
@@ -162,6 +177,7 @@ pub struct CellSequencer {
 }
 
 impl CellSequencer {
+    /// Creates a sequencer with default settings and no cells.
     pub fn new(sample_rate: u32) -> Self {
         let cells = Arc::new(ControlCells::new(table::defaults()));
         Self::with_parts(sample_rate, cells, Shared::new(Vec::new()), 0)
@@ -230,22 +246,26 @@ impl CellSequencer {
         let _ = apply_declared(self, control, value);
     }
 
+    /// Sets the MIDI note the steps' offsets count from.
     pub fn with_root_note(mut self, root_note: u8) -> Self {
         self.set(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
         self
     }
 
+    /// Sets how many steps a cycle has, up to [`MAX_STEPS`].
     pub fn with_step_count(mut self, step_count: usize) -> Self {
         let step_count = step_count.min(MAX_STEPS) as i32;
         self.set(STEP_COUNT, RtValue::I32(step_count));
         self
     }
 
+    /// Makes a cycle as long as the cell playing, rather than `step_count`.
     pub fn with_follow_cell_length(mut self, follow_cell_length: bool) -> Self {
         self.set(FOLLOW_CELL_LENGTH, RtValue::Bool(follow_cell_length));
         self
     }
 
+    /// Sets the gate length of steps that set none.
     pub fn with_gate_length(mut self, gate_length: f32) -> Self {
         self.set(GATE_LENGTH, RtValue::F32(gate_length));
         self
@@ -259,6 +279,7 @@ impl CellSequencer {
         self
     }
 
+    /// Makes cell changes wait for the cycle's end.
     pub fn with_wait_for_cycle_end(mut self, wait_for_cycle_end: bool) -> Self {
         self.set(WAIT_FOR_CYCLE_END, RtValue::Bool(wait_for_cycle_end));
         self
@@ -283,176 +304,14 @@ impl CellSequencer {
         self
     }
 
+    /// Returns the current step index.
     pub fn current_step(&self) -> usize {
         self.current_step
     }
 
+    /// Returns the index of the cell playing.
     pub fn current_cell(&self) -> usize {
         self.current_sequence
-    }
-
-    /// Takes `bank` whole, from the next sample, returning the bank it
-    /// replaces for retiring. The playing and waiting cells, and the
-    /// selection, are clamped into it. Allocation-, free- and lock-free.
-    fn adopt_bank(&mut self, bank: Shared<Bank>) -> Shared<Bank> {
-        let replaced = std::mem::replace(&mut self.sequences, bank);
-        let len = self.sequences.len();
-        self.cells.publish(CELL_COUNT, RtValue::I32(len as i32));
-
-        if len == 0 {
-            self.pending_sequence = None;
-            self.current_step = 0;
-            self.voice.silence();
-            self.set_loop_count(0);
-        }
-
-        self.current_sequence = normalize_sequence_index(self.current_sequence, len);
-        self.pending_sequence = self
-            .pending_sequence
-            .map(|index| normalize_sequence_index(index, len));
-        self.selected = normalize_sequence_index(self.selected, len);
-        self.set_cell(self.current_sequence);
-        replaced
-    }
-
-    /// Publishes the cell playing (telemetry).
-    fn set_cell(&self, cell: usize) {
-        self.cells.publish(CELL, RtValue::I32(cell as i32));
-    }
-
-    /// Sets and publishes the completed loops of the playing cell.
-    fn set_loop_count(&mut self, loops: u32) {
-        self.loop_count = loops;
-        let shown = loops.min(i32::MAX as u32) as i32;
-        self.cells.publish(LOOP_COUNT, RtValue::I32(shown));
-    }
-
-    fn get_step(&self, sequence_index: usize, step_index: usize) -> Step {
-        self.sequences
-            .get(sequence_index)
-            .and_then(|sequence| sequence.get(step_index))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn start_step(&mut self) {
-        let step = self.get_step(self.current_sequence, self.current_step);
-        // The look-ahead stays within the cell: a held first step never
-        // continues the note before it, and a decorated one plays its chain
-        // on the beat.
-        let next_index = self.current_step + 1;
-        let next = (next_index < self.step_count())
-            .then(|| self.get_step(self.current_sequence, next_index));
-        let gate_length = if !step.held {
-            step.gate_length.unwrap_or(self.gate_length)
-        } else if next.as_ref().is_some_and(|next| next.note.is_some()) {
-            // Release in time for the new note to retrigger.
-            self.gate_length
-        } else {
-            1.0
-        };
-        self.voice.start_step(StepCue {
-            step,
-            gate_length,
-            bridges: next.as_ref().is_some_and(|next| next.held),
-            next,
-            // Only the note the voice holds counts here.
-            gate_was_high: false,
-        });
-    }
-
-    /// Ends one-shot playback: silence the voice and latch the `ended` gate.
-    fn finish(&mut self) {
-        self.set_finished(true);
-        self.voice.silence();
-    }
-
-    /// Updates `finished` and publishes it as the read-only `ended`
-    /// control (an event-rate store, not per sample).
-    fn set_finished(&mut self, finished: bool) {
-        self.finished = finished;
-        self.cells.publish(ENDED, RtValue::Bool(finished));
-    }
-
-    fn step_count(&self) -> usize {
-        // In follow-cell-length mode the cycle spans the playing cell's own length, so a
-        // cell change of a different length needs no accompanying `step_count`
-        // write. Reads the bank the sequencer holds, without a lock.
-        // An empty or missing cell falls back to the manual `step_count` control so
-        // the cycle length is never zero.
-        if self.follow_cell_length {
-            match self.sequences.get(self.current_sequence) {
-                Some(cell) if !cell.is_empty() => return cell.len().min(MAX_STEPS),
-                _ => {}
-            }
-        }
-        self.step_count
-    }
-
-    fn process_sample(&mut self, i: usize) {
-        let clock = self.inputs.at(CLOCK_IN, i);
-        let reset = self.inputs.at(RESET_IN, i);
-        let next_cell = self.inputs.at(NEXT_CELL_IN, i);
-        let previous_cell = self.inputs.at(PREVIOUS_CELL_IN, i);
-
-        if let Some(cell) = self.selection_at(i) {
-            let cell = normalize_sequence_index(cell, self.sequences.len());
-            if cell != self.selected {
-                self.request_sequence_change(i, cell);
-            }
-        }
-
-        if rises(reset, self.last_reset_in) {
-            self.current_step = 0;
-            self.voice.silence();
-            self.set_finished(false);
-        }
-
-        let advances = std::mem::take(&mut self.next_requested)
-            .saturating_add(u32::from(rises(next_cell, self.last_next_cell_in)));
-        if advances > 0 {
-            let target = self.advance_sequence_offset(advances as isize);
-            self.request_sequence_change(i, target);
-        }
-
-        if rises(previous_cell, self.last_previous_cell_in) {
-            let target = self.advance_sequence_offset(-1);
-            self.request_sequence_change(i, target);
-        }
-
-        // Leaving one_shot mode while finished re-arms playback.
-        if self.finished && !self.one_shot {
-            self.set_finished(false);
-        }
-
-        // Once a one-shot bank has finished, clock edges are ignored until
-        // reset or an explicit cell selection.
-        if rises(clock, self.last_gate_in) && !self.finished {
-            if self.voice.clock_edge() {
-                self.advance_step();
-            }
-            if !self.finished {
-                self.start_step();
-            }
-        }
-
-        let sounding = self.voice.next_sample();
-        self.outputs.set(
-            i,
-            [
-                sounding.frequency,
-                f32::from(sounding.gate),
-                sounding.velocity,
-                self.current_step as f32,
-                self.current_sequence as f32,
-                f32::from(self.finished),
-            ],
-        );
-
-        self.last_gate_in = clock;
-        self.last_reset_in = reset;
-        self.last_next_cell_in = next_cell;
-        self.last_previous_cell_in = previous_cell;
     }
 }
 
@@ -549,5 +408,7 @@ mod grace_tests;
 mod one_shot_tests;
 #[cfg(test)]
 mod request_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;

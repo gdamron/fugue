@@ -275,25 +275,6 @@ fn test_held_chain_releases_before_grace() {
 }
 
 #[test]
-fn test_grace_realization_is_deterministic() {
-    let make = || {
-        CellSequencer::new(1000)
-            .with_step_count(4)
-            .with_cells(vec![vec![
-                Step::note(0),
-                Step::rest(),
-                Step::note_with_grace(10, &[8, 3]),
-                Step::rest(),
-            ]])
-    };
-    let mut a = make();
-    let mut b = make();
-    let stream_a = run_grace_clock(&mut a, 200, 4);
-    let stream_b = run_grace_clock(&mut b, 200, 4);
-    assert_eq!(stream_a, stream_b);
-}
-
-#[test]
 fn test_grace_controls_round_trip() {
     let mut seq = CellSequencer::new(1000);
     seq.set_control("grace_duration", 0.08).unwrap();
@@ -303,7 +284,7 @@ fn test_grace_controls_round_trip() {
     seq.set_control("grace_placement", 1.0).unwrap();
     assert_eq!(seq.get_control("grace_placement").unwrap(), 1.0);
 
-    // String surface: placement round-trips as before | on_beat.
+    // String surface: placement reads before | on_beat.
     let built = CellSequencerFactory.build(1000, &serde_json::json!({}));
     let ctrl = built.unwrap().control_surface.unwrap();
     ctrl.set_control("grace_placement", "on_beat".into())

@@ -99,10 +99,7 @@ fn test_cell_sequencer_held_steps_continue_active_note() {
 
 #[test]
 fn test_cell_sequencer_held_chain_keeps_gate_high_across_step_boundaries() {
-    // Regression: a held chain used to produce a one-sample gate dip at
-    // every step boundary, which downstream ADSRs saw as a rising edge
-    // and retriggered. With the fix the gate must stay continuously high
-    // through the middle of any held chain.
+    // A one-sample dip at a step boundary would retrigger a downstream ADSR.
     let mut seq = CellSequencer::new(48_000)
         .with_step_count(5)
         .with_cells(vec![vec![
@@ -162,13 +159,8 @@ fn test_cell_sequencer_held_chain_keeps_gate_high_across_step_boundaries() {
 
 #[test]
 fn test_held_step_before_new_note_releases_so_it_retriggers() {
-    // Regression: a held step followed by a *new note* must release
-    // its gate before the next clock edge so the note retriggers. It used to
-    // fill the full step duration and rely on a one-sample boundary dip, which
-    // vanishes at fractional step periods (fast tempos) — dropping the
-    // retrigger and flattening the articulation. A held step followed by a
-    // rest or the end of the chain still sustains fully
-    // (see the held-chain and held-then-rest tests).
+    // Filling the step would leave only a one-sample dip at the boundary,
+    // which vanishes at fractional step periods.
     let mut seq = CellSequencer::new(48_000)
         .with_step_count(4)
         .with_gate_length(0.5)
@@ -393,8 +385,7 @@ fn test_loop_mode_cell_end_never_fires() {
 
 #[test]
 fn test_cells_hold_long_sequences() {
-    // A full through-composed lane (e.g. a 604-step Flow-of-Water voice)
-    // fits in one cell; MAX_STEPS bounds bank-swap cost, not playback.
+    // A through-composed part of several hundred steps fits in one cell.
     let long: Vec<Step> = (0..604).map(|i| Step::note((i % 12) as i8)).collect();
     let mut seq = CellSequencer::new(44_100)
         .with_step_count(604)
@@ -442,7 +433,7 @@ fn test_cell_sequencer_velocity_follows_step_velocity() {
     assert_eq!(seq.get_output("velocity").unwrap(), 1.0);
 }
 
-/// Regression: the very first step's duration is a default estimate
+/// The very first step's duration is a default estimate
 /// (sample_rate / 2) until the second clock edge measures the real one. At a
 /// faster tempo the opening note's gate would overrun the whole first step
 /// and swallow the retrigger of a note on step 1 — the sequencer must force
