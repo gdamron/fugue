@@ -13,9 +13,8 @@
 //!   without a click at the change.
 //! - Played-note reports carry the step's velocity.
 
-#[path = "../support/mod.rs"]
-#[allow(dead_code)]
-mod shared;
+#[path = "../support/pump.rs"]
+mod pump;
 
 mod rig;
 

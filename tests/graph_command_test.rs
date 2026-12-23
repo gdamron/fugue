@@ -1,32 +1,13 @@
 //! Integration tests for the graph command queue (runtime mutation).
 
-mod support;
+use fugue::{ControlValue, Invention, RunningInvention};
 
-use fugue::invention::Invention;
-use fugue::InventionBuilder;
-use support::NullAudioBackend;
+#[path = "support/pump.rs"]
+mod pump;
 
-/// Reads `key` of `module` until the audio thread has applied `expected`
-/// (on its next block after the write), for up to 5 s.
-fn applied(
-    running: &fugue::RunningInvention,
-    module: &str,
-    key: &str,
-    expected: f32,
-) -> ControlValue {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let value = running
-            .get_control(module, key)
-            .expect("Failed to get control");
-        if value == ControlValue::Number(expected) || std::time::Instant::now() >= deadline {
-            return value;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-}
+use pump::{Pump, BLOCK, RATE};
 
-fn build_simple_invention() -> (fugue::RunningInvention, fugue::InventionHandles) {
+fn build_simple_invention() -> (RunningInvention, Pump) {
     let json = r#"
     {
         "name": "Command Test",
@@ -48,19 +29,37 @@ fn build_simple_invention() -> (fugue::RunningInvention, fugue::InventionHandles
     "#;
 
     let invention: Invention = serde_json::from_str(json).expect("Failed to parse invention");
-    let builder = InventionBuilder::new(44100);
-    let (runtime, handles) = builder.build(invention).expect("Failed to build invention");
-    let running = runtime
-        .start_with_backend(NullAudioBackend::new(44100))
-        .expect("Failed to start invention");
-    (running, handles)
+    pump::play(invention)
+}
+
+/// The ids of the running modules, in order.
+fn modules(running: &RunningInvention) -> Vec<String> {
+    let snapshot = running.full_snapshot();
+    snapshot.modules.into_iter().map(|m| m.info.id).collect()
+}
+
+/// The running cables, as (from, to, to port).
+fn cables(running: &RunningInvention) -> Vec<(String, String, String)> {
+    let snapshot = running.full_snapshot();
+    let cables = snapshot.connections.into_iter();
+    cables.map(|c| (c.from, c.to, c.to_port)).collect()
+}
+
+fn cable(from: &str, to: &str, to_port: &str) -> (String, String, String) {
+    (from.into(), to.into(), to_port.into())
+}
+
+/// The largest sample of `blocks` blocks, once a change's fade has ended.
+fn level(pump: &Pump, blocks: usize) -> f32 {
+    pump.render(20);
+    pump.left(blocks).iter().fold(0.0, |m, s| m.max(s.abs()))
 }
 
 #[test]
 fn test_set_nonexistent_module_is_refused() {
     // Writes are resolved before they are queued, so an unknown module is
     // reported at once.
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.set_module_input("nonexistent", "frequency", 100.0);
     assert!(matches!(
         result,
@@ -71,7 +70,7 @@ fn test_set_nonexistent_module_is_refused() {
 
 #[test]
 fn test_set_nonexistent_port_is_refused() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.set_module_input("osc", "nonexistent", 100.0);
     assert!(matches!(
         result,
@@ -81,13 +80,19 @@ fn test_set_nonexistent_port_is_refused() {
 }
 
 #[test]
-fn test_rapid_commands_all_succeed() {
-    let (running, _handles) = build_simple_invention();
+fn the_last_of_many_queued_writes_is_the_one_that_stands() {
+    let (running, pump) = build_simple_invention();
     for i in 0..100 {
         let freq = 200.0 + i as f32;
-        let result = running.set_module_input("osc", "frequency", freq);
-        assert!(result.is_ok(), "Command {} failed", i);
+        running
+            .set_module_input("osc", "frequency", freq)
+            .unwrap_or_else(|e| panic!("write {i}: {e}"));
     }
+    pump.render(1);
+    let second = pump.left(RATE as usize / BLOCK);
+    let cycles = second.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0);
+    let cycles = cycles.count();
+    assert!((298..=300).contains(&cycles), "{cycles} Hz");
     running.stop();
 }
 
@@ -95,7 +100,7 @@ fn test_rapid_commands_all_succeed() {
 
 #[test]
 fn test_add_module_exposes_its_controls() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let config = serde_json::json!({});
     running
         .add_module("clock2", "clock", &config)
@@ -107,7 +112,7 @@ fn test_add_module_exposes_its_controls() {
 
 #[test]
 fn test_add_module_unknown_type_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let config = serde_json::json!({});
     let result = running.add_module("x", "nonexistent", &config);
     assert!(result.is_err());
@@ -119,36 +124,28 @@ fn test_add_module_unknown_type_fails() {
 }
 
 #[test]
-fn test_remove_module_succeeds() {
-    let (running, _handles) = build_simple_invention();
-    let result = running.remove_module("osc");
-    assert!(result.is_ok());
+fn a_removed_module_takes_its_cables_and_its_sound() {
+    let (running, pump) = build_simple_invention();
+    assert!(level(&pump, 10) > 0.1, "the oscillator plays");
+    running.remove_module("osc").unwrap();
+    assert_eq!(modules(&running), ["dac"]);
+    assert!(cables(&running).is_empty());
+    assert_eq!(level(&pump, 10), 0.0);
     running.stop();
 }
 
 #[test]
-fn test_remove_nonexistent_module_succeeds() {
-    // Fire-and-forget: removing a nonexistent module is fine.
-    let (running, _handles) = build_simple_invention();
-    let result = running.remove_module("does_not_exist");
-    assert!(result.is_ok());
-    running.stop();
-}
-
-#[test]
-fn test_add_then_remove_module() {
-    let (running, _handles) = build_simple_invention();
-    let config = serde_json::json!({"frequency": 330.0});
-    let add_result = running.add_module("osc3", "oscillator", &config);
-    assert!(add_result.is_ok());
-    let remove_result = running.remove_module("osc3");
-    assert!(remove_result.is_ok());
+fn removing_an_unknown_module_changes_nothing() {
+    let (running, _pump) = build_simple_invention();
+    running.remove_module("does_not_exist").unwrap();
+    assert_eq!(modules(&running), ["osc", "dac"]);
+    assert_eq!(cables(&running), [cable("osc", "dac", "audio")]);
     running.stop();
 }
 
 #[test]
 fn test_swap_module_preserves_compatible_connections() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     running
         .swap_module("osc", "vca", &serde_json::json!({}), true)
         .expect("Failed to swap oscillator for vca");
@@ -168,7 +165,7 @@ fn test_swap_module_preserves_compatible_connections() {
 
 #[test]
 fn test_swap_module_prunes_incompatible_connections() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     running
         .swap_module("osc", "lfo", &serde_json::json!({}), true)
         .expect("Failed to swap oscillator for lfo");
@@ -186,7 +183,7 @@ fn test_swap_module_prunes_incompatible_connections() {
 
 #[test]
 fn test_swap_module_invalid_type_keeps_existing_module() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.swap_module("osc", "not_a_module", &serde_json::json!({}), true);
     assert!(result.is_err());
 
@@ -204,16 +201,27 @@ fn test_swap_module_invalid_type_keeps_existing_module() {
 // --- Connection management tests ---
 
 #[test]
-fn test_connect_succeeds() {
-    let (running, _handles) = build_simple_invention();
-    let result = running.connect("osc", "audio", "dac", "audio");
-    assert!(result.is_ok());
+fn an_added_module_is_heard_once_connected_and_gone_once_removed() {
+    let (running, pump) = build_simple_invention();
+    running.remove_module("osc").unwrap();
+    let config = serde_json::json!({"frequency": 220.0});
+    running.add_module("osc2", "oscillator", &config).unwrap();
+    assert_eq!(modules(&running), ["dac", "osc2"]);
+    assert_eq!(level(&pump, 10), 0.0, "patched into nothing yet");
+
+    running.connect("osc2", "audio", "dac", "audio").unwrap();
+    assert_eq!(cables(&running), [cable("osc2", "dac", "audio")]);
+    assert!(level(&pump, 10) > 0.1);
+
+    running.remove_module("osc2").unwrap();
+    assert_eq!(modules(&running), ["dac"]);
+    assert_eq!(level(&pump, 10), 0.0);
     running.stop();
 }
 
 #[test]
 fn test_connect_unknown_source_module_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.connect("nonexistent", "audio", "dac", "audio");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -225,7 +233,7 @@ fn test_connect_unknown_source_module_fails() {
 
 #[test]
 fn test_connect_unknown_dest_module_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "audio", "nonexistent", "audio");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -237,7 +245,7 @@ fn test_connect_unknown_dest_module_fails() {
 
 #[test]
 fn test_connect_invalid_output_port_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "bad_port", "dac", "audio");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -255,7 +263,7 @@ fn test_connect_invalid_output_port_fails() {
 
 #[test]
 fn test_connect_invalid_input_port_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "audio", "dac", "bad_port");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -272,63 +280,49 @@ fn test_connect_invalid_input_port_fails() {
 }
 
 #[test]
-fn test_disconnect_succeeds() {
-    let (running, _handles) = build_simple_invention();
-    let result = running.disconnect("osc", "audio", "dac", "audio");
-    assert!(result.is_ok());
+fn a_disconnected_module_stays_and_is_silent() {
+    let (running, pump) = build_simple_invention();
+    assert!(level(&pump, 10) > 0.1, "the oscillator plays");
+    running.disconnect("osc", "audio", "dac", "audio").unwrap();
+    assert!(cables(&running).is_empty());
+    assert_eq!(modules(&running), ["osc", "dac"]);
+    assert_eq!(level(&pump, 10), 0.0);
     running.stop();
 }
 
 #[test]
-fn test_disconnect_nonexistent_succeeds() {
-    let (running, _handles) = build_simple_invention();
-    let result = running.disconnect("nonexistent", "audio", "dac", "audio");
-    assert!(result.is_ok());
-    running.stop();
-}
-
-#[test]
-fn test_add_module_then_connect() {
-    let (running, _handles) = build_simple_invention();
-    let config = serde_json::json!({"frequency": 220.0});
-    let _handles2 = running
-        .add_module("osc2", "oscillator", &config)
-        .expect("Failed to add oscillator");
-    // Wait for the audio thread to process the AddModule command
-    // so that connect() can find the module in the graph.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let result = running.connect("osc2", "audio", "dac", "audio");
-    assert!(result.is_ok());
+fn disconnecting_an_unknown_module_changes_nothing() {
+    let (running, _pump) = build_simple_invention();
+    running
+        .disconnect("nonexistent", "audio", "dac", "audio")
+        .unwrap();
+    assert_eq!(cables(&running), [cable("osc", "dac", "audio")]);
     running.stop();
 }
 
 // --- Cycle safety tests ---
 
 #[test]
-fn test_runtime_cycle_is_safe() {
-    let (running, _handles) = build_simple_invention();
-
-    // Add a second oscillator
+fn a_loop_patched_live_plays_on_within_range() {
+    let (running, pump) = build_simple_invention();
     let config = serde_json::json!({"frequency": 220.0});
-    running
-        .add_module("osc2", "oscillator", &config)
-        .expect("Failed to add osc2");
-
-    // Wait for audio thread to process the AddModule command
-    std::thread::sleep(std::time::Duration::from_millis(50));
-
-    // Create a cycle: osc → osc2.fm, osc2 → osc.fm
+    running.add_module("osc2", "oscillator", &config).unwrap();
+    // Each oscillator modulates the other's frequency.
     running
         .connect("osc", "audio", "osc2", "frequency_mod")
-        .expect("Failed to connect osc→osc2");
+        .unwrap();
     running
         .connect("osc2", "audio", "osc", "frequency_mod")
-        .expect("Failed to connect osc2→osc");
+        .unwrap();
+    assert_eq!(cables(&running).len(), 3);
 
-    // Let the audio thread process several samples with the feedback loop
-    std::thread::sleep(std::time::Duration::from_millis(100));
-
-    // If we get here without panic or hang, runtime cycles are safe
+    pump.render(20);
+    let (left, right) = pump.render(750);
+    for sample in left.iter().chain(&right) {
+        assert!(sample.is_finite() && sample.abs() <= 1.0, "{sample}");
+    }
+    let last = &left[left.len() - 4800..];
+    assert!(last.iter().any(|s| s.abs() > 0.1), "still playing");
     running.stop();
 }
 
@@ -336,7 +330,7 @@ fn test_runtime_cycle_is_safe() {
 
 #[test]
 fn test_list_controls_succeeds() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let controls = running
         .list_controls("osc")
         .expect("Failed to list controls");
@@ -356,7 +350,7 @@ fn test_list_controls_succeeds() {
 
 #[test]
 fn test_list_controls_unknown_module_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.list_controls("nonexistent");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -368,7 +362,7 @@ fn test_list_controls_unknown_module_fails() {
 
 #[test]
 fn test_list_all_controls() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let all = running.list_all_controls();
     let module_ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
     assert!(
@@ -381,7 +375,7 @@ fn test_list_all_controls() {
 
 #[test]
 fn test_get_control_unknown_module_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.get_control("nonexistent", "frequency");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -393,7 +387,7 @@ fn test_get_control_unknown_module_fails() {
 
 #[test]
 fn test_get_control_invalid_key_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.get_control("osc", "bad_key");
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -404,27 +398,20 @@ fn test_get_control_invalid_key_fails() {
 }
 
 #[test]
-fn test_set_control_succeeds() {
-    let (running, _handles) = build_simple_invention();
+fn a_written_control_reads_back_once_applied() {
+    let (running, pump) = build_simple_invention();
     running
         .set_control("osc", "frequency", ControlValue::Number(880.0))
-        .expect("Failed to set control");
-    let value = applied(&running, "osc", "frequency", 880.0);
-    let value = match value {
-        ControlValue::Number(value) => value,
-        other => panic!("Expected numeric frequency, got {:?}", other),
-    };
-    assert!(
-        (value - 880.0).abs() < f32::EPSILON,
-        "Expected 880.0, got: {}",
-        value
-    );
+        .unwrap();
+    pump.render(1);
+    let frequency = running.get_control("osc", "frequency").unwrap();
+    assert_eq!(frequency, ControlValue::Number(880.0));
     running.stop();
 }
 
 #[test]
 fn test_set_control_unknown_module_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.set_control("nonexistent", "frequency", ControlValue::Number(440.0));
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -436,7 +423,7 @@ fn test_set_control_unknown_module_fails() {
 
 #[test]
 fn test_set_control_invalid_key_fails() {
-    let (running, _handles) = build_simple_invention();
+    let (running, _pump) = build_simple_invention();
     let result = running.set_control("osc", "bad_key", ControlValue::Number(1.0));
     assert!(result.is_err());
     match result.unwrap_err() {
@@ -447,27 +434,15 @@ fn test_set_control_invalid_key_fails() {
 }
 
 #[test]
-fn test_add_module_then_control() {
-    let (running, _handles) = build_simple_invention();
+fn an_added_module_takes_control_writes() {
+    let (running, pump) = build_simple_invention();
     let config = serde_json::json!({"frequency": 440.0});
-    running
-        .add_module("osc2", "oscillator", &config)
-        .expect("Failed to add module");
-    // Wait for the audio thread to process the AddModule command
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    running.add_module("osc2", "oscillator", &config).unwrap();
     running
         .set_control("osc2", "frequency", ControlValue::Number(220.0))
-        .expect("Failed to set control");
-    let value = applied(&running, "osc2", "frequency", 220.0);
-    let value = match value {
-        ControlValue::Number(value) => value,
-        other => panic!("Expected numeric frequency, got {:?}", other),
-    };
-    assert!(
-        (value - 220.0).abs() < f32::EPSILON,
-        "Expected 220.0, got: {}",
-        value
-    );
+        .unwrap();
+    pump.render(1);
+    let frequency = running.get_control("osc2", "frequency").unwrap();
+    assert_eq!(frequency, ControlValue::Number(220.0));
     running.stop();
 }
-use fugue::ControlValue;
