@@ -351,9 +351,3 @@ impl StepVoice {
         Note::new(note as u8).frequency()
     }
 }
-
-/// Whether an input rises: high now, and low on the sample before.
-#[inline]
-pub(crate) fn rises(now: f32, before: f32) -> bool {
-    now > 0.5 && before <= 0.5
-}

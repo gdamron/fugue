@@ -54,18 +54,18 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 pub(crate) use super::step_sequencer::grace::{
     DEFAULT_GRACE_DURATION, DEFAULT_GRACE_VELOCITY, MAX_GRACE_DURATION, MIN_GRACE_DURATION,
 };
-use super::step_sequencer::voice::{rises, StepCue, StepVoice};
+use super::step_sequencer::voice::{StepCue, StepVoice};
 use super::step_sequencer::{is_asset_reference, parse_pattern, Step, StepError};
 
 pub use self::factory::CellSequencerFactory;
@@ -216,23 +216,8 @@ impl CellSequencer {
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         };
-        // The parameters the cells hold. The selection is the start cell,
-        // not a request, and a trigger or telemetry is never replayed.
-        for control in [
-            ROOT_NOTE,
-            STEP_COUNT,
-            FOLLOW_CELL_LENGTH,
-            GATE_LENGTH,
-            WAIT_FOR_CYCLE_END,
-            MODE,
-            GRACE_DURATION,
-            GRACE_VELOCITY,
-            GRACE_PLACEMENT,
-        ] {
-            if let Some(value) = seq.cells.load(control) {
-                let _ = apply_declared(&mut seq, control, value);
-            }
-        }
+        // The selection is the start cell, not a request.
+        apply_held(&mut seq, &[SELECT_CELL]);
         // The start cell reads back as asked for, as a request does.
         let start = RtValue::I32(start_cell.min(MAX_SEQUENCES - 1) as i32);
         seq.cells.publish(SELECT_CELL, start);

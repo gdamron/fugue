@@ -132,7 +132,7 @@ mod ramp;
 mod resolved;
 mod schedule;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 use controls::{SCHEDULE, TABLE};
 use ramp::ActiveRamp;
 use resolved::{same_plan, ResolvedSchedule};
@@ -322,9 +322,8 @@ impl ControlScheduler {
     /// Processes one sample: counts its gates, and plays the schedule
     /// when `play` (the drain plays it otherwise).
     fn process_sample(&mut self, i: usize, play: bool) {
-        // Detect rising edges
-        let gate_rising = self.inputs.at(CLOCK_IN, i) > 0.5 && self.last_gate_in <= 0.5;
-        let reset_rising = self.inputs.at(RESET_IN, i) > 0.5 && self.last_reset_in <= 0.5;
+        let gate_rising = rises(self.inputs.at(CLOCK_IN, i), self.last_gate_in);
+        let reset_rising = rises(self.inputs.at(RESET_IN, i), self.last_reset_in);
 
         // Handle reset (takes priority)
         if reset_rising {

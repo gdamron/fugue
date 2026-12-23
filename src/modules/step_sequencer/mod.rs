@@ -57,15 +57,15 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 
 use self::controls::{
     ENDED, GATE_LENGTH, GRACE_DURATION, GRACE_PLACEMENT, MAX_STEPS, MODE, PATTERN, ROOT_NOTE,
@@ -84,7 +84,7 @@ pub use factory::StepSequencerFactory;
 use grace::{MAX_GRACE_DURATION, MIN_GRACE_DURATION};
 pub(crate) use parse::{is_asset_reference, parse_pattern, parse_step, StepError};
 pub use step::{GraceChain, Step, MAX_GRACE_NOTES, STEP_KEYS};
-use voice::{rises, StepCue, StepVoice};
+use voice::{StepCue, StepVoice};
 
 const INPUTS: [&str; 2] = ["clock", "reset"];
 const CLOCK_IN: usize = 0;
@@ -223,12 +223,7 @@ impl StepSequencer {
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0]),
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = seq.cells.load(index) {
-                let _ = apply_declared(&mut seq, index, value);
-            }
-        }
+        apply_held(&mut seq, &[]);
         seq
     }
 

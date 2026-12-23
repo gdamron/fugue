@@ -17,7 +17,7 @@ use crate::payload::{Payload, Retired};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 use super::seeded_stream::{self, SeededStream};
 
 use self::declared::{
@@ -299,13 +299,8 @@ impl Module for MelodyGenerator {
 
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
-            // Detect rising edge of gate input
             let gate = self.inputs.at(GATE_IN, i);
-            let gate_high = gate > 0.5;
-            let was_low = self.last_gate <= 0.5;
-
-            if gate_high && was_low {
-                // Rising edge: select a new note
+            if rises(gate, self.last_gate) {
                 self.current_note = self.next_note();
             }
 

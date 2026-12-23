@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -24,7 +24,7 @@ use crate::music::scales::{KEY_NAMES, SCALE_NAMES};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::ports::{InputPorts, OutputPorts};
+use super::ports::{rises, InputPorts, OutputPorts};
 use super::seeded_stream::{self, SeededStream};
 
 use self::controls::*;
@@ -131,9 +131,9 @@ impl ModuleFactory for ChanceFactory {
 /// - `value_1..3`: each channel's value, 0 to 1, for modulation
 ///
 /// # Controls
-/// See `controls`: `mode`, `bias`, `spread`, `value_bias`, `steps`, `key`,
-/// `scale`, `low_note`, `range`, `repetition`, `loop_length`, `seed`,
-/// `rate`, `jitter`.
+/// `mode`, `bias`, `spread`, `value_bias`, `steps`, `key`, `scale`,
+/// `low_note`, `range`, `repetition`, `loop_length`, `seed`, `rate`, `jitter`,
+/// each described by [`Module::controls`].
 pub struct Chance {
     stream: SeededStream,
     memory: Memory,
@@ -185,15 +185,7 @@ impl Chance {
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [0.0; OUTPUTS.len()]),
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if index == SEED {
-                continue;
-            }
-            if let Some(value) = chance.cells.load(index) {
-                let _ = apply_declared(&mut chance, index, value);
-            }
-        }
+        apply_held(&mut chance, &[SEED]);
         let shape = &chance.shape;
         let value = shape.value_bias;
         chance
@@ -248,7 +240,7 @@ impl Module for Chance {
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
             let reset = self.inputs.at(RESET_IN, i);
-            if reset > 0.5 && self.last_reset <= 0.5 {
+            if rises(reset, self.last_reset) {
                 self.step = 0;
                 self.clock.reset();
             }
@@ -256,7 +248,7 @@ impl Module for Chance {
 
             let clock = self.inputs.at(CLOCK_IN, i);
             let clock_high = clock > 0.5;
-            let rose = clock_high && self.last_clock <= 0.5;
+            let rose = rises(clock, self.last_clock);
             self.last_clock = clock;
             if let Some(step) = self.clock.tick(rose) {
                 self.advance(step);
@@ -413,7 +405,7 @@ impl Chance {
                 shape.range
             }
             LOOP_LENGTH => {
-                self.loop_length = (value.clamp(1.0, MAX_LOOP as f32) as usize).max(1);
+                self.loop_length = value.clamp(1.0, MAX_LOOP as f32) as usize;
                 self.loop_length as f32
             }
             _ => return Err(Refusal::Unsupported),
