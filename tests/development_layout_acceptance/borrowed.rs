@@ -12,21 +12,18 @@ use fugue::Invention;
 /// Installs `test.layout.authored` 1.0.0: the voice with the author's
 /// positions for `osc_a` and `mix` (`osc_b` has none).
 fn install_authored() {
-    static INSTALLED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    INSTALLED.get_or_init(|| {
-        let root = packs_dir().join("test.layout.authored").join("1.0.0");
-        write_json(
-            &root.join("fugue.pkg.json"),
-            &json!({ "id": "test.layout.authored", "version": "1.0.0", "kind": "development",
-                     "license": "MIT", "authors": [{ "name": "Test" }],
-                     "targets": ["external-agent"],
-                     "entry": { "development": "voice.json" } }),
-        );
-        let mut voice = voice(220.0, 330.0);
-        voice["layout"] = json!({ "modules": {
-            "osc_a": { "x": 1.0, "y": 1.0 }, "mix": { "x": 5.0, "y": 5.0 } } });
-        write_json(&root.join("voice.json"), &voice);
-    });
+    let root = packs_dir().join("test.layout.authored").join("1.0.0");
+    write_json(
+        &root.join("fugue.pkg.json"),
+        &json!({ "id": "test.layout.authored", "version": "1.0.0", "kind": "development",
+                 "license": "MIT", "authors": [{ "name": "Test" }],
+                 "targets": ["external-agent"],
+                 "entry": { "development": "voice.json" } }),
+    );
+    let mut voice = voice(220.0, 330.0);
+    voice["layout"] = json!({ "modules": {
+        "osc_a": { "x": 1.0, "y": 1.0 }, "mix": { "x": 5.0, "y": 5.0 } } });
+    write_json(&root.join("voice.json"), &voice);
 }
 
 fn voice_ref() -> Value {
@@ -56,6 +53,7 @@ fn saved_json(piece: &Piece) -> String {
 
 #[test]
 fn back_to_the_original_removes_one_developments_overrides_and_undo_restores_them() {
+    needs_packs_dir!();
     install_authored();
     let doc = piece(
         json!([{ "name": "first", "ref": authored_ref() }, { "name": "second", "ref": authored_ref() }]),
@@ -107,6 +105,7 @@ fn back_to_the_original_removes_one_developments_overrides_and_undo_restores_the
 
 #[test]
 fn a_module_the_borrowed_development_lacks_is_refused_and_nothing_changes() {
+    needs_packs_dir!();
     install();
     let mut piece = Piece::from_json(&shared_piece());
     piece
@@ -125,6 +124,7 @@ fn a_module_the_borrowed_development_lacks_is_refused_and_nothing_changes() {
 
 #[test]
 fn a_reload_without_a_borrowed_development_drops_its_overrides() {
+    needs_packs_dir!();
     install();
     let doc = piece(
         json!([{ "name": "first", "ref": voice_ref() }, { "name": "second", "ref": voice_ref() }]),
@@ -166,6 +166,7 @@ fn a_reload_without_a_borrowed_development_drops_its_overrides() {
 
 #[test]
 fn the_same_piece_saved_outside_the_packages_directory_is_arranged() {
+    needs_packs_dir!();
     let file = install();
     let doc = piece(
         json!([
@@ -192,6 +193,7 @@ fn the_same_piece_saved_outside_the_packages_directory_is_arranged() {
 
 #[test]
 fn overrides_travel_with_a_saved_piece_to_a_cold_load_elsewhere() {
+    needs_packs_dir!();
     install();
     install_authored();
     let doc = piece(
@@ -241,6 +243,7 @@ fn overrides_travel_with_a_saved_piece_to_a_cold_load_elsewhere() {
 /// stands in for `overrides`, and neither changes what is heard.
 #[test]
 fn an_unknown_layout_member_is_ignored_and_overrides_sound_like_none() {
+    needs_packs_dir!();
     install();
     let plain = shared_piece();
     let mut later = plain.clone();
@@ -259,6 +262,7 @@ fn an_unknown_layout_member_is_ignored_and_overrides_sound_like_none() {
 
 #[test]
 fn a_view_carries_overrides_and_dropped_on_the_wire_only_when_there_are_some() {
+    needs_packs_dir!();
     install();
     install_renamed();
     let mut piece = Piece::from_json(&shared_piece());
