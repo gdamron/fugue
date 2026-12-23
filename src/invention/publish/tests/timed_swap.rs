@@ -2,7 +2,7 @@
 //! the audio thread as it lands, with every control-side lock held, and
 //! lands on the sample its clock reaches the beat.
 
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::request_beats::{outcomes_of, render_counted, Twin};
 use super::Rig;
 use crate::control_request::{BeatSpec, Outcome, Timeline};

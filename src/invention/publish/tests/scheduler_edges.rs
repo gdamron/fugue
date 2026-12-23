@@ -5,7 +5,7 @@
 //! boundary on its edge; the `reset` input restarts the schedule; and no
 //! block allocates, frees or takes a lock a control thread holds.
 
-use super::migrated::{block_while_held, read, write};
+use super::held_locks::block_while_held;
 use super::request_beats::render_counted;
 use super::scheduler_beats::level;
 use super::*;

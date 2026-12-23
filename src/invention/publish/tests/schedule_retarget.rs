@@ -3,7 +3,7 @@
 //! so it plays as the same schedule loaded with it would. A write
 //! that leaves the targets as compiled publishes nothing.
 
-use super::migrated::{block_while_held, write};
+use super::held_locks::block_while_held;
 use super::request_beats::render_counted;
 use super::requests::submit;
 use super::*;

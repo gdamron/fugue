@@ -11,7 +11,7 @@
 //! rests, both clean as well.
 
 use super::catalog::{exercise_in, Subject, DAC_ONLY, SUBJECT};
-use super::migrated::block_while_held;
+use super::held_locks::block_while_held;
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::invention::development::rest::retire::{threshold, RetiringScope};

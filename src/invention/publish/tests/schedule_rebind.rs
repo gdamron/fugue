@@ -3,7 +3,7 @@
 //! block that installs it, so scheduled values reach the new instance. One
 //! that removes such a module is refused, with nothing changed.
 
-use super::migrated::{block_while_held, read, write};
+use super::held_locks::block_while_held;
 use super::requests::counted_block;
 use super::schedule_payload::{clocked, scheduler};
 use super::*;

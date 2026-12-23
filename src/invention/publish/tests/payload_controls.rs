@@ -3,7 +3,7 @@
 //! back as written, and the value it replaces is freed by the reclaimer,
 //! never on the audio thread (debug builds panic if it is).
 
-use super::migrated::{block_while_held, read, write};
+use super::held_locks::block_while_held;
 use super::requests::counted_block;
 use super::*;
 use crate::invention::declared::Route;

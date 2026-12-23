@@ -1,6 +1,6 @@
-//! The first modules on declared controls, live from the graph's start:
-//! writes are requests the audio thread applies without allocating, and
-//! read back once applied.
+//! Core modules on declared controls, live from the graph's start: writes
+//! are requests the audio thread applies without allocating, read back once
+//! applied as the module took them.
 
 use super::requests::counted_block;
 use super::*;
@@ -21,16 +21,6 @@ const PATCH: &str = r#"{
 
 /// Blocks enough for a level write's glide to land.
 const GLIDE_BLOCKS: usize = 16;
-
-fn read(rig: &Rig, id: &str, key: &str) -> ControlValue {
-    let surfaces = rig.live.control_surfaces.lock().unwrap();
-    surfaces[id].get_control(key).unwrap()
-}
-
-fn write(rig: &Rig, id: &str, key: &str, value: ControlValue) {
-    let surface = rig.live.control_surfaces.lock().unwrap()[id].clone();
-    surface.set_control(key, value).unwrap();
-}
 
 #[test]
 fn vca_writes_apply_on_the_audio_thread_and_read_back() {
@@ -485,4 +475,161 @@ fn clock_writes_apply_on_the_audio_thread_and_retime_its_gates() {
     assert_eq!(counted_block(&mut rig), (0, 0));
     assert_eq!(read(&rig, "clock", "position"), (63.0 / 64.0).into());
     assert_eq!(read(&rig, "clock", "reset"), false.into(), "an event");
+}
+
+pub(super) const REVERB: &str = r#"{
+    "version": "1.0.0",
+    "modules": [
+        { "id": "osc", "type": "oscillator", "config": { "waveform": "sawtooth" } },
+        { "id": "verb", "type": "reverb", "config": { "wet": 0.5 } },
+        { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+    ],
+    "connections": [
+        { "from": "osc", "from_port": "audio", "to": "verb", "to_port": "audio_left" },
+        { "from": "verb", "from_port": "audio_left", "to": "dac", "to_port": "audio_left" },
+        { "from": "verb", "from_port": "audio_right", "to": "dac", "to_port": "audio_right" }
+    ]
+}"#;
+
+#[test]
+fn reverb_writes_apply_on_the_audio_thread_and_read_back() {
+    let mut rig = Rig::new(REVERB);
+    rig.render(1);
+    write(&rig, "verb", "wet", 2.0.into());
+    write(&rig, "verb", "room_size", 0.25.into());
+    write(&rig, "verb", "freeze", true.into());
+    assert_eq!(read(&rig, "verb", "wet"), 0.5.into(), "pending");
+    assert_eq!(read(&rig, "verb", "freeze"), false.into(), "pending");
+
+    assert_eq!(counted_block(&mut rig), (0, 0));
+    assert_eq!(
+        read(&rig, "verb", "wet"),
+        1.0.into(),
+        "as the reverb clamped it"
+    );
+    assert_eq!(read(&rig, "verb", "room_size"), 0.25.into());
+    assert_eq!(read(&rig, "verb", "freeze"), true.into());
+    assert!(write_refused(&rig, "verb", "freeze", "maybe".into()));
+}
+
+fn write_refused(rig: &Rig, id: &str, key: &str, value: ControlValue) -> bool {
+    let surface = rig.live.control_surfaces.lock().unwrap()[id].clone();
+    surface.set_control(key, value).is_err()
+}
+
+#[test]
+fn a_scheduler_ramps_a_reverb_without_allocating() {
+    let mut rig = Rig::new(REVERB);
+    schedule(
+        &mut rig,
+        serde_json::json!({ "schedule": [
+            { "at_step": 0, "module": "verb", "control": "room_size", "value": 1.0, "ramp_steps": 4 },
+            { "at_step": 0, "module": "verb", "control": "wet", "value": 0.0, "ramp_steps": 4 }
+        ]}),
+    );
+    for gate in [1.0, 0.0, 1.0, 0.0] {
+        rig.live.write_input("sched", "clock", gate).unwrap();
+        assert_eq!(counted_block(&mut rig), (0, 0));
+    }
+    let ControlValue::Number(room) = read(&rig, "verb", "room_size") else {
+        panic!("a number");
+    };
+    assert!(room > 0.5 && room < 1.0, "{room}");
+}
+
+/// A step sequencer whose clock the test drives.
+pub(super) const SEQUENCER: &str = r#"{
+    "version": "1.0.0",
+    "modules": [
+        { "id": "seq", "type": "step_sequencer", "config": {
+            "step_count": 2, "pattern": [{ "note": 0 }, { "note": 7, "grace": [2] }] } },
+        { "id": "osc", "type": "oscillator" },
+        { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+    ],
+    "connections": [
+        { "from": "seq", "from_port": "frequency", "to": "osc", "to_port": "frequency" },
+        { "from": "osc", "from_port": "audio", "to": "dac", "to_port": "audio" }
+    ]
+}"#;
+
+#[test]
+fn step_sequencer_writes_apply_on_the_audio_thread_and_read_back() {
+    let mut rig = Rig::new(SEQUENCER);
+    rig.render(1);
+    write(&rig, "seq", "root_note", 60.0.into());
+    write(&rig, "seq", "step_count", 5.0.into());
+    write(&rig, "seq", "gate_length", 2.0.into());
+    write(&rig, "seq", "mode", "one_shot".into());
+    write(&rig, "seq", "grace_duration", 0.1.into());
+    write(&rig, "seq", "grace_placement", "on_beat".into());
+    assert_eq!(read(&rig, "seq", "root_note"), 48.0.into(), "pending");
+
+    assert_eq!(counted_block(&mut rig), (0, 0));
+    assert_eq!(read(&rig, "seq", "root_note"), 60.0.into());
+    assert_eq!(read(&rig, "seq", "step_count"), 5.0.into());
+    assert_eq!(read(&rig, "seq", "gate_length"), 1.0.into(), "clamped");
+    assert_eq!(read(&rig, "seq", "mode"), "one_shot".into());
+    assert_eq!(read(&rig, "seq", "grace_duration"), 0.1.into());
+    assert_eq!(read(&rig, "seq", "grace_placement"), "on_beat".into());
+    assert!(write_refused(&rig, "seq", "root_note", 60.5.into()));
+    assert!(write_refused(&rig, "seq", "ended", true.into()));
+}
+
+#[test]
+fn a_one_shot_step_sequencer_reports_ended() {
+    let mut rig = Rig::new(SEQUENCER);
+    write(&rig, "seq", "mode", "one_shot".into());
+    for gate in [1.0, 0.0, 1.0, 0.0] {
+        assert_eq!(read(&rig, "seq", "ended"), false.into());
+        rig.live.write_input("seq", "clock", gate).unwrap();
+        rig.render(1);
+    }
+    rig.live.write_input("seq", "clock", 1.0).unwrap();
+    rig.render(1);
+    assert_eq!(read(&rig, "seq", "ended"), true.into());
+}
+
+#[test]
+fn a_scheduler_ramps_a_step_sequencer_without_allocating() {
+    let mut rig = Rig::new(SEQUENCER);
+    schedule(
+        &mut rig,
+        serde_json::json!({ "schedule": [
+            { "at_step": 0, "module": "seq", "control": "gate_length", "value": 1.0, "ramp_steps": 4 },
+            { "at_step": 0, "module": "seq", "control": "grace_duration", "value": 0.01, "ramp_steps": 4 },
+            { "at_step": 1, "module": "seq", "control": "root_note", "value": 55 },
+            { "at_step": 1, "module": "seq", "control": "step_count", "value": 3 }
+        ]}),
+    );
+    for gate in [1.0, 0.0, 1.0, 0.0] {
+        rig.live.write_input("sched", "clock", gate).unwrap();
+        assert_eq!(counted_block(&mut rig), (0, 0));
+    }
+    let ControlValue::Number(gate_length) = read(&rig, "seq", "gate_length") else {
+        panic!("a number");
+    };
+    assert!(gate_length > 0.5 && gate_length < 1.0, "{gate_length}");
+    assert_eq!(read(&rig, "seq", "root_note"), 55.0.into());
+    assert_eq!(read(&rig, "seq", "step_count"), 3.0.into());
+}
+
+#[test]
+fn a_development_takes_any_whole_number_its_step_sequencer_clamps() {
+    let mut rig = Rig::new(
+        r#"{ "version": "1.0.0",
+        "developments": [{ "name": "phrase", "definition": { "version": "1.0.0",
+            "modules": [{ "id": "seq", "type": "step_sequencer" }], "connections": [],
+            "controls": [{ "name": "root", "module": "seq", "control": "root_note" },
+                         { "name": "steps", "module": "seq", "control": "step_count" }] } }],
+        "modules": [{ "id": "p", "type": "phrase", "config": { "root": 200, "steps": 0 } }],
+        "connections": [] }"#,
+    );
+    let both = |rig: &Rig| (read(rig, "p", "root"), read(rig, "p", "steps"));
+    rig.render(1);
+    assert_eq!(both(&rig), (127.0.into(), 1.0.into()));
+    write(&rig, "p", "steps", 99.0.into());
+    write(&rig, "p", "root", (-4.0).into());
+    rig.render(1);
+    assert_eq!(both(&rig), (0.0.into(), 64.0.into()));
+    assert!(write_refused(&rig, "p", "steps", 2.5.into()));
 }

@@ -5,7 +5,7 @@
 //! the held value. Every block stays allocation- and free-free.
 
 use super::declared::dial_rig;
-use super::migrated::{block_while_held, schedule, write};
+use super::held_locks::block_while_held;
 use super::request_beats::{beat_rig, level_change, render_counted, Twin};
 use super::requests::{counted_block, outcomes};
 use super::*;

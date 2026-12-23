@@ -2,7 +2,7 @@
 //! requests the audio thread applies, a schedule ramps them without
 //! allocating, and only the channels below its channel count exist.
 
-use super::migrated::{block_while_held, read, schedule, write};
+use super::held_locks::block_while_held;
 use super::requests::counted_block;
 use super::*;
 use crate::ControlValue;

@@ -10,10 +10,12 @@ use crate::{Invention, InventionBuilder};
 
 mod alloc;
 mod asset_payloads;
+mod authored_records;
 mod carry;
 mod carry_cost;
 mod catalog;
 mod catalog_choices;
+mod catalog_configs;
 mod catalog_inner_keep;
 mod catalog_inner_keep_voiced;
 mod catalog_string_voices;
@@ -27,21 +29,21 @@ mod development_timed;
 mod drops;
 mod events_across_edits;
 mod front_door_sources;
+mod held_locks;
 mod held_requests;
 mod inputs;
 mod instrument_note_off_room;
 mod instrument_release;
 mod lost_outcomes;
 mod melody;
-mod migrated;
 mod mixer;
+mod module_writes;
 mod null_backend;
 mod one_setter;
 mod orchestration;
 mod payload_controls;
 mod payload_edits;
 mod payload_tiers;
-mod pilot;
 pub(crate) mod probe;
 mod request_beat_grids;
 mod request_beats;
@@ -59,6 +61,7 @@ mod request_watch;
 mod requests;
 mod reserved_front_doors;
 mod reserved_waits;
+mod rig;
 mod same_instant_swaps;
 mod sample_instrument;
 mod sample_kit;
@@ -77,6 +80,7 @@ mod taps;
 mod timed_chain;
 mod timed_edits;
 mod timed_keep;
+mod timed_ledger;
 mod timed_publisher;
 mod timed_rebind;
 mod timed_status;
@@ -127,149 +131,7 @@ pub(super) fn at_turn() {
 }
 
 use probe::{DropProbeFactory, DROP_PROBE};
-
-const SAMPLE_RATE: u32 = 48_000;
-
-const BASE: &str = r#"{
-    "version": "1.0.0",
-    "modules": [
-        { "id": "osc1", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440.0 } },
-        { "id": "osc2", "type": "oscillator", "config": { "waveform": "sine", "frequency": 550.0 } },
-        { "id": "dac", "type": "dac" }
-    ],
-    "connections": [
-        { "from": "osc1", "from_port": "audio", "to": "dac", "to_port": "audio" },
-        { "from": "osc2", "from_port": "audio", "to": "dac", "to_port": "audio" }
-    ]
-}"#;
-
-/// A live-linked graph driven by the test thread, standing in for the audio
-/// thread.
-struct Rig {
-    graph: SignalGraph,
-    live: LiveGraph,
-    registry: ModuleRegistry,
-}
-
-impl Rig {
-    fn new(json: &str) -> Self {
-        let document = Invention::from_json(json).unwrap();
-        let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
-        let ports = Arc::new(Mutex::new(module_ports(&runtime.modules)));
-        let mut graph = SignalGraph::new(
-            runtime.modules,
-            runtime.sinks,
-            runtime.routing,
-            MasterObservers::default(),
-        );
-        graph.recompile();
-        let live = LiveGraph::link(
-            &mut graph,
-            runtime.state,
-            runtime.control_surfaces,
-            ports,
-            Arc::new(runtime.registry.clone()),
-            None,
-        );
-        Self {
-            graph,
-            live,
-            registry: runtime.registry,
-        }
-    }
-
-    /// Makes the live graph's edits build against the rig's registry as it
-    /// is now, through an empty commit.
-    fn adopt_registry(&self) {
-        let empty = self.live.begin().prepare().unwrap();
-        let registry = Arc::new(self.registry.clone());
-        self.live
-            .commit_adopting(empty, Some(registry), |_| {})
-            .unwrap();
-    }
-
-    fn build(&self, id: &str, module_type: &str, config: serde_json::Value) -> change::BuiltModule {
-        GraphChange::build(&self.registry, SAMPLE_RATE, id, module_type, &config).unwrap()
-    }
-
-    fn render(&mut self, blocks: usize) -> Vec<f32> {
-        let mut out = Vec::new();
-        let mut left = [0.0f32; 64];
-        let mut right = [0.0f32; 64];
-        for _ in 0..blocks {
-            self.graph.process_block(&mut left, &mut right);
-            out.extend_from_slice(&left);
-        }
-        out
-    }
-
-    fn module_ids(&self) -> Vec<String> {
-        self.graph.modules.keys().cloned().collect()
-    }
-
-    /// Publishes a change without `begin` or `edit`, which would reclaim
-    /// and so empty the retire channel.
-    fn publish_unreclaimed(&self, edit: impl FnOnce(&mut GraphChange)) {
-        let mut publisher = self.live.publisher().lock().unwrap();
-        let mut change = self.live.change_on(&publisher);
-        edit(&mut change);
-        publisher.publish(change.prepare().unwrap()).unwrap();
-    }
-
-    /// Empties the retire channel, then installs one more publication than
-    /// it holds, never reclaiming: the audio side then holds a retirement
-    /// and takes no publication until [`LiveGraph::reclaim`] makes room.
-    /// Every publication made so far is installed. Needs `osc1` and `osc2`.
-    fn hold_a_retirement(&mut self) {
-        self.live.reclaim();
-        let fm = edge("osc1", "audio", "osc2", "frequency_mod");
-        for n in 0..=publisher::RETIRE_CAPACITY {
-            self.publish_unreclaimed(|change| {
-                if n.is_multiple_of(2) {
-                    change.connect(fm.clone()).unwrap();
-                } else {
-                    change.disconnect(fm.clone());
-                }
-            });
-            self.render(1);
-        }
-    }
-
-    fn generation_and_applied(&self) -> (u64, u64) {
-        let publisher = self.live.publisher().lock().unwrap();
-        (publisher.generation(), publisher.applied())
-    }
-
-    /// A change that adds, removes, replaces, and rewires modules at once.
-    fn mixed_change(&self) -> PreparedChange {
-        let mut change = self.live.begin();
-        change.upsert(
-            "osc3",
-            self.build(
-                "osc3",
-                "oscillator",
-                serde_json::json!({ "frequency": 330.0 }),
-            ),
-        );
-        change.remove("osc2");
-        change.upsert(
-            "osc1",
-            self.build(
-                "osc1",
-                "oscillator",
-                serde_json::json!({ "waveform": "square" }),
-            ),
-        );
-        change.disconnect(edge("osc1", "audio", "dac", "audio"));
-        change
-            .connect(edge("osc3", "audio", "dac", "audio"))
-            .unwrap();
-        change
-            .connect(edge("osc3", "audio", "osc1", "frequency_mod"))
-            .unwrap();
-        change.prepare().unwrap()
-    }
-}
+use rig::{read, recorded_document, schedule, write, Rig, BASE, SAMPLE_RATE};
 
 /// Queues `prepared` under `publisher` to land `when`, refused once `ttl`
 /// samples pass, recording nothing of its own as it is adopted.
@@ -577,7 +439,7 @@ fn a_started_reclaimer_frees_removed_modules_off_the_audio_thread() {
     assert!(probes.wait_for_drops(1, Duration::ZERO).is_empty());
 
     rig.live.start_reclaimer().expect("a reclaimer thread");
-    let drops = probes.wait_for_drops(1, Duration::from_secs(2));
+    let drops = probes.wait_for_drops(1, crate::test_support::WAIT_TIMEOUT);
     assert_eq!(drops.len(), 1, "the removed probe was not freed");
     assert_ne!(drops[0], std::thread::current().id());
 }

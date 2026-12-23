@@ -8,7 +8,7 @@ use std::thread;
 use serde_json::json;
 
 use super::declared::dial_rig;
-use super::migrated::{while_held, HELD};
+use super::held_locks::{while_held, HELD};
 use super::requests::{outcomes, panicking};
 use super::*;
 use crate::control_request::{ControlIndex, Outcome, Request, RequestValue, RtValue, When};
@@ -123,6 +123,14 @@ fn a_clockless_drain_refuses_what_a_full_store_cannot_take() {
 /// A graph a [`NullBackend`] renders, linked to settle through it, and the
 /// backend's raw render handle. No reclaimer thread runs.
 pub(super) fn null_linked(json: &str) -> (LiveGraph, NullBackend, crate::modules::dac::Settle) {
+    null_linked_with(json, |_| {})
+}
+
+/// [`null_linked`], with `setup` run on the graph before it is linked.
+fn null_linked_with(
+    json: &str,
+    setup: impl FnOnce(&mut SignalGraph),
+) -> (LiveGraph, NullBackend, crate::modules::dac::Settle) {
     let document = Invention::from_json(json).unwrap();
     let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
     let ports = Arc::new(Mutex::new(module_ports(&runtime.modules)));
@@ -133,6 +141,7 @@ pub(super) fn null_linked(json: &str) -> (LiveGraph, NullBackend, crate::modules
         MasterObservers::default(),
     );
     graph.recompile();
+    setup(&mut graph);
     let mut backend = NullBackend::new(SAMPLE_RATE);
     let render = backend.settle_handle();
     let live = LiveGraph::link(
@@ -184,6 +193,7 @@ fn settling_waits_for_the_publisher() {
     let (live, _backend, _render) = null_linked(OSCILLATOR);
     let surface = live.control_surfaces.lock().unwrap()["osc"].clone();
     let index = surface.declaration("frequency").unwrap().index;
+    let (started, starting) = std::sync::mpsc::channel();
     let (settled, waiting) = std::sync::mpsc::channel();
     let live = &live;
     thread::scope(|scope| {
@@ -196,10 +206,12 @@ fn settling_waits_for_the_publisher() {
         let request = Request::new(target, RequestValue::Value(RtValue::F32(220.0)));
         live.requests.submit(request).unwrap();
         scope.spawn(move || {
+            started.send(()).unwrap();
             live.settle();
             settled.send(()).unwrap();
         });
-        let early = waiting.recv_timeout(Duration::from_millis(200));
+        starting.recv().unwrap();
+        let early = waiting.recv_timeout(Duration::from_millis(50));
         assert!(early.is_err(), "settled while the publisher was held");
     });
     assert_eq!(
@@ -305,7 +317,7 @@ fn submit_timed(running: &RunningInvention, id: &str, key: &str, value: f32, whe
             raw: Some(RtValue::F32(value)),
             beat: None,
             source: crate::control_request::Source::User,
-            when: crate::control_request::When::Now,
+            when,
             expires: None,
             announced: false,
             awaited: false,
@@ -319,9 +331,9 @@ fn submit_timed(running: &RunningInvention, id: &str, key: &str, value: f32, whe
 #[test]
 fn a_timed_write_on_a_null_backend_stays_pending() {
     let running = start(OSCILLATOR);
-    let soon = std::time::Instant::now() + Duration::from_secs(1);
+    let later = std::time::Instant::now() + Duration::from_secs(3600);
     submit_timed(&running, "osc", "frequency", 330.0, When::AfterSamples(1));
-    submit_timed(&running, "osc", "frequency", 660.0, When::AtTime(soon));
+    submit_timed(&running, "osc", "frequency", 660.0, When::AtTime(later));
     assert_eq!(frequency(&running, "osc"), ControlValue::Number(440.0));
     let pending: Vec<_> = running
         .live
@@ -386,28 +398,8 @@ fn a_kept_snapshot_is_refused_once_a_null_backend_stops() {
 /// later submission is refused.
 #[test]
 fn a_settle_whose_render_panics_unwinds_rather_than_hangs() {
-    let document = Invention::from_json(OSCILLATOR).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
-    let ports = Arc::new(Mutex::new(module_ports(&runtime.modules)));
-    let mut graph = SignalGraph::new(
-        runtime.modules,
-        runtime.sinks,
-        runtime.routing,
-        MasterObservers::default(),
-    );
-    graph.recompile();
-    graph.request_hook = Some(panicking);
-    let mut backend = NullBackend::new(SAMPLE_RATE);
-    let live = LiveGraph::link(
-        &mut graph,
-        runtime.state,
-        runtime.control_surfaces,
-        ports,
-        Arc::new(runtime.registry),
-        Some(backend.settle_handle()),
-    );
-    let block = move |left: &mut [f32], right: &mut [f32]| graph.process_block(left, right);
-    crate::AudioBackend::start(&mut backend, Box::new(block)).unwrap();
+    let setup = |graph: &mut SignalGraph| graph.request_hook = Some(panicking);
+    let (live, _backend, _render) = null_linked_with(OSCILLATOR, setup);
     let surface = live.control_surfaces.lock().unwrap()["osc"].clone();
     let index = surface.declaration("frequency").unwrap().index;
     {
@@ -472,15 +464,8 @@ fn a_clockless_graph_cancels_an_edit_rather_than_keep_a_write_over_it() {
         let pending = live.pending.lock().unwrap().pending();
         assert!(pending.is_empty(), "left pending: {pending:?}");
         assert_eq!(door.get_control("osc", "frequency").unwrap(), value);
-        let state = live.state.lock().unwrap();
-        let spec = state
-            .document
-            .as_ref()
-            .unwrap()
-            .modules
-            .iter()
-            .find(|spec| spec.id == "osc");
-        assert_eq!(spec.unwrap().config["frequency"], frequency);
+        let recorded = recorded_document(&live, "osc", "frequency");
+        assert_eq!(recorded, f64::from(frequency));
     }
     let status = live.timed_status(id).unwrap();
     assert!(status.kept.is_empty());

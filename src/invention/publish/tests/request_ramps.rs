@@ -3,7 +3,7 @@
 //! until automation's next event, and every block stays allocation-,
 //! free- and lock-free.
 
-use super::migrated::{block_while_held, schedule};
+use super::held_locks::block_while_held;
 use super::request_beats::{outcomes_of, render_counted};
 use super::requests::outcomes;
 use super::*;

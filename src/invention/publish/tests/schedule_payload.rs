@@ -5,7 +5,7 @@
 //! process_block runs in an audio-thread scope, where dropping it panics
 //! in debug builds.
 
-use super::migrated::{block_while_held, read, write};
+use super::held_locks::block_while_held;
 use super::requests::counted_block;
 use super::*;
 use crate::modules::ControlSchedulerControls;
