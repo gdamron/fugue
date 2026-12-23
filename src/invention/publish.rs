@@ -110,7 +110,9 @@ pub(crate) use timed_write::WriteTime;
 /// 2. `publisher`, which serializes every change and every submission.
 /// 3. One at a time under it: `pending`, `state`, `control_surfaces`,
 ///    `module_ports`, the registry's, or a settle's render lock. Nothing
-///    holding one of these takes the publisher.
+///    holding one of these takes the publisher. A commit replaces the
+///    registry under `state`, so nothing holding the registry's lock takes
+///    `state`.
 ///
 /// The publisher is taken through [`Self::lock`], which first records what
 /// the audio thread has applied and adopts an edit it has landed: resolved

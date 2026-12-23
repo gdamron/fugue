@@ -60,6 +60,11 @@ impl RuntimeSnapshot {
         &self,
         writes: &[ControlWrite],
     ) -> Result<Vec<CheckedWrite>, RpcError> {
+        // Against the modules playing: an edit that has landed changes the
+        // directory only as it is adopted.
+        if let Some(live) = &self.live {
+            live.adopt_landed();
+        }
         // Checked outside the directory's lock, as writes are made: a
         // scheduler's `schedule` resolves its targets against it.
         let directory: ControlSurfaceMap = self.control_surfaces.lock().unwrap().clone();

@@ -221,3 +221,16 @@ fn a_timed_edit_s_outcome_pushed_out_untaken_is_reported_lost() {
     assert_eq!(log.take_timed(), (kept, true));
     assert_eq!(log.take_timed(), (vec![], false), "reported once");
 }
+
+/// An edit forgotten with its outcome still to come is reported lost too.
+#[test]
+fn a_timed_edit_forgotten_while_it_waits_is_reported_lost() {
+    let (_sender, receiver) = outcome_channel_reserving(4, 4);
+    let mut log = PendingLog::new(receiver, Arc::default());
+    for id in 0..TIMED_CAPACITY as u64 {
+        log.timed(RequestId(id), None);
+    }
+    assert_eq!(log.take_timed(), (vec![], false), "all still awaited");
+    log.timed(RequestId(TIMED_CAPACITY as u64), None);
+    assert_eq!(log.take_timed(), (vec![], true));
+}

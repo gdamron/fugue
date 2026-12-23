@@ -183,6 +183,7 @@ impl PendingLog {
     pub(crate) fn timed(&mut self, id: RequestId, edit: Option<LoggedEdit>) {
         if self.timed.len() == TIMED_CAPACITY {
             self.timed.pop_front();
+            self.timed_lost = true;
         }
         self.timed.push_back((id, edit));
     }

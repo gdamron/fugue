@@ -10,7 +10,7 @@ use crate::control_request::RequestId;
 use crate::invention::orchestration::RuntimeSnapshot;
 use crate::invention::publish::timed::EditTime;
 use crate::invention::publish::{CancelCause, EditState, Touched};
-use crate::{ControlValue, ControlWriteIntent};
+use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 /// Blocks before a timed edit at [`LANDING`] has landed.
 pub(super) const BLOCKS: usize = 6;
@@ -336,4 +336,19 @@ fn a_landing_sample_after_adoption_is_not_announced_again() {
     assert!(ledger.take_changes().is_empty(), "announced once");
     let read = ledger.status(id).unwrap();
     assert_eq!((read.state, read.sample), (EditState::Adopted, Some(4_096)));
+}
+
+/// A batch is checked whole against the modules playing: one an edit has
+/// just removed is refused before any of the batch is written, though the
+/// edit is not yet adopted.
+#[test]
+fn a_batch_naming_a_module_an_edit_just_removed_is_refused() {
+    let mut rig = Rig::new(BASE);
+    queue(&rig, true, None);
+    rig.render(BLOCKS);
+    let write = |module: &str| ControlWrite::new(module, "frequency", ControlValue::Number(330.0));
+    let door = front_door(&rig);
+    let refused = door.check_writes(&[write("osc1"), write("osc2")]);
+    assert!(refused.unwrap_err().message.contains("osc2"));
+    assert!(door.check_writes(&[write("osc1")]).is_ok());
 }
