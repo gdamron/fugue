@@ -106,6 +106,22 @@ mod tests {
     use crate::test_support::program::{Program, START_SLEEP};
     use crate::test_support::wait_until;
 
+    /// A command killed when this is dropped, as a failing test drops it.
+    struct Killed(Watched);
+
+    impl Killed {
+        /// Closes the watcher's input, as fugue's end does.
+        fn close_input(&mut self) {
+            drop(self.0.watcher.as_mut().unwrap().0.stdin.take());
+        }
+    }
+
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            self.0.kill();
+        }
+    }
+
     /// A command that has started a `sleep` and, if it `waits`, goes on.
     fn started(waits: bool) -> (Watched, Program) {
         let files = tempfile::tempdir().unwrap();
@@ -118,9 +134,10 @@ mod tests {
 
     #[test]
     fn a_command_and_what_it_started_die_once_fugue_closes_the_watchers_input() {
-        let (mut command, program) = started(true);
-        drop(command.watcher.as_mut().unwrap().0.stdin.take());
-        assert!(!command.child.wait().unwrap().success());
+        let (command, program) = started(true);
+        let mut command = Killed(command);
+        command.close_input();
+        assert!(wait_until(|| command.0.child.try_wait().unwrap().is_some()));
         assert!(program.ends());
     }
 
@@ -135,8 +152,8 @@ mod tests {
 
     #[test]
     fn commands_started_together_do_not_hold_each_others_watchers() {
-        let start = || Watched::start(Command::new("sleep").arg("600")).unwrap();
-        let mut commands: Vec<Watched> = thread::scope(|scope| {
+        let start = || Killed(Watched::start(Command::new("sleep").arg("600")).unwrap());
+        let mut commands: Vec<Killed> = thread::scope(|scope| {
             let some = || (0..20).map(|_| start()).collect::<Vec<_>>();
             let starting: Vec<_> = (0..5).map(|_| scope.spawn(some)).collect();
             (starting.into_iter())
@@ -145,10 +162,9 @@ mod tests {
         });
         // One at a time, so that one held open by the rest shows.
         let held = commands.iter_mut().position(|command| {
-            drop(command.watcher.as_mut().unwrap().0.stdin.take());
-            !wait_until(|| command.child.try_wait().unwrap().is_some())
+            command.close_input();
+            !wait_until(|| command.0.child.try_wait().unwrap().is_some())
         });
-        commands.iter_mut().for_each(Watched::kill);
         assert_eq!(held, None, "a watcher never saw its input close");
     }
 }

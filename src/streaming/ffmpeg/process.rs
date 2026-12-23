@@ -318,14 +318,15 @@ mod tests {
 
         #[test]
         fn what_a_command_that_never_opens_its_inputs_says_is_all_kept() {
+            // Says more than its reader has read by the time it is killed.
             let mut child = Command::new("sh");
-            child.args(["-c", "echo no such codec >&2; exec sleep 3600"]);
+            child.args(["-c", "exec yes no such codec >&2"]);
             let child = child.stderr(Stdio::piped()).spawn().unwrap();
             let shared = FfmpegStreamBackend::new(fake_config(8), false).unwrap();
             let (audio, _) = listen("audio").unwrap();
             let (video, _) = listen("video").unwrap();
             let limits = Limits {
-                connect: Duration::ZERO,
+                connect: Duration::from_millis(50),
                 exit: NEVER,
             };
             assert!(open_session(shared.clone(), child, [&audio, &video], limits).is_err());
