@@ -2,6 +2,7 @@
 
 use crate::control_request::Writer;
 use crate::factory::{ModuleBuildResult, ModuleFactory};
+use crate::invention::load_warnings;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,6 +84,22 @@ impl ModuleRegistry {
     /// undeclared keys are refused before it is built, since a live sink
     /// build may open a file or a stream.
     pub fn build(
+        &self,
+        type_id: &str,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        let build = || self.build_reporting(type_id, sample_rate, config);
+        match self.builds_live() {
+            true => build(),
+            // Thrown away: the build that plays reports what it set aside.
+            false => load_warnings::collected(build).0,
+        }
+    }
+
+    /// [`Self::build`], but one that is thrown away also reports what it set
+    /// aside (see [`load_warnings`]).
+    pub(crate) fn build_reporting(
         &self,
         type_id: &str,
         sample_rate: u32,

@@ -106,7 +106,7 @@ struct Observed {
 fn observe(registry: &ModuleRegistry, type_id: &str, config: &Value) -> Result<Observed, String> {
     let mut built = registry
         .for_validation()
-        .build(type_id, 48_000, config)
+        .build_reporting(type_id, 48_000, config)
         .map_err(|error| error.to_string())?;
     let controls = built
         .control_surface
@@ -311,6 +311,31 @@ fn the_harness_catches_a_factory_that_reads_numbers_its_own_way() {
             .any(|miss| miss.starts_with("legacy_probe.hz: 3.5 gave Ok")),
         "{misses:#?}"
     );
+}
+
+#[test]
+fn only_the_build_that_plays_reports_a_value_it_set_aside() {
+    let document = json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "out", "type": "dac", "config": { "soft_clip": "no" } }],
+        "connections": [],
+    });
+    let live = ModuleRegistry::default();
+    for (registry, said) in [
+        (live.for_validation(), 0),
+        (live.for_inspection(), 0),
+        (live, 1),
+    ] {
+        let config = &document["modules"][0]["config"];
+        let (built, warnings) = collected(|| registry.build("dac", 48_000, config));
+        built.unwrap();
+        assert_eq!(warnings.len(), said, "{warnings:?}");
+
+        let piece = crate::Invention::from_json(&document.to_string()).unwrap();
+        let builder = crate::InventionBuilder::with_registry(48_000, registry);
+        let (runtime, _) = builder.build(piece).unwrap();
+        assert_eq!(runtime.load_warnings().len(), said);
+    }
 }
 
 /// A piece saved with a value its module ignored still loads and says so; one
