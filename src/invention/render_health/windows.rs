@@ -60,9 +60,11 @@ impl TimeWindows {
 
     /// Counts a render of `frames` frames that took `ms` milliseconds. A
     /// render that straddles windows is shared between them by frames.
+    /// A negative `ms`, from a clock that stepped back, counts as none.
     /// Returns whether a window closed.
     pub(crate) fn add(&mut self, frames: u64, ms: f64) -> bool {
-        let (mut left, mut ms_left, mut closed) = (frames, ms.max(0.0), false);
+        let ms = ms.max(0.0);
+        let (mut left, mut ms_left, mut closed) = (frames, ms, false);
         while left > 0 {
             let take = left.min(self.window - self.frames);
             let part = if take == left {
@@ -146,5 +148,18 @@ mod tests {
         // The other 750 frames and 600 ms open the next window.
         assert!(windows.add(250, 0.0));
         assert!((windows.share().unwrap() - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_adds_no_time_to_either_window() {
+        let mut windows = TimeWindows::new(1000);
+        assert!(!windows.add(750, 600.0));
+        // The straddling render reads as negative: neither window may lose
+        // time already spent, nor gain time that never was.
+        assert!(windows.add(1000, -800.0));
+        assert!((windows.share().unwrap() - 0.6).abs() < 1e-9);
+        assert!(!windows.short());
+        assert!(windows.add(250, 0.0));
+        assert_eq!(windows.share(), Some(0.0));
     }
 }
