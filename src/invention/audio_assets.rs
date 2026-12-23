@@ -331,6 +331,8 @@ mod non_wasm {
             let (Some(path), Some(lockfile)) = (self.path, self.lockfile) else {
                 return Ok(());
             };
+            // Through a link, so the file it names is the one replaced.
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
             StagedFile::new(&path, &lockfile.to_bytes()?)
                 .and_then(StagedFile::place)
                 .map_err(|err| format!("failed to write {}: {}", path.display(), err))?;

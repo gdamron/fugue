@@ -267,3 +267,25 @@ fn zone_refs_resolve_and_record_lockfile() {
         assert_eq!(lock.packages["fugue.keys.grand"].version, "1.0.0");
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn a_lockfile_reached_by_a_link_is_written_where_it_lies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let packs = tmp.path().join("packs");
+    install_pack(&packs, "fugue.drums.808", "1.2.0", &["kick.wav"]);
+    let kept = tmp.path().join("kept.lock");
+    fs::write(&kept, Lockfile::default().to_bytes().unwrap()).unwrap();
+    let song = tmp.path().join("song");
+    fs::create_dir_all(&song).unwrap();
+    let link = song.join(LOCKFILE_NAME);
+    std::os::unix::fs::symlink(&kept, &link).unwrap();
+    with_packs_dir(&packs, || {
+        let asset = serde_json::json!("fugue.drums.808@1.2.0:kick.wav");
+        let mut invention = invention_with_asset(&song, asset);
+        resolve_audio_assets(&mut invention, &Declarations::of(&Default::default(), None)).unwrap();
+    });
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let lock = Lockfile::read(&kept).unwrap();
+    assert!(lock.packages.contains_key("fugue.drums.808"));
+}
