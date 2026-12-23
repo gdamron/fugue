@@ -120,7 +120,7 @@ fn a_sink_removed_live_is_dropped_promptly_off_the_audio_thread() {
     // reclaimer can free the probe.
     running.remove_module("probe").unwrap();
     audio.render(1);
-    let drops = probes.wait_for_drops(1, Duration::from_secs(2));
+    let drops = probes.wait_for_drops(1, crate::test_support::WAIT_TIMEOUT);
     assert_eq!(drops.len(), 1, "the removed sink was not dropped");
     assert_ne!(drops[0], thread::current().id());
 }

@@ -481,11 +481,7 @@ fn an_authored_write_is_recorded_once_it_applies() {
     let mut rig = Rig::new(BASE);
     let before = recorded_document(&rig, "osc2");
     write(&rig, "osc2", "frequency", 660.0, ControlWriteIntent::Author);
-    let state = rig.live.state.lock().unwrap();
-    let document = state.document.as_ref().unwrap();
-    let spec = document.modules.iter().find(|spec| spec.id == "osc2");
-    assert_eq!(spec.unwrap().config["frequency"], before, "not yet applied");
-    drop(state);
+    assert_eq!(recorded_document(&rig, "osc2"), before, "not yet applied");
     rig.render(1);
     assert_eq!(recorded_document(&rig, "osc2"), 660.0);
 }
@@ -507,15 +503,21 @@ fn authored_writers_take_turns_from_write_to_record() {
     let turn = rig.live.authoring();
     let door = front_door(&rig);
     let (arrived, at_turn) = std::sync::mpsc::channel();
+    let (finished, finishing) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         on_turn(move || arrived.send(()).unwrap());
         let value = ControlValue::Number(660.0);
-        door.set_control_with_intent("osc2", "frequency", value, ControlWriteIntent::Author)
+        let written =
+            door.set_control_with_intent("osc2", "frequency", value, ControlWriteIntent::Author);
+        finished.send(written).unwrap();
     });
     at_turn.recv().expect("the writer takes a turn");
-    assert!(rig.live.pending_requests().is_empty(), "and waits for it");
+    let early = finishing.recv_timeout(Duration::from_millis(50));
+    assert!(early.is_err(), "wrote while another held its turn");
+    assert!(rig.live.pending_requests().is_empty(), "and made no write");
     drop(turn);
-    writer.join().unwrap().unwrap();
+    finishing.recv().unwrap().unwrap();
+    writer.join().unwrap();
     assert_eq!(rig.live.pending_requests().len(), 1);
     rig.render(1);
     assert_eq!(recorded(&rig, "osc2", "frequency"), (660.0, 660.0));

@@ -247,5 +247,5 @@ fn a_block_that_reads_the_agent_strings_is_caught() {
     add_locking(&mut rig, LockingFactory(Arc::new(each_block)));
 
     assert!(block_while_held(&mut rig, || ()).is_ok());
-    assert!(block_while_held(&mut rig, || agent.hold_state_lock()).is_err());
+    assert!(waits_for(&mut rig, || agent.hold_state_lock()));
 }

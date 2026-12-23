@@ -364,11 +364,7 @@ fn the_reclaimer_thread_adopts_a_landed_edit_on_its_own() {
 
     // Nothing takes the publisher: the reclaimer's cadence adopts it.
     let recorded = || rig.live.state.lock().unwrap().document.is_none();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !recorded() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(recorded(), "adopted within a few reclaim intervals");
+    assert!(crate::test_support::wait_until(recorded), "never adopted");
     assert!(!rig.live.state.lock().unwrap().modules.contains_key("dial"));
     assert!(!rig.live.publisher().lock().unwrap().timed_waiting());
     assert!(matches!(

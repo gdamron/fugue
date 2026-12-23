@@ -577,7 +577,7 @@ fn a_started_reclaimer_frees_removed_modules_off_the_audio_thread() {
     assert!(probes.wait_for_drops(1, Duration::ZERO).is_empty());
 
     rig.live.start_reclaimer().expect("a reclaimer thread");
-    let drops = probes.wait_for_drops(1, Duration::from_secs(2));
+    let drops = probes.wait_for_drops(1, crate::test_support::WAIT_TIMEOUT);
     assert_eq!(drops.len(), 1, "the removed probe was not freed");
     assert_ne!(drops[0], std::thread::current().id());
 }

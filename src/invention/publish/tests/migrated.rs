@@ -91,6 +91,8 @@ pub(super) fn while_held<G, T>(
     let (held, holding) = mpsc::channel();
     let (done, finished) = mpsc::channel::<()>();
     thread::scope(|scope| {
+        // Moved in, so a `render` that panics releases the locks at once.
+        let done = done;
         let released = &released;
         scope.spawn(move || {
             let graph_locks = (
