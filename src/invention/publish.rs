@@ -43,13 +43,10 @@ mod build;
 mod change;
 mod commit;
 mod contested;
-mod count_only;
-mod held;
 mod mirrors;
 mod offline_chain;
 mod offline_timed;
 mod pending;
-mod policy;
 mod publisher;
 mod rebind;
 mod reclaim;
@@ -69,6 +66,7 @@ mod watch;
 pub(crate) use announce::Progress;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use authored::APPLY_WAIT;
+pub(crate) use build::count_only_swap;
 #[cfg(test)]
 pub(crate) use change::MirrorModule;
 pub(crate) use change::{
@@ -76,7 +74,6 @@ pub(crate) use change::{
     SurfaceMap, TopologyMirror,
 };
 pub(crate) use contested::Contested;
-pub(crate) use count_only::count_only_swap;
 pub(crate) use mirrors::{Committed, Mirrors};
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
@@ -239,7 +236,7 @@ impl LiveGraph {
     /// its file, say) is dropped promptly rather than at the next change.
     /// The same cadence adopts a timed edit once it lands (see `timed`), and
     /// queues the note offs the request channel holds for want of room
-    /// (see `held`).
+    /// (see `reclaim::HeldFlush`).
     /// The thread ends once every clone of this graph is gone.
     ///
     /// # Errors
