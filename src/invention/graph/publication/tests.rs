@@ -1,7 +1,8 @@
 //! The audio thread's side of a publication, driven with hand-built
 //! publications: no publisher involved.
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use super::*;
 use crate::alloc_counter::allocator_events;
@@ -10,7 +11,7 @@ use crate::invention::graph::compile::compile_topology;
 use crate::invention::graph::{link_requests, MasterObservers};
 use crate::modules::AudioDiagnostics;
 use crate::payload::Payload;
-use crate::spsc::Ring;
+use crate::spsc::{Consumer, Producer, Ring};
 use crate::ModuleRegistry;
 
 mod landing;
