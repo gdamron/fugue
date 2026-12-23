@@ -1,11 +1,9 @@
 //! The programs and services that answer an agent's requests.
 
-use std::convert::Infallible;
-use std::sync::mpsc::Receiver;
-
 use serde_json::{json, Value};
 
 use super::controls::{string_config, whole};
+use crate::module_workers::Stopped;
 
 mod command;
 
@@ -33,12 +31,13 @@ struct LocalHarness {
 /// `local_command` reads config-defined commands over stdin/stdout,
 /// `local:*` uses named local harness presets such as `local:claude` or
 /// `local:codex`, and provider backends use API keys from the environment.
-/// A local command is killed once `stopped` disconnects.
+/// Once `stopped` is set, a local command is killed and a provider's reply is
+/// no longer waited for.
 pub(super) fn call_backend(
     backend: &str,
     config: &Value,
     packet: &Value,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<BackendResult, String> {
     if backend.starts_with("test:") {
         let text = match config.get("test_response") {
@@ -55,12 +54,14 @@ pub(super) fn call_backend(
         });
     }
 
+    if let Some(harness) = backend.strip_prefix("local:") {
+        return call_local_harness_backend(harness, config, packet, stopped);
+    }
     match backend {
         "local_command" => call_local_command(config, packet, stopped),
-        backend if backend.starts_with("local:") => {
-            call_local_harness_backend(backend, config, packet, stopped)
+        "openai" | "anthropic" | "provider_api" => {
+            call_provider_api(backend, config, packet, stopped)
         }
-        "openai" | "anthropic" | "provider_api" => call_provider_api(backend, config, packet),
         other => Err(format!("unknown agent backend '{}'", other)),
     }
 }
@@ -77,7 +78,7 @@ pub(super) fn stubbed_backend(backend: &str) -> Result<BackendResult, String> {
 fn call_local_command(
     config: &Value,
     packet: &Value,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<BackendResult, String> {
     let command = config
         .get("command")
@@ -97,15 +98,14 @@ fn call_local_command(
 }
 
 fn call_local_harness_backend(
-    backend: &str,
+    harness_name: &str,
     config: &Value,
     packet: &Value,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<BackendResult, String> {
-    let harness_name = backend.trim_start_matches("local:");
     if harness_name == "auto" {
         for harness in local_harnesses().iter().copied() {
-            if command_available(harness.command, stopped) {
+            if command_available(harness.command, stopped)? {
                 eprintln!("[agent] auto-selected harness '{}'", harness.name);
                 return call_local_harness(harness, config, packet, stopped);
             }
@@ -130,7 +130,7 @@ fn call_local_harness_backend(
         .copied()
         .find(|harness| harness.name == harness_name)
         .ok_or_else(|| format!("unknown local agent harness '{}'", harness_name))?;
-    if !command_available(harness.command, stopped) {
+    if !command_available(harness.command, stopped)? {
         return Err(format!(
             "local agent harness '{}' is not available (missing command '{}')",
             harness.name, harness.command
@@ -143,7 +143,7 @@ fn call_local_harness(
     harness: LocalHarness,
     config: &Value,
     packet: &Value,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<BackendResult, String> {
     let args = (harness.build_args)(packet, config);
     Ok(BackendResult {
@@ -203,6 +203,7 @@ fn call_provider_api(
     backend: &str,
     config: &Value,
     packet: &Value,
+    stopped: &Stopped,
 ) -> Result<BackendResult, String> {
     let provider = if backend == "provider_api" {
         config
@@ -213,13 +214,13 @@ fn call_provider_api(
         backend
     };
     match provider {
-        "openai" => call_openai(config, packet),
-        "anthropic" => call_anthropic(config, packet),
+        "openai" => call_openai(config, packet, stopped),
+        "anthropic" => call_anthropic(config, packet, stopped),
         other => Err(format!("unknown provider_api provider '{}'", other)),
     }
 }
 
-fn call_openai(config: &Value, packet: &Value) -> Result<BackendResult, String> {
+fn call_openai(config: &Value, packet: &Value, stopped: &Stopped) -> Result<BackendResult, String> {
     let key =
         std::env::var("OPENAI_API_KEY").map_err(|_| "OPENAI_API_KEY is not set".to_string())?;
     let body = openai_request(config, packet);
@@ -228,6 +229,7 @@ fn call_openai(config: &Value, packet: &Value) -> Result<BackendResult, String> 
         "https://api.openai.com/v1/responses",
         &[("authorization", &format!("Bearer {}", key))],
         &body,
+        stopped,
     )?;
     Ok(BackendResult {
         text: openai_answer(&response).ok_or("OpenAI response did not include output text")?,
@@ -260,7 +262,11 @@ fn openai_answer(response: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.concat())
 }
 
-fn call_anthropic(config: &Value, packet: &Value) -> Result<BackendResult, String> {
+fn call_anthropic(
+    config: &Value,
+    packet: &Value,
+    stopped: &Stopped,
+) -> Result<BackendResult, String> {
     let key = std::env::var("ANTHROPIC_API_KEY")
         .map_err(|_| "ANTHROPIC_API_KEY is not set".to_string())?;
     let body = anthropic_request(config, packet);
@@ -269,6 +275,7 @@ fn call_anthropic(config: &Value, packet: &Value) -> Result<BackendResult, Strin
         "https://api.anthropic.com/v1/messages",
         &[("x-api-key", &key), ("anthropic-version", "2023-06-01")],
         &body,
+        stopped,
     )?;
     Ok(BackendResult {
         text: anthropic_answer(&response)
@@ -296,16 +303,27 @@ fn anthropic_answer(response: &Value) -> Option<String> {
 
 /// Posts `body` to `provider`'s `url`, and reads its answer as JSON.
 fn post_json(
-    provider: &str,
+    provider: &'static str,
     url: &str,
-    headers: &[(&str, &str)],
+    headers: &[(&'static str, &str)],
     body: &Value,
+    stopped: &Stopped,
 ) -> Result<Value, String> {
+    let (url, body) = (url.to_string(), body.to_string());
     let headers = [headers, &[("content-type", "application/json")]].concat();
-    let mut response = crate::http::post(url, &headers, &body.to_string())
-        .map_err(|err| format!("{provider} request failed: {err}"))?;
-    let text = crate::http::read_text(response.body_mut())
-        .map_err(|err| format!("{provider} response was not text: {err}"))?;
+    let headers: Vec<_> = (headers.into_iter())
+        .map(|(name, value)| (name, value.to_string()))
+        .collect();
+    let answer = stopped.or_result(move || {
+        let headers: Vec<_> = (headers.iter())
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let mut response = crate::http::post(&url, &headers, &body)
+            .map_err(|err| format!("{provider} request failed: {err}"))?;
+        crate::http::read_text(response.body_mut())
+            .map_err(|err| format!("{provider} response was not text: {err}"))
+    });
+    let text = answer.ok_or_else(|| format!("{provider} request was stopped"))??;
     serde_json::from_str(&text).map_err(|err| format!("{provider} response was not JSON: {err}"))
 }
 
@@ -322,9 +340,12 @@ fn format_prompt_packet(packet: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
     use std::sync::mpsc;
+    use std::thread;
 
     use super::*;
+    use crate::test_support::WAIT_TIMEOUT;
 
     fn packet() -> Value {
         json!({ "system": "s", "task": "t" })
@@ -397,13 +418,38 @@ mod tests {
 
     #[test]
     fn a_local_commands_args_must_be_an_array_of_text() {
-        let (_running, stopped) = mpsc::channel();
         for args in [json!("-n"), json!(["-n", 1]), json!({})] {
             let config = json!({ "command": "fugue-no-such-command", "args": args });
             assert_eq!(
-                call_backend("local_command", &config, &packet(), &stopped).unwrap_err(),
+                call_backend("local_command", &config, &packet(), &Stopped::default()).unwrap_err(),
                 "local_command backend expects config.args to be an array of text"
             );
         }
+    }
+
+    #[test]
+    fn a_stopped_agent_looks_for_no_harness() {
+        let stopped = Stopped::default();
+        stopped.set();
+        for backend in ["local:auto", "local:claude"] {
+            let refusal = call_backend(backend, &json!({}), &packet(), &stopped).unwrap_err();
+            assert_eq!(refusal, "claude was stopped", "{backend}");
+        }
+    }
+
+    #[test]
+    fn a_provider_that_never_replies_holds_up_no_stop() {
+        let service = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", service.local_addr().unwrap());
+        let stopped = Stopped::default();
+        let stop = stopped.clone();
+        let (answering, answer) = mpsc::channel();
+        thread::spawn(move || answering.send(post_json("Test", &url, &[], &json!({}), &stopped)));
+        let _asked = service.accept().unwrap();
+        stop.set();
+        assert_eq!(
+            answer.recv_timeout(WAIT_TIMEOUT),
+            Ok(Err("Test request was stopped".to_string()))
+        );
     }
 }

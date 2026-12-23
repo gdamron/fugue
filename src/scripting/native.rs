@@ -7,7 +7,7 @@ use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, Source};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
-use crate::module_workers::ModuleWorkers;
+use crate::module_workers::{ModuleWorkers, Stopped};
 use crate::ControlValue;
 
 mod graph_api;
@@ -41,7 +41,8 @@ struct Reset;
 ///
 /// Hosts start with the invention or as a `code` module is added, and end
 /// with either, so no script runs on the audio thread. Control threads only:
-/// stopping a host waits for its script to return.
+/// stopping a host waits for its script to return, though not for a reply it
+/// is fetching.
 #[derive(Default)]
 pub struct ScriptManager {
     hosts: ModuleWorkers<Reset>,
@@ -61,8 +62,8 @@ impl ScriptManager {
             return;
         }
         let RuntimeModuleInfo { id, config, .. } = module;
-        self.hosts.start(id.clone(), move |commands| {
-            run_host(id, config, controller, commands);
+        self.hosts.start(id.clone(), move |commands, stopped| {
+            run_host(id, config, controller, commands, stopped);
         });
     }
 
@@ -95,13 +96,17 @@ fn run_host(
     config: serde_json::Value,
     controller: RuntimeController,
     commands: Receiver<Reset>,
+    stopped: Stopped,
 ) {
     set_status(&controller, &module_id, "starting");
     clear_error(&controller, &module_id);
 
     let mut context = Context::default();
-    if let Err(err) = start_script(&module_id, &config, &controller, &mut context) {
-        set_error(&controller, &module_id, &err);
+    if let Err(err) = start_script(&module_id, &config, &controller, &stopped, &mut context) {
+        match stopped.is_set() {
+            true => set_status(&controller, &module_id, "stopped"),
+            false => set_error(&controller, &module_id, &err),
+        }
         return;
     }
     set_status(&controller, &module_id, "running");
@@ -134,8 +139,9 @@ fn run_host(
                 return;
             }
         };
-        if let Err(err) = call_hook(hook, &mut context) {
-            set_error(&controller, &module_id, &err);
+        match call_hook(hook, &mut context) {
+            Err(err) if !stopped.is_set() => set_error(&controller, &module_id, &err),
+            _ => {}
         }
     }
 }
@@ -146,9 +152,10 @@ fn start_script(
     module_id: &str,
     config: &serde_json::Value,
     controller: &RuntimeController,
+    stopped: &Stopped,
     context: &mut Context,
 ) -> Result<(), String> {
-    install_api(module_id, controller, context)?;
+    install_api(module_id, controller, stopped, context)?;
 
     let text = |key: &str| config.get(key).and_then(|value| value.as_str());
     let script = text("script").unwrap_or_default();

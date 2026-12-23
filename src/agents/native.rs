@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
-use crate::module_workers::ModuleWorkers;
+use crate::module_workers::{ModuleWorkers, Stopped};
 use crate::modules::AgentControls;
 use crate::ControlValue;
 
@@ -20,10 +20,7 @@ mod response;
 
 use backends::{call_backend, stubbed_backend};
 use context::{build_request_packet, history_limits, trim_history};
-use controls::{
-    agent_controls, get_bool, get_number, get_string, now_ms, set_string, set_telemetry,
-    string_config,
-};
+use controls::{agent_controls, get_bool, get_number, get_string, now_ms, set_string};
 use response::{apply_response, parse_json_response, validate_response};
 
 /// Manages one background worker per running `agent` module.
@@ -70,9 +67,12 @@ impl AgentManager {
         }
 
         let RuntimeModuleInfo { id, config, .. } = module;
+        let Some(controls) = agent_controls(&controller, &id) else {
+            return;
+        };
         let stubbed = self.stubbed.load(Ordering::Relaxed);
-        self.hosts.start(id.clone(), move |stopped| {
-            run_host(id, config, controller, stopped, stubbed)
+        self.hosts.start(id.clone(), move |commands, stopped| {
+            run_host(id, controls, config, controller, commands, stopped, stubbed)
         });
     }
 
@@ -93,62 +93,54 @@ impl AgentManager {
     }
 }
 
-/// Serves one `agent` module's trigger and reset edges until `stopped`
+/// Serves one `agent` module's trigger and reset edges until `commands`
 /// disconnects.
+///
+/// It reads and writes the `controls` of the module it was started for, never
+/// those now under its id: a module that replaces it has a worker of its own,
+/// and a request answered as the two change places is the old module's.
 fn run_host(
     module_id: String,
+    controls: AgentControls,
     config: Value,
     controller: RuntimeController,
-    stopped: Receiver<Infallible>,
+    commands: Receiver<Infallible>,
+    stopped: Stopped,
     stubbed: bool,
 ) {
-    set_string(&controller, &module_id, "status", "idle");
-    set_string(&controller, &module_id, "last_error", "");
+    let controls = &controls;
+    set_string(controls, "status", "idle");
+    set_string(controls, "last_error", "");
 
-    // The module instance this worker serves: the one running as it
-    // starts. A module that replaces it gets its own worker (see
-    // `AgentManager::start_module`), so this one leaves it alone, and
-    // never spends the replacement's edges on its own cooldown. Edges are
-    // claimed from the module, which counts them from zero, so one that
-    // lands before this worker first looks (a trigger written as the agent
-    // starts) is still served.
-    let mut serving = agent_controls(&controller, &module_id);
     let mut last_request_at: Option<Instant> = None;
     let mut history: Vec<Value> = Vec::new();
 
     loop {
-        let waited = stopped.recv_timeout(Duration::from_millis(25));
+        let waited = commands.recv_timeout(Duration::from_millis(25));
         if waited == Err(RecvTimeoutError::Disconnected) {
-            set_string(&controller, &module_id, "status", "stopped");
+            set_string(controls, "status", "stopped");
             return;
         }
 
-        let Some(current) = agent_controls(&controller, &module_id) else {
-            continue;
-        };
-        if !serving
-            .get_or_insert_with(|| current.clone())
-            .same_instance(&current)
-        {
-            continue;
-        }
-        if current.claim_reset() {
+        if controls.claim_reset() {
             history.clear();
-            set_string(&controller, &module_id, "history", "[]");
-            set_string(&controller, &module_id, "last_error", "");
-            set_string(&controller, &module_id, "last_apply_error", "");
-            set_string(&controller, &module_id, "status", "idle");
+            set_string(controls, "history", "[]");
+            set_string(controls, "last_error", "");
+            set_string(controls, "last_apply_error", "");
+            set_string(controls, "status", "idle");
         }
 
-        if !get_bool(&controller, &module_id, "enabled") {
+        // A trigger that lands while the agent is disabled is left unclaimed,
+        // so enabling the agent answers it.
+        if !get_bool(controls, "enabled") {
             continue;
         }
 
-        if !current.claim_trigger() {
+        if !controls.claim_trigger() {
             continue;
         }
 
-        let cooldown = get_number(&controller, &module_id, "cooldown").max(0.0);
+        let cooldown = get_number(controls, "cooldown").max(0.0);
         let cooldown = Duration::try_from_secs_f32(cooldown).unwrap_or(Duration::MAX);
         if let Some(last) = last_request_at {
             if last.elapsed() < cooldown {
@@ -157,18 +149,22 @@ fn run_host(
         }
         last_request_at = Some(Instant::now());
 
-        let config = with_definition_model(&config, &current);
+        let config = with_definition_model(&config, controls);
         if let Err(error) = service_request(
             &module_id,
+            controls,
             &config,
             &controller,
             &mut history,
             stubbed,
             &stopped,
         ) {
+            if stopped.is_set() {
+                continue;
+            }
             eprintln!("[agent:{}] error: {}", module_id, error);
-            set_string(&controller, &module_id, "status", "error");
-            set_string(&controller, &module_id, "last_error", &error);
+            set_string(controls, "status", "error");
+            set_string(controls, "last_error", &error);
         }
     }
 }
@@ -205,30 +201,29 @@ fn with_definition_model<'a>(
 /// than panicking the runtime.
 fn service_request(
     module_id: &str,
+    controls: &AgentControls,
     config: &Value,
     controller: &RuntimeController,
     history: &mut Vec<Value>,
     stubbed: bool,
-    stopped: &Receiver<Infallible>,
+    stopped: &Stopped,
 ) -> Result<(), String> {
-    set_string(controller, module_id, "status", "building_context");
-    set_string(controller, module_id, "last_error", "");
-    set_string(controller, module_id, "last_apply_error", "");
+    set_string(controls, "status", "building_context");
+    set_string(controls, "last_error", "");
+    set_string(controls, "last_apply_error", "");
 
-    let packet = build_request_packet(module_id, config, controller, history)?;
+    let packet = build_request_packet(module_id, controls, config, controller, history)?;
 
-    set_string(controller, module_id, "status", "requesting");
-    let backend = get_string(controller, module_id, "backend")
-        .or_else(|| string_config(config, "backend"))
-        .unwrap_or_else(|| "local:auto".to_string());
+    set_string(controls, "status", "requesting");
+    let backend = get_string(controls, "backend");
     eprintln!("[agent:{}] requesting via backend '{}'", module_id, backend);
     let result = match stubbed {
         true => stubbed_backend(&backend)?,
         false => call_backend(&backend, config, &packet, stopped)?,
     };
 
-    set_string(controller, module_id, "status", "parsing");
-    set_string(controller, module_id, "last_response", &result.text);
+    set_string(controls, "status", "parsing");
+    set_string(controls, "last_response", &result.text);
 
     let response_config = config.get("response").unwrap_or(&Value::Null);
     let format = response_config
@@ -247,10 +242,10 @@ fn service_request(
     if let Some(parsed) = &parsed {
         validate_response(response_config, parsed)?;
         let shown = parsed.to_string();
-        set_string(controller, module_id, "last_parsed_response", &shown);
-        apply_response(module_id, config, controller, parsed)?;
+        set_string(controls, "last_parsed_response", &shown);
+        apply_response(controls, config, controller, parsed)?;
     } else {
-        set_string(controller, module_id, "last_parsed_response", "");
+        set_string(controls, "last_parsed_response", "");
     }
 
     let entry = json!({
@@ -265,21 +260,15 @@ fn service_request(
     });
     history.push(entry);
     trim_history(history, &history_limits(config));
-    set_string(
-        controller,
-        module_id,
-        "history",
-        &Value::Array(history.clone()).to_string(),
-    );
+    let shown = Value::Array(history.clone()).to_string();
+    set_string(controls, "history", &shown);
 
-    let count = get_number(controller, module_id, "request_count") as u64 + 1;
-    set_telemetry(
-        controller,
-        module_id,
-        "request_count",
-        ControlValue::Number(count as f32),
-    );
+    let count = get_number(controls, "request_count") as u64 + 1;
+    let _ = controls.set_telemetry("request_count", ControlValue::Number(count as f32));
     eprintln!("[agent:{}] request #{} complete", module_id, count);
-    set_string(controller, module_id, "status", "idle");
+    set_string(controls, "status", "idle");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,11 @@
 //! The background threads that serve modules, one for each module id.
 
-use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Mutex;
+use std::collections::hash_map::{Entry, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// One worker thread for each module, reached by `Command`s. A worker stops
 /// when its receiver disconnects.
@@ -13,7 +15,44 @@ pub(crate) struct ModuleWorkers<Command> {
 
 struct Worker<Command> {
     commands: Sender<Command>,
+    stopped: Stopped,
     thread: JoinHandle<()>,
+}
+
+/// Whether a worker has been told to stop, for one busy with something else
+/// than its receiver.
+#[derive(Clone, Default)]
+pub(crate) struct Stopped(Arc<AtomicBool>);
+
+impl Stopped {
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// What `work` returns, or `None` as soon as the worker is stopped: `work`
+    /// is then left to end on its own thread, and its result dropped.
+    pub(crate) fn or_result<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (finished, result) = mpsc::channel();
+        let thread = thread::spawn(move || finished.send(work()));
+        while !self.is_set() {
+            match result.recv_timeout(Duration::from_millis(10)) {
+                Ok(result) => return Some(result),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    let panic = thread.join().expect_err("it sent no result");
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+        None
+    }
 }
 
 impl<Command> Default for ModuleWorkers<Command> {
@@ -30,13 +69,24 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
     pub(crate) fn start(
         &self,
         module_id: String,
-        run: impl FnOnce(Receiver<Command>) + Send + 'static,
+        run: impl FnOnce(Receiver<Command>, Stopped) + Send + 'static,
     ) {
-        self.stop(&module_id);
-        let (commands, received) = mpsc::channel();
-        let thread = thread::spawn(move || run(received));
-        let worker = Worker { commands, thread };
-        self.workers.lock().unwrap().insert(module_id, worker);
+        loop {
+            self.stop(&module_id);
+            // Another start may have taken the place meanwhile.
+            if let Entry::Vacant(place) = self.workers.lock().unwrap().entry(module_id.clone()) {
+                let (commands, received) = mpsc::channel();
+                let stopped = Stopped::default();
+                let told = stopped.clone();
+                let thread = thread::spawn(move || run(received, told));
+                place.insert(Worker {
+                    commands,
+                    stopped,
+                    thread,
+                });
+                return;
+            }
+        }
     }
 
     /// Sends `command` to `module_id`'s worker, if it has one.
@@ -49,7 +99,13 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
     /// Stops `module_id`'s worker, if it has one, and waits for it to end.
     pub(crate) fn stop(&self, module_id: &str) {
         let worker = self.workers.lock().unwrap().remove(module_id);
-        if let Some(Worker { commands, thread }) = worker {
+        if let Some(Worker {
+            commands,
+            stopped,
+            thread,
+        }) = worker
+        {
+            stopped.set();
             drop(commands);
             let _ = thread.join();
         }
@@ -67,5 +123,44 @@ impl<Command: Send + 'static> ModuleWorkers<Command> {
     #[cfg(test)]
     pub(crate) fn running(&self) -> usize {
         self.workers.lock().unwrap().len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::test_support::WAIT_TIMEOUT;
+
+    #[test]
+    fn a_worker_started_while_another_start_waits_ends_before_it_is_replaced() {
+        let workers = ModuleWorkers::<Infallible>::default();
+        let id = || "module".to_string();
+        let (ending, ended) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        workers.start(id(), move |stopped, _| {
+            let _ = stopped.recv();
+            ending.send(()).unwrap();
+            let _ = released.recv();
+        });
+        let (starting, started) = mpsc::channel();
+        let (overlapping, overlap) = mpsc::channel();
+        thread::scope(|scope| {
+            // Waits for the first worker to end.
+            scope.spawn(|| workers.start(id(), move |_, _| starting.send(()).unwrap()));
+            ended.recv_timeout(WAIT_TIMEOUT).unwrap();
+            workers.start(id(), move |stopped, _| {
+                let _ = stopped.recv();
+                // Long enough for a worker running beside this one to say so.
+                let beside = started.recv_timeout(Duration::from_millis(200));
+                overlapping.send(beside.is_ok()).unwrap();
+            });
+            drop(release);
+        });
+        assert_eq!(overlap.recv_timeout(WAIT_TIMEOUT), Ok(false));
+        workers.stop_all();
+        assert_eq!(workers.running(), 0);
     }
 }

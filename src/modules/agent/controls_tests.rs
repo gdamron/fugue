@@ -83,8 +83,6 @@ fn edge_counters_are_internal() {
     assert!(!controls.claim_reset());
     controls.increment_trigger();
     assert!(other.claim_trigger());
-    assert!(controls.same_instance(&other));
-    assert!(!controls.same_instance(&self::controls()));
     for key in ["trigger_count", "reset_count"] {
         assert!(controls.get_control(key).is_err(), "{key}");
         assert!(controls.controls().iter().all(|meta| meta.key != key));

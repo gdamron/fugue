@@ -144,8 +144,8 @@ pub(super) struct Edges {
     pub(super) trigger: EventCounter,
     pub(super) reset: EventCounter,
     /// The counts workers have claimed up to. Control threads only: kept
-    /// with the module, so the worker it starts for and one still serving
-    /// the module it replaced never claim the same edge.
+    /// with the module, so a worker started again for it claims no edge
+    /// twice.
     claimed_trigger: AtomicU32,
     claimed_reset: AtomicU32,
 }
@@ -268,13 +268,6 @@ impl AgentControls {
     #[cfg(test)]
     pub(crate) fn reset_count(&self) -> u32 {
         self.edges.reset.count()
-    }
-
-    /// Whether `other` is a handle on these same controls rather than on a
-    /// replacement module's.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn same_instance(&self, other: &AgentControls) -> bool {
-        Arc::ptr_eq(&self.edges, &other.edges)
     }
 
     /// Claims the `trigger` edges no worker has claimed yet: whether there

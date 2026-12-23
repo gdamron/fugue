@@ -13,12 +13,13 @@ use crate::control_request::Source;
 use crate::invention::declared::WriteOptions;
 use crate::invention::runtime::control_timing::timing_time;
 use crate::invention::RuntimeController;
+use crate::module_workers::Stopped;
 use crate::ControlWriteIntent;
 
 type GraphFn = fn(&RuntimeController, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
-/// The methods of `graph`: name, argument count and body.
-const GRAPH: [(&str, usize, GraphFn); 11] = [
+/// The methods of `graph` but `fetch`: name, argument count and body.
+const GRAPH: [(&str, usize, GraphFn); 10] = [
     ("status", 0, status),
     ("listModules", 0, list_modules),
     ("listConnections", 0, list_connections),
@@ -29,7 +30,6 @@ const GRAPH: [(&str, usize, GraphFn); 11] = [
     ("removeModule", 1, remove_module),
     ("connect", 4, connect),
     ("disconnect", 4, disconnect),
-    ("fetch", 1, fetch),
 ];
 
 /// The methods of `console`, and where each writes.
@@ -41,10 +41,12 @@ const CONSOLE: [(&str, ConsoleSink); 5] = [
     ("debug", ConsoleSink::Stdout),
 ];
 
-/// Installs both objects as globals of `module_id`'s script.
+/// Installs both objects as globals of `module_id`'s script, whose `fetch`
+/// fails once the script is `stopped`.
 pub(super) fn install_api(
     module_id: &str,
     controller: &RuntimeController,
+    stopped: &Stopped,
     context: &mut Context,
 ) -> Result<(), String> {
     let mut graph = ObjectInitializer::new(context);
@@ -53,6 +55,9 @@ pub(super) fn install_api(
         let function = native_fn(move |args, context| call(&controller, args, context));
         graph.function(function, JsString::from(name), args);
     }
+    let stopped = stopped.clone();
+    let fetch = native_fn(move |args, context| fetch(&stopped, args, context));
+    graph.function(fetch, js_string!("fetch"), 1);
     let module_id_js = JsString::from(module_id);
     let graph = graph
         .property(js_string!("moduleId"), module_id_js, Attribute::all())
@@ -213,11 +218,15 @@ fn cable_args(args: &[JsValue], context: &mut Context) -> JsResult<[String; 4]> 
     ])
 }
 
-fn fetch(_: &RuntimeController, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn fetch(stopped: &Stopped, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let url = string_arg(args.first(), context, "url")?;
-    let mut response = crate::http::get(&url).map_err(js_err)?;
-    let status = response.status().as_u16();
-    let text = crate::http::read_text(response.body_mut()).map_err(js_err)?;
+    let answer = stopped.or_result(move || {
+        let mut response = crate::http::get(&url)?;
+        let status = response.status().as_u16();
+        crate::http::read_text(response.body_mut()).map(|text| (status, text))
+    });
+    let (status, text) =
+        (answer.ok_or_else(|| js_err("the script was stopped"))?).map_err(js_err)?;
     let reply = json!({ "ok": status < 400, "status": status, "text": text });
     json_to_js(&reply, context)
 }

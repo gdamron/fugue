@@ -153,10 +153,13 @@ fn null_and_malformed_arguments_are_named() {
             |output, frames| fugue_engine_render_interleaved(engine.0, output, frames) as i32;
         refused(render(null_mut(), 8), "output buffer was null");
         let mut output = [0.0f32; 2];
-        refused(
-            render(output.as_mut_ptr(), usize::MAX),
-            "frame count overflowed",
-        );
+        // The second's bytes, past what a slice may hold, still fit a `usize`.
+        for frames in [usize::MAX, isize::MAX as usize / 8 + 1] {
+            refused(
+                render(output.as_mut_ptr(), frames),
+                "frame count overflowed",
+            );
+        }
     }
 }
 

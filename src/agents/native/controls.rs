@@ -1,4 +1,4 @@
-//! Reads and writes of a running invention's controls and configs.
+//! Reads and writes of an agent's controls, and reads of configs.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,30 +6,23 @@ use serde_json::{json, Value};
 
 use crate::invention::RuntimeController;
 use crate::modules::AgentControls;
-use crate::ControlValue;
+use crate::{ControlSurface, ControlValue};
 
-pub(super) fn get_number(controller: &RuntimeController, module_id: &str, key: &str) -> f32 {
-    match controller.snapshot.get_control(module_id, key) {
+pub(super) fn get_number(controls: &AgentControls, key: &str) -> f32 {
+    match controls.get_control(key) {
         Ok(ControlValue::Number(value)) => value,
         _ => 0.0,
     }
 }
 
-pub(super) fn get_bool(controller: &RuntimeController, module_id: &str, key: &str) -> bool {
-    match controller.snapshot.get_control(module_id, key) {
-        Ok(ControlValue::Bool(value)) => value,
-        _ => false,
-    }
+pub(super) fn get_bool(controls: &AgentControls, key: &str) -> bool {
+    matches!(controls.get_control(key), Ok(ControlValue::Bool(true)))
 }
 
-pub(super) fn get_string(
-    controller: &RuntimeController,
-    module_id: &str,
-    key: &str,
-) -> Option<String> {
-    match controller.snapshot.get_control(module_id, key) {
-        Ok(ControlValue::String(value)) => Some(value),
-        _ => None,
+pub(super) fn get_string(controls: &AgentControls, key: &str) -> String {
+    match controls.get_control(key) {
+        Ok(ControlValue::String(value)) => value,
+        _ => String::new(),
     }
 }
 
@@ -51,24 +44,8 @@ pub(super) fn agent_controls(
 /// which `set_control` refuses: telemetry is read-only to everyone but this
 /// worker. Live activity is not authored configuration, so it never lands in
 /// the retained document either.
-pub(super) fn set_telemetry(
-    controller: &RuntimeController,
-    module_id: &str,
-    key: &str,
-    value: ControlValue,
-) {
-    if let Some(controls) = agent_controls(controller, module_id) {
-        let _ = controls.set_telemetry(key, value);
-    }
-}
-
-pub(super) fn set_string(controller: &RuntimeController, module_id: &str, key: &str, value: &str) {
-    set_telemetry(
-        controller,
-        module_id,
-        key,
-        ControlValue::String(value.to_string()),
-    );
+pub(super) fn set_string(controls: &AgentControls, key: &str, value: &str) {
+    let _ = controls.set_telemetry(key, ControlValue::String(value.to_string()));
 }
 
 pub(super) fn control_value_to_json(value: ControlValue) -> Value {

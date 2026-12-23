@@ -1,15 +1,22 @@
 //! What a script gets from `graph` and `console`, and catches from them.
 
+use std::net::TcpListener;
+use std::sync::mpsc;
+use std::thread;
+
 use boa_engine::{js_string, property::Attribute, Context, Source};
 use serde_json::{json, Value};
 
 use super::install_api;
+use crate::module_workers::Stopped;
 use crate::scripting::native::js_interop::call_hook;
+use crate::test_support::WAIT_TIMEOUT;
 use crate::{ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention};
 
 /// A script's context over a running piece of one oscillator, `osc`.
 struct Script {
     running: RunningInvention,
+    stopped: Stopped,
     context: Context,
 }
 
@@ -27,8 +34,13 @@ impl Script {
         let (runtime, _) = InventionBuilder::new(48_000).build(piece).unwrap();
         let running = (runtime.start_with_backend(NullBackend::new(48_000))).unwrap();
         let mut context = Context::default();
-        install_api("code", &running.controller(), &mut context).unwrap();
-        Self { running, context }
+        let stopped = Stopped::default();
+        install_api("code", &running.controller(), &stopped, &mut context).unwrap();
+        Self {
+            running,
+            stopped,
+            context,
+        }
     }
 
     /// What `code` comes to, or what it throws, as text.
@@ -117,13 +129,31 @@ fn a_call_that_cannot_be_made_throws_its_reason() {
 }
 
 #[test]
+fn a_fetch_that_gets_no_reply_holds_up_no_stop() {
+    let mut script = Script::new();
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fetch = format!("graph.fetch('http://{}')", service.local_addr().unwrap());
+    let stopped = script.stopped.clone();
+    let (ending, ended) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let _asked = service.accept().unwrap();
+        stopped.set();
+        // Hangs up at last, for a fetch that waits on.
+        let _ = ended.recv_timeout(WAIT_TIMEOUT);
+    });
+    let error = script.run(&fetch).unwrap_err();
+    assert!(error.contains("the script was stopped"), "{error}");
+    drop(ending);
+}
+
+#[test]
 fn a_hook_is_the_scripts_result_before_its_global() {
     let mut script = Script::new();
     script
         .run("var called = []; function tick() { called.push('global') }; function reset() { throw 'no' }")
         .unwrap();
     let result =
-        "({ tick() { called.push('returned') }, \"it's\\\\\": () => called.push('quoted') })";
+        r#"({ tick() { called.push('returned') }, "it's\\\n": () => called.push('quoted') })"#;
     let context = &mut script.context;
     assert_eq!(call_hook("tick", context), Ok(true));
     let returned = context.eval(Source::from_bytes(result)).unwrap();
@@ -131,7 +161,7 @@ fn a_hook_is_the_scripts_result_before_its_global() {
         .register_global_property(js_string!("__fugue_result"), returned, Attribute::all())
         .unwrap();
     assert_eq!(call_hook("tick", context), Ok(true));
-    assert_eq!(call_hook("it's\\", context), Ok(true));
+    assert_eq!(call_hook("it's\\\n", context), Ok(true));
     assert_eq!(call_hook("called", context), Ok(false), "not a function");
     assert_eq!(call_hook("absent", context), Ok(false));
     assert!(call_hook("reset", context).unwrap_err().contains("no"));
