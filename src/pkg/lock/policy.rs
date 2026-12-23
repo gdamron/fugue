@@ -13,7 +13,7 @@
 //! for the same reason (see `LiveGraph::graph_policy`).
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::frozen::{govern_here, governing, same_governance, Governance};
+use super::governing::{govern_here, governing, same_governance, Governance};
 
 /// The lock, if any, that governed a build.
 #[derive(Clone, Default)]

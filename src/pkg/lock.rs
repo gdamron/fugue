@@ -522,6 +522,8 @@ pub use fs_ops::{compute_file_hashes, compute_integrity, integrity_files};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod frozen;
+#[cfg(not(target_arch = "wasm32"))]
+mod governing;
 mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod scoped;
@@ -529,11 +531,13 @@ mod scoped;
 pub(crate) use policy::BuildPolicy;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use frozen::{changes_policy, check_bytes};
+pub use frozen::FrozenLock;
 #[cfg(not(target_arch = "wasm32"))]
-pub use frozen::{govern, govern_here, governing, FrozenLock, Governance};
+pub(crate) use governing::{changes_policy, check_bytes};
+#[cfg(not(target_arch = "wasm32"))]
+pub use governing::{govern, govern_here, governing, Governance};
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use frozen::{ungoverned_here, with_governing};
+pub(crate) use governing::{ungoverned_here, with_governing};
 
 #[cfg(test)]
 mod tests {
