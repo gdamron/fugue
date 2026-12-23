@@ -57,18 +57,15 @@ pub struct InventionBuilder {
     /// [`Self::with_seed`]); `None` builds them from entropy, or under the
     /// seed of the build this one is nested in.
     seed: Option<u64>,
+    /// Whether a build that checks the document without playing it keeps
+    /// what its modules set aside (see [`Self::reporting_checks`]).
+    reports_checks: bool,
 }
 
 impl InventionBuilder {
     /// Creates a new invention builder with the default module registry.
     pub fn new(sample_rate: u32) -> Self {
-        Self {
-            sample_rate,
-            registry: ModuleRegistry::default(),
-            registered: Arc::new(Mutex::new(HashSet::new())),
-            loaded: None,
-            seed: None,
-        }
+        Self::with_registry(sample_rate, ModuleRegistry::default())
     }
 
     /// Creates a new invention builder with a custom module registry.
@@ -79,6 +76,7 @@ impl InventionBuilder {
             registered: Arc::new(Mutex::new(HashSet::new())),
             loaded: None,
             seed: None,
+            reports_checks: false,
         }
     }
 
@@ -93,11 +91,9 @@ impl InventionBuilder {
         loaded: Arc<LoadedDevelopments>,
     ) -> Self {
         Self {
-            sample_rate,
-            registry,
             registered,
             loaded: Some(loaded),
-            seed: None,
+            ..Self::with_registry(sample_rate, registry)
         }
     }
 
@@ -118,6 +114,14 @@ impl InventionBuilder {
     /// declarations, recursively) rather than loading them again.
     pub(crate) fn with_loaded(mut self, loaded: Arc<LoadedDevelopments>) -> Self {
         self.loaded = Some(loaded);
+        self
+    }
+
+    /// Keeps, on the runtime a check builds, what the document's modules set
+    /// aside, as on one built to play: for a check whose modules are not all
+    /// built again.
+    pub(crate) fn reporting_checks(mut self) -> Self {
+        self.reports_checks = true;
         self
     }
 
@@ -351,14 +355,22 @@ impl InventionBuilder {
         let mut control_surfaces = IndexMap::new();
         let mut all_handles: HashMap<String, Arc<dyn Any + Send + Sync>> = HashMap::new();
         let mut warnings = Vec::new();
+        let build = match self.reports_checks {
+            true => ModuleRegistry::build_reporting,
+            false => ModuleRegistry::build,
+        };
 
         for spec in &invention.modules {
             // Build module via factory; a refusal names the module, and
             // refuses the whole document before anything plays.
             let (result, reported) = super::load_warnings::collected(|| {
                 super::seeding::within_module(&spec.id, || {
-                    self.registry
-                        .build(&spec.module_type, self.sample_rate, &spec.config)
+                    build(
+                        &self.registry,
+                        &spec.module_type,
+                        self.sample_rate,
+                        &spec.config,
+                    )
                 })
             });
             let result = result.map_err(|error| format!("module '{}': {error}", spec.id))?;

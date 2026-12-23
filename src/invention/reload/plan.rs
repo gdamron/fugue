@@ -36,6 +36,9 @@ pub(crate) struct ReloadPlan {
     /// runtime's stored config tracks the document and the next reload does
     /// not re-detect (and re-apply) the same delta.
     pub(crate) refreshed_configs: Vec<(String, serde_json::Value)>,
+    /// What a build of each module in `refreshed_configs` sets aside of its
+    /// new config, by module id: no live build reports it.
+    pub(crate) set_aside: Vec<(String, String)>,
     pub(crate) removed_connections: Vec<RuntimeConnectionInfo>,
     pub(crate) added_connections: Vec<RuntimeConnectionInfo>,
     pub(crate) unchanged: Vec<String>,

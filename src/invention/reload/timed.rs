@@ -74,6 +74,7 @@ impl RunningInvention {
                 control_surfaces: &self.control_surfaces,
             };
             running.rebuild_unchained(&mut plan, &validated.resolved);
+            let set_aside = plan.set_aside.clone();
             let document = Some(validated.document.clone());
             // What the reload changes of the layout and names as they stand
             // now, made again on them as they stand when it lands.
@@ -92,7 +93,14 @@ impl RunningInvention {
                     self.queue_reload(prepared, landing, time, ttl)
                 });
             match queued {
-                Ok(id) => return Ok(self.status_of(id)),
+                Ok(id) => {
+                    // A request's status has nowhere to carry warnings.
+                    let set_aside = set_aside.iter().map(|(_, warning)| warning);
+                    for warning in validated.unplaced.iter().chain(set_aside) {
+                        eprintln!("Warning: {warning}");
+                    }
+                    return Ok(self.status_of(id));
+                }
                 Err(GraphCommandError::TopologyMoved) if attempt < RELOAD_ATTEMPTS => attempt += 1,
                 Err(error) => return Err(ReloadError::Apply(error)),
             }
@@ -152,6 +160,7 @@ impl Unchained<'_> {
         for spec in rebuilt {
             plan.control_updates.retain(|(id, _, _)| *id != spec.id);
             plan.refreshed_configs.retain(|(id, _)| *id != spec.id);
+            plan.set_aside.retain(|(id, _)| *id != spec.id);
             plan.unchanged.retain(|id| *id != spec.id);
             plan.swapped.push(spec);
         }
