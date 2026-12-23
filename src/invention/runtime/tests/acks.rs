@@ -6,6 +6,8 @@
 use super::*;
 use crate::invention::manual_backend::{start_manual, Pump};
 use crate::invention::publish::Progress;
+use crate::invention::runtime::acks::ack_wait;
+use crate::modules::AudioDiagnosticsSnapshot;
 use crate::rpc::{ControlRequestState, ControlTiming, ControlWhen, RequestSource};
 use crate::{ControlWrite, ControlWriteIntent, RpcEventPayload};
 use std::sync::Arc;
@@ -56,20 +58,15 @@ pub(super) fn on_manual() -> (RunningInvention, Pump, Arc<RecordingSink>) {
 
 #[test]
 fn a_write_applied_within_the_wait_is_acknowledged_applied_and_announced() {
-    // Blocks reported long, so the reply waits its longest, 200 ms, for a
-    // block every 2 ms to take the write.
-    let backend = TickBackend::new(48_000).reporting_period(Duration::from_millis(50));
-    let running = runtime().start_with_backend(backend).unwrap();
-    // The device has played a block, so the reply waits for its writes.
-    assert!(wait_until(|| running
-        .status()
-        .diagnostics
-        .is_some_and(|diagnostics| diagnostics.callback_count > 0)));
-    let sink = Arc::new(RecordingSink::default());
-    running.set_event_sink(sink.clone());
+    let (running, pump, sink) = on_manual();
 
-    let acks = running.write_controls(&[frequency(330.0, RequestSource::Agent)]);
-    running.stop();
+    // The device plays a block while the reply waits.
+    let writes = [frequency(330.0, RequestSource::Agent)];
+    let acks = running.write_controls_awaiting(&writes, |waiting| {
+        assert!(waiting());
+        pump.block();
+        assert!(!waiting());
+    });
 
     assert!(acks.error.is_none());
     let [ack] = &acks.controls[..] else {
@@ -80,6 +77,46 @@ fn a_write_applied_within_the_wait_is_acknowledged_applied_and_announced() {
     assert_eq!(ack.requested, Some(330.0.into()));
     assert!(ack.request.is_some());
     assert_eq!(announced(&sink), [(330.0.into(), ack.request.clone())]);
+}
+
+#[test]
+fn a_reply_waits_for_a_playing_device_to_take_its_write() {
+    // Four blocks of 50 ms, so the reply waits its longest. Without a wait,
+    // a block would have to fall in the instant before it reads the outcome.
+    let backend = TickBackend::new(48_000).every(Duration::from_millis(50));
+    let running = runtime().start_with_backend(backend).unwrap();
+    let blocks = || (running.status().diagnostics).map_or(0, |device| device.callback_count);
+
+    // A loaded machine can hold the device's thread past one reply's wait, so
+    // each attempt starts just after a block, with a whole wait ahead of it.
+    let applied = (0..5).any(|attempt| {
+        let played = blocks();
+        assert!(wait_until(|| blocks() > played));
+        let write = frequency(330.0 + attempt as f32, RequestSource::Agent);
+        let acks = running.write_controls(&[write]);
+        acks.controls[0].state == Some(ControlRequestState::Applied)
+    });
+    running.stop();
+    assert!(applied);
+}
+
+#[test]
+fn a_reply_waits_four_blocks_of_a_device_that_plays_within_bounds() {
+    let waits = |last_callback_age_ms: Option<f64>, buffer_period_ms: f64| {
+        let device = AudioDiagnosticsSnapshot {
+            last_callback_age_ms,
+            buffer_period_ms,
+            ..AudioDiagnostics::new().snapshot()
+        };
+        ack_wait(Some(&device)).as_millis()
+    };
+    assert!(ack_wait(None).is_zero(), "no device");
+    assert_eq!(waits(None, 10.0), 0, "no block asked for yet");
+    assert_eq!(waits(Some(200.0), 10.0), 0, "stalled");
+    assert_eq!(waits(Some(199.0), 10.0), 40);
+    assert_eq!(waits(Some(1.0), 25.0), 100);
+    assert_eq!(waits(Some(1.0), 1.0), 20, "at least");
+    assert_eq!(waits(Some(1.0), 85.0), 200, "at most");
 }
 
 #[test]

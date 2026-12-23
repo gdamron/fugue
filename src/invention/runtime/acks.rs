@@ -8,6 +8,8 @@ use crate::invention::declared::WriteOptions;
 use crate::invention::orchestration::ControlAck;
 use crate::invention::publish::Progress;
 use crate::invention::write_rule::CheckedWrite;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::modules::AudioDiagnosticsSnapshot;
 use crate::rpc::{AppliedControl, ControlRequestState, RequestSource, RpcError};
 use crate::ControlWrite;
 
@@ -20,6 +22,22 @@ const ACK_BLOCKS: f64 = 4.0;
 /// Bounds on the wait, in milliseconds, whatever the device's block.
 #[cfg(not(target_arch = "wasm32"))]
 const ACK_WAIT_MS: (f64, f64) = (20.0, 200.0);
+
+/// How long a reply waits for its writes on the device `diagnostics` tells
+/// of: [`ACK_BLOCKS`] of its blocks, bounded, or none when no device is
+/// playing: none is attached, or none has asked for audio within the longest
+/// wait.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn ack_wait(diagnostics: Option<&AudioDiagnosticsSnapshot>) -> std::time::Duration {
+    let (least, most) = ACK_WAIT_MS;
+    // Stalled, a stream would take nothing in the longest wait.
+    let playing = |d: &&AudioDiagnosticsSnapshot| d.last_callback_age_ms.is_some_and(|a| a < most);
+    let Some(diagnostics) = diagnostics.filter(playing) else {
+        return std::time::Duration::ZERO;
+    };
+    let wait = ACK_BLOCKS * diagnostics.buffer_period_ms;
+    std::time::Duration::from_secs_f64(wait.clamp(least, most) / 1000.0)
+}
 
 /// What [`RunningInvention::write_controls`] reports.
 #[derive(Debug)]
@@ -49,6 +67,16 @@ impl RunningInvention {
     /// announced as a `ControlChanged` event naming its request if it
     /// applies later.
     pub fn write_controls(&self, writes: &[ControlWrite]) -> ControlAcks {
+        self.write_controls_awaiting(writes, |waiting| self.wait_while(waiting))
+    }
+
+    /// [`Self::write_controls`], waiting for its writes with `wait`, which is
+    /// given whether any due now is still waiting.
+    pub(super) fn write_controls_awaiting(
+        &self,
+        writes: &[ControlWrite],
+        wait: impl FnOnce(&dyn Fn() -> bool),
+    ) -> ControlAcks {
         let snapshot = self.snapshot();
         let checked = match snapshot.check_writes(writes) {
             Ok(checked) => checked,
@@ -80,10 +108,11 @@ impl RunningInvention {
             });
             made.push((write, checked, submitted));
         }
-        let due_now = (made.iter())
+        let due_now: Vec<_> = (made.iter())
             .filter(|(write, ..)| write.timing.when.is_none())
-            .filter_map(|(_, _, submitted)| submitted.as_ref().ok());
-        self.await_acks(due_now);
+            .filter_map(|(_, _, submitted)| submitted.as_ref().ok())
+            .collect();
+        wait(&|| (due_now.iter()).any(|ack| self.progress(ack) == Progress::Waiting));
         snapshot.announce_applied();
         let held: Vec<_> = (made.iter())
             .filter_map(|(_, _, submitted)| submitted.as_ref().ok()?.request)
@@ -108,40 +137,19 @@ impl RunningInvention {
         self.snapshot().announce_applied();
     }
 
-    /// Waits, as long as [`Self::ack_wait`] allows, until no write in
-    /// `acks` is still waiting.
-    fn await_acks<'a>(&self, acks: impl Iterator<Item = &'a ControlAck>) {
-        let acks: Vec<_> = acks.collect();
-        let waiting = || (acks.iter()).any(|ack| self.progress(ack) == Progress::Waiting);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let deadline = std::time::Instant::now() + self.ack_wait();
-            while waiting() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
+    /// Waits while `waiting`, as long as [`ack_wait`] allows.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait_while(&self, waiting: &dyn Fn() -> bool) {
+        let diagnostics = self.backend.diagnostics().map(|d| d.snapshot());
+        let deadline = std::time::Instant::now() + ack_wait(diagnostics.as_ref());
+        while waiting() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = waiting;
     }
 
-    /// How long a reply waits for its writes: [`ACK_BLOCKS`] of the
-    /// device's, bounded, or none when no device is playing: none is
-    /// attached, or none has asked for audio within the longest wait.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn ack_wait(&self) -> std::time::Duration {
-        let Some(diagnostics) = self.backend.diagnostics() else {
-            return std::time::Duration::ZERO;
-        };
-        let diagnostics = diagnostics.snapshot();
-        let (least, most) = ACK_WAIT_MS;
-        // Stalled, a stream would take nothing in the longest wait.
-        let playing = (diagnostics.last_callback_age_ms).is_some_and(|age| age < most);
-        if !playing {
-            return std::time::Duration::ZERO;
-        }
-        let wait = ACK_BLOCKS * diagnostics.buffer_period_ms;
-        std::time::Duration::from_secs_f64(wait.clamp(least, most) / 1000.0)
-    }
+    /// The browser's thread cannot wait: a write is reported as it stands.
+    #[cfg(target_arch = "wasm32")]
+    fn wait_while(&self, _waiting: &dyn Fn() -> bool) {}
 
     /// How far a write taken as `ack` got.
     pub(super) fn progress(&self, ack: &ControlAck) -> Progress {
