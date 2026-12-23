@@ -10,17 +10,18 @@
 //! 0.001-100 Hz) and a one-channel mixer `mix` (inner `level.0`, 0-2) fed a
 //! constant, exposed as `rate`, `level` and `gain`.
 
-use std::sync::{Arc, Mutex};
-
 use fugue::rpc::StructuralEdit;
 use fugue::{
-    AudioBackend, ControlKind, ControlMeta, ControlValue, ControlWrite, DescribeModuleQuery,
-    Invention, InventionBuilder, RenderEngine, RunningInvention,
+    ControlKind, ControlMeta, ControlValue, ControlWrite, DescribeModuleQuery, Invention,
+    InventionBuilder, RenderEngine,
 };
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = 64;
+#[path = "support/either_way.rs"]
+mod either_way;
+
+use either_way::{Mode, Rig, BLOCK, RATE};
+
 /// The first 24 ms: a glide from a default to the set value would show.
 const WINDOW: usize = 18 * BLOCK;
 
@@ -109,120 +110,29 @@ fn invention(doc: &Value) -> Invention {
 
 // -- rigs ------------------------------------------------------------------------
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
-/// A live invention driven by hand, block by block.
-struct Live {
-    running: RunningInvention,
-    slot: Arc<Mutex<Option<Render>>>,
-}
-
-impl Live {
-    fn start(doc: &Value) -> Live {
-        let (runtime, _) = InventionBuilder::new(RATE)
-            .build(invention(doc))
-            .unwrap_or_else(|e| panic!("builds live: {e}\n{doc:#}"));
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime
-            .start_with_backend(Capture(slot.clone()))
-            .expect("a capturing backend starts");
-        Live { running, slot }
-    }
-
-    fn render(&self, frames: usize) -> Vec<f32> {
-        let mut slot = self.slot.lock().unwrap();
-        let render = slot.as_mut().expect("backend started");
-        let (mut left, mut right) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-        let mut out = Vec::new();
-        for _ in 0..frames / BLOCK {
-            render(&mut left, &mut right);
-            out.extend_from_slice(&left);
-        }
-        out
-    }
-}
-
-/// Either way of running a document, behind one set of operations.
-enum Rig {
-    Offline(RenderEngine),
-    Live(Live),
-}
-
 impl Rig {
-    fn both(doc: &Value) -> Vec<(&'static str, Rig)> {
-        let mut engine = RenderEngine::new(RATE);
-        engine
-            .load_json(&doc.to_string())
-            .unwrap_or_else(|e| panic!("loads offline: {e}\n{doc:#}"));
-        engine.set_block_size(BLOCK);
-        vec![
-            ("offline", Rig::Offline(engine)),
-            ("live", Rig::Live(Live::start(doc))),
+    fn both(doc: &Value) -> [(&'static str, Rig); 2] {
+        [
+            ("offline", Rig::start(Mode::Offline, doc)),
+            ("live", Rig::start(Mode::Live, doc)),
         ]
     }
 
-    fn render(&mut self, frames: usize) -> Vec<f32> {
-        match self {
-            Rig::Offline(engine) => {
-                let mut buffer = vec![0.0f32; frames * 2];
-                engine.render_interleaved(&mut buffer).expect("renders");
-                buffer.as_chunks::<2>().0.iter().map(|f| f[0]).collect()
-            }
-            Rig::Live(live) => live.render(frames),
-        }
+    /// A live instance of the ranged kit.
+    fn live() -> Rig {
+        Rig::start(Mode::Live, &document(ranged(), json!({})))
     }
 
-    /// A performed write to the instance's exposed control `key`.
-    fn write(&mut self, key: &str, value: f32) {
-        match self {
-            Rig::Offline(e) => e
-                .set_control("v", key, ControlValue::Number(value))
-                .unwrap(),
-            Rig::Live(l) => (l.running.set_control("v", key, ControlValue::Number(value))).unwrap(),
-        }
-    }
-
-    /// The control `key` as read after the audio thread has had its blocks.
+    /// The instance's control `key`, once the audio thread has had its blocks.
     fn read(&mut self, key: &str) -> f32 {
         self.render(4 * BLOCK);
-        let value = match self {
-            Rig::Offline(e) => e.get_control("v", key).unwrap(),
-            Rig::Live(l) => l.running.get_control("v", key).unwrap(),
-        };
-        value.as_number().unwrap()
-    }
-
-    /// The live invention behind a rig (the offline engine has none).
-    fn running(&mut self) -> &mut RunningInvention {
-        match self {
-            Rig::Live(l) => &mut l.running,
-            Rig::Offline(_) => panic!("live only"),
-        }
-    }
-
-    fn live() -> Rig {
-        Rig::both(&document(ranged(), json!({}))).pop().unwrap().1
+        self.get("v", key)
     }
 
     fn controls(&self) -> Vec<ControlMeta> {
         match self {
-            Rig::Offline(e) => e.list_controls(Some("v")).unwrap().remove(0).1,
-            Rig::Live(l) => l.running.list_controls("v").unwrap(),
+            Rig::Offline(engine) => engine.list_controls(Some("v")).unwrap().remove(0).1,
+            Rig::Live(running, _) => running.list_controls("v").unwrap(),
         }
     }
 }
@@ -270,10 +180,7 @@ fn max_difference(a: &[f32], b: &[f32]) -> f32 {
 
 /// The first `WINDOW` left-channel samples of `doc`, offline and live.
 fn first_blocks(doc: &Value) -> [(&'static str, Vec<f32>); 2] {
-    let mut rigs = Rig::both(doc);
-    let live = rigs.pop().unwrap();
-    let offline = rigs.pop().unwrap();
-    [offline, live].map(|(name, mut rig)| (name, rig.render(WINDOW)))
+    Rig::both(doc).map(|(name, mut rig)| (name, rig.render(WINDOW)))
 }
 
 const NARROWED: (f64, f64) = (0.05, 10.0);
@@ -431,7 +338,7 @@ const WRITES: [(&str, f32, f32); 7] = [
 fn set_control_outside_the_range_reads_back_clamped() {
     for (mode, mut rig) in Rig::both(&document(ranged(), json!({}))) {
         for (key, written, want) in WRITES {
-            rig.write(key, written);
+            rig.set("v", key, written);
             assert_reads(&mut rig, key, want, &format!("{mode} wrote {written}"));
         }
     }
@@ -485,7 +392,7 @@ fn apply_edits_set_control_outside_the_range_reads_back_clamped() {
 #[test]
 fn a_reload_with_a_changed_config_value_outside_the_range_reads_back_clamped() {
     let start = document(ranged(), json!({ "rate": 3.0, "level": 0.5 }));
-    let mut rig = Rig::both(&start).pop().unwrap().1;
+    let mut rig = Rig::start(Mode::Live, &start);
     let reloads = [
         (json!({ "rate": 100.0, "level": 0.5 }), "rate", 10.0),
         (json!({ "rate": 0.001, "level": 0.5 }), "rate", 0.05),
@@ -554,10 +461,7 @@ fn a_range_outside_the_aliased_range_or_inverted_is_refused_naming_everything() 
 
 #[test]
 fn a_reload_to_a_bad_range_is_refused_and_leaves_the_instance_untouched() {
-    let mut rig = Rig::both(&document(ranged(), json!({ "rate": 3.0 })))
-        .pop()
-        .unwrap()
-        .1;
+    let mut rig = Rig::start(Mode::Live, &document(ranged(), json!({ "rate": 3.0 })));
     for (label, definition, _, _) in bad_ranges() {
         let refused = rig
             .running()
@@ -592,9 +496,9 @@ fn a_development_without_ranges_describes_and_clamps_as_before() {
         let controls = rig.controls();
         assert_bounds(&controls, "rate", (0.001, 100.0), mode);
         assert_bounds(&controls, "level", (0.0, 2.0), mode);
-        rig.write("rate", 1000.0);
+        rig.set("v", "rate", 1000.0);
         assert_reads(&mut rig, "rate", 100.0, mode);
-        rig.write("level", 2.0);
+        rig.set("v", "level", 2.0);
         assert_reads(&mut rig, "level", 2.0, mode);
     }
 }
