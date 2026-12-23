@@ -1,0 +1,100 @@
+//! Test signals at 48 kHz, and what suites measure on a rendered one.
+
+// Each test binary includes this file and uses only part of it.
+#![allow(dead_code)]
+
+use std::f64::consts::TAU;
+
+const RATE: f64 = 48_000.0;
+
+pub fn sine(len: usize, freq: f64, amp: f32) -> Vec<f32> {
+    let w = TAU * freq / RATE;
+    (0..len)
+        .map(|n| amp * (w * n as f64).sin() as f32)
+        .collect()
+}
+
+/// White noise in [-amp, amp], the same for the same `seed` (not 0).
+pub fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
+    let mut s = seed;
+    (0..len)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            ((s as f32 / u32::MAX as f32) * 2.0 - 1.0) * amp
+        })
+        .collect()
+}
+
+pub fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+pub fn rms(x: &[f32]) -> f64 {
+    (x.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+/// The largest step from one sample to the next: a click stands out in it.
+pub fn max_step(x: &[f32]) -> f32 {
+    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+/// The largest difference between two signals at one sample.
+pub fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+}
+
+/// The samples' bits folded into one FNV-1a hash.
+pub fn hash(x: &[f32]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in x {
+        for byte in v.to_bits().to_le_bytes() {
+            h ^= u64::from(byte);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// How far `found` is from `wanted`, two frequencies, in cents.
+pub fn cents(found: f64, wanted: f64) -> f64 {
+    1200.0 * (found / wanted).log2()
+}
+
+/// In-place radix-2 FFT of `re + i im`, whose length is a power of two.
+pub fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    assert!(n.is_power_of_two() && im.len() == n);
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let twiddles: Vec<(f64, f64)> = (0..n / 2)
+        .map(|k| (TAU * k as f64 / n as f64).sin_cos())
+        .map(|(s, c)| (c, -s))
+        .collect();
+    let mut len = 2;
+    while len <= n {
+        let step = n / len;
+        for start in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let (wr, wi) = twiddles[k * step];
+                let (a, b) = (start + k, start + k + len / 2);
+                let (xr, xi) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
+                (re[b], im[b]) = (re[a] - xr, im[a] - xi);
+                (re[a], im[a]) = (re[a] + xr, im[a] + xi);
+            }
+        }
+        len <<= 1;
+    }
+}

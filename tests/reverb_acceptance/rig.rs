@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{peak, rms};
+
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 pub const BLOCK: usize = 128;
@@ -83,14 +88,6 @@ impl Noise {
 
 pub fn secs(s: f64) -> usize {
     (s * SRF) as usize
-}
-
-pub fn rms(x: &[f32]) -> f64 {
-    (x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
-}
-
-pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, &v| m.max(v.abs()))
 }
 
 pub fn all_finite(x: &[f32]) -> bool {

@@ -3,6 +3,11 @@
 use super::*;
 use std::f64::consts::PI;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{max_step, rms};
+
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 pub const SHAPES: [&str; 6] = ["soft", "hard", "fold", "asymmetric", "bits", "rate"];
@@ -85,14 +90,6 @@ pub fn mean(x: &[f32]) -> f64 {
     x.iter().map(|v| f64::from(*v)).sum::<f64>() / x.len() as f64
 }
 
-pub fn rms(x: &[f32]) -> f64 {
-    (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
-}
-
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
-}
-
 /// Amplitude of the `freq` component over `x` (use whole periods).
 pub fn tone_amp(x: &[f32], freq: f64) -> f64 {
     let (mut re, mut im) = (0.0, 0.0);
@@ -114,35 +111,7 @@ pub fn power_spectrum(x: &[f32]) -> Vec<f64> {
     };
     let mut re: Vec<f64> = (0..n).map(|i| f64::from(x[i]) * w(i)).collect();
     let mut im = vec![0.0; n];
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let ang = -2.0 * PI / len as f64;
-        for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (wr, wi) = ((ang * k as f64).cos(), (ang * k as f64).sin());
-                let (a, b) = (start + k, start + k + len / 2);
-                let (tr, ti) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
-            }
-        }
-        len <<= 1;
-    }
+    signal::fft(&mut re, &mut im);
     (0..=n / 2).map(|k| re[k] * re[k] + im[k] * im[k]).collect()
 }
 

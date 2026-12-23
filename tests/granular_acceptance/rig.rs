@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{max_step, noise, peak, sine};
+
 pub const SR: u32 = 48_000;
 pub const BLOCK: usize = 64;
 
@@ -118,30 +123,10 @@ pub fn render_granular(
     (out_l, out_r)
 }
 
-pub fn sine(len: usize, freq: f64, amp: f32) -> Vec<f32> {
-    let w = std::f64::consts::TAU * freq / f64::from(SR);
-    (0..len)
-        .map(|n| amp * (w * n as f64).sin() as f32)
-        .collect()
-}
-
 /// A smooth, band-limited input: two low sines.
 pub fn smooth(len: usize) -> Vec<f32> {
     let (a, b) = (sine(len, 110.0, 0.3), sine(len, 247.0, 0.3));
     a.iter().zip(&b).map(|(x, y)| x + y).collect()
-}
-
-/// Deterministic white noise in [-amp, amp).
-pub fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
-    let mut st = seed.max(1);
-    (0..len)
-        .map(|_| {
-            st ^= st << 13;
-            st ^= st >> 17;
-            st ^= st << 5;
-            ((st as f32 / u32::MAX as f32) * 2.0 - 1.0) * amp
-        })
-        .collect()
 }
 
 /// A gate train: `high` samples at 1.0 starting at each of `edges`.
@@ -153,15 +138,6 @@ pub fn gates(len: usize, edges: impl IntoIterator<Item = usize>, high: usize) ->
         }
     }
     x
-}
-
-/// Largest sample-to-sample step.
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
-}
-
-pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, v| m.max(v.abs()))
 }
 
 pub fn rms(x: &[f32]) -> f32 {

@@ -3,6 +3,11 @@
 
 use super::*;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{max_step, noise, peak, rms, sine};
+
 pub const SR: u32 = 48_000;
 
 pub struct Unit {
@@ -95,13 +100,6 @@ pub fn secs(s: f64) -> usize {
     (s * f64::from(SR)).round() as usize
 }
 
-pub fn sine(len: usize, freq: f64, amp: f32) -> Vec<f32> {
-    let w = std::f64::consts::TAU * freq / f64::from(SR);
-    (0..len)
-        .map(|n| amp * (w * n as f64).sin() as f32)
-        .collect()
-}
-
 /// A smooth pad: two detuned copies of a 1/n harmonic stack (12 partials) on
 /// `root`, scaled so its peak is `amp`.
 pub fn pad(len: usize, root: f64, amp: f32) -> Vec<f32> {
@@ -121,19 +119,6 @@ pub fn pad(len: usize, root: f64, amp: f32) -> Vec<f32> {
     x.iter().map(|v| v / top * amp).collect()
 }
 
-/// Deterministic white noise in [-amp, amp].
-pub fn noise(len: usize, amp: f32, seed: u32) -> Vec<f32> {
-    let mut s = seed;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            ((s as f32 / u32::MAX as f32) * 2.0 - 1.0) * amp
-        })
-        .collect()
-}
-
 /// Full-scale square wave of the given period in samples.
 pub fn square(len: usize, period: usize, amp: f32) -> Vec<f32> {
     (0..len)
@@ -141,24 +126,11 @@ pub fn square(len: usize, period: usize, amp: f32) -> Vec<f32> {
         .collect()
 }
 
-pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
-}
-
 /// Largest step into a sample that starts a `block`-sized call.
 pub fn max_edge_step(x: &[f32], block: usize) -> f32 {
     (block..x.len())
         .step_by(block)
         .fold(0.0, |m, n| m.max((x[n] - x[n - 1]).abs()))
-}
-
-pub fn rms(x: &[f32]) -> f64 {
-    let sum: f64 = x.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
-    (sum / x.len() as f64).sqrt()
 }
 
 /// RMS of the difference of two equal-length signals.
