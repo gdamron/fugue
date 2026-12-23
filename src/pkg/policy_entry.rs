@@ -19,15 +19,9 @@ use super::package_file::{self, PackageFileError};
 pub enum PolicyEntryError {
     /// The manifest is not a `policy` package.
     NotPolicyPackage { id: String, kind: &'static str },
-    /// The entry is absolute, climbs out of the package directory, or lies
-    /// under `.git`, which the lock's content hash skips.
-    OutsidePackage(PathBuf),
-    /// The entry, or a directory on its path, is a symbolic link. Installs
-    /// never copy links and the content hash skips them, so the text must be
-    /// a regular file in the package.
-    Linked(PathBuf),
-    /// The entry does not exist or is not a regular file.
-    Missing(PathBuf),
+    /// The entry is not a regular file inside the package. Installs never copy
+    /// links and the lock's content hash skips them and `.git`.
+    File(PackageFileError),
     /// The entry does not end in `.md`.
     NotMarkdown(PathBuf),
     /// The entry opens with a YAML frontmatter block (`---`).
@@ -42,24 +36,7 @@ impl fmt::Display for PolicyEntryError {
             PolicyEntryError::NotPolicyPackage { id, kind } => {
                 write!(f, "{id} is a `{kind}` package, not a `policy` package")
             }
-            PolicyEntryError::OutsidePackage(path) => write!(
-                f,
-                "policy entry `{}` must be a relative path inside the package, outside `.git`",
-                path.display()
-            ),
-            PolicyEntryError::Linked(path) => write!(
-                f,
-                "policy entry `{}` is or passes through a symbolic link; it must be a regular \
-                 file in the package",
-                path.display()
-            ),
-            PolicyEntryError::Missing(path) => {
-                write!(
-                    f,
-                    "policy entry `{}` is missing or not a file",
-                    path.display()
-                )
-            }
+            PolicyEntryError::File(error) => write!(f, "policy entry {error}"),
             PolicyEntryError::NotMarkdown(path) => write!(
                 f,
                 "policy entry `{}` must be a Markdown file ending in `.md`",
@@ -83,6 +60,12 @@ impl fmt::Display for PolicyEntryError {
 }
 
 impl std::error::Error for PolicyEntryError {}
+
+impl From<PackageFileError> for PolicyEntryError {
+    fn from(error: PackageFileError) -> Self {
+        PolicyEntryError::File(error)
+    }
+}
 
 /// Check a `policy` package's entry file under `package_root`, returning the
 /// entry's path on success.
@@ -114,16 +97,12 @@ pub(crate) fn policy_entry_path(
     };
     let relative = Path::new(policy);
     if !package_file::stays_inside(relative) {
-        return Err(PolicyEntryError::OutsidePackage(relative.to_path_buf()));
+        return Err(PackageFileError::OutsidePackage(relative.to_path_buf()).into());
     }
     if relative.extension().and_then(|ext| ext.to_str()) != Some("md") {
         return Err(PolicyEntryError::NotMarkdown(package_root.join(relative)));
     }
-    package_file::locate(package_root, relative).map_err(|err| match err {
-        PackageFileError::OutsidePackage(path) => PolicyEntryError::OutsidePackage(path),
-        PackageFileError::Linked(path) => PolicyEntryError::Linked(path),
-        PackageFileError::Missing(path) => PolicyEntryError::Missing(path),
-    })
+    Ok(package_file::locate(package_root, relative)?)
 }
 
 /// Check the text of the policy entry at `path`: no YAML frontmatter block.
@@ -174,7 +153,10 @@ mod tests {
     fn refuses_a_missing_entry_naming_the_path() {
         let dir = tempfile::tempdir().unwrap();
         let err = check_policy_entry(dir.path(), &policy_manifest("POLICY.md")).unwrap_err();
-        assert!(matches!(err, PolicyEntryError::Missing(_)));
+        assert!(matches!(
+            err,
+            PolicyEntryError::File(PackageFileError::Missing(_))
+        ));
         assert!(err.to_string().contains("POLICY.md"), "{err}");
     }
 
@@ -207,7 +189,10 @@ mod tests {
     fn refuses_an_entry_outside_the_package() {
         let dir = tempfile::tempdir().unwrap();
         let err = check_policy_entry(dir.path(), &policy_manifest("../POLICY.md")).unwrap_err();
-        assert!(matches!(err, PolicyEntryError::OutsidePackage(_)));
+        assert!(matches!(
+            err,
+            PolicyEntryError::File(PackageFileError::OutsidePackage(_))
+        ));
         assert!(err.to_string().contains("../POLICY.md"), "{err}");
     }
 
@@ -219,7 +204,10 @@ mod tests {
         for entry in [".git/POLICY.md", ".GIT/POLICY.md", "rules/.Git/POLICY.md"] {
             let err = check_policy_entry(dir.path(), &policy_manifest(entry)).unwrap_err();
             assert!(
-                matches!(err, PolicyEntryError::OutsidePackage(_)),
+                matches!(
+                    err,
+                    PolicyEntryError::File(PackageFileError::OutsidePackage(_))
+                ),
                 "{entry}: {err}"
             );
         }
@@ -238,13 +226,19 @@ mod tests {
         )
         .unwrap();
         let err = check_policy_entry(file_link.path(), &policy_manifest("POLICY.md")).unwrap_err();
-        assert!(matches!(err, PolicyEntryError::Linked(_)), "{err}");
+        assert!(
+            matches!(err, PolicyEntryError::File(PackageFileError::Linked(_))),
+            "{err}"
+        );
 
         let dir_link = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir_link.path().join("rules")).unwrap();
         let err =
             check_policy_entry(dir_link.path(), &policy_manifest("rules/POLICY.md")).unwrap_err();
-        assert!(matches!(err, PolicyEntryError::Linked(_)), "{err}");
+        assert!(
+            matches!(err, PolicyEntryError::File(PackageFileError::Linked(_))),
+            "{err}"
+        );
     }
 
     #[test]
