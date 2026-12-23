@@ -1,4 +1,5 @@
 use super::*;
+use crate::music::Note;
 
 #[test]
 fn test_step_sequencer_basic() {

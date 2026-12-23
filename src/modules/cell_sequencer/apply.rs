@@ -11,8 +11,8 @@ impl CellSequencer {
     ) -> Result<RtValue, Refusal> {
         Ok(match (control, value) {
             (ROOT_NOTE, RtValue::I32(note)) => {
-                self.root_note = note.clamp(0, 127) as u8;
-                RtValue::I32(i32::from(self.root_note))
+                self.voice.root_note = note.clamp(0, 127) as u8;
+                RtValue::I32(i32::from(self.voice.root_note))
             }
             (STEP_COUNT, RtValue::I32(count)) => {
                 self.step_count = count.clamp(1, MAX_STEPS as i32) as usize;
@@ -49,15 +49,16 @@ impl CellSequencer {
                 RtValue::F32(0.0)
             }
             (GRACE_DURATION, RtValue::F32(seconds)) => {
-                self.grace_duration = seconds.clamp(MIN_GRACE_DURATION, MAX_GRACE_DURATION);
-                RtValue::F32(self.grace_duration)
+                let seconds = seconds.clamp(MIN_GRACE_DURATION, MAX_GRACE_DURATION);
+                self.voice.set_grace_duration(seconds);
+                RtValue::F32(seconds)
             }
             (GRACE_VELOCITY, RtValue::F32(scale)) => {
-                self.grace_velocity = scale.clamp(0.0, 1.0);
-                RtValue::F32(self.grace_velocity)
+                self.voice.grace_velocity = scale.clamp(0.0, 1.0);
+                RtValue::F32(self.voice.grace_velocity)
             }
             (GRACE_PLACEMENT, RtValue::U32(placement @ 0..=1)) => {
-                self.grace_on_beat = placement == 1;
+                self.voice.grace_on_beat = placement == 1;
                 value
             }
             (MODE | GRACE_PLACEMENT, RtValue::U32(_)) => return Err(Refusal::Invalid),

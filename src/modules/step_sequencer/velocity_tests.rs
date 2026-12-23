@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::alloc_counter::allocator_events;
+use crate::music::Note;
 
 fn with_velocity(offset: i8, velocity: f32) -> Step {
     Step {
@@ -78,11 +79,7 @@ fn a_cut_short_on_beat_principal_leaves_the_held_note_its_own_velocity() {
     }
     let root = Note::new(DEFAULT_ROOT_NOTE).frequency();
     assert_eq!(heard[0], (root, 1.0, 0.3));
-    assert_eq!(
-        heard[101].2,
-        0.9 * GRACE_VELOCITY,
-        "the grace, past the dip"
-    );
+    assert_eq!(heard[101].2, 0.9 * 0.8, "the grace, past the dip");
     assert!(heard[144].1 == 0.0, "the grace's release gap");
     let resumed = heard[145..].iter().find(|(_, gate, _)| *gate == 1.0);
     assert_eq!(resumed, Some(&(root, 1.0, 0.3)));

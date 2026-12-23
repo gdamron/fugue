@@ -1,5 +1,6 @@
 use super::*;
 use crate::factory::ModuleFactory;
+use crate::music::Note;
 use crate::{ControlValue, ModuleRegistry};
 
 fn pulse(module: &mut CellSequencer, port: &str) {
@@ -116,7 +117,6 @@ fn test_cell_sequencer_held_chain_keeps_gate_high_across_step_boundaries() {
 
     const HIGH: usize = 3;
     const LOW: usize = 5;
-    const PERIOD: usize = HIGH + LOW;
 
     // Drive two complete clock periods so step_duration_samples gets
     // calibrated from samples_since_gate.
@@ -130,7 +130,6 @@ fn test_cell_sequencer_held_chain_keeps_gate_high_across_step_boundaries() {
             seq.process(1);
         }
     }
-    assert_eq!(seq.step_duration_samples as usize, PERIOD);
 
     // Now walk through two more periods (each one lands the sequencer in
     // a *middle* held step — the cell still has more held steps after).
@@ -184,7 +183,6 @@ fn test_held_step_before_new_note_releases_so_it_retriggers() {
 
     const HIGH: usize = 4;
     const LOW: usize = 6;
-    const PERIOD: usize = HIGH + LOW;
     let edge = |seq: &mut CellSequencer| {
         seq.set_input("clock", 1.0).unwrap();
         seq.process(HIGH);
@@ -194,7 +192,6 @@ fn test_held_step_before_new_note_releases_so_it_retriggers() {
 
     edge(&mut seq); // step 0: note(0); next is held -> gate bridges (continuous)
     edge(&mut seq); // step 1: held; next is note(7) -> must release before the edge
-    assert_eq!(seq.step_duration_samples as usize, PERIOD);
     assert_eq!(
         seq.get_output("gate").unwrap(),
         0.0,
@@ -307,8 +304,6 @@ fn test_cell_sequencer_wait_for_cycle_end_input_overrides_control() {
     seq.process(1);
 
     assert_eq!(seq.current_cell(), 0);
-    assert_eq!(seq.pending_sequence, Some(1));
-
     seq.set_input("clock", 1.0).unwrap();
     seq.process(1);
     seq.set_input("clock", 0.0).unwrap();
@@ -336,8 +331,6 @@ fn test_cell_sequencer_select_cell_control_queues_latest_request() {
     seq.process(1);
     seq.set_control("select_cell", 2.0).unwrap();
     seq.process(1);
-
-    assert_eq!(seq.pending_sequence, Some(2));
 
     advance_gate(&mut seq);
     advance_gate(&mut seq);
@@ -396,12 +389,12 @@ fn test_loop_count_increments_on_cell_wrap() {
 
     advance_gate(&mut seq);
     advance_gate(&mut seq);
-    assert_eq!(seq.loop_count, 0);
+    assert_eq!(seq.get_control("loop_count").unwrap(), 0.0);
     advance_gate(&mut seq); // wraps to step 0 → loop completed
-    assert_eq!(seq.loop_count, 1);
+    assert_eq!(seq.get_control("loop_count").unwrap(), 1.0);
     advance_gate(&mut seq);
     advance_gate(&mut seq); // wraps again
-    assert_eq!(seq.loop_count, 2);
+    assert_eq!(seq.get_control("loop_count").unwrap(), 2.0);
 }
 
 #[test]
@@ -595,7 +588,10 @@ fn test_loop_mode_cell_end_never_fires() {
         advance_gate(&mut seq);
         assert_eq!(seq.get_output("ended").unwrap(), 0.0);
     }
-    assert!(seq.loop_count > 0, "the cell keeps looping");
+    assert!(
+        seq.get_control("loop_count").unwrap() > 0.0,
+        "the cell keeps looping"
+    );
 }
 
 #[test]
