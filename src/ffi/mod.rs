@@ -2,48 +2,43 @@
 
 #![cfg(feature = "ffi")]
 
-use std::ffi::{c_char, CStr};
+use std::error::Error;
+use std::ffi::{c_char, CStr, CString};
 
 use crate::{ControlValue, RenderEngine};
+
+#[cfg(test)]
+mod tests;
 
 /// Opaque engine handle for C consumers.
 pub struct FugueEngine {
     inner: RenderEngine,
-    last_error: Vec<u8>,
+    last_error: Option<CString>,
 }
 
-impl FugueEngine {
-    fn new(sample_rate: u32) -> Self {
-        Self {
-            inner: RenderEngine::new(sample_rate),
-            last_error: vec![0],
-        }
-    }
-
-    fn clear_error(&mut self) {
-        self.last_error.clear();
-        self.last_error.push(0);
-    }
-
-    fn set_error(&mut self, message: impl AsRef<str>) {
-        let mut bytes: Vec<u8> = message
-            .as_ref()
-            .bytes()
-            .map(|byte| if byte == 0 { b' ' } else { byte })
-            .collect();
-        bytes.push(0);
-        self.last_error = bytes;
-    }
+/// Runs `call` on the engine and keeps its error, or clears the last one.
+/// Returns zero for a null `engine` or an error.
+///
+/// # Safety
+///
+/// `engine` must be null or a live handle that nothing else is using.
+unsafe fn with_engine<T: Default>(
+    engine: *mut FugueEngine,
+    call: impl FnOnce(&mut RenderEngine) -> Result<T, Box<dyn Error>>,
+) -> T {
+    let Some(engine) = engine.as_mut() else {
+        return T::default();
+    };
+    let result = call(&mut engine.inner);
+    let message = result.as_ref().err().map(|err| err.to_string());
+    engine.last_error = message.and_then(|message| CString::new(message.replace('\0', " ")).ok());
+    result.unwrap_or_default()
 }
 
-unsafe fn engine_mut<'a>(engine: *mut FugueEngine) -> Result<&'a mut FugueEngine, ()> {
-    engine.as_mut().ok_or(())
-}
-
-unsafe fn engine_ref<'a>(engine: *const FugueEngine) -> Result<&'a FugueEngine, ()> {
-    engine.as_ref().ok_or(())
-}
-
+/// # Safety
+///
+/// Unless `len` is 0, `data` must be null or point to `len` bytes that stay
+/// readable and unchanged for `'a`.
 unsafe fn read_utf8<'a>(data: *const u8, len: usize) -> Result<&'a str, &'static str> {
     if len == 0 {
         return Ok("");
@@ -55,18 +50,45 @@ unsafe fn read_utf8<'a>(data: *const u8, len: usize) -> Result<&'a str, &'static
     std::str::from_utf8(bytes).map_err(|_| "input buffer was not valid UTF-8")
 }
 
-unsafe fn read_cstr<'a>(value: *const c_char, field: &'static str) -> Result<&'a str, String> {
+/// # Safety
+///
+/// `value` must be null or a NUL-terminated string that stays readable and
+/// unchanged for `'a`.
+unsafe fn read_cstr<'a>(value: *const c_char, field: &str) -> Result<&'a str, String> {
     if value.is_null() {
-        return Err(format!("{} was null", field));
+        return Err(format!("{field} was null"));
     }
-    CStr::from_ptr(value)
-        .to_str()
-        .map_err(|_| format!("{} was not valid UTF-8", field))
+    (CStr::from_ptr(value).to_str()).map_err(|_| format!("{field} was not valid UTF-8"))
 }
 
+/// Sets the control to what `value` reads.
+///
+/// # Safety
+///
+/// As [`with_engine`] for `engine`, and [`read_cstr`] for `module_id` and
+/// `key`.
+unsafe fn set_control(
+    engine: *mut FugueEngine,
+    module_id: *const c_char,
+    key: *const c_char,
+    value: impl FnOnce() -> Result<ControlValue, String>,
+) -> i32 {
+    with_engine(engine, |engine| {
+        let module_id = read_cstr(module_id, "module_id")?;
+        let key = read_cstr(key, "key")?;
+        engine.set_control(module_id, key, value()?)?;
+        Ok(1)
+    })
+}
+
+/// Creates an engine rendering at `sample_rate`, with nothing loaded. Free it
+/// with [`fugue_engine_free`].
 #[no_mangle]
 pub extern "C" fn fugue_engine_new(sample_rate: u32) -> *mut FugueEngine {
-    Box::into_raw(Box::new(FugueEngine::new(sample_rate)))
+    Box::into_raw(Box::new(FugueEngine {
+        inner: RenderEngine::new(sample_rate),
+        last_error: None,
+    }))
 }
 
 /// Frees an engine handle. A null handle is ignored.
@@ -96,25 +118,10 @@ pub unsafe extern "C" fn fugue_engine_load_json(
     json: *const u8,
     json_len: usize,
 ) -> i32 {
-    let Ok(engine) = engine_mut(engine) else {
-        return 0;
-    };
-
-    let result = match read_utf8(json, json_len) {
-        Ok(json) => engine.inner.load_json(json),
-        Err(message) => Err(message.into()),
-    };
-
-    match result {
-        Ok(()) => {
-            engine.clear_error();
-            1
-        }
-        Err(err) => {
-            engine.set_error(err.to_string());
-            0
-        }
-    }
+    with_engine(engine, |engine| {
+        engine.load_json(read_utf8(json, json_len)?)?;
+        Ok(1)
+    })
 }
 
 /// Resets the loaded invention. Returns 1 on success, 0 on error.
@@ -126,20 +133,7 @@ pub unsafe extern "C" fn fugue_engine_load_json(
 /// thread during the call.
 #[no_mangle]
 pub unsafe extern "C" fn fugue_engine_reset(engine: *mut FugueEngine) -> i32 {
-    let Ok(engine) = engine_mut(engine) else {
-        return 0;
-    };
-
-    match engine.inner.reset() {
-        Ok(()) => {
-            engine.clear_error();
-            1
-        }
-        Err(err) => {
-            engine.set_error(err.to_string());
-            0
-        }
-    }
+    with_engine(engine, |engine| engine.reset().map(|()| 1))
 }
 
 /// Renders up to `frame_count` interleaved stereo frames into `output` and
@@ -157,38 +151,16 @@ pub unsafe extern "C" fn fugue_engine_render_interleaved(
     output: *mut f32,
     frame_count: usize,
 ) -> usize {
-    let Ok(engine) = engine_mut(engine) else {
-        return 0;
-    };
-
-    if frame_count == 0 {
-        engine.clear_error();
-        return 0;
-    }
-    if output.is_null() {
-        engine.set_error("output buffer was null");
-        return 0;
-    }
-
-    let samples = match frame_count.checked_mul(2) {
-        Some(samples) => samples,
-        None => {
-            engine.set_error("frame count overflowed");
-            return 0;
+    with_engine(engine, |engine| {
+        if frame_count == 0 {
+            return Ok(0);
         }
-    };
-    let buffer = std::slice::from_raw_parts_mut(output, samples);
-
-    match engine.inner.render_interleaved(buffer) {
-        Ok(frames) => {
-            engine.clear_error();
-            frames
+        if output.is_null() {
+            return Err("output buffer was null".into());
         }
-        Err(err) => {
-            engine.set_error(err.to_string());
-            0
-        }
-    }
+        let samples = frame_count.checked_mul(2).ok_or("frame count overflowed")?;
+        engine.render_interleaved(std::slice::from_raw_parts_mut(output, samples))
+    })
 }
 
 /// Sets a numeric control. Returns 1 on success, 0 on error.
@@ -206,7 +178,7 @@ pub unsafe extern "C" fn fugue_engine_set_control_number(
     key: *const c_char,
     value: f32,
 ) -> i32 {
-    set_control(engine, module_id, key, ControlValue::Number(value))
+    set_control(engine, module_id, key, || Ok(ControlValue::Number(value)))
 }
 
 /// Sets a boolean control. Returns 1 on success, 0 on error.
@@ -224,7 +196,7 @@ pub unsafe extern "C" fn fugue_engine_set_control_bool(
     key: *const c_char,
     value: bool,
 ) -> i32 {
-    set_control(engine, module_id, key, ControlValue::Bool(value))
+    set_control(engine, module_id, key, || Ok(ControlValue::Bool(value)))
 }
 
 /// Sets a string control. Returns 1 on success, 0 on error.
@@ -242,57 +214,9 @@ pub unsafe extern "C" fn fugue_engine_set_control_string(
     key: *const c_char,
     value: *const c_char,
 ) -> i32 {
-    let Ok(engine) = engine_mut(engine) else {
-        return 0;
-    };
-
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let module_id = read_cstr(module_id, "module_id")?;
-        let key = read_cstr(key, "key")?;
-        let value = read_cstr(value, "value")?;
-        engine
-            .inner
-            .set_control(module_id, key, ControlValue::String(value.to_string()))
-    })();
-
-    match result {
-        Ok(()) => {
-            engine.clear_error();
-            1
-        }
-        Err(err) => {
-            engine.set_error(err.to_string());
-            0
-        }
-    }
-}
-
-unsafe fn set_control(
-    engine: *mut FugueEngine,
-    module_id: *const c_char,
-    key: *const c_char,
-    value: ControlValue,
-) -> i32 {
-    let Ok(engine) = engine_mut(engine) else {
-        return 0;
-    };
-
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let module_id = read_cstr(module_id, "module_id")?;
-        let key = read_cstr(key, "key")?;
-        engine.inner.set_control(module_id, key, value)
-    })();
-
-    match result {
-        Ok(()) => {
-            engine.clear_error();
-            1
-        }
-        Err(err) => {
-            engine.set_error(err.to_string());
-            0
-        }
-    }
+    set_control(engine, module_id, key, || {
+        read_cstr(value, "value").map(|value| ControlValue::String(value.to_string()))
+    })
 }
 
 /// Returns the last error as a NUL-terminated string, or null when there is
@@ -306,10 +230,9 @@ unsafe fn set_control(
 /// thread during the call.
 #[no_mangle]
 pub unsafe extern "C" fn fugue_engine_last_error(engine: *const FugueEngine) -> *const c_char {
-    match engine_ref(engine) {
-        Ok(engine) if engine.last_error.len() > 1 => engine.last_error.as_ptr() as *const c_char,
-        _ => std::ptr::null(),
-    }
+    (engine.as_ref())
+        .and_then(|engine| engine.last_error.as_ref())
+        .map_or(std::ptr::null(), |error| error.as_ptr())
 }
 
 /// Clears the last error.
@@ -321,52 +244,7 @@ pub unsafe extern "C" fn fugue_engine_last_error(engine: *const FugueEngine) -> 
 /// thread during the call.
 #[no_mangle]
 pub unsafe extern "C" fn fugue_engine_clear_error(engine: *mut FugueEngine) {
-    if let Ok(engine) = engine_mut(engine) {
-        engine.clear_error();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::ffi::CString;
-
-    const SIMPLE_INVENTION: &str = r#"{
-        "version": "1.0.0",
-        "title": "ffi-test",
-        "modules": [
-            { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 440.0 } },
-            { "id": "vca", "type": "vca", "config": {} },
-            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
-        ],
-        "connections": [
-            { "from": "osc", "from_port": "audio", "to": "vca", "to_port": "audio" },
-            { "from": "vca", "from_port": "audio", "to": "dac", "to_port": "audio" }
-        ]
-    }"#;
-
-    #[test]
-    fn ffi_engine_loads_and_renders() {
-        let engine = fugue_engine_new(48_000);
-        let module = CString::new("vca").unwrap();
-        let key = CString::new("level").unwrap();
-        let mut output = [0.0f32; 16];
-
-        unsafe {
-            assert_eq!(
-                fugue_engine_load_json(engine, SIMPLE_INVENTION.as_ptr(), SIMPLE_INVENTION.len()),
-                1
-            );
-            assert_eq!(
-                fugue_engine_set_control_number(engine, module.as_ptr(), key.as_ptr(), 0.5),
-                1
-            );
-            assert_eq!(
-                fugue_engine_render_interleaved(engine, output.as_mut_ptr(), 8),
-                8
-            );
-            assert!(output.iter().any(|sample| sample.abs() > 0.0));
-            fugue_engine_free(engine);
-        }
+    if let Some(engine) = engine.as_mut() {
+        engine.last_error = None;
     }
 }
