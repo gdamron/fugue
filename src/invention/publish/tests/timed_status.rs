@@ -207,19 +207,15 @@ fn an_authored_write_to_a_kept_module_is_folded_into_the_edit() {
 
 #[test]
 fn an_authored_write_to_a_module_the_edit_replaces_cancels_it() {
-    for (remove, module) in [(false, "osc1"), (true, "osc2")] {
+    let edits = [
+        (false, "osc1", Touched::Rebuilt),
+        (true, "osc2", Touched::Removed),
+    ];
+    for (remove, module, touches) in edits {
         let mut rig = Rig::new(BASE);
         let id = queue(&rig, remove, None);
         write(&rig, module, "frequency", 330.0, ControlWriteIntent::Author);
-        let cause = CancelCause::AuthoredWrite {
-            module_id: module.to_string(),
-            key: "frequency".to_string(),
-            touches: if remove {
-                Touched::Removed
-            } else {
-                Touched::Rebuilt
-            },
-        };
+        let cause = CancelCause::authored_write((module, "frequency"), touches);
         assert_eq!(state_of(&rig, id), EditState::Cancelled(cause));
         rig.render(BLOCKS);
         assert_eq!(rig.module_ids(), ["osc1", "osc2", "dac"]);

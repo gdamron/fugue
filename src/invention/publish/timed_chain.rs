@@ -1,21 +1,28 @@
 //! The control writes a timed edit makes to modules it keeps (a batch's
-//! writes, a reload's config changes), chained to its landing: each is a
-//! request waiting on the edit applying, so it plays from the edit's
-//! sample and never before, and is refused with it (`ChainBroken`) when
-//! the edit is cancelled, refused or expires.
+//! writes, a reload's config changes), chained to its landing, and the
+//! authored writes kept over them. The rules here are a live graph's and an
+//! offline render's alike; each locks and submits in its own place
+//! ([`Publisher`] and the rest of this file, `offline_chain`).
 //!
-//! An authored write to one of those controls while the edit waits is kept
-//! over it ([`Publisher::keep_authored`]): a copy chained to the landing
-//! too, and to the write applying, at the write's rank and queued after
-//! the edit's own write, so it wins there and the author's value plays on.
-//! Both apply at the landing sample, the copy last, so the edit's own
-//! write to that one control never sounds when the copy reaches the audio
-//! thread before the landing; held back past it, the copy plays as soon as
-//! it does. The copy replaces any copy before it as it reaches the audio
-//! thread, so a drag holds one slot however long, and a write that loses at
-//! its own sample breaks its copy, so the edit's own write then plays, as
-//! it would were nothing kept. The copy carries the write's intent and ttl:
-//! its hold is the author's own, and it expires as the write would.
+//! **Chained.** Each of the edit's writes is a request waiting on the edit
+//! applying, so it plays from the edit's sample and never before, and is
+//! refused with it (`ChainBroken`) when the edit is cancelled, refused or
+//! expires. They are queued ahead of the edit, so the audio thread has them
+//! waiting however soon it lands.
+//!
+//! **Kept.** An authored write to one of those controls while the edit
+//! waits is kept over it by a copy chained to the landing too, at the
+//! write's rank and queued after the edit's own write: both apply at the
+//! landing sample, the copy last, so the author's value plays on. The copy
+//! carries the write's intent and ttl: its hold is the author's own, and it
+//! expires as the write would. A live copy waits on the write applying as
+//! well, so a write that loses at its own sample breaks its copy and the
+//! edit's own write plays. It replaces any copy before it as it reaches the
+//! audio thread, so a drag holds one slot however long. One held back past
+//! the landing plays as soon as it arrives.
+//!
+//! **Cancelled.** An authored write the edit would undo, and that is not
+//! kept over it, cancels it (see [`touches`]).
 //!
 //! A timed write takes no part in that (see `publish::timed_write`), so a
 //! write the edit makes to a number or a switch is recorded again as it
@@ -24,9 +31,10 @@
 
 use indexmap::IndexMap;
 
-use super::{Authoring, LiveGraph, PendingLog, PendingWrite, Publisher};
+use super::{Authoring, LiveGraph, PendingLog, PendingWrite, Publisher, Touched};
 use crate::control_request::{
-    Condition, Predicate, Request, RequestId, RequestValue, RtValue, When, CONDITION_CAPACITY,
+    Condition, ControlIndex, ControlTarget, Intent, Predicate, Request, RequestId, RequestValue,
+    RtValue, Source, When, CONDITION_CAPACITY,
 };
 use crate::invention::declared::{DeclaredSurface, Resolved};
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError};
@@ -61,11 +69,9 @@ impl LiveGraph {
         check_chain_room(writes.len(), free)?;
         let surfaces = self.control_surfaces.lock().unwrap();
         let resolve = |written: &(String, String, ControlValue)| {
-            let write = resolve_kept(&surfaces, written)?;
+            let target = |id: &str, control| publisher.control_target(id, control);
+            let (request, write) = resolve_chained(&surfaces, target, written)?;
             let (module_id, key, value) = written;
-            let target = publisher.control_target(module_id, write.index)?;
-            let mut request = Request::new(target, RequestValue::Value(write.raw));
-            request.event = write.event;
             Ok(Chained {
                 module_id: module_id.clone(),
                 key: key.clone(),
@@ -97,7 +103,7 @@ impl LiveGraph {
         if !self.requests.has_room_for(chain.len() as u64) {
             return Err(GraphCommandError::QueueFull);
         }
-        let condition = Condition::all(&[Predicate::Applied(edit)]).expect("one part");
+        let when = lands_with(edit);
         let mut chained = Vec::with_capacity(chain.len());
         for write in chain {
             let Chained {
@@ -108,8 +114,8 @@ impl LiveGraph {
                 shown,
                 authored,
             } = write;
-            request.when = When::Condition(condition);
-            let (source, when, ttl) = (request.source, request.when, request.ttl);
+            request.when = when;
+            let (source, ttl) = (request.source, request.ttl);
             let Ok(id) = self.requests.submit(request) else {
                 return Ok((chained, true));
             };
@@ -148,12 +154,14 @@ pub(super) fn check_chain_room(writes: usize, free: usize) -> Result<(), GraphCo
 }
 
 /// Resolves a timed edit's write (module, control, value) to a module it
-/// keeps. Refused when the module is not among `surfaces` or keeps its
-/// controls outside the request queue, or the value does not fit.
-pub(super) fn resolve_kept(
+/// keeps, into the request to chain, at the `target` the graph playing has
+/// for its control. Refused when the module is not among `surfaces` or
+/// keeps its controls outside the request queue, or the value does not fit.
+pub(super) fn resolve_chained(
     surfaces: &IndexMap<String, ControlSurfaceInstance>,
+    target: impl FnOnce(&str, ControlIndex) -> Result<ControlTarget, GraphCommandError>,
     (module_id, key, value): &(String, String, ControlValue),
-) -> Result<Resolved, GraphCommandError> {
+) -> Result<(Request, Resolved), GraphCommandError> {
     let control = GraphCommandError::ControlError;
     let surface = (surfaces.get(module_id))
         .ok_or_else(|| GraphCommandError::UnknownModule(module_id.clone()))?;
@@ -167,9 +175,70 @@ pub(super) fn resolve_kept(
                  in the edit"
             ))
         })?;
-    declared
+    let write = declared
         .resolve_write(key, value)
-        .map_err(|error| control(format!("{module_id}.{key}: {error}")))
+        .map_err(|error| control(format!("{module_id}.{key}: {error}")))?;
+    let target = target(module_id, write.index)?;
+    let mut request = Request::new(target, RequestValue::Value(write.raw));
+    request.event = write.event;
+    Ok((request, write))
+}
+
+/// When a write chained to timed edit `edit` applies.
+pub(super) fn lands_with(edit: RequestId) -> When {
+    When::Condition(Condition::all(&[Predicate::Applied(edit)]).expect("one part"))
+}
+
+/// Whether `controls` (module, control) lists control `key` of `module_id`.
+pub(super) fn lists(controls: &[(String, String)], (module_id, key): (&str, &str)) -> bool {
+    (controls.iter()).any(|(module, control)| module == module_id && control == key)
+}
+
+/// How an authored write to a control a timed edit writes as it lands
+/// survives the edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Meets {
+    /// The edit landed: the write applies after the edit's own.
+    Follows,
+    /// The edit waits: the write is kept over the edit's by a copy.
+    Keeps,
+}
+
+/// How an authored write meets a timed edit whose fate is `landed`, `None`
+/// while it waits, and which writes the same control when `chains`. `None`
+/// when it survives in neither way: the edit will never land, or does not
+/// write the control.
+pub(super) fn meets(landed: Option<bool>, chains: bool) -> Option<Meets> {
+    match landed {
+        Some(true) => Some(Meets::Follows),
+        None if chains => Some(Meets::Keeps),
+        _ => None,
+    }
+}
+
+/// The copy of an authored write of `raw` to `target`, at the write's
+/// `(source, priority, ttl)`, that applies `when` the edit it is kept over
+/// lands.
+pub(super) fn kept_copy(
+    (target, raw): (ControlTarget, RtValue),
+    (source, priority, ttl): (Source, i16, Option<u64>),
+    when: When,
+) -> Request {
+    let mut copy = Request::new(target, RequestValue::Value(raw));
+    copy.intent = Intent::Author;
+    copy.source = source;
+    copy.priority = priority;
+    copy.ttl = ttl;
+    copy.when = when;
+    copy
+}
+
+/// What a waiting timed edit does to a control just authored that cancels
+/// the edit: it `replaces` the control's module, or `chains` its own write
+/// to it and the write was not `spared` (kept over the edit's, or never
+/// applied).
+pub(super) fn touches(replaces: Option<Touched>, chains: bool, spared: bool) -> Option<Touched> {
+    replaces.or((chains && !spared).then_some(Touched::Written))
 }
 
 /// What a chained write of `value` records as it applies: the value as

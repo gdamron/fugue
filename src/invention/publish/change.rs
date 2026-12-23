@@ -33,6 +33,7 @@ mod tests;
 mod timelines;
 
 use compile::{build_publication, MirrorFacts};
+pub(super) use mirror::payload_to_carried;
 pub(crate) use mirror::{kept_by_swap, MirrorModule, TopologyMirror};
 pub(super) use offline::{commit_offline, prepare_offline, OfflinePrepared};
 pub(crate) use offline::{edit_offline, edit_offline_adopting};

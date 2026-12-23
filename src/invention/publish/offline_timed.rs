@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::change::{commit_offline, prepare_offline, OfflinePrepared};
+use super::change::{commit_offline, payload_to_carried, prepare_offline, OfflinePrepared};
 use super::offline_chain::{resolve_offline_chain, submit_offline_chain, OfflineChained};
 use super::timed::{edit_when, refuse_followed};
+use super::timed_chain::{lists, touches};
 use super::{CancelCause, EditTime, GraphChange, PreparedChange, TopologyMirror, Touched};
 use crate::control_request::{QueueFull, Request, RequestId, When};
 use crate::invention::graph::ended::EndGates;
@@ -62,13 +63,6 @@ impl OfflineAdoption {
             return None;
         }
         mirror.touched(built, (module_id, key))
-    }
-
-    /// Whether it takes over module `module_id`'s instance and `key` is a
-    /// payload (see `Publisher::timed_payload_to_carried`).
-    pub(crate) fn payload_to_carried(&self, module_id: &str, key: &str) -> bool {
-        let built = self.prepared.built.get(module_id);
-        built.is_some_and(|module| module.carried && module.takes_payload(key))
     }
 
     /// Whether a schedule write to `module_id`, resolved against the graph
@@ -337,43 +331,27 @@ pub(crate) fn reconcile_offline(
         return;
     };
     offline.settle();
-    let chains = |edit: &WaitingEdit| {
-        let chained = |(module, control): &(String, String)| module == module_id && control == key;
-        (!spared && edit.chained.iter().any(chained)).then_some(Touched::Written)
-    };
     let touches = (offline.edits.waiting()).and_then(|edit| {
-        edit.adoption
-            .touches(module_id, key)
-            .or_else(|| chains(edit))
+        let chains = lists(&edit.chained, (module_id, key));
+        touches(edit.adoption.touches(module_id, key), chains, spared)
     });
     if let Some(touches) = touches {
-        offline.cancel_edit(|| CancelCause::AuthoredWrite {
-            module_id: module_id.to_string(),
-            key: key.to_string(),
-            touches,
-        });
+        offline.cancel_edit(|| CancelCause::authored_write((module_id, key), touches));
     }
 }
 
 /// Cancels the timed edit waiting on an offline render's `graph` when it
-/// takes over module `module_id`'s instance and a timed authored write to
-/// its payload control `key` was just queued, as on a live graph (see
+/// takes over a module's instance and a timed authored write to its payload
+/// `control` (module, control) was just queued, as on a live graph (see
 /// `LiveGraph::reconcile_timed_payload`). Control thread.
-pub(crate) fn reconcile_offline_payload(
-    graph: &Mutex<SignalGraph>,
-    (module_id, key): (&str, &str),
-) {
+pub(crate) fn reconcile_offline_payload(graph: &Mutex<SignalGraph>, control: (&str, &str)) {
     let mut locked = graph.lock().unwrap();
     let Some(offline) = locked.offline.as_mut() else {
         return;
     };
     offline.settle();
     let waiting = offline.edits.waiting();
-    if waiting.is_some_and(|edit| edit.adoption.payload_to_carried(module_id, key)) {
-        offline.cancel_edit(|| CancelCause::AuthoredWrite {
-            module_id: module_id.to_string(),
-            key: key.to_string(),
-            touches: Touched::Rebuilt,
-        });
+    if waiting.is_some_and(|edit| payload_to_carried(&edit.adoption.prepared.built, control)) {
+        offline.cancel_edit(|| CancelCause::authored_write(control, Touched::Rebuilt));
     }
 }

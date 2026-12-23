@@ -68,6 +68,18 @@ pub(crate) enum CancelCause {
     Stopping,
 }
 
+impl CancelCause {
+    /// Cancelled by an authored write to `control` (module, control), which
+    /// the edit `touches`.
+    pub(crate) fn authored_write(control: (&str, &str), touches: Touched) -> Self {
+        Self::AuthoredWrite {
+            module_id: control.0.to_string(),
+            key: control.1.to_string(),
+            touches,
+        }
+    }
+}
+
 /// What a timed edit does to a control an authored write cancelled it for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Touched {

@@ -301,11 +301,7 @@ fn a_write_that_cannot_be_kept_cancels_the_edit() {
         ControlValue::Number(660.0)
     );
     assert_eq!(recorded(&rig, "osc2", "frequency"), (660.0, 660.0));
-    let cause = CancelCause::AuthoredWrite {
-        module_id: "osc2".to_string(),
-        key: "frequency".to_string(),
-        touches: Touched::Written,
-    };
+    let cause = CancelCause::authored_write(("osc2", "frequency"), Touched::Written);
     assert_eq!(state, EditState::Cancelled(cause));
     assert!(kept(&rig, id).is_empty());
 }
@@ -361,11 +357,7 @@ fn a_write_with_no_room_for_a_copy_is_not_kept() {
     assert_eq!(fill(&one, Some(room - 1)), room - 1);
     write(&one, "osc2", "frequency", 660.0, ControlWriteIntent::Author);
     assert!(kept(&one, id).is_empty());
-    let cause = CancelCause::AuthoredWrite {
-        module_id: "osc2".to_string(),
-        key: "frequency".to_string(),
-        touches: Touched::Written,
-    };
+    let cause = CancelCause::authored_write(("osc2", "frequency"), Touched::Written);
     assert_eq!(state_of(&one, id), EditState::Cancelled(cause));
     one.render(BLOCKS);
     assert_eq!(playing(&one, "osc2", "frequency"), value);
