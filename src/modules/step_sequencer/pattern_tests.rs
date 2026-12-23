@@ -110,8 +110,7 @@ fn a_payload_of_another_kind_is_refused_and_handed_back() {
     assert_eq!(clocked(&mut seq, 1), [hz(3)]);
 }
 
-/// The pattern reads back as JSON text, listed after `gate_length` as it
-/// always was, and is not one of the module's own number controls.
+/// The pattern reads back as JSON text, listed after `gate_length`, and is not one of the module's own number controls.
 #[test]
 fn the_controls_are_listed_in_order_and_show_the_pattern() {
     let built = StepSequencerFactory

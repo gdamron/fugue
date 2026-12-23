@@ -112,7 +112,7 @@ fn resonance_writes_do_not_click() {
 }
 
 /// The live front door: an invention with the filter, cutoff writes through
-/// `RenderEngine::set_control` while it plays. Writes land on 64-frame
+/// `RenderEngine::perform_control` while it plays. Writes land on 64-frame
 /// block boundaries, chosen so that each lands where the 1 kHz sine is at
 /// +/-0.87 of its peak (phase 16 and 32 of 48).
 #[test]

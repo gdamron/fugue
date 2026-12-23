@@ -11,16 +11,10 @@ use crate::payload::Shared;
 
 /// Factory for constructing StepSequencer modules from configuration.
 ///
-/// # Configuration Options
-///
-/// - `root_note` (u8): Root MIDI note added to step values (default: 48, C3)
-/// - `step_count` (usize): Number of steps in pattern (default: 16)
-/// - `gate_length` (f32): Default gate length ratio 0.0-1.0 (default: 0.5)
-/// - `mode` (string): `"loop"` (default) or `"one_shot"` (play once, fire `ended`)
-/// - `grace_duration` (f32): Seconds per grace note (default: 0.06)
-/// - `grace_placement` (string): `"before"` (default) the beat or `"on_beat"`
-/// - `pattern` (array): Array of step objects, or the same array as JSON text
-///   (the form a written `pattern` control records)
+/// The keys are the controls, whose declarations hold their defaults and
+/// ranges, and `pattern`: an array of steps, or the same array as JSON text
+/// (the form a written `pattern` control records). The module's page has an
+/// example.
 ///
 /// # Step Object Format
 ///
@@ -31,26 +25,6 @@ use crate::payload::Shared;
 /// { "note": 5, "grace": [7] } // Grace notes, offsets like `note`, before it
 /// { "held": true }            // The note before goes on
 /// { "note": null }            // Rest (no note)
-/// ```
-///
-/// # Example
-///
-/// ```json
-/// {
-///   "id": "bass_seq",
-///   "type": "step_sequencer",
-///   "config": {
-///     "root_note": 36,
-///     "step_count": 16,
-///     "gate_length": 0.5,
-///     "pattern": [
-///       { "note": 0, "gate_length": 0.8 },
-///       { "note": null },
-///       { "note": 7 },
-///       { "note": 5 }
-///     ]
-///   }
-/// }
 /// ```
 pub struct StepSequencerFactory;
 

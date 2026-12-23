@@ -10,8 +10,8 @@ use super::schedule::{parse_schedule_json, SurfaceMap};
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::{
-    take_automation, ControlCells, ControlDecl, ControlIndex, ControlTable, DeclKind, EventCursor,
-    Refusal, RtValue,
+    apply_declared, take_automation, ControlCells, ControlDecl, ControlIndex, ControlTable,
+    DeclKind, EventCursor, Refusal, RtValue,
 };
 use crate::invention::declared::DeclaredSurface;
 use crate::ControlSurface;
@@ -182,6 +182,31 @@ fn a_ramp_after_an_out_of_range_jump_starts_where_the_module_clamped_it() {
     // Already below 1 a few samples in: the ramp left from 1, not from 2
     // (which the knob would hold at 1 for the first half of the ramp).
     assert!(knob.level > 0.99 && knob.level < 1.0, "{}", knob.level);
+}
+
+/// A person moving a control takes it from the ramp on it, between edges and
+/// on one: their value stays.
+#[test]
+fn a_value_a_person_sets_under_a_ramp_stays() {
+    use crate::control_request::{take_hold, FrameScope, Standing};
+    for (steps, frames) in [(1, 16), (0, 32)] {
+        let (mut scheduler, mut knob, _) = setup(
+            r#"[{ "at_step": 0, "module": "knob", "control": "level", "value": 0.0, "ramp_steps": 4 }]"#,
+        );
+        for _ in 0..steps {
+            let _frame_zero = FrameScope::enter(0);
+            step(&mut scheduler, &mut knob, 32);
+        }
+        let _frame_zero = FrameScope::enter(64);
+        step(&mut scheduler, &mut knob, frames);
+        assert!(knob.level > 0.0 && knob.level < 1.0, "{}", knob.level);
+        take_hold(&knob, ControlIndex(0), Standing::user(64));
+        apply_declared(&mut knob, ControlIndex(0), RtValue::F32(0.9)).unwrap();
+        for _ in 0..6 {
+            step(&mut scheduler, &mut knob, 32);
+            assert_eq!(knob.level, 0.9);
+        }
+    }
 }
 
 #[test]

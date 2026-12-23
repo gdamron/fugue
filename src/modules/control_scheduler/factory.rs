@@ -54,8 +54,6 @@ impl ModuleFactory for ControlSchedulerFactory {
         let tempo_control = or_warn(reader.text(&TEMPO_CONTROL)).unwrap_or("bpm");
         let mut spec =
             schedule::parse_schedule(config.get("schedule").unwrap_or(&serde_json::Value::Null))?;
-        // A score tempo map (spliced in via `$asset`) compiles into schedule
-        // entries that write a clock's tempo at each change's step boundary.
         if let Some(tempo_map) = reader.get("tempo_map") {
             spec.extend(schedule::compile_tempo_map(
                 tempo_map,

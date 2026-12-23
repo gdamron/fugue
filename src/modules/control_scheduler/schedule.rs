@@ -117,12 +117,8 @@ struct TempoMapPoint {
 /// control at each change's step boundary.
 ///
 /// Each `{ at_step, bpm, ramp_steps? }` becomes `{ at_step, module, control,
-/// value: bpm * tempo_scale, ramp_steps? }`. `tempo_scale` is the invention's
-/// interpretation knob (default `1.0`): the score records the notated
-/// quarter-note tempo, and the invention decides how its clock realizes it. An
-/// entry's optional `ramp_steps` glides the tempo over that many steps (ritardando /
-/// accelerando); without it the change is an instantaneous step at its
-/// boundary.
+/// value: bpm * tempo_scale, ramp_steps? }` (see the
+/// [module page](super#tempo-maps)).
 pub(crate) fn compile_tempo_map(
     value: &serde_json::Value,
     module: &str,

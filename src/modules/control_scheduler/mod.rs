@@ -160,17 +160,8 @@ const OUTPUTS: [&str; 1] = ["step"];
 
 /// Applies scheduled control changes on clock-gate step boundaries.
 ///
-/// # Inputs
-///
-/// - `clock` - Clock input (a gate of the clock output patched here, or a
-///   rising edge of any other signal, is a step)
-/// - `reset` - Reset input (a rising edge restarts the schedule from step
-///   0, except on a clock's gate at the top level, where the clock's reset
-///   does)
-///
-/// # Outputs
-///
-/// - `step` - Current step index (-1.0 before the first gate edge)
+/// [`ControlSchedulerFactory`]'s port descriptions say what its inputs and
+/// output carry.
 pub struct ControlScheduler {
     ctrl: ControlSchedulerControls,
     /// The declared `schedule` control's cells (see [`Module::declared`]).
@@ -318,13 +309,12 @@ impl ControlScheduler {
         let gate_rising = rises(self.inputs.at(CLOCK_IN, i), self.last_gate_in);
         let reset_rising = rises(self.inputs.at(RESET_IN, i), self.last_reset_in);
 
-        // Handle reset (takes priority)
+        // A reset on a clock edge comes first, so the edge plays step 0.
         if reset_rising {
             self.reset();
         }
 
         if gate_rising {
-            // Measure step duration from the previous edge
             if self.first_gate_received && self.samples_since_gate > 0 {
                 self.step_duration_samples = self.samples_since_gate;
             }
@@ -340,12 +330,10 @@ impl ControlScheduler {
             self.update_ramps_between_edges();
         }
 
-        // Count samples for step duration measurement
         self.samples_since_gate = self.samples_since_gate.saturating_add(1);
 
         self.outputs.set(i, [self.current_step as f32]);
 
-        // Store for edge detection
         self.last_gate_in = self.inputs.at(CLOCK_IN, i);
         self.last_reset_in = self.inputs.at(RESET_IN, i);
     }

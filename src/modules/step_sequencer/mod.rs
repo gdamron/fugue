@@ -100,27 +100,8 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 /// Plays back a fixed pattern of notes, advancing one step per clock gate.
 /// Supports per-step gate lengths and rests.
 ///
-/// # Inputs
-///
-/// - `clock` - Clock input (rising edge advances step)
-/// - `reset` - Reset input (rising edge resets to step 0 and re-arms one-shot)
-///
-/// # Outputs
-///
-/// - `frequency` - Current note frequency in Hz (0.0 during rest)
-/// - `gate` - Output gate signal (high during note, low during rest)
-/// - `velocity` - The latest attack's velocity: a step's `velocity` (1.0
-///   when it declares none), or a grace note's. It changes on the sample
-///   the gate rises and holds through the note, its release, rests and held
-///   steps, so a ringing tail never sees it jump; 1.0 before any note. The
-///   stored velocity is heard only where this output is connected (to a
-///   voice's `velocity` input, say).
-/// - `step` - Current step number (0 to `step_count` - 1)
-/// - `ended` - End-of-sequence gate: 0.0 while playing; latches to 1.0 when a
-///   one-shot pattern completes (exactly one rising edge per playthrough) and
-///   stays high until `reset` or a switch back to loop mode
-///
-/// A grace sounds at 0.8 times its step's velocity.
+/// [`StepSequencerFactory`]'s port descriptions say what its inputs and
+/// outputs carry.
 ///
 /// # Example
 ///

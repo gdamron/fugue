@@ -26,7 +26,7 @@ pub const AFTER: usize = 10;
 /// How the `bpm` write reaches the clock.
 #[derive(Clone, Copy, Debug)]
 pub enum Delivery {
-    /// Offline: render up to the sample, then `RenderEngine::set_control`.
+    /// Offline: render up to the sample, then `RenderEngine::perform_control`.
     Offline,
     /// Live: a request timed `AtSample`.
     LiveAtSample,
