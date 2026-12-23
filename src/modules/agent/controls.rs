@@ -86,20 +86,55 @@ const DECLS: &[ControlDecl] = &[
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 
-/// The controls only the agent's worker writes.
-pub(super) const TELEMETRY: &[&str] = &[
-    "status",
-    "last_error",
-    "last_response",
-    "last_parsed_response",
-    "history",
-    "last_apply_error",
-    "request_count",
+/// A text control kept behind the strings' lock.
+struct TextDecl {
+    key: &'static str,
+    description: &'static str,
+    /// Whether only the agent's worker writes it.
+    telemetry: bool,
+}
+
+const fn text(key: &'static str, description: &'static str) -> TextDecl {
+    TextDecl {
+        key,
+        description,
+        telemetry: false,
+    }
+}
+
+const fn telemetry(key: &'static str, description: &'static str) -> TextDecl {
+    TextDecl {
+        key,
+        description,
+        telemetry: true,
+    }
+}
+
+/// The text controls, in the order they are listed.
+static TEXTS: [TextDecl; 9] = [
+    telemetry("status", "Current agent runtime status (read-only)"),
+    telemetry("last_error", "Last agent runtime error (read-only)"),
+    text("prompt", "User prompt template"),
+    text("system_prompt", "System prompt"),
+    text("backend", "Agent backend"),
+    telemetry("last_response", "Last raw agent response (read-only)"),
+    telemetry(
+        "last_parsed_response",
+        "Last parsed JSON response (read-only)",
+    ),
+    telemetry("history", "Bounded request/response history (read-only)"),
+    telemetry("last_apply_error", "Last graph apply error (read-only)"),
 ];
 
-/// The read-only controls the module's build fixes, rather than its worker
-/// writes.
-pub(super) const READ_ONLY: &[&str] = &[DEFINITION, RESOLVED];
+/// Where `key` is in [`TEXTS`].
+fn text_index(key: &str) -> Result<usize, String> {
+    (TEXTS.iter().position(|decl| decl.key == key)).ok_or_else(|| format!("Unknown control: {key}"))
+}
+
+/// Whether only the agent's worker writes `key`.
+pub(super) fn is_telemetry(key: &str) -> bool {
+    key == "request_count" || TEXTS.iter().any(|decl| decl.telemetry && decl.key == key)
+}
 
 /// Rising edges on the `trigger` and `reset` inputs, and writes to the
 /// controls of those names. The audio thread records them; the worker
@@ -140,23 +175,11 @@ impl Edges {
 pub struct AgentControls {
     declared: Arc<DeclaredSurface>,
     cells: Arc<ControlCells>,
-    shared: Arc<ControlLock<AgentState>>,
+    /// The values of [`TEXTS`].
+    texts: Arc<ControlLock<[String; TEXTS.len()]>>,
     edges: Arc<Edges>,
     /// The agent package the module runs as, resolved as it built.
     definition: Option<Arc<AgentDefinition>>,
-}
-
-#[derive(Clone, Debug)]
-struct AgentState {
-    status: String,
-    last_error: String,
-    prompt: String,
-    system_prompt: String,
-    backend: String,
-    last_response: String,
-    last_parsed_response: String,
-    history: String,
-    last_apply_error: String,
 }
 
 impl AgentControls {
@@ -175,17 +198,16 @@ impl AgentControls {
         Self {
             declared: Arc::new(DeclaredSurface::new(TABLE.clone(), cells.clone())),
             cells,
-            shared: Arc::new(ControlLock::new(AgentState {
-                status: "idle".to_string(),
-                last_error: String::new(),
-                prompt,
-                system_prompt,
-                backend,
-                last_response: String::new(),
-                last_parsed_response: String::new(),
-                history: "[]".to_string(),
-                last_apply_error: String::new(),
-            })),
+            texts: Arc::new(ControlLock::new(TEXTS.each_ref().map(
+                |decl| match decl.key {
+                    "status" => "idle".to_string(),
+                    "history" => "[]".to_string(),
+                    "prompt" => prompt.clone(),
+                    "system_prompt" => system_prompt.clone(),
+                    "backend" => backend.clone(),
+                    _ => String::new(),
+                },
+            ))),
             edges: Arc::default(),
             definition: None,
         }
@@ -195,7 +217,8 @@ impl AgentControls {
     /// the `system_prompt`, and it reads as `definition` and
     /// `resolved_definition`.
     pub(super) fn with_definition(mut self, definition: AgentDefinition) -> Self {
-        self.shared.lock().unwrap().system_prompt = definition.system_prompt.clone();
+        self.set_text("system_prompt", definition.system_prompt.clone().into())
+            .expect("the agent has a system prompt");
         self.definition = Some(Arc::new(definition));
         self
     }
@@ -281,16 +304,16 @@ impl AgentControls {
             self.cells.publish(REQUEST_COUNT, RtValue::F32(count));
             return Ok(());
         }
-        let mut state = self.shared.lock().unwrap();
-        match key {
-            "status" => state.status = value.as_string()?.to_string(),
-            "last_error" => state.last_error = value.as_string()?.to_string(),
-            "last_response" => state.last_response = value.as_string()?.to_string(),
-            "last_parsed_response" => state.last_parsed_response = value.as_string()?.to_string(),
-            "history" => state.history = value.as_string()?.to_string(),
-            "last_apply_error" => state.last_apply_error = value.as_string()?.to_string(),
-            _ => return Err(format!("Not agent telemetry: {}", key)),
+        if !is_telemetry(key) {
+            return Err(format!("Not agent telemetry: {key}"));
         }
+        self.set_text(key, value)
+    }
+
+    fn set_text(&self, key: &str, value: ControlValue) -> Result<(), String> {
+        let index = text_index(key)?;
+        let value = value.as_string()?.to_string();
+        self.texts.lock().unwrap()[index] = value;
         Ok(())
     }
 
@@ -298,11 +321,7 @@ impl AgentControls {
     /// takes it.
     #[cfg(test)]
     pub(crate) fn hold_state_lock(&self) -> std::sync::MutexGuard<'_, impl Sized> {
-        self.shared.lock().unwrap()
-    }
-
-    fn snapshot(&self) -> AgentState {
-        self.shared.lock().unwrap().clone()
+        self.texts.lock().unwrap()
     }
 }
 
@@ -313,33 +332,16 @@ impl ControlSurface for AgentControls {
             .controls()
             .try_into()
             .expect("the agent declares five controls");
-        let state = self.snapshot();
-        let mut controls = vec![
-            enabled,
-            ControlMeta::string("status", "Current agent runtime status (read-only)")
-                .with_default(state.status)
-                .read_only(),
-            ControlMeta::string("last_error", "Last agent runtime error (read-only)")
-                .with_default(state.last_error)
-                .read_only(),
-            ControlMeta::string("prompt", "User prompt template").with_default(state.prompt),
-            ControlMeta::string("system_prompt", "System prompt").with_default(state.system_prompt),
-            ControlMeta::string("backend", "Agent backend").with_default(state.backend),
-            ControlMeta::string("last_response", "Last raw agent response (read-only)")
-                .with_default(state.last_response)
-                .read_only(),
-            ControlMeta::string(
-                "last_parsed_response",
-                "Last parsed JSON response (read-only)",
-            )
-            .with_default(state.last_parsed_response)
-            .read_only(),
-            ControlMeta::string("history", "Bounded request/response history (read-only)")
-                .with_default(state.history)
-                .read_only(),
-            ControlMeta::string("last_apply_error", "Last graph apply error (read-only)")
-                .with_default(state.last_apply_error)
-                .read_only(),
+        let values = self.texts.lock().unwrap().clone();
+        let mut controls = vec![enabled];
+        controls.extend((TEXTS.iter().zip(values)).map(|(decl, value)| {
+            let meta = ControlMeta::string(decl.key, decl.description).with_default(value);
+            match decl.telemetry {
+                true => meta.read_only(),
+                false => meta,
+            }
+        }));
+        controls.extend([
             request_count,
             cooldown,
             trigger,
@@ -350,7 +352,7 @@ impl ControlSurface for AgentControls {
             )
             .with_default(self.definition_reference())
             .read_only(),
-        ];
+        ]);
         // Only a module running a definition has a resolution to show.
         if let Some(definition) = &self.definition {
             controls.push(
@@ -369,45 +371,23 @@ impl ControlSurface for AgentControls {
         if self.declared.declares(key) {
             return self.declared.get_control(key);
         }
-        match key {
-            DEFINITION => return Ok(self.definition_reference().into()),
-            RESOLVED => {
-                if let Some(definition) = &self.definition {
-                    return Ok(definition.summary.clone().into());
-                }
-            }
+        match (key, &self.definition) {
+            (DEFINITION, _) => return Ok(self.definition_reference().into()),
+            (RESOLVED, Some(definition)) => return Ok(definition.summary.clone().into()),
             _ => {}
         }
-        let state = self.shared.lock().unwrap();
-        match key {
-            "status" => Ok(state.status.clone().into()),
-            "last_error" => Ok(state.last_error.clone().into()),
-            "prompt" => Ok(state.prompt.clone().into()),
-            "system_prompt" => Ok(state.system_prompt.clone().into()),
-            "backend" => Ok(state.backend.clone().into()),
-            "last_response" => Ok(state.last_response.clone().into()),
-            "last_parsed_response" => Ok(state.last_parsed_response.clone().into()),
-            "history" => Ok(state.history.clone().into()),
-            "last_apply_error" => Ok(state.last_apply_error.clone().into()),
-            _ => Err(format!("Unknown control: {}", key)),
-        }
+        let index = text_index(key)?;
+        Ok(self.texts.lock().unwrap()[index].clone().into())
     }
 
     fn set_control(&self, key: &str, value: ControlValue) -> Result<(), String> {
         if self.declared.declares(key) {
             return self.declared.set_control(key, value);
         }
-        if TELEMETRY.contains(&key) || READ_ONLY.contains(&key) {
+        if self.refuses_writes(key) {
             return read_only(key);
         }
-        let mut state = self.shared.lock().unwrap();
-        match key {
-            "prompt" => state.prompt = value.as_string()?.to_string(),
-            "system_prompt" => state.system_prompt = value.as_string()?.to_string(),
-            "backend" => state.backend = value.as_string()?.to_string(),
-            _ => return Err(format!("Unknown control: {}", key)),
-        }
-        Ok(())
+        self.set_text(key, value)
     }
 
     fn validate_control(
@@ -419,7 +399,7 @@ impl ControlSurface for AgentControls {
         if self.declared.declares(key) {
             return self.declared.validate_control(key, value, surfaces);
         }
-        if TELEMETRY.contains(&key) || READ_ONLY.contains(&key) {
+        if self.refuses_writes(key) {
             return read_only(key);
         }
         check_listed_control(&self.controls(), key, value)
@@ -451,7 +431,7 @@ impl ControlSurface for AgentControls {
     }
 
     fn refuses_writes(&self, key: &str) -> bool {
-        TELEMETRY.contains(&key) || READ_ONLY.contains(&key)
+        is_telemetry(key) || [DEFINITION, RESOLVED].contains(&key)
     }
 
     #[allow(private_interfaces)]

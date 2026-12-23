@@ -56,7 +56,6 @@ mod definition;
 #[cfg(test)]
 mod event_tests;
 mod inputs;
-mod outputs;
 #[cfg(test)]
 pub(crate) mod test_packs;
 
@@ -160,11 +159,14 @@ impl ModuleFactory for AgentFactory {
 fn parse_config(config: &serde_json::Value) -> Result<AgentConfig, Box<dyn std::error::Error>> {
     // Telemetry is the worker's to write, never authored. `history` was the
     // history settings' key before they became `history_limits`.
-    if let Some(key) = (controls::TELEMETRY.iter())
-        .chain([&definition::RESOLVED])
-        .find(|key| config.get(**key).is_some())
+    let keys = config
+        .as_object()
+        .into_iter()
+        .flat_map(|config| config.keys());
+    if let Some(key) = (keys.map(String::as_str))
+        .find(|key| controls::is_telemetry(key) || *key == definition::RESOLVED)
     {
-        let hint = if *key == "history" {
+        let hint = if key == "history" {
             "; the history settings are history_limits"
         } else {
             ""
@@ -227,7 +229,7 @@ impl Module for AgentModule {
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &[]
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
