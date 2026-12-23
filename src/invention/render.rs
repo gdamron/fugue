@@ -57,7 +57,8 @@ pub struct RenderEngine {
     control_surfaces: Arc<Mutex<IndexMap<String, ControlSurfaceInstance>>>,
     module_ports: Arc<Mutex<IndexMap<String, ModulePorts>>>,
     handles: Arc<Mutex<InventionHandles>>,
-    source_json: Option<String>,
+    /// The invention last loaded, as [`Self::reset`] loads it again.
+    last_loaded: Option<Box<Invention>>,
     scripts: ScriptManager,
     agents: AgentManager,
     /// Offline render has no event consumer, so this slot stays empty; it exists
@@ -102,7 +103,7 @@ impl RenderEngine {
             control_surfaces: Arc::new(Mutex::new(IndexMap::new())),
             module_ports: Arc::new(Mutex::new(IndexMap::new())),
             handles: Arc::new(Mutex::new(InventionHandles::empty())),
-            source_json: None,
+            last_loaded: None,
             scripts: ScriptManager::default(),
             agents: AgentManager::default(),
             event_sink: Arc::new(Mutex::new(None)),
@@ -176,9 +177,10 @@ impl RenderEngine {
         if let Some(seed) = self.seed {
             builder = builder.with_seed(seed);
         }
-        let (runtime, handles) = builder.build(invention)?;
+        let (runtime, handles) = builder.build(invention.clone())?;
         *self.handles.lock().unwrap() = handles;
         self.install_runtime(runtime);
+        self.last_loaded = Some(Box::new(invention));
         Ok(())
     }
 
@@ -198,18 +200,13 @@ impl RenderEngine {
 
     /// Loads an invention from JSON text.
     pub fn load_json(&mut self, json: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let invention = serde_json::from_str::<Invention>(json)?;
-        self.load_invention(invention)?;
-        self.source_json = Some(json.to_string());
-        Ok(())
+        self.load_invention(serde_json::from_str(json)?)
     }
 
     /// Reloads the most recently loaded invention and clears runtime state.
     pub fn reset(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let Some(json) = self.source_json.clone() else {
-            return Err("no invention loaded".into());
-        };
-        self.load_json(&json)
+        let invention = self.last_loaded.clone().ok_or("no invention loaded")?;
+        self.load_invention(*invention)
     }
 
     /// Replays a live session's request log (see
