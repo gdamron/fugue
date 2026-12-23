@@ -153,6 +153,10 @@ impl PlayedNotes {
             Some(&[a, b, c, d, e]) => [a, b, c, d, e],
             _ => return Err("note words hold no header".to_string()),
         };
+        let counts = |word: f64| word >= 0.0 && word.is_finite() && word.fract() == 0.0;
+        if ![run, missed, keys, taps, edges].into_iter().all(counts) {
+            return Err("a header of note words holds whole numbers, 0 or more".to_string());
+        }
         let (taps, edges) = (taps as usize, edges as usize);
         let tap_words = taps.saturating_mul(TAP_WORDS);
         let needed = edges

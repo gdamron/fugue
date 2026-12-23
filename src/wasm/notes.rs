@@ -87,7 +87,7 @@ impl WasmPlayedNotes {
     }
 
     #[wasm_bindgen(js_name = namesKnown)]
-    /// How many ids it has been given names for.
+    /// How many keys it has an id for.
     pub fn names_known(&self) -> usize {
         self.inner.names_known()
     }

@@ -96,7 +96,15 @@ fn words_it_cannot_read_are_refused_with_nothing_taken() {
     let on = [0.0, 0.0, 1.0, 0.0, 0.0, 440.0];
     assert!(played.feed(&[]).is_ok(), "an empty drain takes nothing");
     assert!(played.feed(&[1.0, 0.0]).unwrap_err().contains("header"));
-    let huge = [1.0, 0.0, 2.0, f64::MAX, f64::INFINITY];
+    for slot in 0..HEADER_WORDS {
+        for bad in [f64::NAN, f64::INFINITY, -1.0, 0.5] {
+            let mut header = words(1, 2, &[], &[on]);
+            header[slot] = bad;
+            let refused = played.feed(&header).unwrap_err();
+            assert!(refused.contains("whole numbers"), "{bad}: {refused}");
+        }
+    }
+    let huge = [1.0, 0.0, 2.0, f64::MAX, f64::MAX];
     assert!(played.feed(&huge).unwrap_err().contains("cut short"));
     let mut short = words(1, 2, &[], &[on]);
     short.pop();
