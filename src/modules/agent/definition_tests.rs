@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -8,6 +7,7 @@ use super::super::test_packs::{
     PULSE_AGENT, PULSE_SKILL,
 };
 use crate::pkg::audio_asset::with_packs_dir;
+use crate::test_support::wait_until;
 use crate::{
     AgentControls, ControlValue, DescribeModuleQuery, Invention, InventionBuilder, ModuleRegistry,
     NullBackend, RunningInvention,
@@ -273,20 +273,15 @@ fn a_reload_or_edit_that_does_not_resolve_leaves_the_piece_playing() {
 }
 
 /// The model the agent's first request named, as its history records it.
-fn requested_model(config: Value) -> Value {
-    let mut config = config;
+fn requested_model(mut config: Value) -> Value {
     config["backend"] = json!("test:echo");
     let (running, controls) = start(config);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        controls.increment_trigger();
+    controls.increment_trigger();
+    let requested = || {
         let count = running.get_control("improvise", "request_count").unwrap();
-        if count.as_number().unwrap() >= 1.0 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the agent made no request");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        count.as_number().unwrap() >= 1.0
+    };
+    assert!(wait_until(requested), "the agent made no request");
     let history = text(running.get_control("improvise", "history").unwrap());
     running.stop();
     serde_json::from_str::<Value>(&history).unwrap()[0]["response"]["model"].clone()
