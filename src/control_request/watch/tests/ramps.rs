@@ -11,11 +11,7 @@ use crate::test_support::table::TestTable;
 
 /// A clock at `position`, a beat every 128 samples.
 fn at(position: f64, beats_before: u64) -> Scripted {
-    Scripted {
-        position,
-        rate: 1.0 / 128.0,
-        beats_before,
-    }
+    Scripted::at(position, 1.0 / 128.0, beats_before)
 }
 
 /// A sample before `beat`: the clock's next sample is on it.
@@ -93,11 +89,7 @@ pub(super) struct RampHost {
 impl RampHost {
     pub(super) fn new(value: f32) -> Self {
         Self {
-            clock: Scripted {
-                position: 0.0,
-                rate: 1.0 / 128.0,
-                beats_before: 0,
-            },
+            clock: Scripted::at(0.0, 1.0 / 128.0, 0),
             now: 0,
             value,
             writes: Vec::with_capacity(1024),

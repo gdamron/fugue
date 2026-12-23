@@ -137,7 +137,7 @@ impl Watches {
         self.entries.len()
     }
 
-    /// Whether no watch waits, no ramp runs and no table plays.
+    /// Whether no watch waits, no ramp runs and no table plays on a clock.
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.ramps.is_empty() && self.cursors.is_empty()
     }
