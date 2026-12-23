@@ -3,7 +3,7 @@
 //! the `ended` gate where it rose (where the live session's rose), not
 //! where the last piece of the block began.
 
-use super::tests::{render_until_end, ONE_SHOT_INVENTION};
+use super::end_gate_tests::{render_until_end, ONE_SHOT_INVENTION};
 use crate::control_request::{RtValue, When};
 use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
 use crate::{Invention, InventionBuilder, LoggedRequest, LoggedValue, RenderEngine, RequestLog};
