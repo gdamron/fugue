@@ -97,10 +97,12 @@ impl RpcRequest {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RpcRequestPayload {
+    /// Run a command.
     Command(RpcCommand),
-    Subscribe {
-        topics: Vec<RpcSubscriptionTopic>,
-    },
+    /// Stream events of these topics over this connection as they happen.
+    Subscribe { topics: Vec<RpcSubscriptionTopic> },
+    /// Read the whole runtime state. The reply, like every reply, carries the
+    /// current revision.
     GetSnapshot,
     /// Poll the daemon's bounded event log for events newer than `after` (the
     /// `latest_seq` from a previous poll; `None` or `0` returns everything
@@ -145,14 +147,10 @@ pub enum RpcRequestPayload {
     OpenScope(super::OpenScope),
     /// Read a polled scope's bins since the last read, as one
     /// [`ScopeFrame`](super::ScopeFrame).
-    ReadScope {
-        scope_id: String,
-    },
+    ReadScope { scope_id: String },
     /// Close a scope and the tap it reads. Closing one already closed is
     /// not an error.
-    CloseScope {
-        scope_id: String,
-    },
+    CloseScope { scope_id: String },
     /// Read the latest [`StatusSummary`](super::StatusSummary), which a
     /// daemon refreshes about once a second.
     GetSummary,
@@ -204,8 +202,10 @@ pub struct ControlWrite {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RequestSource {
+    /// A person, through a surface they drive.
     #[default]
     User,
+    /// An agent, through its tools.
     Agent,
 }
 
@@ -242,6 +242,7 @@ impl ControlWrite {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum RpcCommand {
+    /// Load a piece and start playing it, in place of any already playing.
     LoadInvention {
         invention: Box<Invention>,
         /// Base path for resolving the document's relative development and
@@ -273,6 +274,7 @@ pub enum RpcCommand {
         #[serde(default)]
         end_source: Option<String>,
     },
+    /// Stop the piece and let go of it; [`RpcCommand::PauseInvention`] keeps it.
     UnloadInvention,
     /// Pause the loaded piece without unloading it: its output fades to
     /// silence over 10 ms and it holds where it stands, clocks, module
@@ -284,6 +286,7 @@ pub enum RpcCommand {
     /// Resume a paused piece from where it held, fading in over 10 ms.
     /// Resuming a playing piece changes nothing.
     ResumeInvention,
+    /// Write one control of a running module.
     SetControl {
         module_id: String,
         key: String,
@@ -320,30 +323,36 @@ pub enum RpcCommand {
     /// a batch of one. A batch with an authored write advances the revision
     /// once; a refused one leaves it (see
     /// [`RpcCommand::advances_revision_after`]).
-    SetControls {
-        writes: Vec<ControlWrite>,
-    },
+    SetControls { writes: Vec<ControlWrite> },
+    /// Build a module and add it to the running graph. One already named
+    /// `id` is replaced, and keeps the connections whose ports the new one
+    /// also has.
     AddModule {
         id: String,
         module_type: String,
         #[serde(default)]
         config: serde_json::Value,
     },
-    RemoveModule {
-        id: String,
-    },
+    /// Remove a module and every connection to or from it. An `id` that
+    /// names none is not an error.
+    RemoveModule { id: String },
+    /// Connect an output port to an input port, both of which must exist.
     Connect {
         from: String,
         from_port: String,
         to: String,
         to_port: String,
     },
+    /// Remove one connection. One that does not exist is not an error.
     Disconnect {
         from: String,
         from_port: String,
         to: String,
         to_port: String,
     },
+    /// Replace a module with a newly built one under the same `id`. Its
+    /// connections are dropped unless `preserve_connections` is set, which
+    /// keeps those whose ports the replacement also has.
     SwapModule {
         id: String,
         module_type: String,
@@ -399,9 +408,7 @@ pub enum RpcCommand {
     /// The status of a timed request: a swap, an edit batch or a reload
     /// sent with a `when`. Its later changes are also announced as
     /// `RequestChanged` events.
-    GetRequest {
-        id: String,
-    },
+    GetRequest { id: String },
     /// The control writes submitted and not yet applied, oldest first,
     /// with how many each source has. Compact by default: the oldest
     /// [`super::COMPACT_PENDING_ITEMS`] and a count of the rest; `detail`
@@ -413,9 +420,7 @@ pub enum RpcCommand {
         detail: PendingDetail,
     },
     /// Inspect bounded authored selections with revision and source context.
-    InspectInvention {
-        query: InspectionQuery,
-    },
+    InspectInvention { query: InspectionQuery },
     /// What differs between the piece as last loaded or saved and the piece
     /// now, and which sounding values only performed a save would not keep
     /// (see [`super::DiffSource`]). Read-only.
@@ -424,15 +429,11 @@ pub enum RpcCommand {
         query: DiffQuery,
     },
     /// Retrieve the full retained authored snapshot.
-    GetInvention {
-        delivery: SnapshotDelivery,
-    },
+    GetInvention { delivery: SnapshotDelivery },
     /// Read one development's definition as the piece loaded it (inline, by
     /// path or by ref): `path` names one the piece declares, then each one
     /// entered inside the one before. See docs/authored-inspection.md.
-    GetDevelopment {
-        path: Vec<String>,
-    },
+    GetDevelopment { path: Vec<String> },
     /// Write the daemon's retained declarative document — the authored
     /// invention updated by runtime mutations — to a file. Lossless:
     /// developments, assets, title/description, and the exposed
@@ -499,10 +500,7 @@ pub enum RpcCommand {
     /// This is how a value a description leaves out for its size is read.
     ///
     /// [`RpcResponsePayload::Control`]: super::RpcResponsePayload::Control
-    GetControl {
-        module_id: String,
-        key: String,
-    },
+    GetControl { module_id: String, key: String },
     /// Wait until every change the daemon has applied is saved to its session
     /// file, so it survives a daemon restart. A mutation's reply means the
     /// change is live; the daemon saves in the background shortly after, and
@@ -520,9 +518,7 @@ pub enum RpcCommand {
     /// [`RpcErrorCode::SessionPersistFailed`]: super::RpcErrorCode::SessionPersistFailed
     /// [`DaemonIdentity::session_id`]: super::DaemonIdentity::session_id
     /// [`ConflictReason::SessionReplaced`]: super::ConflictReason::SessionReplaced
-    FlushSession {
-        session_id: String,
-    },
+    FlushSession { session_id: String },
     /// Ask the shared daemon to save its session and shut down cleanly.
     ///
     /// Because a spawned shared daemon outlives the client that started it (so

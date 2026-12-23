@@ -54,7 +54,11 @@ impl RpcResponse {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RpcResponsePayload {
+    /// Done, with nothing to report.
     Ack,
+    /// The whole runtime state, in reply to `GetSnapshot` and to a mutation
+    /// that did not ask for a receipt, other than `ReloadInvention` and
+    /// `ApplyEdits`, which have replies of their own.
     Snapshot(RuntimeFullSnapshot),
     /// A mutation that committed, acknowledged compactly because the request
     /// asked for [`MutationReply::Receipt`]. Takes the place of `Snapshot`.
@@ -66,6 +70,7 @@ pub enum RpcResponsePayload {
     Request(RequestStatus),
     /// The reply to `ListPendingRequests`.
     PendingRequests(PendingRequests),
+    /// The reply to `PollEvents`.
     Events(EventPage),
     /// The reply to [`RpcRequestPayload::PollNotes`].
     ///
@@ -80,6 +85,7 @@ pub enum RpcResponsePayload {
     Meters {
         meters: Vec<MeterReading>,
     },
+    /// The reply to `ListPackages`.
     Packages(PackageList),
     /// A scope just opened, in reply to `OpenScope`.
     ScopeOpened(super::ScopeInfo),
@@ -127,9 +133,11 @@ pub enum RpcResponsePayload {
     ContentError {
         error: crate::pkg::content::ContentError,
     },
+    /// The reply to `DescribeModuleTypes`.
     ModuleTypes {
         discovery: ModuleTypeList,
     },
+    /// The reply to `DescribeModule`.
     ModuleDescription {
         description: ModuleDescription,
     },
@@ -141,12 +149,14 @@ pub enum RpcResponsePayload {
         key: String,
         value: crate::ControlValue,
     },
+    /// What an untimed `ReloadInvention` changed.
     Reload(ReloadOutcome),
     /// A committed [`RpcCommand::ApplyEdits`] batch. The envelope's
     /// `revision` is the revision it committed at.
     ///
     /// [`RpcCommand::ApplyEdits`]: super::RpcCommand::ApplyEdits
     EditsApplied(ApplyEditsReport),
+    /// The reply to `SaveInvention`.
     Saved(SaveReport),
     /// Every change applied before an [`RpcCommand::FlushSession`] is on disk.
     ///

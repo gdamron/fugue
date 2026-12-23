@@ -30,7 +30,9 @@ impl RpcEvent {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RpcSubscriptionTopic {
+    /// Control writes as they apply.
     ControlChanges,
+    /// The output's levels, at the daemon's meter rate.
     MeterLevels,
     /// Display-rate spectrogram frames. Like meter levels, these are streamed
     /// only: they are far too frequent for the polled event log.
@@ -39,9 +41,13 @@ pub enum RpcSubscriptionTopic {
     /// [`ScopeFrame`](super::ScopeFrame)). Display-rate like spectrograms,
     /// so streamed only to clients that name this topic.
     Scopes,
+    /// Console lines of code modules.
     AgentActivity,
+    /// Changes to an output's state.
     SinkStatus,
+    /// Errors every client is told of, such as a refused reload.
     Errors,
+    /// Changes to the graph, playback, timed requests and pinned controls.
     Topology,
 }
 
@@ -253,12 +259,17 @@ pub struct EventPage {
     pub resync_required: bool,
 }
 
+/// What state an output is in.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SinkStatusState {
+    /// Being opened; nothing is heard yet.
     Starting,
+    /// Playing.
     Running,
+    /// Closed, with no fault.
     Stopped,
+    /// Failed; the event's `message` says why.
     Error,
 }
