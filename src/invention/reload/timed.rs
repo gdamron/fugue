@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 
-use super::commit::PreparedCommit;
+use super::commit::{adopt_configs, PreparedCommit};
 use super::{ReloadError, ReloadPlan, RELOAD_ATTEMPTS};
 use crate::control_request::RequestId;
 use crate::invention::declared::DeclaredSurface;
@@ -84,14 +84,16 @@ impl RunningInvention {
                 .as_ref()
                 .map(Invention::inline_layouts)
                 .unwrap_or_default();
-            let definitions = (self.definitions(), validated.definitions.clone());
+            let landing = Landing {
+                presentation,
+                inline,
+                before: self.definitions(),
+                loaded: validated.definitions.clone(),
+            };
             let queued = self
                 .prepare_plan(base, plan, document, None)
                 .map(|prepared| prepared.planned_at(authored))
-                .and_then(|prepared| {
-                    let landing = (presentation, inline, definitions);
-                    self.queue_reload(prepared, landing, time, ttl)
-                });
+                .and_then(|prepared| self.queue_reload(prepared, landing, time, ttl));
             match queued {
                 Ok(id) => {
                     // A request's status has nowhere to carry warnings.
@@ -167,23 +169,30 @@ impl Unchained<'_> {
     }
 }
 
+/// What a timed reload puts on the document as it stands when it lands.
+struct Landing {
+    /// What it changes of the layout and names.
+    presentation: PresentationChanges,
+    /// The inline developments' layouts it was made against, which say
+    /// which modules inside them it moves.
+    inline: InlineLayouts,
+    /// Its development definitions, and those it was made against.
+    loaded: DevelopmentDefinitions,
+    before: DevelopmentDefinitions,
+}
+
 impl RunningInvention {
     /// Queues `prepared`, whose document, as it lands, takes the layout and
-    /// names the retained document then has with `presentation` made on
-    /// top: a module moved or named while it waits, and not moved or named
-    /// by the reload, keeps where it was moved and what it was called, and
-    /// so does a module moved inside an inline development (`inline`, the
-    /// layouts the reload was made against, says which the reload moves).
-    /// Its development definitions (`loaded`, made against `before`) are
-    /// adopted as it lands, an arrangement made meanwhile kept the same way.
+    /// names the retained document then has with the reload's own made on
+    /// top (see [`Landing`]): a module moved or named while it waits, and
+    /// not moved or named by the reload, keeps where it was moved and what
+    /// it was called, and so does a module moved inside an inline
+    /// development. Its development definitions are adopted as it lands, an
+    /// arrangement made meanwhile kept the same way.
     fn queue_reload(
         &self,
         prepared: PreparedCommit,
-        (presentation, inline, (before, loaded)): (
-            PresentationChanges,
-            InlineLayouts,
-            (DevelopmentDefinitions, DevelopmentDefinitions),
-        ),
+        landing: Landing,
         time: EditTime<'_>,
         ttl: Option<u64>,
     ) -> Result<RequestId, GraphCommandError> {
@@ -196,17 +205,14 @@ impl RunningInvention {
             built_under,
             ..
         } = prepared;
+        let Landing {
+            presentation,
+            inline,
+            before,
+            loaded,
+        } = landing;
         let retain = move |state: &mut RuntimeState| {
-            // Every module's config is the document's now, unchanged or
-            // refreshed: none holds a write made since.
-            if document.is_some() {
-                state.written_since.clear();
-            }
-            for (module_id, config) in refreshed_configs {
-                if let Some(info) = state.modules.get_mut(&module_id) {
-                    info.config = config;
-                }
-            }
+            adopt_configs(state, document.is_some(), refreshed_configs);
             if let Some(mut document) = document {
                 if let Some(current) = &state.document {
                     document.carry_presentation(current, &presentation);

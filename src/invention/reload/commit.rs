@@ -256,16 +256,7 @@ impl Adopted {
         if let Some(audio) = self.audio {
             state.audio = audio;
         }
-        // Every module's config is the document's now, unchanged or
-        // refreshed: none holds a write made since.
-        if self.document.is_some() {
-            state.written_since.clear();
-        }
-        for (module_id, config) in self.refreshed_configs {
-            if let Some(info) = state.modules.get_mut(&module_id) {
-                info.config = config;
-            }
-        }
+        adopt_configs(state, self.document.is_some(), self.refreshed_configs);
         let previous = self
             .document
             .and_then(|document| state.document.replace(document));
@@ -275,6 +266,24 @@ impl Adopted {
             state.developments = definitions;
         }
         previous
+    }
+}
+
+/// Makes `state` hold the configs `refreshed` of the modules a reload keeps
+/// under new ones, by id. With a new `document`, every module's config is
+/// then the document's: none holds a write made since.
+pub(super) fn adopt_configs(
+    state: &mut RuntimeState,
+    document: bool,
+    refreshed: Vec<(String, serde_json::Value)>,
+) {
+    if document {
+        state.written_since.clear();
+    }
+    for (module_id, config) in refreshed {
+        if let Some(info) = state.modules.get_mut(&module_id) {
+            info.config = config;
+        }
     }
 }
 
