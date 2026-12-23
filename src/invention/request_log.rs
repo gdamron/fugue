@@ -10,12 +10,11 @@
 //!
 //! On a control thread, from what the audio thread already reports: every
 //! request a front door submits is remembered (module, control and value)
-//! until its outcome arrives through the outcome channel, and an
-//! `Applied` or
-//! `AppliedLate` outcome
-//! carries the sample it applied at. Outcomes arrive in the order the audio
-//! thread applied them, so the log is in apply order too. The audio side
-//! does no extra work: it allocates, frees and locks nothing for the log.
+//! until its outcome arrives through the outcome channel, and an `Applied`
+//! or `AppliedLate` outcome carries the sample it applied at. Outcomes
+//! arrive in the order the audio thread applied them, so the log is in
+//! apply order too. The audio side does no extra work: it allocates, frees
+//! and locks nothing for the log.
 //!
 //! Perform and author writes are both recorded: both shaped what was heard.
 //! Superseded, overridden and refused requests are not: they never
