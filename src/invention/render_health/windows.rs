@@ -10,9 +10,9 @@ const CALM_WINDOWS: u8 = 5;
 
 /// Tumbling windows of one second of audio each, from the first render
 /// measured: the render time spent on each window's frames over their
-/// duration is its share. Short of time once a window's share is over
-/// 70%; no longer after five windows in a row each under 50% (any window
-/// at 50% or more starts the count again). Audio thread: plain arithmetic.
+/// duration is its share. Short of time once a share is over [`SHORT_OVER`];
+/// no longer after [`CALM_WINDOWS`] in a row each under [`CALM_UNDER`] (any
+/// other starts the count again). Audio thread: plain arithmetic.
 #[derive(Clone, Debug)]
 pub(crate) struct TimeWindows {
     /// Frames in a window: the sample rate.

@@ -4,7 +4,7 @@
 
 use super::RenderEngine;
 use crate::invention::development::rest::retire::{RetiringScope, DEFAULT_THRESHOLD_DB};
-use crate::invention::render_health::{retire_fractions, GraphCounts};
+use crate::invention::render_health::{GraphCounts, RetireFractions};
 
 /// Whether instances retire tails, and at how many decibels under a
 /// tail's own peak.
@@ -12,9 +12,8 @@ use crate::invention::render_health::{retire_fractions, GraphCounts};
 pub(super) struct Retiring {
     on: bool,
     decibels: f32,
-    /// `decibels` as a fraction of the peak, and the fraction a render
-    /// short of time retires at (see `crate::invention::render_health`).
-    fractions: (f32, f32),
+    /// `decibels` as fractions of the peak.
+    fractions: RetireFractions,
 }
 
 impl Default for Retiring {
@@ -22,7 +21,7 @@ impl Default for Retiring {
         Self {
             on: true,
             decibels: DEFAULT_THRESHOLD_DB,
-            fractions: retire_fractions(DEFAULT_THRESHOLD_DB),
+            fractions: RetireFractions::of(DEFAULT_THRESHOLD_DB),
         }
     }
 }
@@ -31,11 +30,7 @@ impl Retiring {
     /// Retires tails as this says, at the tighter threshold when `short`
     /// of time, for the renders on this thread until dropped.
     pub(super) fn enter(&self, short: bool) -> RetiringScope {
-        let fraction = match short {
-            true => self.fractions.1,
-            false => self.fractions.0,
-        };
-        RetiringScope::enter(self.on.then_some(fraction))
+        RetiringScope::enter(self.on.then(|| self.fractions.at(short)))
     }
 }
 
@@ -57,9 +52,9 @@ impl RenderEngine {
     /// while this engine renders: a module that rings down (a resonator, a
     /// delay with feedback, a reverb), once nothing feeds it and it has
     /// fallen far enough under its own peak, is cleared so its instance can
-    /// rest. Acts only while resting
-    /// is on. For benches and tests that compare retiring against not; on
-    /// by default. Takes effect from the next block rendered.
+    /// rest. Acts only while resting is on. For benches and tests that
+    /// compare retiring against not; on by default. Takes effect from the
+    /// next block rendered.
     pub fn set_retiring(&mut self, on: bool) {
         self.retiring.on = on;
     }
@@ -79,7 +74,7 @@ impl RenderEngine {
     pub fn set_retire_threshold(&mut self, decibels: f32) {
         if decibels > 0.0 && decibels.is_finite() {
             self.retiring.decibels = decibels;
-            self.retiring.fractions = retire_fractions(decibels);
+            self.retiring.fractions = RetireFractions::of(decibels);
         }
     }
 

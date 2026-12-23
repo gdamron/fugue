@@ -125,6 +125,10 @@ mod tests {
             vec![RpcEventPayload::TimeShort { time_share: 0.8 }]
         );
         assert!(watch.observe(&report(true, 0), 500.0).is_empty());
+        assert_eq!(
+            watch.observe(&report(false, 0), 1000.0),
+            vec![RpcEventPayload::TimeRecovered { time_share: 0.8 }]
+        );
     }
 
     /// A piece stopped with late renders still held back: they are told

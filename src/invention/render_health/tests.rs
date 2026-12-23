@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
-use super::retire_fractions;
+use super::stepped_clock::SteppedClock;
+use super::RetireFractions;
 use crate::alloc_counter::allocator_events;
 use crate::invention::development::rest::retire::threshold;
 use crate::modules::dac::BlockRenderFn;
@@ -152,8 +153,12 @@ pub(super) fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
 
 #[test]
 fn short_of_time_tightens_the_threshold_to_60_db_or_keeps_a_tighter_one() {
-    assert_eq!(retire_fractions(80.0), (threshold(80.0), threshold(60.0)));
-    assert_eq!(retire_fractions(30.0), (threshold(30.0), threshold(30.0)));
+    let fractions = |decibels| {
+        let fractions = RetireFractions::of(decibels);
+        [fractions.at(false), fractions.at(true)]
+    };
+    assert_eq!(fractions(80.0), [threshold(80.0), threshold(60.0)]);
+    assert_eq!(fractions(30.0), [threshold(30.0), threshold(30.0)]);
 }
 
 /// The driver's hook applies from the first callback after the stream
@@ -161,13 +166,13 @@ fn short_of_time_tightens_the_threshold_to_60_db_or_keeps_a_tighter_one() {
 /// a second of it.
 #[test]
 fn a_device_paced_stream_takes_the_backends_hook_and_is_short_of_time() {
+    let _clock = SteppedClock::start();
     let (running, render) = on_a_device(quiet());
     assert_eq!(running.time_health(), (false, None));
     callbacks(&render, SECOND);
     let (short, share) = running.time_health();
     assert!(short, "short at a 90% hook");
-    // Over 90% when the machine is busy: a callback held up runs long.
-    assert!(share.unwrap() >= 0.85, "{share:?}");
+    assert!((0.89..0.92).contains(&share.unwrap()), "{share:?}");
     // With the hook off, calm seconds bring it back after the fifth.
     running.set_forced_slow(ForcedSlow::Off);
     callbacks(&render, 4 * SECOND);
@@ -177,11 +182,12 @@ fn a_device_paced_stream_takes_the_backends_hook_and_is_short_of_time() {
     render.lock().unwrap().take();
 }
 
-/// Criterion 7: the callbacks that measure, slow, close windows, turn short
-/// of time, retire a tail under the tighter threshold and recover allocate
-/// and free nothing.
+/// The callbacks that measure, slow, close windows, turn short of time,
+/// retire a tail under the tighter threshold and recover allocate and free
+/// nothing.
 #[test]
 fn measuring_and_slowing_a_live_render_allocates_and_frees_nothing() {
+    let _clock = SteppedClock::start();
     let (running, render) = on_a_device(ringing());
     // The first callback settles whatever is set up lazily.
     callbacks(&render, BLOCK);
@@ -200,6 +206,7 @@ fn measuring_and_slowing_a_live_render_allocates_and_frees_nothing() {
 /// hook off.
 #[test]
 fn an_engine_is_short_only_when_paced() {
+    let _clock = SteppedClock::start();
     let mut paced = engine(quiet(), true);
     paced.set_forced_slow(ForcedSlow::Share(0.9));
     render(&mut paced, SECOND);
@@ -220,6 +227,7 @@ fn an_engine_is_short_only_when_paced() {
 /// A load starts the windows over; the hook stays.
 #[test]
 fn a_load_starts_an_engines_windows_over() {
+    let _clock = SteppedClock::start();
     let mut engine = engine(quiet(), true);
     engine.set_forced_slow(ForcedSlow::Share(0.9));
     render(&mut engine, SECOND);
@@ -257,6 +265,7 @@ fn an_unreachable_hook_is_off_at_every_setter() {
 /// instance holding them, and the tails retired, here both while short.
 #[test]
 fn a_live_render_reports_its_voices_and_the_tails_retired_while_short() {
+    let _clock = SteppedClock::start();
     let (running, render) = on_a_device(ringing());
     callbacks(&render, SECOND);
     running.set_forced_slow(ForcedSlow::Off);
@@ -276,6 +285,7 @@ fn a_live_render_reports_its_voices_and_the_tails_retired_while_short() {
 /// A stream no device paces reports its counts and measures nothing.
 #[test]
 fn an_unpaced_stream_reports_no_share() {
+    let _clock = SteppedClock::start();
     let (runtime, _) = InventionBuilder::new(RATE).build(ringing()).unwrap();
     let (running, pump) = crate::invention::manual_backend::start_manual(runtime);
     running.set_forced_slow(ForcedSlow::Share(2.0));

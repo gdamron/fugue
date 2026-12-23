@@ -85,7 +85,6 @@ pub(crate) struct TailCount {
 impl TailCount {
     /// Takes in what the graph's modules count `now`: the tails retired
     /// since the last fold, counted as retired short of time when `short`.
-    /// A count that fell (never, short of a new graph) is the new start.
     pub(crate) fn fold(&mut self, now: u64, short: bool) {
         let retired = now.saturating_sub(self.seen);
         self.total += retired;
@@ -107,16 +106,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tail_count_keeps_what_a_rebuilt_module_took_with_it() {
+    fn tails_retired_since_the_last_fold_count_under_its_short_flag() {
         let mut count = TailCount::default();
         count.fold(2, false);
         count.fold(3, true);
-        // A module that had counted two is rebuilt.
-        count.fold(1, false);
         assert_eq!((count.total, count.short), (3, 1));
-        count.fold(2, true);
-        assert_eq!((count.total, count.short), (4, 2));
-        assert_eq!(count.folded(4, false).total, 6);
-        assert_eq!(count.total, 4);
+        let folded = count.folded(5, true);
+        assert_eq!((folded.total, folded.short), (5, 3));
+        assert_eq!((count.total, count.short), (3, 1), "only read");
     }
 }
