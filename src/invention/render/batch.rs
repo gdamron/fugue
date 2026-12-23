@@ -1,40 +1,24 @@
 //! A batch of edits on an offline render, applied as one change or refused
-//! with nothing changed.
+//! with nothing changed (see [`RenderEngine::apply_edits`]).
 //!
-//! The batch takes the wire form of `ApplyEdits` ([`StructuralEdit`]): its
-//! five graph operations, `add_module`, `remove_module`, `swap_module`,
-//! `connect` and `disconnect`, and `set_control`. Edits apply in order, so
-//! a module added at index 0 can be wired at index 1 and tuned at index 2.
 //! Modules are built first, outside the graph's lock; then every graph edit
 //! goes into one [`GraphChange`], which commits whole or not at all (see
-//! [`edit_offline`](crate::invention::publish::edit_offline)). A swap keeps
-//! the connections the daemon's keeps, by the same rule
-//! ([`kept_by_swap`](crate::invention::publish::kept_by_swap)), and the
-//! report lists the ones it removed as the daemon's does.
-//!
-//! The checks and their refusals are the daemon's (see
-//! [`refusals`](crate::invention::edits::refusals)), made in the same
-//! order, so the same bad edit is refused with the same reason and message.
-//! A refusal of the batch as a whole, a schedule it leaves unable to
-//! resolve, has the daemon's code and names the same scheduler and reason;
-//! one whose schedule targets a module the batch removes also says to
-//! write the schedule in the same change.
-//!
-//! A batch with a `set_control` is first checked as the daemon checks one,
-//! on a copy of the render's retained document (see `batch_writes`). The
-//! presentation operations (`move_modules`, `name_modules`) are checked in
-//! their turn and change no module; here, and for an `add_module`'s
-//! `name`, the document's presentation is left as it was unless the batch
-//! is planned (see `planned`). A move inside a development is refused: the
-//! render keeps no development's own document.
+//! [`edit_offline`](crate::invention::publish::edit_offline)). The checks,
+//! their order and the words of their refusals are the daemon's (see
+//! [`refusals`](crate::invention::edits::refusals)). `batch_writes` checks
+//! and makes the `set_control` edits, and `planned` the ones that only
+//! place or name modules.
+
+use std::collections::HashSet;
 
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::edits::refusals::{
     already_connected, duplicate_module, no_input_port, no_output_port, not_connected,
     refused_config, unknown_module, unknown_module_type, Refusal,
 };
-use crate::invention::edits::{build_failed, graph_refusal, write_built, EditedCandidate};
-use crate::invention::edits::{only_presentation, refuse_mixed};
+use crate::invention::edits::{
+    build_failed, graph_refusal, only_presentation, refuse_mixed, write_built, EditedCandidate,
+};
 use crate::invention::publish::{count_only_swap, edge, BuiltModule, CancelCause, GraphChange};
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{
@@ -46,6 +30,20 @@ use crate::RuntimeConnectionInfo;
 /// kept until its edit's turn so a refusal names the first edit that
 /// cannot apply.
 pub(super) type Build = Option<Result<BuiltModule, Refusal>>;
+
+/// A batch being made in one change, and what came of it.
+pub(super) struct BatchRun<'a> {
+    edits: &'a [StructuralEdit],
+    /// What building each edit's module came to; taken in its turn.
+    built: Vec<Build>,
+    /// Which edits are swaps that take over the running instance (see
+    /// [`RenderEngine::carries`]).
+    carries: Vec<bool>,
+    /// What each swap removed.
+    swapped: Vec<SwappedModule>,
+    /// The first edit that could not apply.
+    failure: Option<EditFailure>,
+}
 
 impl RenderEngine {
     /// Applies `edits` to the loaded graph as one change, in order, or
@@ -61,7 +59,9 @@ impl RenderEngine {
     /// a value it takes; a `move_modules` or `name_modules` must name
     /// existing modules. Such a refusal carries the edit's index, op and
     /// reason. A batch too large, or one that mixes a move inside a
-    /// development with other edits, is refused whole, with no edit detail.
+    /// development with other edits, is refused whole, with no edit detail;
+    /// so is one that leaves a schedule unable to resolve, with the scheduler
+    /// and the reason.
     ///
     /// A `set_control` sets the control's starting value, as the daemon's
     /// does: a module the batch adds or rebuilds is built with it, a module
@@ -103,56 +103,37 @@ impl RenderEngine {
             _ => None,
         };
         let candidate = checked.as_ref().map(|checked| &checked.candidate);
-        let mut built = self.build_added(edits, candidate.filter(|_| writes))?;
-        let mut failure = None;
-        let mut swapped = Vec::new();
+        let built = self.build_added(edits, candidate.filter(|_| writes))?;
         let carries = self.carries(edits, &built);
-        let committed = self.edit(graph, |change| {
-            apply_all(
-                change,
-                (edits, &carries),
-                &mut built,
-                &mut swapped,
-                &mut failure,
-            )
-        });
-        // A module built for an edit that never got its turn drops here,
-        // after the graph's lock.
-        drop(built);
-        match (committed, failure) {
-            (Ok(mut committed), _) => {
-                // A batch committed cancels a timed edit waiting, even one
-                // that changes no structure, as a live batch's commit does.
-                (graph.lock().unwrap()).cancel_offline_edit(|| CancelCause::Commit);
-                let contested = std::mem::take(&mut committed.contested);
-                let carried = std::mem::take(&mut committed.carried);
-                let warnings = std::mem::take(&mut committed.warnings);
-                self.follow_up(committed);
-                let mut report = match checked {
-                    Some(checked) if writes => {
-                        self.commit_writes(edits, (checked, &carried), &contested)
-                    }
-                    Some(checked) => {
-                        self.retain(checked.into_whole().document);
-                        RenderEditsReport::default()
-                    }
-                    None => RenderEditsReport::default(),
-                };
-                if let Some(structure) = structure {
-                    report.batch = ApplyEditsReport {
-                        controls_written: report.batch.controls_written,
-                        controls_failed: report.batch.controls_failed,
-                        ..structure
-                    };
-                }
-                report.batch.edit_count = edits.len();
-                report.batch.swapped = swapped;
-                report.batch.carried = carried;
-                report.batch.warnings = warnings;
-                Ok(report)
+        let mut run = BatchRun::new(edits, built, carries);
+        let committed = self.edit(graph, |change| run.apply(change));
+        let (swapped, failure) = run.finish();
+        let mut committed = committed.map_err(|error| batch_refusal(error, failure))?;
+        // A batch committed cancels a timed edit waiting, even one that
+        // changes no structure, as a live batch's commit does.
+        (graph.lock().unwrap()).cancel_offline_edit(|| CancelCause::Commit);
+        let contested = std::mem::take(&mut committed.contested);
+        let carried = std::mem::take(&mut committed.carried);
+        let warnings = std::mem::take(&mut committed.warnings);
+        self.follow_up(committed);
+        let mut report = match checked {
+            Some(checked) if writes => self.commit_writes(edits, (checked, &carried), &contested),
+            Some(checked) => {
+                self.retain(checked.into_whole().document);
+                RenderEditsReport::default()
             }
-            (Err(error), failure) => Err(batch_refusal(error, failure)),
-        }
+            None => RenderEditsReport::default(),
+        };
+        report.batch = ApplyEditsReport {
+            edit_count: edits.len(),
+            swapped,
+            carried,
+            warnings,
+            controls_written: report.batch.controls_written,
+            controls_failed: report.batch.controls_failed,
+            ..structure.unwrap_or_default()
+        };
+        Ok(report)
     }
 
     /// Builds each added or swapped-in module from its config, in batch
@@ -199,9 +180,7 @@ impl RenderEngine {
         }
         Ok(builds)
     }
-}
 
-impl RenderEngine {
     /// Which of `edits` are swaps, built as `built`, that change the voice
     /// count alone of the running module they replace, as a reload's plan
     /// finds them (see `crate::invention::reload::count_only`): those take
@@ -246,27 +225,6 @@ pub(super) fn check_names(edits: &[StructuralEdit]) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Makes every edit of the batch in `change`, in order, with `built`, what
-/// building each one's module came to, recording in `swapped` what each
-/// swap removed and in `failure` the first edit that cannot apply.
-pub(super) fn apply_all(
-    change: &mut GraphChange,
-    (edits, carries): (&[StructuralEdit], &[bool]),
-    built: &mut [Build],
-    swapped: &mut Vec<SwappedModule>,
-    failure: &mut Option<EditFailure>,
-) -> Result<(), GraphCommandError> {
-    for (index, edit) in edits.iter().enumerate() {
-        let carry = carries.get(index).copied().unwrap_or(false);
-        let made = apply_one(change, (index, edit, carry), &mut built[index], swapped);
-        if let Err(Refusal(reason, message)) = made {
-            *failure = Some(EditFailure::new(index, edit.op(), reason, message.clone()));
-            return Err(GraphCommandError::ControlError(message));
-        }
-    }
-    Ok(())
-}
-
 /// The refusal of a batch whose change failed with `error`: the edit that
 /// could not apply, when `failure` names one.
 pub(super) fn batch_refusal(error: GraphCommandError, failure: Option<EditFailure>) -> RpcError {
@@ -281,9 +239,15 @@ pub(super) fn batch_refusal(error: GraphCommandError, failure: Option<EditFailur
     }
 }
 
+/// The modules `edits` add or swap in.
+pub(super) fn built_ids(edits: &[StructuralEdit]) -> HashSet<&str> {
+    let built = edits.iter().filter_map(builds_module);
+    built.map(|(id, ..)| id).collect()
+}
+
 /// The id, type and config of the module `edit` builds, if it builds one:
 /// an `add_module` or a `swap_module`.
-pub(super) fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde_json::Value)> {
+fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde_json::Value)> {
     match edit {
         StructuralEdit::AddModule {
             id,
@@ -300,43 +264,65 @@ pub(super) fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde
     }
 }
 
-/// Makes `edit`, the batch's edit at `index`, in `change`, with `built`,
-/// what building its module came to, checking in the order `ApplyEdits`
-/// does, and records in `swapped` what a swap removed. A swap that `carry`
-/// marks takes over the running instance (see [`RenderEngine::carries`]).
-/// The change is dropped whole when any edit fails.
-fn apply_one(
-    change: &mut GraphChange,
-    (index, edit, carry): (usize, &StructuralEdit, bool),
-    built: &mut Build,
-    swapped: &mut Vec<SwappedModule>,
-) -> Result<(), Refusal> {
-    match edit {
-        StructuralEdit::AddModule { id, .. } => {
-            if change.contains(id) {
-                return Err(duplicate_module(id));
-            }
-            let module = built
-                .take()
-                .expect("each added module is built before the change")?;
-            change.upsert(id, module);
+impl<'a> BatchRun<'a> {
+    pub(super) fn new(edits: &'a [StructuralEdit], built: Vec<Build>, carries: Vec<bool>) -> Self {
+        Self {
+            edits,
+            built,
+            carries,
+            swapped: Vec::new(),
+            failure: None,
         }
-        StructuralEdit::RemoveModule { id } => {
-            if !change.contains(id) {
-                return Err(unknown_module(id));
+    }
+
+    /// Makes every edit in `change`, in order, up to the first that cannot
+    /// apply. `change` is dropped whole when one fails.
+    pub(super) fn apply(&mut self, change: &mut GraphChange) -> Result<(), GraphCommandError> {
+        for (index, edit) in self.edits.iter().enumerate() {
+            if let Err(Refusal(reason, message)) = self.apply_one(change, index, edit) {
+                self.failure = Some(EditFailure::new(index, edit.op(), reason, message.clone()));
+                return Err(GraphCommandError::ControlError(message));
             }
-            change.remove(id);
         }
-        StructuralEdit::SwapModule { id, .. } => {
-            if !change.contains(id) {
-                return Err(unknown_module(id));
+        Ok(())
+    }
+
+    /// What each swap removed, and the first edit that could not apply.
+    /// Drops the modules built for edits that never got their turn, so call
+    /// it off the graph's lock.
+    pub(super) fn finish(self) -> (Vec<SwappedModule>, Option<EditFailure>) {
+        (self.swapped, self.failure)
+    }
+
+    /// Makes `edit`, the batch's edit at `index`, checking in the order
+    /// `ApplyEdits` does.
+    fn apply_one(
+        &mut self,
+        change: &mut GraphChange,
+        index: usize,
+        edit: &StructuralEdit,
+    ) -> Result<(), Refusal> {
+        match edit {
+            StructuralEdit::AddModule { id, .. } => {
+                if change.contains(id) {
+                    return Err(duplicate_module(id));
+                }
+                let module = self.take_built(index)?;
+                change.upsert(id, module);
             }
-            let module = built
-                .take()
-                .expect("each swapped-in module is built before the change")?;
-            let removed =
-                change
-                    .swap(id, module, carry)
+            StructuralEdit::RemoveModule { id } => {
+                if !change.contains(id) {
+                    return Err(unknown_module(id));
+                }
+                change.remove(id);
+            }
+            StructuralEdit::SwapModule { id, .. } => {
+                if !change.contains(id) {
+                    return Err(unknown_module(id));
+                }
+                let module = self.take_built(index)?;
+                let removed = change
+                    .swap(id, module, self.carries[index])
                     .into_iter()
                     .map(|wire| RuntimeConnectionInfo {
                         from: wire.from_module,
@@ -344,66 +330,74 @@ fn apply_one(
                         to: wire.to_module,
                         to_port: wire.to_port,
                     });
-            swapped.push(SwappedModule {
-                edit_index: index,
-                module_id: id.clone(),
-                connections_removed: removed.collect(),
-            });
-        }
-        StructuralEdit::Connect {
-            from,
-            from_port,
-            to,
-            to_port,
-        } => {
-            let source = change.ports(from).ok_or_else(|| unknown_module(from))?;
-            if !source.outputs.contains(from_port) {
-                return Err(no_output_port(from, from_port, &source.outputs));
+                self.swapped.push(SwappedModule {
+                    edit_index: index,
+                    module_id: id.clone(),
+                    connections_removed: removed.collect(),
+                });
             }
-            let dest = change.ports(to).ok_or_else(|| unknown_module(to))?;
-            if !dest.inputs.contains(to_port) {
-                return Err(no_input_port(to, to_port, &dest.inputs));
+            StructuralEdit::Connect {
+                from,
+                from_port,
+                to,
+                to_port,
+            } => {
+                let source = change.ports(from).ok_or_else(|| unknown_module(from))?;
+                if !source.outputs.contains(from_port) {
+                    return Err(no_output_port(from, from_port, &source.outputs));
+                }
+                let dest = change.ports(to).ok_or_else(|| unknown_module(to))?;
+                if !dest.inputs.contains(to_port) {
+                    return Err(no_input_port(to, to_port, &dest.inputs));
+                }
+                let wire = edge(from, from_port, to, to_port);
+                if change.has_edge(&wire) {
+                    return Err(already_connected(from, from_port, to, to_port));
+                }
+                // Both ends and their ports were checked above.
+                change
+                    .connect(wire)
+                    .expect("a connection between checked ports");
             }
-            let wire = edge(from, from_port, to, to_port);
-            if change.has_edge(&wire) {
-                return Err(already_connected(from, from_port, to, to_port));
+            StructuralEdit::Disconnect {
+                from,
+                from_port,
+                to,
+                to_port,
+            } => {
+                for id in [from, to] {
+                    if !change.contains(id) {
+                        return Err(unknown_module(id));
+                    }
+                }
+                let wire = edge(from, from_port, to, to_port);
+                if !change.has_edge(&wire) {
+                    return Err(not_connected(from, from_port, to, to_port));
+                }
+                change.disconnect(wire);
             }
-            // Both ends and their ports were checked above.
-            change
-                .connect(wire)
-                .expect("a connection between checked ports");
-        }
-        StructuralEdit::Disconnect {
-            from,
-            from_port,
-            to,
-            to_port,
-        } => {
-            for id in [from, to] {
-                if !change.contains(id) {
+            // Checked with the candidate, and written once the change commits
+            // or as its module was built.
+            StructuralEdit::SetControl { .. } => {}
+            // The document's alone: each module named must exist here.
+            StructuralEdit::MoveModules { positions, .. } => {
+                if let Some(id) = positions.keys().find(|id| !change.contains(id)) {
                     return Err(unknown_module(id));
                 }
             }
-            let wire = edge(from, from_port, to, to_port);
-            if !change.has_edge(&wire) {
-                return Err(not_connected(from, from_port, to, to_port));
-            }
-            change.disconnect(wire);
-        }
-        // Checked with the candidate, and written once the change commits
-        // or as its module was built.
-        StructuralEdit::SetControl { .. } => {}
-        // The document's alone: each module named must exist here.
-        StructuralEdit::MoveModules { positions, .. } => {
-            if let Some(id) = positions.keys().find(|id| !change.contains(id)) {
-                return Err(unknown_module(id));
+            StructuralEdit::NameModules { names } => {
+                if let Some(id) = names.keys().find(|id| !change.contains(id)) {
+                    return Err(unknown_module(id));
+                }
             }
         }
-        StructuralEdit::NameModules { names } => {
-            if let Some(id) = names.keys().find(|id| !change.contains(id)) {
-                return Err(unknown_module(id));
-            }
-        }
+        Ok(())
     }
-    Ok(())
+
+    /// The module built for the edit at `index`, or why it did not build.
+    fn take_built(&mut self, index: usize) -> Result<BuiltModule, Refusal> {
+        self.built[index]
+            .take()
+            .expect("each module is built before the change")
+    }
 }

@@ -11,9 +11,9 @@
 //! request ids start again with the next invention, as each of a daemon's
 //! inventions numbers its own.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
-use super::batch::{apply_all, batch_refusal, builds_module, check_names};
+use super::batch::{batch_refusal, built_ids, check_names, BatchRun};
 use super::RenderEngine;
 use crate::audio_thread::ControlLock;
 use crate::control_request::RequestId;
@@ -69,38 +69,29 @@ impl RenderEngine {
         self.settle_timed_writes();
         check_names(edits)?;
         let graph = self.loaded().map_err(RpcError::from)?;
-        let candidate = (self.checked_batch(edits, false)?).map(|checked| checked.candidate);
-        let mut built = self.build_added(edits, candidate.as_ref())?;
-        let writes = (candidate.as_ref()).map_or_else(Vec::new, |c| kept_writes(edits, c));
+        let checked = self.checked_batch(edits, false)?;
+        let candidate = checked.as_ref().map(|checked| &checked.candidate);
+        let built = self.build_added(edits, candidate)?;
+        let writes = candidate.map_or_else(Vec::new, |c| kept_writes(edits, c));
         let ttl = ttl_samples(self.sample_rate, ttl_ms);
-        let mut failure = None;
-        let mut swapped = Vec::new();
-        let targets = self.targets();
         // A module the batch writes is rebuilt fresh, built with its
         // writes, as the daemon does: one taking over would play on without
         // them.
         let mut carries = self.carries(edits, &built);
         let written = |id: &str| {
-            (candidate.as_ref())
-                .is_some_and(|c| c.control_writes.iter().any(|w| w.write.module_id == id))
+            candidate.is_some_and(|c| c.control_writes.iter().any(|w| w.write.module_id == id))
         };
         for (carry, edit) in carries.iter_mut().zip(edits) {
             if let StructuralEdit::SwapModule { id, .. } = edit {
                 *carry &= !written(id);
             }
         }
+        let mut run = BatchRun::new(edits, built, carries);
+        let targets = self.targets();
         let queued = queue_offline(graph, targets, time, ttl, &writes, |change| {
-            apply_all(
-                change,
-                (edits, &carries),
-                &mut built,
-                &mut swapped,
-                &mut failure,
-            )
+            run.apply(change)
         });
-        // A module built for an edit that never got its turn drops here,
-        // after the graph's lock.
-        drop(built);
+        let (_, failure) = run.finish();
         let id = queued.map_err(|refused| match refused {
             QueueRefused::Prepare(error) => batch_refusal(error, failure),
             QueueRefused::Queue(error) => RpcError::from(error),
@@ -156,15 +147,13 @@ impl RenderEngine {
 /// control of a module it keeps (none it adds or swaps in), a sample's
 /// path resolved, as the daemon chains them to its landing. The daemon
 /// reads what is built from its plan's added and swapped modules; for the
-/// ops an offline batch takes these are the modules `builds_module` names,
+/// ops an offline batch takes these are the modules [`built_ids`] names,
 /// and the two must stay alike.
 fn kept_writes(
     edits: &[StructuralEdit],
     candidate: &EditedCandidate,
 ) -> Vec<(String, String, ControlValue)> {
-    let built: HashSet<&str> = (edits.iter())
-        .filter_map(|edit| builds_module(edit).map(|(id, ..)| id))
-        .collect();
+    let built = built_ids(edits);
     let source_path = candidate.document.source_path.as_deref();
     (candidate.final_writes().into_iter())
         .filter(|candidate| !built.contains(candidate.write.module_id.as_str()))

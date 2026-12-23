@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::batch::built_ids;
 use super::RenderEngine;
 use crate::invention::edits::{check_offline, EditedCandidate, GraphFacts};
 use crate::invention::format::{Invention, ModuleSpec};
@@ -168,10 +169,8 @@ impl RenderEngine {
             candidate,
             writes_view,
         } = checked;
-        let built: HashSet<&str> = (edits.iter())
-            .filter_map(|edit| super::batch::builds_module(edit).map(|(id, ..)| id))
-            .filter(|id| !carried.iter().any(|carried| carried == id))
-            .collect();
+        let mut built = built_ids(edits);
+        built.retain(|id| !carried.iter().any(|carried| carried == id));
         let previous = {
             let mut state = self.state.lock().unwrap();
             for write in candidate.control_writes.iter().map(|c| &c.write) {
