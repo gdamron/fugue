@@ -115,8 +115,8 @@ pub const MAX_STEPS: usize = 1024;
 /// # Inputs
 ///
 /// - `clock` - A rising edge plays the next step
-/// - `reset` - A rising edge silences the note, returns to step 0 and re-arms
-///   one-shot playback; the next clock edge advances from step 0
+/// - `reset` - A rising edge silences the note, returns to step 0, which the
+///   next clock edge plays, and re-arms one-shot playback
 /// - `next_cell`, `previous_cell` - A rising edge selects the next or the
 ///   previous cell, wrapping around the bank
 /// - `select_cell` - The cell to play, rounded; while connected it owns the
@@ -154,6 +154,9 @@ pub struct CellSequencer {
     current_sequence: usize,
     pending_sequence: Option<usize>,
     current_step: usize,
+    /// A reset since the last clock edge: the next edge plays step 0
+    /// rather than advancing past it (the step period is still measured).
+    restart: bool,
     /// One-shot playback of the bank has completed; `ended` latches high and
     /// clock edges are ignored until reset or an explicit cell selection.
     finished: bool,
@@ -195,6 +198,7 @@ impl CellSequencer {
             current_sequence,
             pending_sequence: None,
             current_step: 0,
+            restart: false,
             finished: false,
             voice: StepVoice::new(sample_rate),
             last_gate_in: 0.0,

@@ -33,7 +33,7 @@ impl ModuleFactory for CellSequencerFactory {
         crate::PortDescriptions {
             inputs: &[
                 ("clock", "Gate: each rising edge moves to the next step (from a clock's beat, say)"),
-                ("reset", "Gate: a rising edge silences the note, goes back to step 0 of the cell, and lets a one_shot bank play on"),
+                ("reset", "Gate: a rising edge silences the note, goes back to step 0 of the cell, which the next clock edge plays, and lets a one_shot bank play on"),
                 ("next_cell", "Gate: a rising edge selects the next cell, wrapping to the first"),
                 ("previous_cell", "Gate: a rising edge selects the previous cell, wrapping to the last"),
                 ("select_cell", "The cell to play, from 0, as a steady value; while connected it replaces the control"),

@@ -89,6 +89,7 @@ impl CellSequencer {
 
         if rises(reset, self.last_reset_in) {
             self.current_step = 0;
+            self.restart = true;
             self.voice.silence();
             self.set_finished(false);
         }
@@ -113,7 +114,9 @@ impl CellSequencer {
         // Once a one-shot bank has finished, clock edges are ignored until
         // reset or an explicit cell selection.
         if rises(clock, self.last_gate_in) && !self.finished {
-            if self.voice.clock_edge() {
+            let advances = self.voice.clock_edge() && !self.restart;
+            self.restart = false;
+            if advances {
                 self.advance_step();
             }
             if !self.finished {

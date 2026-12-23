@@ -3,6 +3,7 @@
 
 use super::tests::{advance_gate, pulse};
 use super::*;
+use crate::music::Note;
 
 /// `cells` cells of two notes each, the first of cell `c` at offset `4 * c`.
 fn sequencer(cells: i8) -> CellSequencer {
@@ -10,6 +11,15 @@ fn sequencer(cells: i8) -> CellSequencer {
         .map(|cell| vec![Step::note(4 * cell), Step::note(4 * cell + 2)])
         .collect();
     CellSequencer::new(1000).with_step_count(2).with_cells(bank)
+}
+
+fn sounding(seq: &CellSequencer) -> f32 {
+    seq.get_output("frequency").unwrap()
+}
+
+/// The pitch of a step at `offset` from the root note.
+fn hz(offset: u8) -> f32 {
+    Note::new(DEFAULT_ROOT_NOTE + offset).frequency()
 }
 
 #[test]
@@ -87,6 +97,29 @@ fn an_empty_cell_lasts_step_count_when_following_cell_lengths() {
     for expected in [0, 1, 2, 0] {
         advance_gate(&mut seq);
         assert_eq!(seq.current_step(), expected);
+    }
+}
+
+/// The clock edge after a reset plays step 0, not step 1, also when both
+/// rise together; the edge after that plays step 1.
+#[test]
+fn the_edge_after_a_reset_plays_the_cells_first_step() {
+    for together in [false, true] {
+        let mut seq = sequencer(2);
+        pulse(&mut seq, "next_cell");
+        advance_gate(&mut seq);
+        advance_gate(&mut seq);
+        seq.set_input("reset", 1.0).unwrap();
+        if !together {
+            seq.process(1);
+        }
+        advance_gate(&mut seq);
+        seq.set_input("reset", 0.0).unwrap();
+        assert_eq!(seq.current_step(), 0, "together: {together}");
+        assert_eq!(sounding(&seq), hz(4), "together: {together}");
+        advance_gate(&mut seq);
+        assert_eq!(seq.current_step(), 1, "together: {together}");
+        assert_eq!(sounding(&seq), hz(6), "together: {together}");
     }
 }
 
