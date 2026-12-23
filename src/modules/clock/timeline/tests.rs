@@ -1,7 +1,7 @@
 use super::*;
 use crate::control_request::{apply_declared, RtValue};
 use crate::modules::clock::controls::{BPM, ELAPSED, POSITION, RESET};
-use crate::modules::clock::GATE_BEATS;
+use crate::modules::clock::GATES_PER_BEAT;
 use crate::Module;
 
 /// Tempi with fractional samples per beat at 48 kHz, 44.1 kHz and 22.05 kHz,
@@ -118,7 +118,7 @@ fn assert_starts_over(mut clock: Clock, rate: u32, bpm: f64, context: &str) {
     let predicted = clock.samples_until(2.0);
     clock.tick();
     assert_eq!(clock.position(), 0.0, "{context}");
-    for port in 0..GATE_BEATS.len() {
+    for port in 0..GATES_PER_BEAT.len() {
         assert_eq!(
             clock.output_block(port)[0],
             1.0,
@@ -135,7 +135,7 @@ fn assert_starts_over(mut clock: Clock, rate: u32, bpm: f64, context: &str) {
             twin.position().to_bits(),
             "{context}"
         );
-        for port in 0..GATE_BEATS.len() {
+        for port in 0..GATES_PER_BEAT.len() {
             assert_eq!(clock.output_block(port)[0], twin.output_block(port)[0]);
         }
         if clock.position() >= 2.0 && reached.is_none() {
