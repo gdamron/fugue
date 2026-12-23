@@ -77,7 +77,9 @@ pub struct CompareReport {
     /// evenly (meter changes make this undefined from the asset alone).
     pub candidate_measures: Option<u64>,
     pub reference_measures: Option<u64>,
-    /// Perfect transcription: F1 = 1, all durations equal, same total length.
+    /// Perfect transcription: F1 = 1, all durations equal, same total
+    /// length, and every grace note the same: no matched pair's chains
+    /// differ, and both scores hold as many.
     pub exact: bool,
 }
 

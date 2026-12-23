@@ -31,7 +31,9 @@ pub(crate) use development_definitions::load_development_definition;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use development_definitions::resolve_development_path;
 
-/// Result type for building modules, containing modules, sinks, and handles.
+/// What building a document's modules gives: the modules by id, the ids of
+/// the sinks among them, the control surfaces by module id, the runtime
+/// handles, and what the builds set aside without refusing the document.
 type BuildModulesResult = (
     IndexMap<String, ModuleInstance>,
     Vec<String>,
