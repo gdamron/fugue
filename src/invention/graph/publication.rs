@@ -599,7 +599,8 @@ impl SignalGraph {
         // ports whose connectivity it changes. Recompiling allocates on the
         // audio thread, so each fallback is counted in the backend's
         // `AudioDiagnostics` for status readers.
-        if moved != expected || self.block_capacity != self.block_size.clamp(1, MAX_BLOCK) {
+        if moved != expected || self.topology.block_capacity != self.block_size.clamp(1, MAX_BLOCK)
+        {
             self.topo_dirty = true;
             if let Some(diagnostics) = &self.diagnostics {
                 diagnostics.record_graph_rebuild();
@@ -721,7 +722,7 @@ impl SignalGraph {
                 .and_then(|(id, _)| retired.modules.get_index_of(id.as_str()));
             let (Some(src), Some(dst)) = (
                 old.and_then(|old| retired.topology.out_prev.get(old)),
-                self.out_prev.get_mut(new),
+                self.topology.out_prev.get_mut(new),
             ) else {
                 continue;
             };
@@ -747,7 +748,7 @@ impl SignalGraph {
             }
             let (Some(src), Some(dst)) = (
                 retired.topology.out_prev.get(old),
-                self.out_prev.get_mut(new),
+                self.topology.out_prev.get_mut(new),
             ) else {
                 continue;
             };

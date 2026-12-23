@@ -16,7 +16,7 @@ impl EdgeHost for SignalGraph {
     }
 
     fn input(&self, module: usize, port: Option<usize>, frame: usize) -> f32 {
-        let (Some(port), Some(routes)) = (port, self.compiled_routes.get(module)) else {
+        let (Some(port), Some(routes)) = (port, self.topology.compiled_routes.get(module)) else {
             return 0.0;
         };
         let mut routes = routes
@@ -32,26 +32,28 @@ impl EdgeHost for SignalGraph {
         // Summed in route order from 0, as `process_span` sums them.
         let mut sum = 0.0;
         for route in routes {
-            let base = route.from_port * self.block_capacity;
-            sum += self.out_bufs[route.from_module][base + frame];
+            let base = route.from_port * self.topology.block_capacity;
+            sum += self.topology.out_bufs[route.from_module][base + frame];
         }
         sum
     }
 
     fn splits(&self, module: usize, ports: Ports, target: usize) -> bool {
-        let Some(&group) = self.group_of.get(target) else {
+        let Some(&group) = self.topology.group_of.get(target) else {
             return false;
         };
-        if self.process_groups[group].feedback || self.sink_indices.contains(&target) {
+        if self.topology.process_groups[group].feedback
+            || self.topology.sink_indices.contains(&target)
+        {
             return false;
         }
-        let Some(routes) = self.compiled_routes.get(module) else {
+        let Some(routes) = self.topology.compiled_routes.get(module) else {
             return false;
         };
         routes
             .iter()
             .filter(|route| route.to_port == ports.clock || Some(route.to_port) == ports.reset)
-            .all(|route| self.group_of[route.from_module] < group)
+            .all(|route| self.topology.group_of[route.from_module] < group)
     }
 
     fn module_index(&self, id: &str) -> Option<usize> {
@@ -74,8 +76,8 @@ impl SignalGraph {
     /// connected to its clock input.
     pub(super) fn edge_ports(&self, module: usize, table: &dyn BeatTable) -> Option<Ports> {
         let (_, instance) = self.modules.get_index(module)?;
-        let group = *self.group_of.get(module)?;
-        if self.process_groups.get(group)?.feedback {
+        let group = *self.topology.group_of.get(module)?;
+        if self.topology.process_groups.get(group)?.feedback {
             return None;
         }
         let inputs = instance.module();
@@ -83,7 +85,7 @@ impl SignalGraph {
         let reset = table
             .reset_input()
             .and_then(|reset| inputs.input_port_index(reset));
-        let routes = self.compiled_routes.get(module)?;
+        let routes = self.topology.compiled_routes.get(module)?;
         routes
             .iter()
             .any(|route| route.to_port == clock)

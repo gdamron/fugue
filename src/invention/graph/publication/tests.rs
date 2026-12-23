@@ -199,7 +199,7 @@ fn mixed_publication() -> Box<Publication> {
 
 /// The feedback carry stored for module `id`.
 fn carry(graph: &SignalGraph, id: &str) -> Vec<f32> {
-    graph.out_prev[graph.modules.get_index_of(id).unwrap()].clone()
+    graph.topology.out_prev[graph.modules.get_index_of(id).unwrap()].clone()
 }
 
 #[test]
@@ -362,6 +362,7 @@ fn a_survivor_missing_from_the_running_graph_falls_back_to_recompiling() {
     assert_eq!(diagnostics.snapshot().graph_rebuild_count, 1);
     let ghost = graph.modules.get_index_of("ghost").unwrap();
     assert!(graph
+        .topology
         .compiled_routes
         .iter()
         .flatten()
@@ -461,5 +462,5 @@ fn an_unmapped_publication_carries_nothing() {
     let ((), allocs, frees) = allocator_events(|| graph.ensure_process_order());
     assert_eq!((allocs, frees), (0, 0));
     assert!(!graph.topo_dirty);
-    assert!(graph.out_prev.iter().flatten().all(|v| *v == 0.0));
+    assert!(graph.topology.out_prev.iter().flatten().all(|v| *v == 0.0));
 }

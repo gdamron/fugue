@@ -198,7 +198,7 @@ fn a_multi_edit_change_reaches_the_audio_thread_as_one_publication() {
     assert_eq!(rig.module_ids(), ["osc1", "dac", "osc3"]);
     let routes_into = |id: &str| {
         let idx = rig.graph.modules.get_index_of(id).unwrap();
-        rig.graph.compiled_routes[idx].len()
+        rig.graph.topology.compiled_routes[idx].len()
     };
     assert_eq!(routes_into("dac"), 1);
     assert_eq!(routes_into("osc1"), 1);
@@ -311,7 +311,7 @@ fn concurrent_writers_all_land() {
 
     assert_eq!(rig.graph.modules.len(), 23);
     let dac = rig.graph.modules.get_index_of("dac").unwrap();
-    assert_eq!(rig.graph.compiled_routes[dac].len(), 22);
+    assert_eq!(rig.graph.topology.compiled_routes[dac].len(), 22);
     let publisher = rig.live.publisher().lock().unwrap();
     assert_eq!(publisher.mirror().modules.len(), 23);
     assert_eq!(rig.live.state.lock().unwrap().connections.len(), 22);
@@ -385,7 +385,7 @@ fn a_swap_keeps_compatible_connections_only_when_asked() {
     let mut rig = Rig::new(BASE);
     let routes_into_dac = |rig: &Rig| {
         let dac = rig.graph.modules.get_index_of("dac").unwrap();
-        rig.graph.compiled_routes[dac].len()
+        rig.graph.topology.compiled_routes[dac].len()
     };
     let swap = |rig: &Rig, preserve| {
         rig.live

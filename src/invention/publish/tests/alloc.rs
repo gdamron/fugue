@@ -46,7 +46,7 @@ fn edits_queued_before_a_block_install_in_it_without_recompiling() {
     assert_eq!(rig.generation_and_applied(), (2, 2));
     assert_eq!(rig.module_ids(), ["osc1", "osc2", "dac", "osc3"]);
     let dac = rig.graph.modules.get_index_of("dac").unwrap();
-    assert_eq!(rig.graph.compiled_routes[dac].len(), 3);
+    assert_eq!(rig.graph.topology.compiled_routes[dac].len(), 3);
 }
 
 #[test]
@@ -206,7 +206,9 @@ fn an_install_that_carries_feedback_state_stays_clean() {
     let carries = |rig: &Rig| -> Vec<Vec<f32>> {
         loop_ids
             .iter()
-            .map(|id| rig.graph.out_prev[rig.graph.modules.get_index_of(*id).unwrap()].clone())
+            .map(|id| {
+                rig.graph.topology.out_prev[rig.graph.modules.get_index_of(*id).unwrap()].clone()
+            })
             .collect()
     };
     let before = carries(&rig);
@@ -254,7 +256,7 @@ fn rebuilding_a_mixer_that_takes_over_stays_clean() {
     );
     rig.render(3);
     let mix = rig.graph.modules.get_index_of("mix").unwrap();
-    let fed_back = rig.graph.out_prev[mix].clone();
+    let fed_back = rig.graph.topology.out_prev[mix].clone();
     assert!(fed_back.iter().any(|v| *v != 0.0));
     let config = serde_json::json!({ "channel_count": 3, "levels": [1.0, 0.5, 0.0] });
     upsert(&rig, "mix", "mixer", config);
@@ -265,5 +267,5 @@ fn rebuilding_a_mixer_that_takes_over_stays_clean() {
         "rebuilding a mixer that takes over"
     );
     assert!(!rig.graph.topo_dirty);
-    assert_eq!(rig.graph.out_prev[mix], fed_back);
+    assert_eq!(rig.graph.topology.out_prev[mix], fed_back);
 }

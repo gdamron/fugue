@@ -337,7 +337,7 @@ impl SignalGraph {
                 Some(retired) => moved_to(retired, &self.modules, onset.source.0),
                 None => Some(onset.source.0),
             };
-            let (groups, group_of) = (&self.process_groups, &self.group_of);
+            let (groups, group_of) = (&self.topology.process_groups, &self.topology.group_of);
             let kept = match (onset.falling, source) {
                 // A rebuilt source plays something new: what the cable
                 // last carried glides out instead.
@@ -348,16 +348,17 @@ impl SignalGraph {
                 // A rising cable unpatched, or whose source is gone, is
                 // lost with its route (see `take`).
                 (false, Some(source)) => {
-                    let routed = self
-                        .compiled_routes
-                        .get(onset.module)
-                        .is_some_and(|routes| {
-                            routes.iter().any(|route| {
-                                route.to_port == onset.port
-                                    && (route.from_module, route.from_port)
-                                        == (source, onset.source.1)
-                            })
-                        });
+                    let routed =
+                        self.topology
+                            .compiled_routes
+                            .get(onset.module)
+                            .is_some_and(|routes| {
+                                routes.iter().any(|route| {
+                                    route.to_port == onset.port
+                                        && (route.from_module, route.from_port)
+                                            == (source, onset.source.1)
+                                })
+                            });
                     !routed || reads_alongside(groups, group_of, source, onset.module)
                 }
                 (false, None) => true,
@@ -392,7 +393,11 @@ impl SignalGraph {
     pub(super) fn ramp_in(&mut self, mi: usize, port: usize, previous: Option<Previous>) -> bool {
         let now_sample = self.current_sample;
         let fades = self.ramps_in_now(mi, port);
-        let now: &[CompiledRoute] = self.compiled_routes.get(mi).map_or(&[], Vec::as_slice);
+        let now: &[CompiledRoute] = self
+            .topology
+            .compiled_routes
+            .get(mi)
+            .map_or(&[], Vec::as_slice);
         let into = |route: &&CompiledRoute| route.to_port == port;
         let before = previous.map_or(&[][..], |previous| previous.routes);
         let modules = &self.modules;
@@ -418,8 +423,12 @@ impl SignalGraph {
                 continue;
             }
             // A back edge reads another frame than the ramp would play.
-            let alongside =
-                reads_alongside(&self.process_groups, &self.group_of, new.from_module, mi);
+            let alongside = reads_alongside(
+                &self.topology.process_groups,
+                &self.topology.group_of,
+                new.from_module,
+                mi,
+            );
             if !fades || !alongside {
                 stepped = true;
                 continue;
@@ -460,8 +469,9 @@ impl SignalGraph {
                     .filter(|o| o.module == module && o.port == port)
                 {
                     let (source, out) = onset.source;
-                    let at = out * self.block_capacity + from + k;
-                    let Some(&value) = self.out_bufs.get(source).and_then(|b| b.get(at)) else {
+                    let at = out * self.topology.block_capacity + from + k;
+                    let Some(&value) = self.topology.out_bufs.get(source).and_then(|b| b.get(at))
+                    else {
                         continue;
                     };
                     // A rising cable is in the routes' sum, a falling one not.

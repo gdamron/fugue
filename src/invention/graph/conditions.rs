@@ -35,7 +35,7 @@ pub(crate) struct Segment {
 
 impl ConditionHost for SignalGraph {
     fn output(&self, module: usize, port: usize) -> Option<(u64, &[f32])> {
-        if port >= *self.out_counts.get(module)? {
+        if port >= *self.topology.out_counts.get(module)? {
             return None;
         }
         let Segment {
@@ -43,17 +43,17 @@ impl ConditionHost for SignalGraph {
             frames,
             computed,
         } = self.segment;
-        let frames = if self.group_of[module] < computed {
+        let frames = if self.topology.group_of[module] < computed {
             frames
         } else {
             0
         };
-        let base = port * self.block_capacity;
-        Some((start, &self.out_bufs[module][base..base + frames]))
+        let base = port * self.topology.block_capacity;
+        Some((start, &self.topology.out_bufs[module][base..base + frames]))
     }
 
     fn last_output(&self, module: usize, port: usize) -> Option<f32> {
-        self.out_prev.get(module)?.get(port).copied()
+        self.topology.out_prev.get(module)?.get(port).copied()
     }
 
     fn control(&self, module: usize, control: ControlIndex) -> Option<f32> {

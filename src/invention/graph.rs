@@ -122,7 +122,8 @@ pub(crate) struct CompiledRoute {
 /// one-sample delay, preserving feedback fidelity regardless of block size.
 #[derive(Debug, Clone)]
 pub(crate) struct ProcessGroup {
-    /// Member module indices, ordered by their position in `process_order`.
+    /// Member module indices, in the order each sample visits them (see
+    /// [`scc::topological_order`]).
     pub(crate) members: Vec<usize>,
     /// Whether this group contains a feedback cycle (or self-loop).
     pub(crate) feedback: bool,
@@ -155,49 +156,14 @@ pub(crate) struct SignalGraph {
     /// Applies requests in tests, in place of the modules' own `apply`.
     #[cfg(test)]
     pub(crate) request_hook: Option<requests::RequestHook>,
-    /// Pre-computed topological processing order as module indices. Used for
-    /// intra-SCC member ordering and back-edge classification.
-    pub(crate) process_order: Vec<usize>,
-    /// Pre-compiled routes indexed by destination module index.
-    /// `compiled_routes[i]` is the list of edges feeding the i-th module.
-    pub(crate) compiled_routes: Vec<Vec<CompiledRoute>>,
-    /// Distinct connected input port indices per module. The hot path zeros
-    /// these before summing routes, so multiple sources into one port mix
-    /// (e.g. several voices into a DAC `audio` port). Recompiling compares
-    /// it by index to keep unconnected inputs, so it is emptied whenever a
-    /// module is added or removed outside a publication.
-    pub(crate) connected_in_ports: Vec<Vec<usize>>,
-    /// Process groups (SCC condensation) in topological order.
-    pub(crate) process_groups: Vec<ProcessGroup>,
-    /// The process group each module index is in.
-    pub(crate) group_of: Vec<usize>,
+    /// The compiled topology the hot path reads.
+    pub(crate) topology: CompiledTopology,
     /// The segment being processed, and how far (see [`conditions`]).
     pub(crate) segment: conditions::Segment,
-    /// Sink module indices, cached for the hot path.
-    pub(crate) sink_indices: Vec<usize>,
-    /// Per-module output block buffers, port-major with stride `block_capacity`:
-    /// `out_bufs[module][port * block_capacity + frame]`. The single shared
-    /// surface every route reads from, so full-block and sample-by-sample
-    /// processing interoperate.
-    pub(crate) out_bufs: Vec<Vec<f32>>,
-    /// Final sample of the previous block for each module output port, used by
-    /// one-sample-delayed feedback reads at frame 0 of the next block.
-    pub(crate) out_prev: Vec<Vec<f32>>,
-    /// Output port count per module (parallel to module index).
-    pub(crate) out_counts: Vec<usize>,
-    /// Allocated per-port frame capacity of `out_bufs` (equals `block_size`).
-    pub(crate) block_capacity: usize,
-    /// Each module's ordering-only edges as compiled (see
-    /// [`CompiledTopology::ordering`]).
-    pub(crate) ordering: Vec<Vec<String>>,
     /// Whether a publication installed the topology, compiled from the
     /// publisher's mirror: a recompile in place then keeps its ordering
     /// (see [`Self::recompile`]). A command applied in place forgets it.
     pub(crate) published: bool,
-    /// Whether feedback groups run in chunks where they can (see
-    /// [`chunks`]): the switch as the topology was defined, by a load or a
-    /// command applied in place, or as a publication compiled it.
-    pub(crate) chunked: bool,
     /// Configurable processing block size in frames (always `<= MAX_BLOCK`).
     pub(crate) block_size: usize,
     /// Flag indicating topology changed and derived state needs recomputation.
@@ -287,20 +253,12 @@ impl SignalGraph {
             requests: None,
             #[cfg(test)]
             request_hook: None,
-            process_order: Vec::new(),
-            compiled_routes: Vec::new(),
-            connected_in_ports: Vec::new(),
-            process_groups: Vec::new(),
-            group_of: Vec::new(),
+            topology: CompiledTopology {
+                chunked: feedback_chunks(),
+                ..Default::default()
+            },
             segment: Default::default(),
-            sink_indices: Vec::new(),
-            out_bufs: Vec::new(),
-            out_prev: Vec::new(),
-            out_counts: Vec::new(),
-            block_capacity: 0,
-            ordering: Vec::new(),
             published: false,
-            chunked: feedback_chunks(),
             block_size: crate::DEFAULT_BLOCK_SIZE,
             topo_dirty: true,
             tables_stale: true,
@@ -349,12 +307,12 @@ impl SignalGraph {
     #[cfg(test)]
     pub(crate) fn apply_command(&mut self, cmd: GraphCommand) {
         self.published = false;
-        self.chunked = feedback_chunks();
+        self.topology.chunked = feedback_chunks();
         match cmd {
             GraphCommand::AddModule { module_id, module } => {
                 let is_sink = matches!(module, GraphModule::Sink(_));
                 self.modules.insert(module_id.clone(), module);
-                self.connected_in_ports.clear();
+                self.topology.connected_in_ports.clear();
                 if is_sink && !self.sinks.contains(&module_id) {
                     self.sinks.push(module_id);
                 }
@@ -365,7 +323,7 @@ impl SignalGraph {
                 // does: the delayed edge inside a feedback group follows
                 // module order.
                 self.modules.shift_remove(&module_id);
-                self.connected_in_ports.clear();
+                self.topology.connected_in_ports.clear();
                 self.sinks.retain(|id| id != &module_id);
                 self.edges
                     .retain(|e| e.from_module != module_id && e.to_module != module_id);
@@ -386,15 +344,6 @@ impl SignalGraph {
                 self.topo_dirty = true;
             }
         }
-    }
-
-    /// Returns the current processing order as module names (for testing).
-    #[cfg(test)]
-    fn process_order_names(&self) -> Vec<String> {
-        self.process_order
-            .iter()
-            .filter_map(|&idx| self.modules.get_index(idx).map(|(k, _)| k.clone()))
-            .collect()
     }
 }
 

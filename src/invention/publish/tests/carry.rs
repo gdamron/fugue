@@ -52,7 +52,7 @@ pub(super) fn assert_identical(edited: &[f32], twin: &[f32], label: &str) {
 
 /// The carry stored for module `id`'s output ports.
 fn carry(rig: &Rig, id: &str) -> Vec<f32> {
-    rig.graph.out_prev[rig.graph.modules.get_index_of(id).unwrap()].clone()
+    rig.graph.topology.out_prev[rig.graph.modules.get_index_of(id).unwrap()].clone()
 }
 
 #[test]

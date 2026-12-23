@@ -74,18 +74,34 @@ impl TopologyFacts for IndexMap<String, ModuleInstance> {
     }
 }
 
-/// The derived, index-based form of a topology that the hot path reads.
+/// The derived, index-based form of a topology that the hot path reads,
+/// its lists by module index unless they say otherwise.
 #[derive(Debug, Default)]
 pub(crate) struct CompiledTopology {
-    pub(crate) process_order: Vec<usize>,
+    /// The routes into each module, by destination module.
     pub(crate) compiled_routes: Vec<Vec<CompiledRoute>>,
+    /// Each module's connected input ports, each once. The hot path zeros
+    /// these before summing routes, so several sources into one port mix.
+    /// Recompiling compares it by index to keep unconnected inputs, so it
+    /// is emptied whenever a module is added or removed outside a
+    /// publication.
     pub(crate) connected_in_ports: Vec<Vec<usize>>,
+    /// The process groups, in topological order.
     pub(crate) process_groups: Vec<ProcessGroup>,
+    /// The process group each module is in.
     pub(crate) group_of: Vec<usize>,
+    /// The sink modules.
     pub(crate) sink_indices: Vec<usize>,
+    /// What each module put out this block, port by port:
+    /// `out_bufs[module][port * block_capacity + frame]`. Every route reads
+    /// from here, whole blocks and single samples alike.
     pub(crate) out_bufs: Vec<Vec<f32>>,
+    /// The last sample of the previous block, one value per output port:
+    /// what a delayed edge reads at frame 0.
     pub(crate) out_prev: Vec<Vec<f32>>,
+    /// Each module's number of output ports.
     pub(crate) out_counts: Vec<usize>,
+    /// Frames `out_bufs` holds per port: the block size it was compiled for.
     pub(crate) block_capacity: usize,
     /// Each module's ordering-only edges, by id, as compiled: the modules
     /// whose controls it writes and those an order puts after it (see
@@ -97,21 +113,10 @@ pub(crate) struct CompiledTopology {
 }
 
 impl CompiledTopology {
-    /// Exchanges this topology with the graph's derived state. Swaps only:
-    /// no allocation and no free, so it is safe on the audio thread.
+    /// Exchanges this topology with the graph's. Swaps only: no allocation
+    /// and no free, so it is safe on the audio thread.
     pub(crate) fn swap_with(&mut self, graph: &mut SignalGraph) {
-        std::mem::swap(&mut self.process_order, &mut graph.process_order);
-        std::mem::swap(&mut self.compiled_routes, &mut graph.compiled_routes);
-        std::mem::swap(&mut self.connected_in_ports, &mut graph.connected_in_ports);
-        std::mem::swap(&mut self.process_groups, &mut graph.process_groups);
-        std::mem::swap(&mut self.group_of, &mut graph.group_of);
-        std::mem::swap(&mut self.sink_indices, &mut graph.sink_indices);
-        std::mem::swap(&mut self.out_bufs, &mut graph.out_bufs);
-        std::mem::swap(&mut self.out_prev, &mut graph.out_prev);
-        std::mem::swap(&mut self.out_counts, &mut graph.out_counts);
-        std::mem::swap(&mut self.block_capacity, &mut graph.block_capacity);
-        std::mem::swap(&mut self.ordering, &mut graph.ordering);
-        std::mem::swap(&mut self.chunked, &mut graph.chunked);
+        std::mem::swap(self, &mut graph.topology);
         // Its modules or routes changed: their tables are found again.
         graph.tables_stale = true;
         graph.clock_steps_stale = true;
@@ -126,6 +131,27 @@ impl CompiledTopology {
 /// skipped.
 pub(crate) fn compile_topology(
     facts: &impl TopologyFacts,
+    edges: &[RoutingConnection],
+    sinks: &[String],
+    block_size: usize,
+    chunked: bool,
+) -> CompiledTopology {
+    let ordering = control_targets(facts);
+    compile_ordered(facts, ordering, edges, sinks, block_size, chunked)
+}
+
+/// The ids of the modules each module writes the controls of.
+fn control_targets(facts: &impl TopologyFacts) -> Vec<Vec<String>> {
+    (0..facts.module_count())
+        .map(|module| facts.control_targets(module))
+        .collect()
+}
+
+/// [`compile_topology`] with the ordering-only edges given (see
+/// [`CompiledTopology::ordering`]).
+fn compile_ordered(
+    facts: &impl TopologyFacts,
+    ordering: Vec<Vec<String>>,
     edges: &[RoutingConnection],
     sinks: &[String],
     block_size: usize,
@@ -151,7 +177,6 @@ pub(crate) fn compile_topology(
     // in the same block. These edges join the adjacency for the DFS and
     // SCC passes but compile no routes; a resulting cycle simply becomes
     // a feedback group, processed sample-by-sample.
-    let ordering: Vec<Vec<String>> = (0..n).map(|m| facts.control_targets(m)).collect();
     for (from_idx, edges_from) in downstream.iter_mut().enumerate() {
         for target in &ordering[from_idx] {
             let Some(to_idx) = facts.index_of(target) else {
@@ -249,7 +274,6 @@ pub(crate) fn compile_topology(
     let sink_indices = sinks.iter().filter_map(|id| facts.index_of(id)).collect();
 
     CompiledTopology {
-        process_order: order,
         compiled_routes,
         connected_in_ports,
         process_groups,
@@ -261,44 +285,6 @@ pub(crate) fn compile_topology(
         block_capacity,
         ordering,
         chunked,
-    }
-}
-
-/// A graph's own modules with the ordering edges its topology was
-/// published with, which a recompile in place keeps (see
-/// [`SignalGraph::recompile`]).
-struct Published<'a> {
-    modules: &'a IndexMap<String, ModuleInstance>,
-    ordering: &'a [Vec<String>],
-}
-
-impl TopologyFacts for Published<'_> {
-    fn module_count(&self) -> usize {
-        self.modules.module_count()
-    }
-
-    fn index_of(&self, id: &str) -> Option<usize> {
-        self.modules.index_of(id)
-    }
-
-    fn input_index(&self, module: usize, port: &str) -> Option<usize> {
-        self.modules.input_index(module, port)
-    }
-
-    fn output_index(&self, module: usize, port: &str) -> Option<usize> {
-        self.modules.output_index(module, port)
-    }
-
-    fn output_count(&self, module: usize) -> usize {
-        self.modules.output_count(module)
-    }
-
-    fn control_targets(&self, module: usize) -> Vec<String> {
-        self.ordering.get(module).cloned().unwrap_or_default()
-    }
-
-    fn feedback_cut(&self, module: usize) -> Option<FeedbackCut> {
-        self.modules.feedback_cut(module)
     }
 }
 
@@ -322,17 +308,15 @@ impl SignalGraph {
     /// offline render, and as the audio thread's fallback when a block size
     /// change outdates the compiled buffers.
     pub(crate) fn recompile(&mut self) {
-        let (modules, edges, sinks) = (&self.modules, &self.edges, &self.sinks);
-        let published = Published {
-            modules,
-            ordering: &self.ordering,
-        };
-        let chunked = self.chunked;
-        let mut topology = if self.published && self.ordering.len() == modules.len() {
-            compile_topology(&published, edges, sinks, self.block_size, chunked)
+        let (modules, compiled) = (&self.modules, &self.topology);
+        let ordering = if self.published && compiled.ordering.len() == modules.len() {
+            compiled.ordering.clone()
         } else {
-            compile_topology(modules, edges, sinks, self.block_size, chunked)
+            control_targets(modules)
         };
+        let (edges, sinks) = (&self.edges, &self.sinks);
+        let (block_size, chunked) = (self.block_size, compiled.chunked);
+        let mut topology = compile_ordered(modules, ordering, edges, sinks, block_size, chunked);
         topology.swap_with(self);
         if let Some(watch) = &mut self.end_watch {
             watch.refresh(&self.modules);
@@ -372,12 +356,12 @@ impl SignalGraph {
             return;
         };
         let targets = instance.module().control_targets();
-        if self.topo_dirty || self.ordering.get(index) == Some(&targets) {
+        if self.topo_dirty || self.topology.ordering.get(index) == Some(&targets) {
             return;
         }
-        let carry = std::mem::take(&mut self.out_prev);
+        let carry = std::mem::take(&mut self.topology.out_prev);
         self.recompile();
-        for (now, was) in self.out_prev.iter_mut().zip(&carry) {
+        for (now, was) in self.topology.out_prev.iter_mut().zip(&carry) {
             if now.len() == was.len() {
                 now.copy_from_slice(was);
             }
@@ -415,6 +399,7 @@ impl SignalGraph {
             .map_or(0, |(_, inst)| inst.module().inputs().len());
         for p in 0..ports {
             let connected = self
+                .topology
                 .connected_in_ports
                 .get(mi)
                 .is_some_and(|now| now.contains(&p));
@@ -459,12 +444,11 @@ impl SignalGraph {
             // (a sink, or one that fed a cable). Patched again as it
             // released, on a port that fades in, where it was glides out
             // beneath them, unless a cable steps in, which it then steps to.
-            let heard = |was: Previous| self.sink_indices.contains(&mi) || was.fed_a_cable();
-            let ramped = !(connected
-                && !was_connected
-                && was.is_some_and(heard)
-                && self.ramp_in(mi, p, was));
-            if connected && held != 0.0 && ramped && self.fades_in(mi, p) {
+            let heard =
+                |was: Previous| self.topology.sink_indices.contains(&mi) || was.fed_a_cable();
+            let patched_anew = connected && !was_connected && was.is_some_and(heard);
+            let stepped = patched_anew && self.ramp_in(mi, p, was);
+            if connected && held != 0.0 && !stepped && self.fades_in(mi, p) {
                 self.glide_out(mi, p, held);
             }
         }
