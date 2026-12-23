@@ -107,7 +107,7 @@ impl PackageList {
 }
 
 impl PackageInfo {
-    /// The compact entry for one installed version, read from its manifest.
+    /// The full entry for one installed version, read from its manifest.
     /// Errors with `content_not_found` when the version is not installed.
     pub fn installed(packages_dir: &Path, id: &str, version: &str) -> Result<Self> {
         let dir = packages_dir.join(id).join(version);

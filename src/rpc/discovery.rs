@@ -224,28 +224,44 @@ pub struct ModuleTypeInfo {
 }
 
 impl ModuleTypeInfo {
-    /// Takes the labels `labels` declares for the type and for the ports
-    /// it has, each only where it says more than the tidied name, and the
-    /// descriptions `described` declares for the ports it has.
-    fn labeled(mut self, labels: crate::TypeLabels, described: crate::PortDescriptions) -> Self {
+    /// What a built module of `type_name` has, with what the type declares
+    /// about it: a label only where it says more than the tidied name, and
+    /// labels and descriptions only of ports the module has.
+    fn new(
+        registry: &ModuleRegistry,
+        type_name: String,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+        mut controls: Vec<ControlMeta>,
+    ) -> Self {
         use crate::traits::labels::{listed_label, listed_labels};
-        let ports = |declared: &[(&str, &str)], names: &[String]| {
+        let port_labels = |declared: &[(&str, &str)], ports: &[String]| {
             let mut listed = listed_labels(declared);
-            listed.retain(|port, _| names.contains(port));
+            listed.retain(|port, _| ports.contains(port));
             listed
         };
-        self.label = listed_label(&self.type_name, labels.module);
-        self.input_labels = ports(labels.inputs, &self.inputs);
-        self.output_labels = ports(labels.outputs, &self.outputs);
-        let descriptions = |declared: &[(&str, &str)], names: &[String]| {
+        let port_descriptions = |declared: &[(&str, &str)], ports: &[String]| {
             (declared.iter())
-                .filter(|(port, _)| names.iter().any(|name| name == port))
+                .filter(|(port, _)| ports.iter().any(|name| name == port))
                 .map(|(port, text)| (port.to_string(), text.to_string()))
                 .collect()
         };
-        self.input_descriptions = descriptions(described.inputs, &self.inputs);
-        self.output_descriptions = descriptions(described.outputs, &self.outputs);
-        self
+        controls.sort_by(|a, b| a.key.cmp(&b.key));
+        let labels = registry.labels(&type_name);
+        let described = registry.port_descriptions(&type_name);
+        Self {
+            controls,
+            is_sink: registry.is_sink(&type_name),
+            label: listed_label(&type_name, labels.module),
+            input_labels: port_labels(labels.inputs, &inputs),
+            output_labels: port_labels(labels.outputs, &outputs),
+            input_descriptions: port_descriptions(described.inputs, &inputs),
+            output_descriptions: port_descriptions(described.outputs, &outputs),
+            stored_notes: registry.stored_notes(&type_name).map(Box::new),
+            type_name,
+            inputs,
+            outputs,
+        }
     }
 }
 
@@ -421,12 +437,11 @@ impl ModuleDescription {
                 }
             })?;
         let module = built.module.module();
-        let mut controls = built
+        let controls = built
             .control_surface
             .as_ref()
             .map(|s| s.controls())
             .unwrap_or_default();
-        controls.sort_by(|a, b| a.key.cmp(&b.key));
         let mut control_values = BTreeMap::new();
         if let Some(surface) = &built.control_surface {
             for control in &controls {
@@ -446,20 +461,13 @@ impl ModuleDescription {
             sample_rate,
             module_id: None,
             name: None,
-            info: ModuleTypeInfo {
-                type_name: name.clone(),
-                inputs: module.inputs().iter().map(|p| p.to_string()).collect(),
-                outputs: module.outputs().iter().map(|p| p.to_string()).collect(),
+            info: ModuleTypeInfo::new(
+                registry,
+                name.clone(),
+                module.inputs().iter().map(|p| p.to_string()).collect(),
+                module.outputs().iter().map(|p| p.to_string()).collect(),
                 controls,
-                is_sink: registry.is_sink(name),
-                label: None,
-                input_labels: BTreeMap::new(),
-                output_labels: BTreeMap::new(),
-                input_descriptions: BTreeMap::new(),
-                output_descriptions: BTreeMap::new(),
-                stored_notes: registry.stored_notes(name).map(Box::new),
-            }
-            .labeled(registry.labels(name), registry.port_descriptions(name)),
+            ),
             control_values,
             values_omitted: BTreeMap::new(),
             timeline: None,
@@ -473,18 +481,11 @@ impl ModuleDescription {
         sample_rate: u32,
         registry: &ModuleRegistry,
     ) -> Result<Self, RpcError> {
-        let type_name = snapshot.info.module_type;
-        let is_sink = registry.is_sink(&type_name);
-        let labels = registry.labels(&type_name);
-        let described = registry.port_descriptions(&type_name);
-        let stored_notes = registry.stored_notes(&type_name).map(Box::new);
         let control_values = snapshot
             .controls
             .iter()
             .filter_map(|c| c.value.clone().map(|value| (c.meta.key.clone(), value)))
             .collect();
-        let mut controls: Vec<_> = snapshot.controls.into_iter().map(|c| c.meta).collect();
-        controls.sort_by(|a, b| a.key.cmp(&b.key));
         let response = Self {
             schema_version: MODULE_DISCOVERY_SCHEMA_VERSION,
             registry_scope: RegistryScope::Running,
@@ -492,20 +493,13 @@ impl ModuleDescription {
             sample_rate,
             module_id: Some(snapshot.info.id),
             name: None,
-            info: ModuleTypeInfo {
-                type_name,
-                inputs: snapshot.ports.inputs,
-                outputs: snapshot.ports.outputs,
-                controls,
-                is_sink,
-                label: None,
-                input_labels: BTreeMap::new(),
-                output_labels: BTreeMap::new(),
-                input_descriptions: BTreeMap::new(),
-                output_descriptions: BTreeMap::new(),
-                stored_notes,
-            }
-            .labeled(labels, described),
+            info: ModuleTypeInfo::new(
+                registry,
+                snapshot.info.module_type,
+                snapshot.ports.inputs,
+                snapshot.ports.outputs,
+                snapshot.controls.into_iter().map(|c| c.meta).collect(),
+            ),
             control_values,
             values_omitted: BTreeMap::new(),
             timeline: snapshot.timeline,

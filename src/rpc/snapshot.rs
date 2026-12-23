@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Full runtime state view for inspectors, MCP tools, and future canvases.
+/// Full runtime state view for inspectors and MCP tools.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RuntimeFullSnapshot {
@@ -14,6 +14,7 @@ pub struct RuntimeFullSnapshot {
     pub connections: Vec<RuntimeConnectionInfo>,
 }
 
+/// One running module, with its ports and control values.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RuntimeModuleSnapshot {
@@ -50,6 +51,7 @@ pub enum TimelineContext {
     Enclosed { development: String },
 }
 
+/// The names of a module's ports.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RuntimePortInfo {
@@ -57,6 +59,7 @@ pub struct RuntimePortInfo {
     pub outputs: Vec<String>,
 }
 
+/// A control and the value it holds.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RuntimeControlSnapshot {
