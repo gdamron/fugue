@@ -3,6 +3,11 @@
 use super::*;
 use fugue::ControlMeta;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{fft, max_step};
+
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 
@@ -148,46 +153,4 @@ pub fn cycle_starts(x: &[f32]) -> Vec<usize> {
     (1..x.len() - 1)
         .filter(|&i| x[i - 1] > x[i] && x[i + 1] >= x[i])
         .collect()
-}
-
-/// Largest |x[n] - x[n-1]|.
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
-}
-
-/// In-place radix-2 complex FFT. `re.len()` must be a power of two.
-pub fn fft(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let ang = -2.0 * std::f64::consts::PI / len as f64;
-        for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (wr, wi) = ((ang * k as f64).cos(), (ang * k as f64).sin());
-                let (a, b) = (start + k, start + k + len / 2);
-                let tr = re[b] * wr - im[b] * wi;
-                let ti = re[b] * wi + im[b] * wr;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
-            }
-        }
-        len <<= 1;
-    }
 }

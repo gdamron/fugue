@@ -4,6 +4,11 @@
 use super::*;
 use fugue::ControlMeta;
 
+#[path = "../support/signal.rs"]
+mod signal;
+
+pub use signal::{cents, max_step, peak};
+
 pub const SR: u32 = 48_000;
 pub const SRF: f64 = SR as f64;
 pub const BLOCK: usize = 256;
@@ -222,17 +227,6 @@ pub fn seconds(s: f64) -> usize {
     (s * SRF) as usize
 }
 
-pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
-/// Largest |x[n] - x[n-1]|.
-pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
-}
-
 /// Root mean square of `x`.
 pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt() as f32
@@ -268,10 +262,6 @@ pub fn peak_near(x: &[f32], hz: f64) -> f64 {
     };
     let coarse = best(-50.0, 50.0, 2.0);
     at(best(coarse - 2.0, coarse + 2.0, 0.05))
-}
-
-pub fn cents(found: f64, wanted: f64) -> f64 {
-    1200.0 * (found / wanted).log2()
 }
 
 /// A resonator at `hz` on model `position` with `damping`, glides finished,
