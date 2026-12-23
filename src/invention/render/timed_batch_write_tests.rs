@@ -7,11 +7,11 @@
 //! allocating.
 
 use super::test_support::{
-    daemon, daemon_render, edits, engine, first_difference, next_bar, recorded, render, unnumbered,
-    whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
+    daemon, daemon_of, daemon_render, edits, engine, first_difference, loaded, next_bar, pad,
+    recorded, render, unnumbered, whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
 };
 use crate::alloc_counter::allocator_events;
-use crate::rpc::RequestState;
+use crate::rpc::{EditWhen, RequestState};
 use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 /// Adds a voice an octave down and retunes it, and retunes the sine the
@@ -176,6 +176,44 @@ fn a_batch_the_daemon_refuses_is_refused_as_it_refuses_it() {
             engine.get_control("osc", "frequency").unwrap(),
             220.0.into()
         );
+    }
+}
+
+/// A swap that changes a voice count alone takes over the voices that sound,
+/// unless the batch writes the module too: it is then built afresh with the
+/// write, as the daemon builds it.
+#[test]
+fn a_timed_change_of_a_voice_count_takes_over_unless_the_batch_writes_it() {
+    let write = r#",{"op":"set_control","module_id":"pad","key":"warmth","value":1500.0}"#;
+    let when = EditWhen::AfterSamples { samples: 777 };
+    for (write, carried) in [("", vec!["pad"]), (write, vec![])] {
+        let batch = format!(
+            r#"[{{"op":"swap_module","id":"pad","module_type":"pad",
+                "config":{{"voice_count":4,"warmth":900.0}}}}{write}]"#
+        );
+        let (mut running, pump) = daemon_of(&pad(2));
+        let mut engine = loaded(&pad(2));
+        let lead_in = render(&mut engine, LEAD_IN);
+        assert_eq!(
+            first_difference(&lead_in, &daemon_render(&pump, LEAD_IN)),
+            None
+        );
+        let daemon_queued = running.apply_edits_at(&edits(&batch), &when, None).unwrap();
+        let queued = engine.apply_edits_at(&edits(&batch), &when, None).unwrap();
+        let heard = render(&mut engine, AFTER);
+        assert_eq!(
+            first_difference(&heard, &daemon_render(&pump, AFTER)),
+            None,
+            "{batch}"
+        );
+        let adopted = engine.request_status(&queued.id).unwrap();
+        assert_eq!(adopted.state, RequestState::Adopted);
+        assert_eq!(adopted.carried, carried, "{batch}");
+        let daemon_adopted = running.request_status(&daemon_queued.id).unwrap();
+        assert_eq!(unnumbered(adopted), unnumbered(daemon_adopted));
+        assert_eq!(engine.document(), running.document());
+        let warmth = if carried.is_empty() { 1500.0 } else { 900.0 };
+        assert_eq!(engine.get_control("pad", "warmth").unwrap(), warmth.into());
     }
 }
 
