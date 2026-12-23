@@ -1,0 +1,87 @@
+//! Live writes and reloads clamped to the range.
+
+use super::*;
+
+const WRITES: [(&str, f32, f32); 7] = [
+    ("rate", 100.0, 10.0),
+    ("rate", 0.001, 0.05),
+    ("rate", 3.0, 3.0),
+    ("level", 2.0, 1.0),
+    ("level", 0.5, 0.5),
+    // No range: only the aliased control's own range clamps.
+    ("gain", 2.0, 2.0),
+    ("rate", 1000.0, 10.0),
+];
+
+#[test]
+fn set_control_outside_the_range_reads_back_clamped() {
+    for (mode, mut rig) in Rig::both(&document(ranged(), json!({}))) {
+        for (key, written, want) in WRITES {
+            rig.set("v", key, written);
+            assert_reads(&mut rig, key, want, &format!("{mode} wrote {written}"));
+        }
+    }
+}
+
+#[test]
+fn set_controls_outside_the_range_reads_back_clamped() {
+    let mut rig = Rig::live();
+    // Authoring (the default over the wire) and performed writes alike.
+    for performed in [false, true] {
+        let write = |key: &str, value: f32| {
+            let value = ControlValue::Number(value);
+            if performed {
+                ControlWrite::performed("v", key, value)
+            } else {
+                ControlWrite::new("v", key, value)
+            }
+        };
+        let label = format!("performed={performed}");
+        let acks = rig
+            .running()
+            .write_controls(&[write("rate", 100.0), write("level", 2.0)]);
+        assert!(acks.error.is_none(), "writes accepted: {:?}", acks.error);
+        assert_reads(&mut rig, "rate", 10.0, &label);
+        assert_reads(&mut rig, "level", 1.0, &label);
+        let acks = rig.running().write_controls(&[write("rate", 0.001)]);
+        assert!(acks.error.is_none(), "writes accepted: {:?}", acks.error);
+        assert_reads(&mut rig, "rate", 0.05, &label);
+    }
+}
+
+#[test]
+fn apply_edits_set_control_outside_the_range_reads_back_clamped() {
+    let mut rig = Rig::live();
+    for (key, written, want) in [
+        ("rate", 100.0, 10.0),
+        ("rate", 0.001, 0.05),
+        ("level", 2.0, 1.0),
+    ] {
+        rig.running()
+            .apply_edits(&[StructuralEdit::SetControl {
+                module_id: "v".into(),
+                key: key.into(),
+                value: ControlValue::Number(written),
+            }])
+            .expect("the edit batch applies");
+        assert_reads(&mut rig, key, want, &format!("apply_edits {written}"));
+    }
+}
+
+#[test]
+fn a_reload_with_a_changed_config_value_outside_the_range_reads_back_clamped() {
+    let start = document(ranged(), json!({ "rate": 3.0, "level": 0.5 }));
+    let mut rig = Rig::start(Mode::Live, &start);
+    let reloads = [
+        (json!({ "rate": 100.0, "level": 0.5 }), "rate", 10.0),
+        (json!({ "rate": 0.001, "level": 0.5 }), "rate", 0.05),
+        (json!({ "rate": 0.001, "level": 2.0 }), "level", 1.0),
+        (json!({ "rate": 7.0, "level": 0.25 }), "rate", 7.0),
+    ];
+    for (config, key, want) in reloads {
+        rig.running()
+            .reload(invention(&document(ranged(), config.clone())))
+            .unwrap_or_else(|e| panic!("reloads {config}: {e}"));
+        assert_reads(&mut rig, key, want, &format!("reload {config}"));
+    }
+}
