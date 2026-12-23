@@ -49,6 +49,8 @@ impl RenderEngine {
         Ok(())
     }
 
+    /// Connects an output port to an input port. Refused, with nothing
+    /// changed, when either module or port does not exist.
     pub fn connect(
         &self,
         from_module: &str,
@@ -61,6 +63,7 @@ impl RenderEngine {
         self.edit(graph, |change| change.connect(edge)).map(drop)
     }
 
+    /// Removes a connection; a missing one is a no-op.
     pub fn disconnect(
         &self,
         from_module: &str,

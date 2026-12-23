@@ -48,11 +48,10 @@ impl RenderEngine {
     ///
     /// While it waits, any other edit or batch cancels it (a batch of
     /// `move_modules` and `name_modules` alone, which changes no module,
-    /// does not, as on the daemon), as does an
-    /// authored write to a module it rebuilds or removes, or loading or
-    /// resetting the render; pausing keeps it. An authored write to a
-    /// control it writes as it lands is kept over it: the author's value
-    /// plays on. Follow it with
+    /// does not, as on the daemon), as does an authored write to a module
+    /// it rebuilds or removes, or loading or resetting the render; pausing
+    /// keeps it. An authored write to a control it writes as it lands is
+    /// kept over it: the author's value plays on. Follow it with
     /// [`Self::request_status`] or [`Self::take_request_changes`].
     pub fn apply_edits_at(
         &self,

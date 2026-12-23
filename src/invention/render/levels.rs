@@ -11,9 +11,7 @@ use super::RenderEngine;
 ///
 /// Peaks and RMS are linear amplitude, 1.0 being full scale. Peaks are
 /// measured on the mix before the device clamp, so a peak above 1.0 is an
-/// over; RMS on the samples rendered (clamped, non-finite silenced). The samples
-/// rendered are clamped: `left_overs` and `right_overs` count those the
-/// clamp cut, beyond ±1.0.
+/// over; RMS on the samples rendered, after the clamp.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct OfflineLevels {
     /// Largest absolute sample of the mix, left channel.
