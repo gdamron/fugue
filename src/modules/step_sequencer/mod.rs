@@ -227,19 +227,20 @@ impl StepSequencer {
 
     /// Sets the base MIDI note.
     pub fn with_root_note(mut self, root_note: u8) -> Self {
-        self.set_root_note(root_note);
+        self.set(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
         self
     }
 
     /// Sets the number of steps in the pattern.
     pub fn with_step_count(mut self, step_count: usize) -> Self {
-        self.set_step_count(step_count);
+        let step_count = step_count.min(MAX_STEPS as usize) as i32;
+        self.set(STEP_COUNT, RtValue::I32(step_count));
         self
     }
 
     /// Sets the default gate length (ratio of step duration, 0.0-1.0).
     pub fn with_gate_length(mut self, gate_length: f32) -> Self {
-        self.set_gate_length(gate_length);
+        self.set(GATE_LENGTH, RtValue::F32(gate_length));
         self
     }
 
@@ -253,22 +254,6 @@ impl StepSequencer {
     pub fn with_one_shot(mut self, one_shot: bool) -> Self {
         self.set(MODE, RtValue::U32(u32::from(one_shot)));
         self
-    }
-
-    /// Sets the base MIDI note.
-    pub fn set_root_note(&mut self, root_note: u8) {
-        self.set(ROOT_NOTE, RtValue::I32(i32::from(root_note)));
-    }
-
-    /// Sets the number of steps.
-    pub fn set_step_count(&mut self, step_count: usize) {
-        let step_count = step_count.min(MAX_STEPS as usize) as i32;
-        self.set(STEP_COUNT, RtValue::I32(step_count));
-    }
-
-    /// Sets the default gate length.
-    pub fn set_gate_length(&mut self, gate_length: f32) {
-        self.set(GATE_LENGTH, RtValue::F32(gate_length));
     }
 
     /// Sets the pattern. Allocates, and frees the one it replaces: never

@@ -111,33 +111,7 @@ impl ModuleFactory for MelodyFactory {
         if let Some(value) = reader.get("degree_count") {
             table.set_count(number("degree_count", value)? as usize);
         }
-        // Degrees and weights written to single positions, as a document
-        // records them; one past the count stays hidden until it grows.
-        for (key, value) in config.as_object().into_iter().flatten() {
-            let (prefix, is_weight) = match key {
-                key if key.starts_with("degree.") => ("degree.", false),
-                key if key.starts_with("note_weight.") => ("note_weight.", true),
-                _ => continue,
-            };
-            let position = key[prefix.len()..]
-                .parse::<usize>()
-                .map_err(|_| format!("config '{key}': invalid index"))?;
-            let value = number(key, value)?;
-            if position >= MAX_DEGREES {
-                warn(Warning::new(format!(
-                    "{TYPE_ID} config '{key}' is past the last position, {}, so it is ignored",
-                    MAX_DEGREES - 1
-                )));
-            } else if is_weight {
-                if value < 0.0 {
-                    warn_raised(key);
-                }
-                table.set_weight(position, value);
-            } else {
-                // Through f32, as a control write takes it.
-                table.set_degree(position, value as i32);
-            }
-        }
+        write_positions(&mut table, config)?;
 
         let cells = Arc::new(ControlCells::new(declared::defaults()));
         let melody = MelodyGenerator::with_parts(root_note, seed, table, cells.clone());
@@ -174,6 +148,37 @@ fn warn_raised(key: &str) {
     warn(Warning::new(format!(
         "{TYPE_ID} config '{key}' has a weight below 0, which plays as 0"
     )));
+}
+
+/// Writes the degrees and weights `config` gives single positions, as a
+/// document records them; one past the count stays hidden until it grows.
+fn write_positions(table: &mut Degrees, config: &serde_json::Value) -> Result<(), String> {
+    for (key, value) in config.as_object().into_iter().flatten() {
+        let (prefix, is_weight) = match key {
+            key if key.starts_with("degree.") => ("degree.", false),
+            key if key.starts_with("note_weight.") => ("note_weight.", true),
+            _ => continue,
+        };
+        let position = key[prefix.len()..]
+            .parse::<usize>()
+            .map_err(|_| format!("config '{key}': invalid index"))?;
+        let value = number(key, value)?;
+        if position >= MAX_DEGREES {
+            warn(Warning::new(format!(
+                "{TYPE_ID} config '{key}' is past the last position, {}, so it is ignored",
+                MAX_DEGREES - 1
+            )));
+        } else if is_weight {
+            if value < 0.0 {
+                warn_raised(key);
+            }
+            table.set_weight(position, value);
+        } else {
+            // Through f32, as a control write takes it.
+            table.set_degree(position, value as i32);
+        }
+    }
+    Ok(())
 }
 
 /// A config number written to a control: a number, or a number as text.
@@ -341,8 +346,8 @@ impl Module for MelodyGenerator {
     }
 
     /// Every number is truncated toward zero where the melody holds a whole
-    /// one, as a scheduler's ramp has always written them. A seed always
-    /// restarts the stream, even the seed it holds.
+    /// one, a scheduler's ramp included. A seed always restarts the stream,
+    /// even the seed it holds.
     #[allow(private_interfaces)]
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
         let RtValue::F32(value) = value else {

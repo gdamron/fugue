@@ -244,14 +244,6 @@ impl CellSequencer {
         self
     }
 
-    /// Requests `selected_cell`, as a `select_cell` write does: the next
-    /// sample switches to it (at the cycle end, when waiting for one).
-    pub fn with_selected_cell(mut self, selected_cell: usize) -> Self {
-        let cell = selected_cell.min(MAX_SEQUENCES - 1) as i32;
-        self.set(SELECT_CELL, RtValue::I32(cell));
-        self
-    }
-
     /// Makes cell changes wait for the cycle's end.
     pub fn with_wait_for_cycle_end(mut self, wait_for_cycle_end: bool) -> Self {
         self.set(WAIT_FOR_CYCLE_END, RtValue::Bool(wait_for_cycle_end));
