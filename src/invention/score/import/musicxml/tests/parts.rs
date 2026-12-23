@@ -73,3 +73,10 @@ fn what_cannot_be_placed_is_refused_with_its_measure() {
         assert_eq!(err, expected);
     }
 }
+
+#[test]
+fn a_document_of_rests_is_refused() {
+    let rest = "<note><rest/><duration>2</duration></note>";
+    let err = convert_musicxml(&doc(&measure(1, 2, rest))).unwrap_err();
+    assert_eq!(err, "MusicXML document has no pitched notes");
+}

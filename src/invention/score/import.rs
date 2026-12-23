@@ -72,3 +72,6 @@ fn container_rootfile(container: &str) -> Option<String> {
         .and_then(|n| n.attribute("full-path"))
         .map(str::to_string)
 }
+
+#[cfg(test)]
+mod tests;
