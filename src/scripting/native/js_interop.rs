@@ -1,61 +1,68 @@
-use super::*;
+//! Values and calls between Rust and a script's JavaScript context.
 
+use std::fmt::Display;
+
+use boa_engine::{Context, JsError, JsResult, JsString, JsValue, NativeFunction, Source};
+
+use crate::invention::orchestration::EventSinkSlot;
+use crate::invention::RuntimeController;
+use crate::rpc::ControlTiming;
+use crate::{ControlValue, RpcEvent, RpcEventPayload};
+
+/// Which of the process's streams a console method writes to.
 #[derive(Clone, Copy)]
 pub(super) enum ConsoleSink {
     Stdout,
     Stderr,
 }
 
-pub(super) fn make_console_writer(
+/// A script function that calls `call` with its arguments.
+pub(super) fn native_fn(
+    call: impl Fn(&[JsValue], &mut Context) -> JsResult<JsValue> + Send + 'static,
+) -> NativeFunction {
+    // SAFETY: a closure must not capture anything the engine's garbage
+    // collector traces, as it cannot see inside one. Traced values are held
+    // by `Gc` pointers, which are not `Send`, so a `Send` closure has none.
+    unsafe { NativeFunction::from_closure(move |_this, args, context| call(args, context)) }
+}
+
+/// The console method `level`: prints its arguments to `stream`, and emits
+/// them as an event so a conducting agent's narration reaches its host.
+pub(super) fn console_fn(
     module_id: &str,
-    sink: ConsoleSink,
+    stream: ConsoleSink,
     level: &'static str,
-    event_sink: crate::invention::orchestration::EventSinkSlot,
+    event_sink: &EventSinkSlot,
 ) -> NativeFunction {
     let module_id = module_id.to_string();
-    unsafe {
-        NativeFunction::from_closure(move |_this, args, context| {
-            let mut buf = String::new();
-            for (i, arg) in args.iter().enumerate() {
-                if i > 0 {
-                    buf.push(' ');
-                }
-                let rendered = arg.to_string(context)?.to_std_string_escaped();
-                buf.push_str(&rendered);
-            }
-            let line = format!("[{} {}] {}", module_id, level, buf);
-            match sink {
-                ConsoleSink::Stdout => println!("{}", line),
-                ConsoleSink::Stderr => eprintln!("{}", line),
-            }
-            // Surface a code module's console output as an observable event so a
-            // conducting agent's narration reaches MCP. Runs on the
-            // script thread — the sink is off the audio path. The level is kept
-            // in the text so an observer can tell a log from an error.
-            emit_agent_activity(&event_sink, &module_id, level, &buf);
-            Ok(JsValue::undefined())
-        })
-    }
+    let event_sink = event_sink.clone();
+    native_fn(move |args, context| {
+        let words = (args.iter())
+            .map(|arg| Ok(arg.to_string(context)?.to_std_string_escaped()))
+            .collect::<JsResult<Vec<_>>>()?;
+        let message = words.join(" ");
+        match stream {
+            ConsoleSink::Stdout => println!("[{module_id} {level}] {message}"),
+            ConsoleSink::Stderr => eprintln!("[{module_id} {level}] {message}"),
+        }
+        emit_agent_activity(&event_sink, &module_id, level, &message);
+        Ok(JsValue::undefined())
+    })
 }
 
 /// Emits a code module's console line to the installed event sink, if any.
-fn emit_agent_activity(
-    event_sink: &crate::invention::orchestration::EventSinkSlot,
-    module_id: &str,
-    level: &str,
-    message: &str,
-) {
+fn emit_agent_activity(event_sink: &EventSinkSlot, module_id: &str, level: &str, message: &str) {
     let sink = event_sink.lock().unwrap().clone();
     if let Some(sink) = sink {
-        sink.emit(crate::RpcEvent::new(
-            crate::RpcEventPayload::AgentActivity {
-                module_id: module_id.to_string(),
-                activity: format!("[{level}] {message}"),
-            },
-        ));
+        sink.emit(RpcEvent::new(RpcEventPayload::AgentActivity {
+            module_id: module_id.to_string(),
+            activity: format!("[{level}] {message}"),
+        }));
     }
 }
 
+/// Calls the function `name` of what the script returned, or of its globals;
+/// `false` when neither has one.
 pub(super) fn call_hook(name: &str, context: &mut Context) -> Result<bool, String> {
     let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
     context
@@ -134,11 +141,11 @@ pub(super) fn control_from_js(
     }
 }
 
-pub(super) fn control_to_js(value: ControlValue, _context: &mut Context) -> JsResult<JsValue> {
+pub(super) fn control_to_js(value: ControlValue) -> JsValue {
     match value {
-        ControlValue::Bool(value) => Ok(JsValue::from(value)),
-        ControlValue::Number(value) => Ok(JsValue::from(value)),
-        ControlValue::String(value) => Ok(JsValue::from(JsString::from(value))),
+        ControlValue::Bool(value) => JsValue::from(value),
+        ControlValue::Number(value) => JsValue::from(value),
+        ControlValue::String(value) => JsValue::from(JsString::from(value)),
     }
 }
 
@@ -146,8 +153,9 @@ pub(super) fn json_to_js(value: &serde_json::Value, context: &mut Context) -> Js
     JsValue::from_json(value, context)
 }
 
-pub(super) fn js_err(message: impl Into<String>) -> boa_engine::JsError {
-    boa_engine::JsError::from_opaque(JsValue::from(JsString::from(message.into())))
+/// `error`'s text as a value a script can catch.
+pub(super) fn js_err(error: impl Display) -> JsError {
+    JsError::from_opaque(JsValue::from(JsString::from(error.to_string())))
 }
 
 pub(super) fn set_status(controller: &RuntimeController, module_id: &str, status: &str) {
@@ -176,12 +184,12 @@ pub(super) fn set_error(controller: &RuntimeController, module_id: &str, error: 
 }
 
 /// A `setControl` write's optional fourth argument, `{ when, ttl_ms }` in
-/// the wire's terms (see [`crate::rpc::ControlTiming`]): when it applies,
+/// the wire's terms (see [`ControlTiming`]): when it applies,
 /// and how long it may wait. Left out, or `undefined`, it applies at once.
 pub(super) fn timing_arg(
     value: Option<&JsValue>,
     context: &mut Context,
-) -> JsResult<crate::rpc::ControlTiming> {
+) -> JsResult<ControlTiming> {
     let json = json_arg(value, context)?;
     if json.is_null() {
         return Ok(Default::default());
