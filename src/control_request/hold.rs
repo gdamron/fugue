@@ -1,4 +1,4 @@
-//! Who wins a control when writes conflict (A4): tiers, priority, and the
+//! Who wins a control when writes conflict: tiers, priority, and the
 //! hold a higher tier keeps against lower ones.
 //!
 //! # Rules
@@ -66,6 +66,7 @@
 //! graph's lock), so `Relaxed` is enough, as for automation slots.
 
 use std::cell::Cell;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::cells::ControlCells;
@@ -145,6 +146,8 @@ pub(crate) fn frame_zero() -> Option<u64> {
 #[must_use = "the mark ends when this value is dropped"]
 pub(crate) struct FrameScope {
     outer: u64,
+    /// Tied to the thread whose mark it set.
+    _not_send: PhantomData<*const ()>,
 }
 
 impl FrameScope {
@@ -152,6 +155,7 @@ impl FrameScope {
     pub(crate) fn enter(sample: u64) -> Self {
         Self {
             outer: FRAME_ZERO.with(|zero| zero.replace(sample)),
+            _not_send: PhantomData,
         }
     }
 
@@ -271,15 +275,14 @@ impl Holds {
 
     /// Records that a write of `standing` applied to `index`.
     pub(crate) fn take(&self, index: ControlIndex, standing: Standing) {
-        self.set(index, encode(standing.rank, standing.due));
+        self.set(index, standing.word());
     }
 
-    /// [`Self::take`], returning the word taken and the one replaced.
-    pub(super) fn swap(&self, index: ControlIndex, standing: Standing) -> (u64, u64) {
+    /// [`Self::take`], returning the word replaced.
+    pub(super) fn swap(&self, index: ControlIndex, standing: Standing) -> u64 {
         let prev = self.word(index);
-        let taken = encode(standing.rank, standing.due);
-        self.set(index, taken);
-        (taken, prev)
+        self.take(index, standing);
+        prev
     }
 
     /// Undoes a [`Self::swap`] unless something took or freed `index` since.
@@ -292,7 +295,7 @@ impl Holds {
     /// Whether the latest write to take `index` was one of `standing`: no
     /// write since took it, and automation's next event has not freed it.
     pub(crate) fn kept(&self, index: ControlIndex, standing: Standing) -> bool {
-        self.word(index) == encode(standing.rank, standing.due)
+        self.word(index) == standing.word()
     }
 
     /// Whether a tier above automation holds `index`: a ramp's writes to
