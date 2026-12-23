@@ -442,6 +442,7 @@ impl RuntimeState {
         let asset = self.names_audio(id, key);
         let value =
             &audio_assets::resolve_checked_asset_write(self.source_path(), (key, asset), value);
+        let value = &*audio_assets::stored_asset_write(asset, value);
         let Some(info) = self.modules.get_mut(id) else {
             return;
         };
@@ -469,7 +470,6 @@ impl RuntimeState {
             authored_document::write_config_control(&mut info.config, key, value);
             return;
         }
-        let value = &*audio_assets::stored_asset_write(asset, value);
         let asset = authored_document::control_json(value);
         if authored_document::write_entry_asset(&mut info.config, key, &asset) {
             return;
