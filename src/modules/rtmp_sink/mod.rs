@@ -15,12 +15,11 @@ use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::modules::dac::{finite_or_silence, soft_clip};
+use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
 use crate::{Module, SinkModule, MAX_BLOCK};
 
-mod inputs;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
-mod outputs;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod stream_tests;
 
@@ -43,10 +42,7 @@ impl ModuleFactory for RtmpSinkFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         RtmpSinkConfig::from_json(config, sample_rate)?;
-        Ok(crate::factory::inspection_sink(
-            &inputs::INPUTS,
-            &outputs::OUTPUTS,
-        ))
+        Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
     fn type_id(&self) -> &'static str {
@@ -81,17 +77,17 @@ impl ModuleFactory for RtmpSinkFactory {
     }
 
     fn input_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&inputs::INPUTS)
+        Some(&PORTS)
     }
 
     fn output_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&outputs::OUTPUTS)
+        Some(&PORTS)
     }
 }
 
 pub struct RtmpSink {
-    inputs: inputs::RtmpSinkInputs,
-    outputs: outputs::RtmpSinkOutputs,
+    inputs: StereoSinkInputs,
+    outputs: StereoSinkOutputs,
     shared: SharedHandle,
     soft_clip: bool,
     monitor: bool,
@@ -118,8 +114,8 @@ pub struct RtmpSinkHandle {
 impl RtmpSink {
     fn from_shared(shared: SharedHandle, soft_clip: bool, monitor: bool) -> (Self, RtmpSinkHandle) {
         let sink = Self {
-            inputs: inputs::RtmpSinkInputs::new(),
-            outputs: outputs::RtmpSinkOutputs::new(),
+            inputs: StereoSinkInputs::new(),
+            outputs: StereoSinkOutputs::new(),
             shared: shared.clone(),
             soft_clip,
             monitor,
@@ -174,11 +170,11 @@ impl Module for RtmpSink {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &PORTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &PORTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -264,13 +260,7 @@ mod tests {
         let registry = crate::ModuleRegistry::default();
         assert!(registry.has_type("rtmp_sink"));
         assert!(registry.is_sink("rtmp_sink"));
-        assert_eq!(
-            registry.factory_input_ports("rtmp_sink"),
-            Some(&inputs::INPUTS[..])
-        );
-        assert_eq!(
-            registry.factory_output_ports("rtmp_sink"),
-            Some(&outputs::OUTPUTS[..])
-        );
+        assert_eq!(registry.factory_input_ports("rtmp_sink"), Some(&PORTS[..]));
+        assert_eq!(registry.factory_output_ports("rtmp_sink"), Some(&PORTS[..]));
     }
 }

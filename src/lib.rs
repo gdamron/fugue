@@ -34,7 +34,10 @@ pub mod scripting;
 #[cfg(feature = "spectrogram")]
 pub mod spectrum;
 pub(crate) mod spsc;
-pub(crate) mod streaming;
+#[cfg(not(target_arch = "wasm32"))]
+mod stereo_frame_ring;
+#[cfg(not(target_arch = "wasm32"))]
+mod streaming;
 #[cfg(test)]
 mod test_support;
 pub mod traits;
