@@ -522,6 +522,8 @@ use std::fs;
 #[cfg(test)]
 mod compressed_tests;
 #[cfg(test)]
+mod dependency_tests;
+#[cfg(test)]
 mod described_tests;
 #[cfg(test)]
 mod diagnostic_tests;
@@ -537,5 +539,7 @@ mod source_checkout_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_limit_tests;
 #[cfg(test)]
 mod workspace_path_tests;
