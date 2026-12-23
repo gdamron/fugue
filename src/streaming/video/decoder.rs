@@ -37,10 +37,9 @@ pub(crate) struct FfmpegDecoderLauncher;
 impl DecoderLauncher for FfmpegDecoderLauncher {
     fn launch(&self, config: &VideoPlaybackConfig) -> Result<LaunchedDecoder, String> {
         let spec = FfmpegCommandSpec::decoding(config);
-        let mut child = (spec.command())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+        let mut decoder = spec.command();
+        decoder.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = crate::child_process::spawn(&mut decoder)
             .map_err(|err| format!("could not start background video decoder: {err}"))?;
         let stdout = child
             .stdout

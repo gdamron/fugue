@@ -82,10 +82,9 @@ fn start_session(shared: Arc<FfmpegStreamBackend>) -> Result<FfmpegSession, Stri
         video_port,
     );
 
-    let child = (spec.command())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut encoder = spec.command();
+    encoder.stdout(Stdio::null()).stderr(Stdio::piped());
+    let child = crate::child_process::spawn(&mut encoder)
         .map_err(|err| format!("failed to spawn ffmpeg '{}': {err}", spec.program))?;
 
     open_session(shared, child, [&audio_listener, &video_listener], LIMITS)

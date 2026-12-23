@@ -4,7 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use crate::invention::RuntimeController;
 use crate::modules::AgentControls;
 use crate::{ControlSurface, ControlValue};
 
@@ -24,20 +23,6 @@ pub(super) fn get_string(controls: &AgentControls, key: &str) -> String {
         Ok(ControlValue::String(value)) => value,
         _ => String::new(),
     }
-}
-
-/// The running `agent` module's controls, looked up afresh so a rebuilt
-/// module's are found.
-pub(super) fn agent_controls(
-    controller: &RuntimeController,
-    module_id: &str,
-) -> Option<AgentControls> {
-    let surfaces = controller.snapshot.control_surfaces.lock().unwrap();
-    surfaces
-        .get(module_id)?
-        .as_any()?
-        .downcast_ref::<AgentControls>()
-        .cloned()
 }
 
 /// Writes an agent telemetry control (`status`, `last_error`, `history`),

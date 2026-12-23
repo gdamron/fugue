@@ -123,13 +123,12 @@ impl FfmpegStreamBackend {
 
     /// Refuses an ffmpeg that does not run, by asking its version.
     pub(crate) fn validate_ffmpeg(path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        match Command::new(path)
-            .arg("-version")
+        let mut probe = Command::new(path);
+        (probe.arg("-version"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-        {
+            .stderr(Stdio::null());
+        match crate::child_process::spawn(&mut probe).and_then(|mut probe| probe.wait()) {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(format!("ffmpeg probe failed with status: {status}").into()),
             Err(err) => Err(format!("streaming requires ffmpeg in PATH: {err}").into()),

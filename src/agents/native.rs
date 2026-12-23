@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
-use crate::module_workers::{ModuleWorkers, Stopped};
+use crate::module_workers::{module_controls, ModuleWorkers, Stopped};
 use crate::modules::AgentControls;
 use crate::ControlValue;
 
@@ -20,7 +20,7 @@ mod response;
 
 use backends::{call_backend, stubbed_backend};
 use context::{build_request_packet, history_limits, trim_history};
-use controls::{agent_controls, get_bool, get_number, get_string, now_ms, set_string};
+use controls::{get_bool, get_number, get_string, now_ms, set_string};
 use response::{apply_response, parse_json_response, validate_response};
 
 /// Manages one background worker per running `agent` module.
@@ -67,7 +67,7 @@ impl AgentManager {
         }
 
         let RuntimeModuleInfo { id, config, .. } = module;
-        let Some(controls) = agent_controls(&controller, &id) else {
+        let Some(controls) = module_controls(&controller, &id) else {
             return;
         };
         let stubbed = self.stubbed.load(Ordering::Relaxed);

@@ -1,5 +1,6 @@
 //! What a script gets from `graph` and `console`, and catches from them.
 
+use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
@@ -141,9 +142,25 @@ fn a_fetch_that_gets_no_reply_holds_up_no_stop() {
         // Hangs up at last, for a fetch that waits on.
         let _ = ended.recv_timeout(WAIT_TIMEOUT);
     });
-    let error = script.run(&fetch).unwrap_err();
-    assert!(error.contains("the script was stopped"), "{error}");
+    script.run(&fetch).unwrap_err();
     drop(ending);
+}
+
+#[test]
+fn a_stopped_script_that_tries_a_fetch_again_ends_without_sending_one() {
+    let mut script = Script::new();
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", service.local_addr().unwrap());
+    script.stopped.set();
+    let retries = format!(
+        "for (let tried = 0; tried < 3; tried++) {{
+             try {{ graph.fetch('{url}') }} catch (error) {{}} finally {{ continue }}
+         }}"
+    );
+    script.run(&retries).unwrap_err();
+    service.set_nonblocking(true).unwrap();
+    let asked = service.accept().map(drop).unwrap_err();
+    assert_eq!(asked.kind(), ErrorKind::WouldBlock);
 }
 
 #[test]

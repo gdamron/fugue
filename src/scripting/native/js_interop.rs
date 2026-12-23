@@ -5,7 +5,6 @@ use std::fmt::Display;
 use boa_engine::{js_string, Context, JsError, JsResult, JsString, JsValue, NativeFunction};
 
 use crate::invention::orchestration::EventSinkSlot;
-use crate::invention::RuntimeController;
 use crate::rpc::ControlTiming;
 use crate::{ControlValue, RpcEvent, RpcEventPayload};
 
@@ -142,31 +141,6 @@ pub(super) fn json_to_js(value: &serde_json::Value, context: &mut Context) -> Js
 /// `error`'s text as a value a script can catch.
 pub(super) fn js_err(error: impl Display) -> JsError {
     JsError::from_opaque(JsValue::from(JsString::from(error.to_string())))
-}
-
-pub(super) fn set_status(controller: &RuntimeController, module_id: &str, status: &str) {
-    let _ = controller.snapshot.set_control_transient(
-        module_id,
-        "status",
-        ControlValue::String(status.to_string()),
-    );
-}
-
-pub(super) fn clear_error(controller: &RuntimeController, module_id: &str) {
-    let _ = controller.snapshot.set_control_transient(
-        module_id,
-        "last_error",
-        ControlValue::String(String::new()),
-    );
-}
-
-pub(super) fn set_error(controller: &RuntimeController, module_id: &str, error: &str) {
-    set_status(controller, module_id, "error");
-    let _ = controller.snapshot.set_control_transient(
-        module_id,
-        "last_error",
-        ControlValue::String(error.to_string()),
-    );
 }
 
 /// A `setControl` write's optional fourth argument, `{ when, ttl_ms }` in

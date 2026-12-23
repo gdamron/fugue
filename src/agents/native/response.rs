@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::controls::{get_path, set_string};
 use crate::control_request::Source;
 use crate::invention::declared::WriteOptions;
+use crate::invention::write_rule::check_write;
 use crate::invention::RuntimeController;
 use crate::module_config::whole_number;
 use crate::modules::AgentControls;
@@ -81,21 +82,30 @@ fn validate_step_pattern(pattern: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Applies validated JSON response fields to configured target controls.
+/// Applies validated JSON response fields to configured target controls. A
+/// refusal is kept as `last_apply_error`.
 ///
 /// Writes are explicit and opt-in. The agent never infers graph mutations
 /// from model output; each write must name a source JSON path, destination
-/// module, control key, and value type. Every mapping is read before the
-/// first write, so one that cannot be read writes nothing.
+/// module, control key, and value type. Every mapping is read, and its value
+/// checked against its control, before the first write, so one that is
+/// refused writes nothing.
 pub(super) fn apply_response(
     controls: &AgentControls,
     config: &Value,
     controller: &RuntimeController,
     response: &Value,
 ) -> Result<(), String> {
-    let Some(mappings) = config.get("apply").and_then(Value::as_array) else {
-        return Ok(());
-    };
+    let mappings = config.get("apply").and_then(Value::as_array);
+    write_mapped(mappings.map_or(&[], Vec::as_slice), controller, response)
+        .inspect_err(|refusal| set_string(controls, "last_apply_error", refusal))
+}
+
+fn write_mapped(
+    mappings: &[Value],
+    controller: &RuntimeController,
+    response: &Value,
+) -> Result<(), String> {
     let writes = (mappings.iter())
         .map(|mapping| planned_write(mapping, controller, response))
         .collect::<Result<Vec<_>, _>>()?;
@@ -109,11 +119,7 @@ pub(super) fn apply_response(
         controller
             .snapshot
             .submit_control(target, control, value, perform, options)
-            .map_err(|err| {
-                let message = err.to_string();
-                set_string(controls, "last_apply_error", &message);
-                message
-            })?;
+            .map_err(|err| err.to_string())?;
     }
     Ok(())
 }
@@ -160,6 +166,8 @@ fn planned_write<'a>(
     if !(listed.iter().flat_map(|(_, controls)| controls)).any(|meta| meta.key == control) {
         return Err(format!("unknown apply control '{target}:{control}'"));
     }
+    let surfaces = controller.snapshot.control_surfaces.lock().unwrap();
+    check_write(&surfaces, target, control, &value, false).map_err(|refusal| refusal.message)?;
     Ok((target, control, value))
 }
 
