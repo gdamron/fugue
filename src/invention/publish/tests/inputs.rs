@@ -62,7 +62,7 @@ fn input_block(rig: &mut Rig, id: &str, port: &str) -> Vec<f32> {
 /// The last block `id` wrote to its first output port.
 fn output_block(rig: &Rig, id: &str) -> Vec<f32> {
     let index = rig.graph.modules.get_index_of(id).unwrap();
-    rig.graph.out_bufs[index][..64].to_vec()
+    rig.graph.topology.out_bufs[index][..64].to_vec()
 }
 
 /// Both written values are still in place and heard.
@@ -216,7 +216,7 @@ fn written_inputs_hold_when_an_install_falls_back_to_recompiling() {
         rig.graph.set_block_size(128);
     }
     assert_identical(&edited.render(3), &twin.render(3), "after resizing");
-    assert_eq!(edited.graph.block_capacity, 128);
+    assert_eq!(edited.graph.topology.block_capacity, 128);
     assert_held(&mut edited);
 
     // Publications are still compiled for the linked block size, so each
@@ -226,6 +226,6 @@ fn written_inputs_hold_when_an_install_falls_back_to_recompiling() {
     assert_identical(&edited.render(3), &twin.render(3), "after adding aux");
     edited.live.remove_module("lfo").unwrap();
     assert_identical(&edited.render(3), &twin.render(3), "after removing lfo");
-    assert_eq!(edited.graph.block_capacity, 128);
+    assert_eq!(edited.graph.topology.block_capacity, 128);
     assert_held(&mut edited);
 }

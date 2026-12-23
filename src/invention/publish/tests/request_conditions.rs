@@ -83,7 +83,7 @@ fn a_condition_on_a_module_computed_first_applies_on_its_exact_sample() {
     rig.graph.ensure_process_order();
     let clock = rig.graph.modules.get_index_of("clock").unwrap();
     let dial = rig.graph.modules.get_index_of("dial").unwrap();
-    assert!(rig.graph.group_of[clock] < rig.graph.group_of[dial]);
+    assert!(rig.graph.topology.group_of[clock] < rig.graph.topology.group_of[dial]);
 
     let id = submit_on_beat(&rig, 3);
     let out = render_counted(&mut rig, 200);

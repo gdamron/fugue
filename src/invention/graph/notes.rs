@@ -245,9 +245,9 @@ impl SignalGraph {
             return;
         }
         let start = self.current_sample - frames as u64;
-        let capacity = self.block_capacity;
+        let capacity = self.topology.block_capacity;
         for tap in self.note_taps.0.iter_mut() {
-            let Some(outputs) = self.out_bufs.get(tap.module_idx) else {
+            let Some(outputs) = self.topology.out_bufs.get(tap.module_idx) else {
                 continue;
             };
             let clock = (tap.clock_idx)

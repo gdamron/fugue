@@ -325,7 +325,11 @@ impl SignalGraph {
     /// crossfade.
     pub(super) fn release_routes(&mut self, mi: usize, port: usize, previous: Previous) {
         let fades = self.fades_in(mi, port);
-        let now: &[CompiledRoute] = self.compiled_routes.get(mi).map_or(&[], Vec::as_slice);
+        let now: &[CompiledRoute] = self
+            .topology
+            .compiled_routes
+            .get(mi)
+            .map_or(&[], Vec::as_slice);
         let into = |route: &&CompiledRoute| route.to_port == port;
         // Where each route's source is now, if it still runs.
         let source_now = |old: &CompiledRoute| match previous.modules {
@@ -379,7 +383,7 @@ impl SignalGraph {
             let falls = still.is_some_and(|from| {
                 let source = (from, old.from_port);
                 self.onsets.ramp_out(
-                    (&self.process_groups, &self.group_of),
+                    (&self.topology.process_groups, &self.topology.group_of),
                     (mi, port),
                     source,
                     heard,

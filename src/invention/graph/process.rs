@@ -70,7 +70,10 @@ impl SignalGraph {
         let warm_budget = WarmBudgetScope::enter(self.warm_owed);
         self.ensure_process_order();
 
-        let frames = left.len().min(right.len()).min(self.block_capacity);
+        let frames = left
+            .len()
+            .min(right.len())
+            .min(self.topology.block_capacity);
         // A paused graph plays only what is left of its fade out, and holds
         // as a zero-length block once it has faded: silence for the rest.
         let frames = self.pause.frames_to_play(paused, frames);
@@ -92,7 +95,11 @@ impl SignalGraph {
             self.tap_notes(end - start);
             self.tap_outputs(end - start);
             if let Some(watch) = &mut self.end_watch {
-                watch.record(&self.out_bufs, self.block_capacity, end - start);
+                watch.record(
+                    &self.topology.out_bufs,
+                    self.topology.block_capacity,
+                    end - start,
+                );
             }
             start = end;
         }
@@ -135,14 +142,17 @@ impl SignalGraph {
         // (see `super::conditions`), and so do tables played on edges (see
         // `super::edges`); with none waiting, nothing looks.
         let conditioned = self.conditions_waiting() || self.edges_playing();
-        for g in 0..self.process_groups.len() {
-            if self.process_groups[g].feedback {
+        for g in 0..self.topology.process_groups.len() {
+            if self.topology.process_groups[g].feedback {
                 if conditioned {
-                    for m in 0..self.process_groups[g].members.len() {
-                        self.apply_conditions_on(self.process_groups[g].members[m]);
+                    for m in 0..self.topology.process_groups[g].members.len() {
+                        self.apply_conditions_on(self.topology.process_groups[g].members[m]);
                     }
                 }
-                let chunk = self.process_groups[g].chunks.as_ref().map(|c| c.frames);
+                let chunk = self.topology.process_groups[g]
+                    .chunks
+                    .as_ref()
+                    .map(|c| c.frames);
                 if chunk == Some(1) {
                     self.process_unit_chunks(g, frames);
                 } else if chunk.is_some() {
@@ -151,10 +161,10 @@ impl SignalGraph {
                     self.process_feedback_group(g, frames);
                 }
             } else {
-                let module_idx = self.process_groups[g].members[0];
+                let module_idx = self.topology.process_groups[g].members[0];
                 if !conditioned {
                     self.process_span(module_idx, 0, frames);
-                } else if self.sink_indices.contains(&module_idx) {
+                } else if self.topology.sink_indices.contains(&module_idx) {
                     self.apply_conditions_on(module_idx);
                     self.process_span(module_idx, 0, frames);
                 } else {
@@ -173,10 +183,10 @@ impl SignalGraph {
             left[i] = 0.0;
             right[i] = 0.0;
         }
-        let sink_count = self.sink_indices.len();
+        let sink_count = self.topology.sink_indices.len();
         let mut non_finite_samples = 0;
         for si in 0..sink_count {
-            let sink_idx = self.sink_indices[si];
+            let sink_idx = self.topology.sink_indices[si];
             if let Some((_, inst)) = self.modules.get_index(sink_idx) {
                 if let Some((l, r)) = inst.sink_block() {
                     for i in 0..frames {
@@ -231,14 +241,18 @@ impl SignalGraph {
     /// inside the group reads the same chunk, so the loop is exactly as
     /// long as its delays.
     fn process_chunked_group(&mut self, group: usize, frames: usize) {
-        let Some(chunk) = self.process_groups[group].chunks.as_ref().map(|c| c.frames) else {
+        let Some(chunk) = self.topology.process_groups[group]
+            .chunks
+            .as_ref()
+            .map(|c| c.frames)
+        else {
             return;
         };
         let mut from = 0;
         while from < frames {
             let to = (from + chunk).min(frames);
             let n = to - from;
-            let cut_count = self.process_groups[group]
+            let cut_count = self.topology.process_groups[group]
                 .chunks
                 .as_ref()
                 .map_or(0, |c| c.cuts.len());
@@ -255,7 +269,7 @@ impl SignalGraph {
                 }
                 self.store_outputs(module_idx, from, n);
             }
-            let rest_count = self.process_groups[group]
+            let rest_count = self.topology.process_groups[group]
                 .chunks
                 .as_ref()
                 .map_or(0, |c| c.rest.len());
@@ -277,7 +291,7 @@ impl SignalGraph {
     /// Whether the `k`th cut of chunked group `group` reads an input as it
     /// emits, which is then gathered first.
     fn emit_reads(&self, group: usize, k: usize) -> bool {
-        let chunks = self.process_groups[group].chunks.as_ref();
+        let chunks = self.topology.process_groups[group].chunks.as_ref();
         chunks
             .and_then(|c| c.emit_reads.get(k))
             .copied()
@@ -286,7 +300,7 @@ impl SignalGraph {
 
     /// The `k`th cut (`cut`) or other member of chunked group `group`.
     fn chunk_member(&self, group: usize, k: usize, cut: bool) -> usize {
-        let chunks = self.process_groups[group].chunks.as_ref();
+        let chunks = self.topology.process_groups[group].chunks.as_ref();
         chunks
             .and_then(|c| if cut { c.cuts.get(k) } else { c.rest.get(k) })
             .copied()
@@ -297,21 +311,21 @@ impl SignalGraph {
     /// `from..from + frames` of the routes feeding them, at its frame 0.
     fn gather_inputs(&mut self, module_idx: usize, from: usize, frames: usize) {
         // Zero connected input ports, then sum every route feeding them.
-        let port_count = self.connected_in_ports[module_idx].len();
+        let port_count = self.topology.connected_in_ports[module_idx].len();
         for pi in 0..port_count {
-            let port = self.connected_in_ports[module_idx][pi];
+            let port = self.topology.connected_in_ports[module_idx][pi];
             if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
                 inst.module_mut().input_block_mut(port)[..frames].fill(0.0);
             }
         }
 
-        let route_count = self.compiled_routes[module_idx].len();
+        let route_count = self.topology.compiled_routes[module_idx].len();
         for r in 0..route_count {
-            let route = self.compiled_routes[module_idx][r];
-            let base = route.from_port * self.block_capacity + from;
+            let route = self.topology.compiled_routes[module_idx][r];
+            let base = route.from_port * self.topology.block_capacity + from;
             if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
                 let dst = inst.module_mut().input_block_mut(route.to_port);
-                let src = &self.out_bufs[route.from_module][base..base + frames];
+                let src = &self.topology.out_bufs[route.from_module][base..base + frames];
                 for k in 0..frames {
                     dst[k] += src[k];
                 }
@@ -328,12 +342,13 @@ impl SignalGraph {
     /// Stores `frames` of module `module_idx`'s outputs at frame `from` of
     /// its output buffers.
     fn store_outputs(&mut self, module_idx: usize, from: usize, frames: usize) {
-        let n_out = self.out_counts[module_idx];
+        let n_out = self.topology.out_counts[module_idx];
         for p in 0..n_out {
-            let base = p * self.block_capacity + from;
+            let base = p * self.topology.block_capacity + from;
             if let Some((_, inst)) = self.modules.get_index(module_idx) {
                 let src = inst.module().output_block(p);
-                self.out_bufs[module_idx][base..base + frames].copy_from_slice(&src[..frames]);
+                self.topology.out_bufs[module_idx][base..base + frames]
+                    .copy_from_slice(&src[..frames]);
             }
         }
     }
@@ -343,9 +358,9 @@ impl SignalGraph {
     fn process_feedback_group(&mut self, group: usize, frames: usize) {
         for s in 0..frames {
             let _frame_zero = FrameScope::frame(s);
-            let member_count = self.process_groups[group].members.len();
+            let member_count = self.topology.process_groups[group].members.len();
             for mi in 0..member_count {
-                let module_idx = self.process_groups[group].members[mi];
+                let module_idx = self.topology.process_groups[group].members[mi];
                 self.step(module_idx, s, Step::Process, true);
             }
         }
@@ -355,7 +370,7 @@ impl SignalGraph {
     /// [`Self::process_chunked_group`] would, a frame at a time as
     /// [`Self::process_feedback_group`] does, without its spans' overhead.
     fn process_unit_chunks(&mut self, group: usize, frames: usize) {
-        let (cuts, rest) = self.process_groups[group]
+        let (cuts, rest) = self.topology.process_groups[group]
             .chunks
             .as_ref()
             .map_or((0, 0), |c| (c.cuts.len(), c.rest.len()));
@@ -382,26 +397,27 @@ impl SignalGraph {
     fn step(&mut self, module_idx: usize, s: usize, step: Step, delays: bool) {
         if !matches!(step, Step::Emit(false)) {
             // Zero connected input ports at frame 0, then sum routes.
-            let port_count = self.connected_in_ports[module_idx].len();
+            let port_count = self.topology.connected_in_ports[module_idx].len();
             for pi in 0..port_count {
-                let port = self.connected_in_ports[module_idx][pi];
+                let port = self.topology.connected_in_ports[module_idx][pi];
                 if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
                     inst.module_mut().input_block_mut(port)[0] = 0.0;
                 }
             }
 
-            let route_count = self.compiled_routes[module_idx].len();
+            let route_count = self.topology.compiled_routes[module_idx].len();
             for r in 0..route_count {
-                let route = self.compiled_routes[module_idx][r];
+                let route = self.topology.compiled_routes[module_idx][r];
                 let value = if route.delayed && delays {
                     if s == 0 {
-                        self.out_prev[route.from_module][route.from_port]
+                        self.topology.out_prev[route.from_module][route.from_port]
                     } else {
-                        self.out_bufs[route.from_module]
-                            [route.from_port * self.block_capacity + (s - 1)]
+                        self.topology.out_bufs[route.from_module]
+                            [route.from_port * self.topology.block_capacity + (s - 1)]
                     }
                 } else {
-                    self.out_bufs[route.from_module][route.from_port * self.block_capacity + s]
+                    self.topology.out_bufs[route.from_module]
+                        [route.from_port * self.topology.block_capacity + s]
                 };
                 if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
                     inst.module_mut().input_block_mut(route.to_port)[0] += value;
@@ -431,14 +447,14 @@ impl SignalGraph {
             }
         }
 
-        let n_out = self.out_counts[module_idx];
+        let n_out = self.topology.out_counts[module_idx];
         for p in 0..n_out {
             let value = self
                 .modules
                 .get_index(module_idx)
                 .map(|(_, inst)| inst.module().output_block(p)[0])
                 .unwrap_or(0.0);
-            self.out_bufs[module_idx][p * self.block_capacity + s] = value;
+            self.topology.out_bufs[module_idx][p * self.topology.block_capacity + s] = value;
         }
     }
 
@@ -447,9 +463,10 @@ impl SignalGraph {
     fn store_carry(&mut self, frames: usize) {
         let n = self.modules.len();
         for m in 0..n {
-            let n_out = self.out_counts[m];
+            let n_out = self.topology.out_counts[m];
             for p in 0..n_out {
-                self.out_prev[m][p] = self.out_bufs[m][p * self.block_capacity + (frames - 1)];
+                self.topology.out_prev[m][p] =
+                    self.topology.out_bufs[m][p * self.topology.block_capacity + (frames - 1)];
             }
         }
     }

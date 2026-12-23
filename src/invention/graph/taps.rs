@@ -262,8 +262,7 @@ impl SignalGraph {
     pub(super) fn tap_outputs(&mut self, frames: usize) {
         let Self {
             output_taps: Some(taps),
-            out_bufs,
-            block_capacity,
+            topology,
             current_sample,
             ..
         } = self
@@ -284,10 +283,10 @@ impl SignalGraph {
             if state != writer.state || taps.moved {
                 writer.take_up(slot, state, &taps.keys);
             }
-            let outputs = writer.module_idx.and_then(|idx| out_bufs.get(idx));
+            let outputs = writer.module_idx.and_then(|idx| topology.out_bufs.get(idx));
             match outputs {
                 Some(outputs) if writer.state != 0 => {
-                    writer.fold(outputs, *block_capacity, frames, start);
+                    writer.fold(outputs, topology.block_capacity, frames, start);
                 }
                 _ => writer.filled = 0,
             }

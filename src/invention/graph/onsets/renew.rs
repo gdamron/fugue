@@ -41,13 +41,13 @@ impl SignalGraph {
             return;
         }
         let now = self.current_sample;
-        let count = self.compiled_routes.get(mi).map_or(0, Vec::len);
+        let count = self.topology.compiled_routes.get(mi).map_or(0, Vec::len);
         for r in 0..count {
-            let new = self.compiled_routes[mi][r];
+            let new = self.topology.compiled_routes[mi][r];
             if new.to_port != port || !previous.fresh.is(new.from_module) {
                 continue;
             }
-            let routes = &self.compiled_routes[mi][..r];
+            let routes = &self.topology.compiled_routes[mi][..r];
             let twin = |route: &&CompiledRoute| {
                 route.to_port == port
                     && route.from_module == new.from_module
@@ -64,8 +64,12 @@ impl SignalGraph {
             let Some(old) = previous.routes.iter().filter(same).nth(rank).copied() else {
                 continue;
             };
-            let alongside =
-                reads_alongside(&self.process_groups, &self.group_of, new.from_module, mi);
+            let alongside = reads_alongside(
+                &self.topology.process_groups,
+                &self.topology.group_of,
+                new.from_module,
+                mi,
+            );
             if old.delayed || !alongside || !self.onsets.has_room() || !self.releases.has_room() {
                 continue;
             }

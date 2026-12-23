@@ -146,7 +146,7 @@ impl Harness {
 
     fn routes_into(&self, id: &str) -> usize {
         let idx = self.graph.modules.get_index_of(id).unwrap();
-        self.graph.compiled_routes[idx].len()
+        self.graph.topology.compiled_routes[idx].len()
     }
 }
 
@@ -202,13 +202,13 @@ fn sinks_are_replaced_added_and_removed_cleanly() {
         .unwrap();
     harness.publish(change);
     harness.assert_clean_install("add a second sink");
-    assert_eq!(harness.graph.sink_indices.len(), 2);
+    assert_eq!(harness.graph.topology.sink_indices.len(), 2);
 
     let mut change = harness.begin();
     change.remove("dac2");
     harness.publish(change);
     harness.assert_clean_install("remove a sink");
-    assert_eq!(harness.graph.sink_indices.len(), 1);
+    assert_eq!(harness.graph.topology.sink_indices.len(), 1);
 }
 
 #[test]
@@ -225,7 +225,12 @@ fn feedback_loops_are_made_and_broken_cleanly() {
     }
     harness.publish(change);
     harness.assert_clean_install("make a 2-cycle and a self-loop");
-    assert!(harness.graph.process_groups.iter().any(|g| g.feedback));
+    assert!(harness
+        .graph
+        .topology
+        .process_groups
+        .iter()
+        .any(|g| g.feedback));
 
     let mut change = harness.begin();
     for e in &cycle {
@@ -233,7 +238,12 @@ fn feedback_loops_are_made_and_broken_cleanly() {
     }
     harness.publish(change);
     harness.assert_clean_install("break both loops");
-    assert!(harness.graph.process_groups.iter().all(|g| !g.feedback));
+    assert!(harness
+        .graph
+        .topology
+        .process_groups
+        .iter()
+        .all(|g| !g.feedback));
 }
 
 #[test]
@@ -275,9 +285,10 @@ fn a_scheduler_publishes_cleanly_with_a_target_added_alongside() {
         let idx = harness.graph.modules.get_index_of(id).unwrap();
         harness
             .graph
-            .process_order
+            .topology
+            .process_groups
             .iter()
-            .position(|&i| i == idx)
+            .position(|group| group.members.contains(&idx))
             .unwrap()
     };
     assert!(at("sched") < at("osc3"));

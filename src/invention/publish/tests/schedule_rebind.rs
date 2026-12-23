@@ -225,7 +225,7 @@ fn a_change_compiles_against_the_schedule_it_writes() {
     rig.render(1);
     let group = |rig: &Rig, id: &str| {
         let idx = rig.graph.modules.get_index_of(id).unwrap();
-        let groups = &rig.graph.process_groups;
+        let groups = &rig.graph.topology.process_groups;
         groups
             .iter()
             .position(|g| g.members.contains(&idx))
@@ -244,7 +244,7 @@ fn a_change_compiles_against_the_schedule_it_writes() {
     rig.live.commit_with(prepared, |_| {}).unwrap();
     assert_eq!(counted_block(&mut rig), (0, 0), "the installing block");
     assert_eq!(group(&rig, "sched"), group(&rig, "c"));
-    let feedback = rig.graph.process_groups[group(&rig, "c")].feedback;
+    let feedback = rig.graph.topology.process_groups[group(&rig, "c")].feedback;
     assert!(feedback, "a feedback group");
 }
 
