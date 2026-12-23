@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use rand::RngExt;
+
 use crate::control_request::{
     local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
     RtValue,
@@ -13,19 +15,22 @@ use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
 use crate::traits::ControlMeta;
 use crate::Module;
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+
+use super::ports::{InputPorts, OutputPorts};
+use super::seeded_stream::{self, SeededStream};
 
 use self::declared::{
     degree_index, weight_index, Scale as ScalePayload, Weights, DEGREES, DEGREE_COUNT, MAX_DEGREES,
-    NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE, UNSEEDED,
+    NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE,
 };
 use self::degrees::Degrees;
 
 mod declared;
 mod degrees;
-mod inputs;
-mod outputs;
+
+const INPUTS: [&str; 1] = ["gate"];
+const GATE_IN: usize = 0;
+const OUTPUTS: [&str; 2] = ["frequency", "gate"];
 
 /// Factory for constructing MelodyGenerator modules from configuration.
 ///
@@ -89,13 +94,7 @@ impl ModuleFactory for MelodyFactory {
         let reader = ConfigReader::new(TYPE_ID, config);
         let refused = |refusal: String| format!("{TYPE_ID} config {refusal}");
         let root_note = reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60);
-        // A saved write of "no seed" reads as no seed.
-        let unseeded =
-            reader.get("seed").and_then(serde_json::Value::as_f64) == Some(f64::from(UNSEEDED));
-        let seed = match unseeded {
-            true => None,
-            false => reader.int::<u64>(&SEED_KEY)?,
-        };
+        let seed = seeded_stream::configured(&reader, &SEED_KEY)?;
         let scale = match reader.get("degrees") {
             Some(value) => {
                 declared::list("degrees", value, declared::degree_of).map_err(refused)?
@@ -194,15 +193,12 @@ fn number(key: &str, value: &serde_json::Value) -> Result<f32, String> {
 pub struct MelodyGenerator {
     degrees: Degrees,
     root_note: u8,
-    rng: StdRng,
-    /// Where a write of [`UNSEEDED`] restarts the stream from: drawn from
-    /// entropy as the melody is built, then from each stream it starts.
-    entropy: u64,
+    stream: SeededStream,
     cells: Arc<ControlCells>,
     current_note: Note,
-    inputs: inputs::MelodyInputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
     last_gate: f32,
-    outputs: outputs::MelodyOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl MelodyGenerator {
@@ -223,28 +219,20 @@ impl MelodyGenerator {
         degrees: Degrees,
         cells: Arc<ControlCells>,
     ) -> Self {
-        // Entropy, or the invention seed's stream for this module.
-        let mut entropy = StdRng::seed_from_u64(crate::invention::seeding::entropy());
-        let rng = match seed {
-            Some(seed) => StdRng::seed_from_u64(seed),
-            None => StdRng::seed_from_u64(entropy.random()),
-        };
         let current_note = Note::new(60);
         let melody = Self {
             degrees,
             root_note: root_note.min(127),
-            rng,
-            entropy: entropy.random(),
+            stream: SeededStream::new(seed),
             cells,
             current_note,
-            inputs: inputs::MelodyInputs::new(),
+            inputs: InputPorts::new(&INPUTS),
             last_gate: 0.0,
-            outputs: outputs::MelodyOutputs::new(current_note.frequency()),
+            outputs: OutputPorts::new(&OUTPUTS, [current_note.frequency(), 0.0]),
         };
         let cells = &melody.cells;
         cells.publish(ROOT_NOTE, RtValue::F32(f32::from(melody.root_note)));
-        let seed = seed.map_or(UNSEEDED, |seed| seed as f32);
-        cells.publish(SEED, RtValue::F32(seed));
+        cells.publish(SEED, RtValue::F32(seeded_stream::shown(seed)));
         melody.publish_table(true);
         melody
     }
@@ -277,7 +265,7 @@ impl MelodyGenerator {
             return Note::new(60);
         }
         let scale = Scale::new(Note::new(self.root_note));
-        scale.get_note(self.degrees.choose(self.rng.random::<f32>()))
+        scale.get_note(self.degrees.choose(self.stream.rng.random::<f32>()))
     }
 }
 
@@ -289,7 +277,7 @@ impl Module for MelodyGenerator {
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
             // Detect rising edge of gate input
-            let gate = self.inputs.gate(i);
+            let gate = self.inputs.at(GATE_IN, i);
             let gate_high = gate > 0.5;
             let was_low = self.last_gate <= 0.5;
 
@@ -298,7 +286,7 @@ impl Module for MelodyGenerator {
                 self.current_note = self.next_note();
             }
 
-            self.outputs.set(i, self.current_note.frequency(), gate);
+            self.outputs.set(i, [self.current_note.frequency(), gate]);
             self.last_gate = gate;
         }
 
@@ -306,11 +294,11 @@ impl Module for MelodyGenerator {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -348,16 +336,7 @@ impl Module for MelodyGenerator {
                 f32::from(self.root_note)
             }
             DEGREE_COUNT => self.degrees.set_count(value as usize) as f32,
-            SEED if value < 0.0 => {
-                self.rng = StdRng::seed_from_u64(self.entropy);
-                self.entropy = self.rng.random();
-                UNSEEDED
-            }
-            SEED => {
-                let seed = value as u64;
-                self.rng = StdRng::seed_from_u64(seed);
-                seed as f32
-            }
+            SEED => self.stream.restart(value, |_| {}),
             control => match declared::position(control) {
                 Some((false, position)) => self.degrees.set_degree(position, value as i32) as f32,
                 Some((true, position)) => self.degrees.set_weight(position, value),

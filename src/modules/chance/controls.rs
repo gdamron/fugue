@@ -3,6 +3,7 @@
 //! takes effect from the next step.
 
 use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
+use crate::modules::seeded_stream::UNSEEDED;
 use crate::music::scales::{KEY_NAMES, KEY_SPELLINGS, SCALE_NAMES};
 
 pub(super) const MODE: ControlIndex = ControlIndex(0);
@@ -32,9 +33,6 @@ pub(super) const MAX_LOOP: usize = 16;
 
 /// The seed as a number: f32 controls hold integers exactly to 2^24.
 const SEED_LIMIT: f32 = 16_777_216.0;
-
-/// The seed of a module with none: it plays a stream from entropy.
-pub(super) const UNSEEDED: f32 = -1.0;
 
 const fn unit(key: &'static str, default: f32, description: &'static str) -> ControlDecl {
     ControlDecl::new(

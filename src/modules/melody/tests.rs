@@ -1,5 +1,6 @@
 use super::*;
 use crate::control_request::ControlContext;
+use crate::modules::seeded_stream::UNSEEDED;
 use crate::{ControlValue, ModuleBuildResult};
 
 fn make_melody() -> MelodyGenerator {

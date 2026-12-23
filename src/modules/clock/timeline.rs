@@ -19,7 +19,6 @@ impl Clock {
         self.started = false;
         self.latch = None;
         self.beats = 0.0;
-        self.phase = 0.0;
         self.meter.reset();
         self.publish_bar();
     }

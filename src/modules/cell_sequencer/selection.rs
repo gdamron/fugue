@@ -9,11 +9,19 @@ impl CellSequencer {
     /// else a request applied since the last sample.
     pub(super) fn selection_at(&mut self, i: usize) -> Option<usize> {
         let requested = self.requested.take();
-        self.inputs.select_cell(i).or(requested)
+        if self.inputs.connected(SELECT_CELL_IN) {
+            Some(self.inputs.at(SELECT_CELL_IN, i).max(0.0).round() as usize)
+        } else {
+            requested
+        }
     }
 
     fn effective_wait_for_cycle_end(&self, i: usize) -> bool {
-        self.inputs.wait_for_cycle_end(i, self.wait_for_cycle_end)
+        if self.inputs.connected(WAIT_FOR_CYCLE_END_IN) {
+            self.inputs.at(WAIT_FOR_CYCLE_END_IN, i) > 0.5
+        } else {
+            self.wait_for_cycle_end
+        }
     }
 
     fn apply_sequence_change(&mut self, sequence_index: usize) {

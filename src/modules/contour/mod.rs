@@ -21,6 +21,8 @@ use crate::module_config::ConfigKey;
 use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
+use super::ports::{InputPorts, OutputPorts};
+
 use self::controls::{
     FREQUENCY, FREQUENCY_MOD_DEPTH, MODE, OUTPUT_MODE, RANGE, SHAPE, SHAPE_MOD_DEPTH, SHIFT, SLOPE,
     SLOPE_MOD_DEPTH, SMOOTHNESS, SMOOTHNESS_MOD_DEPTH, TABLE,
@@ -154,9 +156,8 @@ pub struct Contour {
     clock: ClockFollower,
     trigger_high: bool,
 
-    inputs: [[f32; MAX_BLOCK]; INPUTS.len()],
-    connected: [bool; INPUTS.len()],
-    outputs: [[f32; MAX_BLOCK]; CHANNELS],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<CHANNELS>,
 }
 
 impl Contour {
@@ -186,9 +187,8 @@ impl Contour {
             voice: Voice::new(tables::tables(), rate, modes),
             clock: ClockFollower::default(),
             trigger_high: false,
-            inputs: [[0.0; MAX_BLOCK]; INPUTS.len()],
-            connected: [false; INPUTS.len()],
-            outputs: [[0.0; MAX_BLOCK]; CHANNELS],
+            inputs: InputPorts::new(&INPUTS),
+            outputs: OutputPorts::new(&OUTPUTS, [0.0; CHANNELS]),
         };
         for index in 0..TABLE.len() {
             let index = ControlIndex(index as u16);
@@ -203,16 +203,16 @@ impl Contour {
     #[inline]
     fn params(&mut self, i: usize) -> Params {
         let control_hz = self.frequency.next_value();
-        let mut hz = if self.connected[FREQUENCY_IN] {
-            finite_or(self.inputs[FREQUENCY_IN][i], control_hz)
+        let mut hz = if self.inputs.connected(FREQUENCY_IN) {
+            finite_or(self.inputs.at(FREQUENCY_IN, i), control_hz)
         } else {
             control_hz
         };
-        if self.connected[FREQUENCY_MOD_IN] {
-            hz += finite_or(self.inputs[FREQUENCY_MOD_IN][i], 0.0) * self.frequency_mod_depth;
+        if self.inputs.connected(FREQUENCY_MOD_IN) {
+            hz += finite_or(self.inputs.at(FREQUENCY_MOD_IN, i), 0.0) * self.frequency_mod_depth;
         }
         let mut frequency = (f64::from(finite_or(hz, 0.0)) / f64::from(self.sample_rate)).max(0.0);
-        if self.connected[CLOCK_IN] {
+        if self.inputs.connected(CLOCK_IN) {
             if let Some(clocked) = self.clock.frequency() {
                 frequency = clocked;
             }
@@ -232,21 +232,21 @@ impl Contour {
     /// `base` moved by modulation input `port` at `depth`, kept to 0..1.
     #[inline]
     fn modulated(&self, base: f32, port: usize, depth: f32, i: usize) -> f32 {
-        if !self.connected[port] {
+        if !self.inputs.connected(port) {
             return base;
         }
-        (base + finite_or(self.inputs[port][i], 0.0) * depth).clamp(0.0, 1.0)
+        (base + finite_or(self.inputs.at(port, i), 0.0) * depth).clamp(0.0, 1.0)
     }
 
     /// What the trigger and clock inputs did at frame `i`.
     #[inline]
     fn sense(&mut self, i: usize) -> Sense {
-        let trigger_patched = self.connected[TRIGGER_IN];
-        let high = trigger_patched && self.inputs[TRIGGER_IN][i] > 0.5;
+        let trigger_patched = self.inputs.connected(TRIGGER_IN);
+        let high = trigger_patched && self.inputs.at(TRIGGER_IN, i) > 0.5;
         let trigger_rose = high && !self.trigger_high;
         self.trigger_high = high;
-        let (clock_rose, clock_high, clock_phase) = if self.connected[CLOCK_IN] {
-            let value = self.inputs[CLOCK_IN][i];
+        let (clock_rose, clock_high, clock_phase) = if self.inputs.connected(CLOCK_IN) {
+            let value = self.inputs.at(CLOCK_IN, i);
             let (rose, phase) = self.clock.step(value);
             (rose, value > 0.5, phase)
         } else {
@@ -302,9 +302,7 @@ impl Module for Contour {
             let params = self.params(i);
             let sense = self.sense(i);
             let out = self.voice.render(&params, &sense);
-            for (k, value) in out.iter().enumerate() {
-                self.outputs[k][i] = *value;
-            }
+            self.outputs.set(i, out);
         }
         self.heard = true;
         true
@@ -319,35 +317,23 @@ impl Module for Contour {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        &mut self.inputs[index.min(INPUTS.len() - 1)]
+        self.inputs.block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        &self.outputs[index.min(CHANNELS - 1)]
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = INPUTS
-            .iter()
-            .position(|name| *name == port)
-            .ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.inputs[index].fill(value);
-        self.set_input_connected(index, true);
-        Ok(())
+        self.inputs.set(port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        OUTPUTS
-            .iter()
-            .position(|name| *name == port)
-            .map(|k| self.outputs[k][0])
-            .ok_or_else(|| format!("Unknown output port: {port}"))
+        self.outputs.get(port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
-        if let Some(flag) = self.connected.get_mut(index) {
-            *flag = connected;
-        }
+        self.inputs.set_connected(index, connected);
         if index == CLOCK_IN && !connected {
             self.clock.reset();
         }

@@ -187,17 +187,21 @@ pub(crate) use self::schedule::SurfaceDirectory;
 
 mod controls;
 mod factory;
-mod inputs;
-mod outputs;
 mod resolved;
 mod schedule;
 
+use super::ports::{InputPorts, OutputPorts};
 use controls::{SCHEDULE, TABLE};
 use resolved::{same_plan, ResolvedSchedule};
 use schedule::ResolvedEntry;
 
 /// Module type id, shared with the runtime attachment points.
 pub const CONTROL_SCHEDULER_TYPE_ID: &str = "control_scheduler";
+
+const INPUTS: [&str; 2] = ["clock", "reset"];
+const CLOCK_IN: usize = 0;
+const RESET_IN: usize = 1;
+const OUTPUTS: [&str; 1] = ["step"];
 
 /// The next scheduler's [`BeatTable::id`]: never reused.
 static NEXT_TABLE: AtomicUsize = AtomicUsize::new(1);
@@ -298,8 +302,8 @@ pub struct ControlScheduler {
     /// up from the step reached.
     followed: Player,
 
-    inputs: inputs::ControlSchedulerInputs,
-    outputs: outputs::ControlSchedulerOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl ControlScheduler {
@@ -326,8 +330,8 @@ impl ControlScheduler {
             told_step: AtomicI64::new(-1),
             told_began: AtomicBool::new(false),
             followed: Player::Module,
-            inputs: inputs::ControlSchedulerInputs::new(),
-            outputs: outputs::ControlSchedulerOutputs::new(),
+            inputs: InputPorts::new(&INPUTS),
+            outputs: OutputPorts::new(&OUTPUTS, [-1.0]),
         }
     }
 
@@ -476,8 +480,8 @@ impl ControlScheduler {
     /// when `play` (the drain plays it otherwise).
     fn process_sample(&mut self, i: usize, play: bool) {
         // Detect rising edges
-        let gate_rising = self.inputs.clock(i) > 0.5 && self.last_gate_in <= 0.5;
-        let reset_rising = self.inputs.reset(i) > 0.5 && self.last_reset_in <= 0.5;
+        let gate_rising = self.inputs.at(CLOCK_IN, i) > 0.5 && self.last_gate_in <= 0.5;
+        let reset_rising = self.inputs.at(RESET_IN, i) > 0.5 && self.last_reset_in <= 0.5;
 
         // Handle reset (takes priority)
         if reset_rising {
@@ -504,11 +508,11 @@ impl ControlScheduler {
         // Count samples for step duration measurement
         self.samples_since_gate = self.samples_since_gate.saturating_add(1);
 
-        self.outputs.set(i, self.current_step as f32);
+        self.outputs.set(i, [self.current_step as f32]);
 
         // Store for edge detection
-        self.last_gate_in = self.inputs.clock(i);
-        self.last_reset_in = self.inputs.reset(i);
+        self.last_gate_in = self.inputs.at(CLOCK_IN, i);
+        self.last_reset_in = self.inputs.at(RESET_IN, i);
     }
 }
 
@@ -545,11 +549,11 @@ impl Module for ControlScheduler {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
@@ -644,11 +648,11 @@ impl ControlScheduler {
     fn follow_drain(&mut self, frames: usize) {
         self.take_told();
         for i in 0..frames {
-            self.outputs.set(i, self.current_step as f32);
+            self.outputs.set(i, [self.current_step as f32]);
         }
         if let Some(last) = frames.checked_sub(1) {
-            self.last_gate_in = self.inputs.clock(last);
-            self.last_reset_in = self.inputs.reset(last);
+            self.last_gate_in = self.inputs.at(CLOCK_IN, last);
+            self.last_reset_in = self.inputs.at(RESET_IN, last);
         }
     }
 
@@ -712,8 +716,8 @@ impl BeatTable for ControlScheduler {
 
     fn held_input(&self, port: usize) -> f32 {
         match port {
-            0 => self.inputs.clock(0),
-            1 => self.inputs.reset(0),
+            CLOCK_IN => self.inputs.at(CLOCK_IN, 0),
+            RESET_IN => self.inputs.at(RESET_IN, 0),
             _ => 0.0,
         }
     }

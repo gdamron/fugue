@@ -58,6 +58,7 @@ pub mod noise;
 pub(crate) mod note_division;
 pub mod oscillator;
 pub mod phaser;
+pub(crate) mod ports;
 pub mod resonator;
 pub mod reverb;
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,6 +68,7 @@ pub mod sample_kit;
 pub(crate) mod sample_loading;
 pub mod sample_player;
 pub mod sample_slicer;
+pub(crate) mod seeded_stream;
 pub mod step_sequencer;
 pub(crate) mod stereo_tap;
 pub mod struck_string;
