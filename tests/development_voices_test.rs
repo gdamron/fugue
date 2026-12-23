@@ -42,10 +42,10 @@ fn a_control_lists_once_and_reaches_every_voice() {
     let (mut a, mut b) = (render(&mut written, 1.0), render(&mut hand, 1.0));
     let warmth = ControlValue::Number(600.0);
     written
-        .set_control("pad", "warmth", warmth.clone())
+        .perform_control("pad", "warmth", warmth.clone())
         .unwrap();
     for v in 0..8 {
-        hand.set_control(&format!("pad{v}"), "warmth", warmth.clone())
+        hand.perform_control(&format!("pad{v}"), "warmth", warmth.clone())
             .unwrap();
     }
     assert_eq!(written.get_control("pad", "warmth").unwrap(), warmth);
@@ -67,10 +67,10 @@ fn a_mapped_control_maps_once_per_voice() {
     let (mut a, mut b) = (render(&mut written, 1.0), render(&mut hand, 1.0));
     let value = ControlValue::Number(0.25);
     written
-        .set_control("pad", "brightness", value.clone())
+        .perform_control("pad", "brightness", value.clone())
         .unwrap();
     for v in 0..8 {
-        hand.set_control(&format!("pad{v}"), "brightness", value.clone())
+        hand.perform_control(&format!("pad{v}"), "brightness", value.clone())
             .unwrap();
     }
     // Read and written in the name's own terms.

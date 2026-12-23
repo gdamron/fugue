@@ -112,6 +112,6 @@ fn a_schedule_resolved_before_an_offline_edit_is_refused_as_stale() {
     let schedule =
         r#"[{ "at_step": 1, "module": "osc2", "control": "frequency", "value": 110.0 }]"#;
     engine
-        .set_control("sched", "schedule", schedule.into())
+        .perform_control("sched", "schedule", schedule.into())
         .unwrap();
 }

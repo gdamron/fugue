@@ -31,7 +31,7 @@ fn every_control_starts_from_config_and_can_be_written_live() {
     }
     assert_eq!(get("mode"), ControlValue::from("stretch"));
     assert_eq!((get("freeze"), get("sync")), (true.into(), true.into()));
-    let write = |key: &str, v: ControlValue| (engine.set_control("g", key, v)).expect(key);
+    let write = |key: &str, v: ControlValue| (engine.perform_control("g", key, v)).expect(key);
     write("mode", "looping_delay".into());
     write("freeze", false.into());
     write("pitch", (-5.0f32).into());
@@ -39,7 +39,7 @@ fn every_control_starts_from_config_and_can_be_written_live() {
     assert_eq!(get("freeze"), ControlValue::Bool(false));
     assert_eq!(get("pitch"), ControlValue::Number(-5.0));
     assert!(engine
-        .set_control("g", "mode", ControlValue::from("no_such_mode"))
+        .perform_control("g", "mode", ControlValue::from("no_such_mode"))
         .is_err());
 }
 
@@ -197,11 +197,11 @@ fn live_invention_plays_and_follows_live_control_changes() {
         ("mode", "looping_delay"),
         ("mode", "granular"),
     ] {
-        (engine.set_control("g", key, value.into())).expect(key);
+        (engine.perform_control("g", key, value.into())).expect(key);
         let (l, r) = render(&mut engine, s(0.5));
         assert!(peak(&l).max(peak(&r)) <= 1.0, "{key} = {value}");
     }
-    (engine.set_control("g", "freeze", true.into())).expect("freeze");
+    (engine.perform_control("g", "freeze", true.into())).expect("freeze");
     let (l, r) = render(&mut engine, s(1.0));
     assert!(peak(&l).max(peak(&r)) <= 1.0);
     assert!(rms(&l[s(0.5)..]) > 0.01, "frozen live output is silent");

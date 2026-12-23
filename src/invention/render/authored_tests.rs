@@ -54,3 +54,20 @@ fn a_performed_or_event_write_records_nothing() {
     );
     assert_eq!(held(&engine, "osc", "frequency"), (frequency, before));
 }
+
+/// The render's own write performs; the trait's of the shared name authors.
+#[test]
+fn a_control_performed_is_not_recorded_and_one_set_is() {
+    use crate::OrchestrationRuntime;
+    let engine = loaded();
+    let (frequency, before) = held(&engine, "osc", "frequency");
+    let write = |hz| ControlValue::Number(hz);
+    engine
+        .perform_control("osc", "frequency", write(330.0))
+        .unwrap();
+    assert_eq!(held(&engine, "osc", "frequency"), (frequency, before));
+
+    OrchestrationRuntime::set_control(&engine, "osc", "frequency", write(440.0)).unwrap();
+    let (frequency, epoch) = held(&engine, "osc", "frequency");
+    assert_eq!((frequency.as_f64(), epoch), (Some(440.0), before + 1));
+}

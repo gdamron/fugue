@@ -69,7 +69,7 @@ impl Rig {
     pub fn set(&self, module: &str, key: &str, value: f32) {
         let value = ControlValue::Number(value);
         match self {
-            Rig::Offline(engine) => engine.set_control(module, key, value).expect("sets"),
+            Rig::Offline(engine) => engine.perform_control(module, key, value).expect("sets"),
             Rig::Live(running, _) => running.set_control(module, key, value).expect("sets"),
         }
     }

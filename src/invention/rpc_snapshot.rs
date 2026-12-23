@@ -345,7 +345,7 @@ mod tests {
         engine.load_json(INVENTION).unwrap();
         // Diverge a control from its build-time config value.
         engine
-            .set_control("vca", "level", ControlValue::Number(0.5))
+            .perform_control("vca", "level", ControlValue::Number(0.5))
             .unwrap();
 
         let snapshot = engine.full_snapshot();
@@ -370,7 +370,7 @@ mod tests {
             && key == "level"
             && *value == ControlValue::Number(0.5)));
         for (module, key, value) in overrides {
-            rebuilt.set_control(&module, &key, value).unwrap();
+            rebuilt.perform_control(&module, &key, value).unwrap();
         }
         assert_eq!(
             rebuilt.get_control("vca", "level").unwrap(),

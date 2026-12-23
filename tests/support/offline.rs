@@ -41,6 +41,6 @@ pub fn render(engine: &mut RenderEngine, frames: usize) -> (Vec<f32>, Vec<f32>) 
 }
 
 pub fn set(engine: &RenderEngine, module: &str, key: &str, value: impl Into<ControlValue>) {
-    (engine.set_control(module, key, value.into()))
+    (engine.perform_control(module, key, value.into()))
         .unwrap_or_else(|err| panic!("{module}.{key} accepts the value: {err}"));
 }

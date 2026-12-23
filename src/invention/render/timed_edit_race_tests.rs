@@ -196,7 +196,9 @@ fn a_schedule_written_while_it_waits_cancels_it_as_the_daemons_is() {
     running
         .set_control("sched", "schedule", schedule.clone())
         .unwrap();
-    engine.set_control("sched", "schedule", schedule).unwrap();
+    engine
+        .perform_control("sched", "schedule", schedule)
+        .unwrap();
     let status = engine.request_status(&queued.id).unwrap();
     assert_eq!(status.state, RequestState::Cancelled, "{status:?}");
     let daemon_status = running.request_status(&daemon_queued.id).unwrap();

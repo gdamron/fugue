@@ -56,7 +56,9 @@ fn render(doc: &str, write: Option<&str>, edited: bool) -> Vec<f32> {
     }
     if let Some(schedule) = write {
         let schedule = ControlValue::String(schedule.into());
-        engine.set_control("sched", "schedule", schedule).unwrap();
+        engine
+            .perform_control("sched", "schedule", schedule)
+            .unwrap();
     }
     let mut rest = vec![0.0f32; RATE as usize * 8];
     engine.render_interleaved(&mut rest).unwrap();

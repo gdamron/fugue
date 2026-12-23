@@ -131,7 +131,7 @@ fn a_control_written_as_its_input_releases_moves_where_it_rests() {
     engine.disconnect("cv", "audio", "voice", "level").unwrap();
     let mut out = render(&mut engine, 128);
     engine
-        .set_control("voice", "level", crate::ControlValue::Number(0.5))
+        .perform_control("voice", "level", crate::ControlValue::Number(0.5))
         .unwrap();
     out.extend(render(&mut engine, 2_048));
     let even = 0.75 / RELEASE as f32;

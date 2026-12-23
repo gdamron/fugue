@@ -72,7 +72,7 @@ fn a_write_to_a_resting_voice_changes_nothing_it_slept_through() {
         for b in 0..400 {
             if b == 300 {
                 let pitch = ControlValue::Number(460.0);
-                engine.set_control("v", "pitch", pitch).unwrap();
+                engine.perform_control("v", "pitch", pitch).unwrap();
             }
             engine.render_interleaved(&mut block).unwrap();
             out.extend(block.iter().step_by(2));

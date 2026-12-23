@@ -105,7 +105,7 @@ fn duplicate_development_control_keys_fan_out_writes() {
         let mut block = vec![0.0; 44_100];
         engine.render_interleaved(&mut block).unwrap();
         assert!(block.iter().any(|sample| *sample != 0.0), "{output}");
-        engine.set_control("lead", "level", 0.0.into()).unwrap();
+        engine.perform_control("lead", "level", 0.0.into()).unwrap();
         engine.render_interleaved(&mut block).unwrap();
         // The level glides to what was written.
         let settled = &block[block.len() / 2..];

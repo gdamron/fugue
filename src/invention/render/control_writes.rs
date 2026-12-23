@@ -1,5 +1,5 @@
-//! A batch of control writes on an offline render, made whole or refused
-//! with nothing written, as a daemon's `SetControls` is.
+//! Control writes on an offline render: one performed, or a batch made
+//! whole or refused with nothing written, as a daemon's `SetControls` is.
 
 use super::RenderEngine;
 use crate::invention::declared::{WriteOptions, AFTER_UNTIMED};
@@ -14,9 +14,44 @@ use crate::rpc::{
     AppliedControl, ControlRequestState, ControlWhen, ControlWriteReason, ControlWriteRefusal,
     RequestLanding, RpcError,
 };
-use crate::ControlWrite;
+use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 impl RenderEngine {
+    /// Performs a write to a module's control, as a live front door does
+    /// (see [`RuntimeSnapshot::set_control_with_intent`]): a gesture, coerced
+    /// to the control's declared kind, refused when it is a number that is
+    /// not finite, announced, and never recorded in the document. To record
+    /// a write in the document, author it with
+    /// [`OrchestrationRuntime::set_control`].
+    ///
+    /// [`RuntimeSnapshot::set_control_with_intent`]: crate::RuntimeSnapshot::set_control_with_intent
+    /// [`OrchestrationRuntime::set_control`]: crate::OrchestrationRuntime::set_control
+    pub fn perform_control(
+        &self,
+        module_id: &str,
+        key: &str,
+        value: ControlValue,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let perform = ControlWriteIntent::Perform;
+        (self.snapshot()).set_control_with_intent(module_id, key, value, perform)?;
+        Ok(())
+    }
+
+    /// The older name of [`Self::perform_control`]. It hides
+    /// [`OrchestrationRuntime::set_control`], which records the write in the
+    /// document; this one does not.
+    ///
+    /// [`OrchestrationRuntime::set_control`]: crate::OrchestrationRuntime::set_control
+    #[deprecated(note = "call `perform_control`, which says it performs the write")]
+    pub fn set_control(
+        &self,
+        module_id: &str,
+        key: &str,
+        value: ControlValue,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.perform_control(module_id, key, value)
+    }
+
     /// Makes `writes` in order, or none of them, as a daemon's
     /// `SetControls` does (see
     /// [`RunningInvention::write_controls`](crate::RunningInvention::write_controls)):

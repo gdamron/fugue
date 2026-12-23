@@ -249,7 +249,7 @@ fn a_development_playing_several_voices_takes_one_group_for_all() {
     let mut engine = crate::RenderEngine::new(44_100);
     engine.load_json(&document("loud")).unwrap();
     let refused = engine
-        .set_control("keys", "dynamics", "all".into())
+        .perform_control("keys", "dynamics", "all".into())
         .unwrap_err()
         .to_string();
     assert!(refused.contains("reload"), "{refused}");
