@@ -446,6 +446,8 @@ mod edit_state_tests;
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
+mod end_gate_tests;
+#[cfg(test)]
 mod end_tests;
 #[cfg(test)]
 mod flush_tests;
