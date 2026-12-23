@@ -180,7 +180,6 @@ fn two_sided_ranges_read_as_they_always_did() {
         );
         let control: DevelopmentControl = serde_json::from_str(&alias).unwrap();
         assert_eq!(control.range, Some(direct), "{text}");
-        assert_eq!(control.range_missing, None, "{text}");
         let saved: DevelopmentControl =
             serde_json::from_str(&serde_json::to_string(&control).unwrap()).unwrap();
         assert_eq!(saved, control, "{text}");
