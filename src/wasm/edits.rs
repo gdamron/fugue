@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 
 use super::{invalid, js_error, parse, rpc_error_value, WasmFugueEngine};
 use crate::rpc::StructuralEdit;
+use crate::wasm_values::exact_json;
 use crate::Invention;
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -81,9 +82,6 @@ fn parse_document(document_json: &str) -> Result<Invention, JsValue> {
     })
 }
 
-/// `value` as JSON text made through a `Value`, so an f32 reads back as the
-/// f64 it holds, as the daemon gives it.
 pub(super) fn json(value: &impl serde::Serialize) -> Result<String, JsValue> {
-    let value = serde_json::to_value(value).map_err(js_error)?;
-    Ok(value.to_string())
+    exact_json(value).map_err(js_error)
 }

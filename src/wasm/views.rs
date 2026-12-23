@@ -8,9 +8,7 @@ use js_sys::Float64Array;
 use wasm_bindgen::prelude::*;
 
 use super::WasmFugueEngine;
-
-/// Slots in the buffer `takeViewsInto` fills, in order.
-const VIEWS_LEN: usize = 9;
+use crate::wasm_values::{view_slots, VIEWS_LEN};
 
 #[wasm_bindgen(js_class = FugueEngine)]
 impl WasmFugueEngine {
@@ -46,20 +44,7 @@ impl WasmFugueEngine {
         let Some(reading) = self.inner.take_view_reading(self.views_clock.as_deref()) else {
             return Ok(false);
         };
-        let levels = reading.levels;
-        let absent = |value: Option<f32>| value.map_or(f64::NAN, f64::from);
-        let slots: [f64; VIEWS_LEN] = [
-            f64::from(levels.left_peak),
-            f64::from(levels.right_peak),
-            absent(levels.left_rms),
-            absent(levels.right_rms),
-            levels.frames as f64,
-            levels.left_overs as f64,
-            levels.right_overs as f64,
-            levels.non_finite_samples as f64,
-            reading.beats.unwrap_or(f64::NAN),
-        ];
-        out.copy_from(&slots);
+        out.copy_from(&view_slots(&reading));
         Ok(true)
     }
 }
