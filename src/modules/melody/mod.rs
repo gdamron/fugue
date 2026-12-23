@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use rand::RngExt;
+
 use crate::control_request::{
     local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
     RtValue,
@@ -15,12 +17,11 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::ports::{InputPorts, OutputPorts};
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use super::seeded_stream::{self, SeededStream};
 
 use self::declared::{
     degree_index, weight_index, Scale as ScalePayload, Weights, DEGREES, DEGREE_COUNT, MAX_DEGREES,
-    NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE, UNSEEDED,
+    NOTE_WEIGHTS, ROOT_NOTE, SEED, TABLE,
 };
 use self::degrees::Degrees;
 
@@ -93,13 +94,7 @@ impl ModuleFactory for MelodyFactory {
         let reader = ConfigReader::new(TYPE_ID, config);
         let refused = |refusal: String| format!("{TYPE_ID} config {refusal}");
         let root_note = reader.int::<u8>(&ROOT_NOTE_KEY)?.unwrap_or(60);
-        // A saved write of "no seed" reads as no seed.
-        let unseeded =
-            reader.get("seed").and_then(serde_json::Value::as_f64) == Some(f64::from(UNSEEDED));
-        let seed = match unseeded {
-            true => None,
-            false => reader.int::<u64>(&SEED_KEY)?,
-        };
+        let seed = seeded_stream::configured(&reader, &SEED_KEY)?;
         let scale = match reader.get("degrees") {
             Some(value) => {
                 declared::list("degrees", value, declared::degree_of).map_err(refused)?
@@ -198,10 +193,7 @@ fn number(key: &str, value: &serde_json::Value) -> Result<f32, String> {
 pub struct MelodyGenerator {
     degrees: Degrees,
     root_note: u8,
-    rng: StdRng,
-    /// Where a write of [`UNSEEDED`] restarts the stream from: drawn from
-    /// entropy as the melody is built, then from each stream it starts.
-    entropy: u64,
+    stream: SeededStream,
     cells: Arc<ControlCells>,
     current_note: Note,
     inputs: InputPorts<{ INPUTS.len() }>,
@@ -227,18 +219,11 @@ impl MelodyGenerator {
         degrees: Degrees,
         cells: Arc<ControlCells>,
     ) -> Self {
-        // Entropy, or the invention seed's stream for this module.
-        let mut entropy = StdRng::seed_from_u64(crate::invention::seeding::entropy());
-        let rng = match seed {
-            Some(seed) => StdRng::seed_from_u64(seed),
-            None => StdRng::seed_from_u64(entropy.random()),
-        };
         let current_note = Note::new(60);
         let melody = Self {
             degrees,
             root_note: root_note.min(127),
-            rng,
-            entropy: entropy.random(),
+            stream: SeededStream::new(seed),
             cells,
             current_note,
             inputs: InputPorts::new(&INPUTS),
@@ -247,8 +232,7 @@ impl MelodyGenerator {
         };
         let cells = &melody.cells;
         cells.publish(ROOT_NOTE, RtValue::F32(f32::from(melody.root_note)));
-        let seed = seed.map_or(UNSEEDED, |seed| seed as f32);
-        cells.publish(SEED, RtValue::F32(seed));
+        cells.publish(SEED, RtValue::F32(seeded_stream::shown(seed)));
         melody.publish_table(true);
         melody
     }
@@ -281,7 +265,7 @@ impl MelodyGenerator {
             return Note::new(60);
         }
         let scale = Scale::new(Note::new(self.root_note));
-        scale.get_note(self.degrees.choose(self.rng.random::<f32>()))
+        scale.get_note(self.degrees.choose(self.stream.rng.random::<f32>()))
     }
 }
 
@@ -352,16 +336,7 @@ impl Module for MelodyGenerator {
                 f32::from(self.root_note)
             }
             DEGREE_COUNT => self.degrees.set_count(value as usize) as f32,
-            SEED if value < 0.0 => {
-                self.rng = StdRng::seed_from_u64(self.entropy);
-                self.entropy = self.rng.random();
-                UNSEEDED
-            }
-            SEED => {
-                let seed = value as u64;
-                self.rng = StdRng::seed_from_u64(seed);
-                seed as f32
-            }
+            SEED => self.stream.restart(value, |_| {}),
             control => match declared::position(control) {
                 Some((false, position)) => self.degrees.set_degree(position, value as i32) as f32,
                 Some((true, position)) => self.degrees.set_weight(position, value),

@@ -13,9 +13,6 @@
 
 use std::sync::Arc;
 
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
-
 use crate::control_request::{
     apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
@@ -28,6 +25,7 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::ports::{InputPorts, OutputPorts};
+use super::seeded_stream::{self, SeededStream};
 
 use self::controls::*;
 use self::melody::{Channel, Shape};
@@ -98,13 +96,7 @@ impl ModuleFactory for ChanceFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        // A saved write of "no seed" reads as no seed.
-        let unseeded =
-            reader.get("seed").and_then(serde_json::Value::as_f64) == Some(f64::from(UNSEEDED));
-        let seed = match unseeded {
-            true => None,
-            false => reader.int::<u64>(&SEED_KEY)?,
-        };
+        let seed = seeded_stream::configured(&reader, &SEED_KEY)?;
         let cells = Arc::new(ControlCells::new(controls::defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         // Keys that are no control are left to the registry, which refuses
@@ -143,9 +135,7 @@ impl ModuleFactory for ChanceFactory {
 /// `scale`, `low_note`, `range`, `repetition`, `loop_length`, `seed`,
 /// `rate`, `jitter`.
 pub struct Chance {
-    rng: StdRng,
-    /// Where a write of [`UNSEEDED`] restarts the stream from.
-    entropy: u64,
+    stream: SeededStream,
     memory: Memory,
     mode: Mode,
     bias: f32,
@@ -172,18 +162,12 @@ impl Chance {
     fn with_cells(seed: Option<u64>, cells: Arc<ControlCells>) -> Self {
         // A quantized melody's frequencies are read in `process()`.
         crate::music::force_frequencies();
-        // Entropy, or the invention seed's stream for this module.
-        let mut entropy = StdRng::seed_from_u64(crate::invention::seeding::entropy());
-        let mut rng = match seed {
-            Some(seed) => StdRng::seed_from_u64(seed),
-            None => StdRng::seed_from_u64(entropy.random()),
-        };
-        let memory = Memory::new(&mut rng);
+        let mut stream = SeededStream::new(seed);
+        let memory = Memory::new(&mut stream.rng);
         let shape = Shape::new();
         let channel = Channel::new(&shape);
         let mut chance = Self {
-            rng,
-            entropy: entropy.random(),
+            stream,
             memory,
             mode: Mode::Complementary,
             bias: 0.5,
@@ -216,15 +200,10 @@ impl Chance {
             .channels
             .iter_mut()
             .for_each(|c| c.take(shape, value, 0));
-        let seed = seed.map_or(UNSEEDED, |seed| seed as f32);
-        chance.cells.publish(SEED, RtValue::F32(seed));
         chance
-    }
-
-    /// Restarts the stream from `rng`, forgetting the loop.
-    fn restart(&mut self, rng: StdRng) {
-        self.rng = rng;
-        self.memory.refill(&mut self.rng);
+            .cells
+            .publish(SEED, RtValue::F32(seeded_stream::shown(seed)));
+        chance
     }
 
     /// One step: draw (or replay), fire the gates, and line up each
@@ -234,7 +213,9 @@ impl Chance {
             self.step = self.step.wrapping_add(self.clock.missed as usize);
         }
         let position = self.step % self.loop_length;
-        let draw = self.memory.next(&mut self.rng, position, self.repetition);
+        let draw = self
+            .memory
+            .next(&mut self.stream.rng, position, self.repetition);
         let [one, two] = rhythm::fires(self.mode, self.bias, draw.coins, self.step % BAR);
         let length = self.clock.step_length();
         let width = length.map_or(1, |length| length / 2);
@@ -368,15 +349,10 @@ impl Module for Chance {
                     .set_rate(Rate::from_position(position).ok_or(Refusal::Invalid)?);
                 value
             }
-            (SEED, RtValue::F32(seed)) if seed < 0.0 => {
-                self.restart(StdRng::seed_from_u64(self.entropy));
-                self.entropy = self.rng.random();
-                RtValue::F32(UNSEEDED)
-            }
             (SEED, RtValue::F32(seed)) => {
-                let seed = seed as u64;
-                self.restart(StdRng::seed_from_u64(seed));
-                RtValue::F32(seed as f32)
+                // A restarted stream forgets the loop and fills a new one.
+                let memory = &mut self.memory;
+                RtValue::F32(self.stream.restart(seed, |rng| memory.refill(rng)))
             }
             (control, RtValue::F32(number)) => RtValue::F32(self.apply_number(control, number)?),
             _ => return Err(Refusal::Invalid),

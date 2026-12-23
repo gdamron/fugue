@@ -11,6 +11,7 @@ use crate::control_request::{
     RtValue,
 };
 use crate::module_config::{finite_f32, whole_number};
+use crate::modules::seeded_stream::UNSEEDED;
 use crate::payload::Payload;
 use crate::ControlValue;
 
@@ -27,10 +28,6 @@ const FIRST_WEIGHT: u16 = FIRST_DEGREE + MAX_DEGREES as u16;
 
 /// The seed as a number: f32 controls hold integers exactly to 2^24.
 const SEED_LIMIT: f32 = 16_777_216.0;
-
-/// The seed of a melody with none: it plays a stream from entropy. Written,
-/// it restarts the stream from entropy, as a melody built with no seed.
-pub(super) const UNSEEDED: f32 = -1.0;
 
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(

@@ -68,6 +68,7 @@ pub mod sample_kit;
 pub(crate) mod sample_loading;
 pub mod sample_player;
 pub mod sample_slicer;
+pub(crate) mod seeded_stream;
 pub mod step_sequencer;
 pub(crate) mod stereo_tap;
 pub mod struck_string;
