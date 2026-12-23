@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 
-use super::schedule::{compile_tempo_map, parse_schedule, parse_schedule_json, SurfaceMap};
+use super::schedule::{parse_schedule_json, SurfaceMap};
 use super::*;
 use crate::factory::{GraphModule, ModuleFactory};
 use crate::modules::cell_sequencer::CellSequencerFactory;
@@ -33,7 +33,6 @@ fn setup_with_cells(
     let ctrl = ControlSchedulerControls::new(spec);
     ctrl.attach("sched", &directory).unwrap();
     let mut module = ControlScheduler::new(48_000, ctrl);
-    module.settle();
     module.settle();
     (module, mixer, directory, built.module)
 }
@@ -312,106 +311,6 @@ fn resolution_rejects_bad_schedules() {
 }
 
 #[test]
-fn parsing_rejects_bad_entries() {
-    let err = parse_schedule_json(
-        r#"[{ "at_step": 0, "module": "m", "control": "c", "value": 0.1, "ramp_steps": 0 }]"#,
-    )
-    .unwrap_err();
-    assert!(err.contains("at least 1"), "{}", err);
-
-    let err = parse_schedule_json(
-        r#"[{ "at_step": 0, "module": "m", "control": "c", "value": true, "ramp_steps": 2 }]"#,
-    )
-    .unwrap_err();
-    assert!(err.contains("numeric"), "{}", err);
-
-    let err =
-        parse_schedule_json(r#"[{ "at_step": 0, "module": "m", "value": 0.1 }]"#).unwrap_err();
-    assert!(err.contains("invalid schedule"), "{}", err);
-
-    let err = parse_schedule_json(
-        r#"[{ "at_step": 0, "module": "m", "control": "c", "value": "loud" }]"#,
-    )
-    .unwrap_err();
-    assert!(err.contains("invalid schedule"), "{}", err);
-}
-
-#[test]
-fn step_counts_accept_whole_floats_and_refuse_fractions() {
-    let entries = parse_schedule_json(
-        r#"[{ "at_step": 4.0, "module": "m", "control": "c", "value": 0.5, "ramp_steps": 2.0 }]"#,
-    )
-    .unwrap();
-    assert_eq!((entries[0].at_step, entries[0].ramp_steps), (4, Some(2)));
-
-    for json in [
-        r#"[{ "at_step": 4.5, "module": "m", "control": "c", "value": 0.5 }]"#,
-        r#"[{ "at_step": 4, "module": "m", "control": "c", "value": 0.5, "ramp_steps": 1.5 }]"#,
-        r#"[{ "at_step": -1, "module": "m", "control": "c", "value": 0.5 }]"#,
-    ] {
-        let err = parse_schedule_json(json).unwrap_err();
-        assert!(err.contains("expects a whole number"), "{}", err);
-    }
-}
-
-#[test]
-fn parsing_refuses_the_old_entry_names() {
-    for json in [
-        r#"[{ "at": 0, "module": "m", "control": "c", "value": 0.5 }]"#,
-        r#"[{ "at_step": 0, "module": "m", "control": "c", "value": 0.5, "ramp": 2 }]"#,
-    ] {
-        let err = parse_schedule_json(json).unwrap_err();
-        assert!(err.contains("invalid schedule"), "{}", err);
-    }
-}
-
-#[test]
-fn parsing_refuses_numbers_too_large_for_f32() {
-    // JSON has no NaN or infinity, but 1e39 overflows an f32 to infinity,
-    // which the audio thread would hand straight to the target's setter.
-    for value in ["1e39", "-1e39"] {
-        let json =
-            format!(r#"[{{ "at_step": 2, "module": "m", "control": "c", "value": {value} }}]"#);
-        let err = parse_schedule_json(&json).unwrap_err();
-        assert!(
-            err.contains("control 'm.c' expects a finite number"),
-            "{}",
-            err
-        );
-        let array: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(
-            parse_schedule(&array).is_err(),
-            "config form is refused too"
-        );
-    }
-
-    // Finite extremes still parse.
-    let json = format!(
-        r#"[{{ "at_step": 0, "module": "m", "control": "c", "value": {} }}]"#,
-        f32::MAX
-    );
-    assert!(parse_schedule_json(&json).is_ok());
-}
-
-#[test]
-fn a_config_schedule_given_as_json_text_parses_like_the_array() {
-    // The `schedule` control takes JSON text, and an authored control write
-    // records that text in the config, so the config must build from it.
-    let array = serde_json::json!([
-        { "at_step": 4, "module": "mixer", "control": "level.0", "value": 0.5, "ramp_steps": 2 }
-    ]);
-    let text = serde_json::Value::String(array.to_string());
-    assert_eq!(
-        parse_schedule(&text).unwrap(),
-        parse_schedule(&array).unwrap()
-    );
-    assert!(parse_schedule(&serde_json::json!("[]")).unwrap().is_empty());
-
-    let err = parse_schedule(&serde_json::json!("not json")).unwrap_err();
-    assert!(err.contains("invalid schedule"), "{}", err);
-}
-
-#[test]
 fn schedule_control_round_trips_as_json() {
     let (module, _mixer, _dir) = setup(
         r#"[{ "at_step": 4, "module": "mixer", "control": "level.0", "value": 0.5, "ramp_steps": 2 }]"#,
@@ -498,71 +397,6 @@ fn ramp_between_extreme_values_writes_only_finite_monotonic_values() {
         assert!((f32::MIN..=3.4e38).contains(&value));
     }
     assert_eq!(*writes.last().unwrap(), 3.4e38_f32);
-}
-
-#[test]
-fn ramp_value_is_finite_and_monotonic_between_the_extremes() {
-    for (from, to) in [(f32::MIN, f32::MAX), (f32::MAX, f32::MIN)] {
-        assert_eq!(ramp_value(from, to, 0.0), from);
-        assert_eq!(ramp_value(from, to, 1.0), to);
-        let mut last = from;
-        for i in 0..=1024 {
-            let value = ramp_value(from, to, i as f32 / 1024.0);
-            assert!(value.is_finite());
-            assert!(value >= from.min(to) && value <= from.max(to));
-            if to > from {
-                assert!(value >= last);
-            } else {
-                assert!(value <= last);
-            }
-            last = value;
-        }
-    }
-}
-
-#[test]
-fn ramp_value_matches_the_f32_formula_for_typical_ranges() {
-    // Levels, pans, frequencies, decibels and tempos, in both directions.
-    let ranges = [
-        (0.0_f32, 1.0_f32),
-        (1.0, 0.0),
-        (0.2, 2.0),
-        (-1.0, 1.0),
-        (20.0, 20_000.0),
-        (440.0, 220.0),
-        (-60.0, 0.0),
-        (60.0, 180.0),
-        (120.0, 90.0),
-    ];
-    for (from, to) in ranges {
-        let tolerance = 2.0 * f32::EPSILON * from.abs().max(to.abs());
-        for i in 0..=1000 {
-            let progress = i as f32 / 1000.0;
-            let previous = from + (to - from) * progress;
-            let value = ramp_value(from, to, progress);
-            assert!(
-                (value - previous).abs() <= tolerance,
-                "{} -> {} at {}: {} vs {}",
-                from,
-                to,
-                progress,
-                value,
-                previous
-            );
-        }
-    }
-}
-
-#[test]
-fn tempo_map_glides_with_ramp_steps_and_refuses_ramp() {
-    let points = serde_json::json!([{ "at_step": 0, "bpm": 60.0 }, { "at_step": 8, "bpm": 40.0, "ramp_steps": 4.0 }]);
-    let entries = compile_tempo_map(&points, "clock", "bpm", 2.0).unwrap();
-    assert_eq!(entries[1].ramp_steps, Some(4));
-    assert_eq!(entries[1].value, ScheduleValue::Number(80.0));
-
-    let old = serde_json::json!([{ "at_step": 8, "bpm": 40.0, "ramp": 4 }]);
-    let err = compile_tempo_map(&old, "clock", "bpm", 1.0).unwrap_err();
-    assert!(err.contains("unknown field `ramp`"), "{err}");
 }
 
 /// A graph recompiling on the audio thread (its fallback after a block

@@ -327,3 +327,7 @@ pub(crate) fn resolve_schedule(
     resolved.sort_by_key(ResolvedEntry::at_step);
     Ok(resolved)
 }
+
+#[cfg(test)]
+#[path = "schedule_tests.rs"]
+mod tests;

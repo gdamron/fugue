@@ -74,24 +74,25 @@ impl ModuleFactory for ControlSchedulerFactory {
     }
 }
 
-/// Attaches a just-built scheduler to the runtime's control-surface
-/// directory via its type-erased `controls` handle. Shared by every path
-/// that can introduce a scheduler (builder, live add, swap).
+/// The controls in a scheduler's type-erased `controls` handle.
+fn controls_in<'a>(
+    module_id: &str,
+    handle: Option<&'a Arc<dyn std::any::Any + Send + Sync>>,
+) -> Result<&'a ControlSchedulerControls, String> {
+    handle
+        .and_then(|handle| handle.downcast_ref())
+        .ok_or_else(|| format!("control_scheduler '{module_id}' is missing its controls handle"))
+}
+
+/// Attaches a just-built scheduler, by its `controls` handle, to the
+/// directory it resolves its schedule in.
 #[cfg(test)]
 pub(crate) fn attach_from_handle(
     module_id: &str,
     handle: Option<&Arc<dyn std::any::Any + Send + Sync>>,
     directory: &SurfaceDirectory,
 ) -> Result<(), String> {
-    let controls = handle
-        .and_then(|handle| handle.downcast_ref::<ControlSchedulerControls>())
-        .ok_or_else(|| {
-            format!(
-                "control_scheduler '{}' is missing its controls handle",
-                module_id
-            )
-        })?;
-    controls.attach(module_id, directory)
+    controls_in(module_id, handle)?.attach(module_id, directory)
 }
 
 /// Names a throwaway scheduler copy that is never attached, via its
@@ -109,23 +110,15 @@ pub(crate) fn name_unattached_from_handles(
     }
 }
 
-/// Like `attach_from_handle`, but resolves the schedule against `surfaces`
-/// (the directory as a pending graph change will leave it), so a scheduler
-/// may target a module added in the same change. Nothing outside the new
-/// scheduler changes until that change commits.
+/// Attaches a just-built scheduler to `directory`, by its `controls` handle,
+/// resolving its schedule against `surfaces`: the directory as a pending
+/// graph change will leave it, so it may target a module added in the same
+/// change. Nothing outside the scheduler changes until the change commits.
 pub(crate) fn attach_from_handle_resolving(
     module_id: &str,
     handle: Option<&Arc<dyn std::any::Any + Send + Sync>>,
     directory: &SurfaceDirectory,
     surfaces: &schedule::SurfaceMap,
 ) -> Result<(), String> {
-    let controls = handle
-        .and_then(|handle| handle.downcast_ref::<ControlSchedulerControls>())
-        .ok_or_else(|| {
-            format!(
-                "control_scheduler '{}' is missing its controls handle",
-                module_id
-            )
-        })?;
-    controls.attach_resolving(module_id, directory, surfaces)
+    controls_in(module_id, handle)?.attach_resolving(module_id, directory, surfaces)
 }
