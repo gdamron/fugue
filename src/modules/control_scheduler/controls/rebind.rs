@@ -45,10 +45,10 @@ impl Written {
     /// published. Under the publisher, as a write records.
     pub(crate) fn record(self) {
         let mut state = self.controls.shared.state.lock().unwrap();
-        match self.spec {
-            Some(spec) => state.record_handed(spec, self.id),
-            None => state.recorded = Some(self.id),
+        if let Some(spec) = self.spec {
+            state.record(spec);
         }
+        state.handed(self.id);
     }
 }
 
@@ -78,11 +78,11 @@ impl ControlSchedulerControls {
             let Some(attachment) = state.attachment.as_ref() else {
                 return Ok(None);
             };
-            let settled = state.recorded == Some(self.shared.adopted.load(Ordering::Acquire));
+            let settled = state.current.id == Some(self.shared.adopted.load(Ordering::Acquire));
             if settled && !state.targets.iter().any(|id| touched.contains(id)) {
                 return Ok(None);
             }
-            let current = json.is_none().then(|| state.spec.clone());
+            let current = json.is_none().then(|| state.current.spec.clone());
             (attachment.own_id.clone(), current)
         };
         let (schedule, spec) = match (json, current) {

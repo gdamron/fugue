@@ -77,22 +77,28 @@ struct Shared {
     writing: ControlLock<()>,
 }
 
-struct ScheduleState {
-    /// The schedule as declared (config/JSON form). On a live graph, a
-    /// write records it under the publisher, as it submits its payload, so
-    /// a graph change sees the schedule the scheduler will be playing (see
-    /// `ControlSchedulerControls::rebind`).
+/// A schedule recorded, and whether the scheduler was handed it.
+struct Recorded {
+    /// The schedule as declared (config/JSON form).
     spec: Vec<ScheduleEntry>,
-    /// Module ids the schedule last resolved targets.
+    /// The id it was last handed on with, if it was: until the scheduler
+    /// reports adopting that, it may still be playing an earlier schedule (a
+    /// request in flight, or refused).
+    id: Option<u64>,
+}
+
+struct ScheduleState {
+    /// The schedule last written. On a live graph, a write records it under
+    /// the publisher, as it submits its payload, so a graph change sees the
+    /// schedule the scheduler will be playing (see
+    /// `ControlSchedulerControls::rebind`).
+    current: Recorded,
+    /// Module ids `current` targets.
     targets: Vec<String>,
-    /// The id of the schedule last handed on with `spec`, if one was: until
-    /// the scheduler reports adopting it, it may still be playing an
-    /// earlier one (a request in flight, or refused).
-    recorded: Option<u64>,
-    /// The schedule `spec` replaced, with the id it was handed on with:
-    /// recording it again, as a development does whose write is not
-    /// applied, finds the one the scheduler still plays.
-    replaced: Option<(u64, Vec<ScheduleEntry>)>,
+    /// The schedule `current` replaced, if it was handed on: a development
+    /// whose write is not applied puts it back, and the scheduler still
+    /// plays it.
+    replaced: Option<Recorded>,
     /// Runtime attachment: the scheduler's module id and the directory used
     /// to resolve schedule updates.
     attachment: Option<Attachment>,
@@ -103,36 +109,19 @@ struct ScheduleState {
 }
 
 impl ScheduleState {
-    /// Records `spec` as the schedule, and its targets.
+    /// Records `spec` as the schedule, to be [handed on](Self::handed) next,
+    /// or put back.
     fn record(&mut self, spec: Vec<ScheduleEntry>) {
+        let put_back = self.replaced.take().filter(|was| was.spec == spec);
         self.targets = target_module_ids(&spec);
-        self.spec = spec;
+        let id = put_back.and_then(|was| was.id);
+        let was = std::mem::replace(&mut self.current, Recorded { spec, id });
+        self.replaced = was.id.is_some().then_some(was);
     }
 
-    /// Records `spec` as the schedule, handed on as schedule `id`.
-    fn record_handed(&mut self, spec: Vec<ScheduleEntry>, id: u64) {
-        self.record(spec);
-        self.recorded = Some(id);
-        self.replaced = None;
-    }
-
-    /// Records `spec` as the schedule, for a development that hands it on
-    /// next (see [`Self::built`]) or that puts it back.
-    fn record_ahead(&mut self, spec: Vec<ScheduleEntry>) {
-        let put_back = (self.replaced.take())
-            .filter(|(_, replaced)| *replaced == spec)
-            .map(|(id, _)| id);
-        let replaced = std::mem::take(&mut self.spec);
-        self.replaced = self.recorded.map(|id| (id, replaced));
-        self.recorded = put_back;
-        self.record(spec);
-    }
-
-    /// Notes that schedule `id` was built from `spec` to be handed on.
-    fn built(&mut self, spec: &[ScheduleEntry], id: u64) {
-        if self.spec == spec {
-            self.recorded = Some(id);
-        }
+    /// Records that the schedule is handed on as schedule `id`.
+    fn handed(&mut self, id: u64) {
+        self.current.id = Some(id);
     }
 }
 
@@ -158,8 +147,7 @@ impl ControlSchedulerControls {
                 adopted: AtomicU64::new(0),
                 state: ControlLock::new(ScheduleState {
                     targets: target_module_ids(&spec),
-                    spec,
-                    recorded: None,
+                    current: Recorded { spec, id: None },
                     replaced: None,
                     attachment: None,
                     unattached_id: None,
@@ -199,7 +187,7 @@ impl ControlSchedulerControls {
         surfaces: &SurfaceMap,
     ) -> Result<(), String> {
         let _writing = self.shared.writing.lock().unwrap();
-        let spec = self.shared.state.lock().unwrap().spec.clone();
+        let spec = self.shared.state.lock().unwrap().current.spec.clone();
         let resolved = resolve_schedule(&spec, own_id, surfaces)?;
         let id = self.deliver(resolved, &spec)?;
         let mut state = self.shared.state.lock().unwrap();
@@ -207,7 +195,7 @@ impl ControlSchedulerControls {
             own_id: own_id.to_string(),
             directory: Arc::downgrade(directory),
         });
-        state.record_handed(spec, id);
+        state.handed(id);
         Ok(())
     }
 
@@ -249,7 +237,8 @@ impl ControlSchedulerControls {
             let payload = Payload::owned(Box::new(schedule));
             let record = || {
                 let mut state = self.shared.state.lock().unwrap();
-                state.record_handed(spec.clone(), id);
+                state.record(spec.clone());
+                state.handed(id);
             };
             let checked = Checked {
                 generation,
@@ -299,7 +288,7 @@ impl ControlSchedulerControls {
 
     /// Returns the schedule as JSON text.
     pub fn schedule_json(&self) -> String {
-        spec_json(&self.shared.state.lock().unwrap().spec)
+        spec_json(&self.shared.state.lock().unwrap().current.spec)
     }
 
     /// Module ids targeted by the resolved schedule, deduplicated. Used for
@@ -311,7 +300,7 @@ impl ControlSchedulerControls {
     /// The most ramps the schedule recorded can run at once: the room a
     /// drain playing it needs (see `control_request::RampRoom`).
     pub(crate) fn table_ramps(&self) -> usize {
-        spec_ramps(&self.shared.state.lock().unwrap().spec)
+        spec_ramps(&self.shared.state.lock().unwrap().current.spec)
     }
 
     /// [`Self::table_ramps`] of schedule `json`, or `None` when it does not
@@ -369,7 +358,7 @@ impl ControlSchedulerControls {
 
     /// The id of the schedule last recorded as handed on, 0 for none.
     pub(crate) fn recorded(&self) -> u64 {
-        self.shared.state.lock().unwrap().recorded.unwrap_or(0)
+        self.shared.state.lock().unwrap().current.id.unwrap_or(0)
     }
 
     /// The id of the schedule the scheduler reports adopting last.
