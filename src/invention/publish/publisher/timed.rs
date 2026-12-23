@@ -78,7 +78,8 @@ impl Publisher {
     /// `before` runs once every check has passed, with the id the edit is
     /// about to be queued with: requests submitted there that wait on it
     /// applying are queued ahead of it, so none can miss it. Refused, with
-    /// the edit not queued, when `before` refuses (having queued nothing).
+    /// the edit not queued, when `before` refuses (having queued nothing),
+    /// or leaves no room for the edit: what it queued is refused then.
     #[allow(clippy::result_large_err)]
     pub(crate) fn publish_timed(
         &mut self,
@@ -124,6 +125,8 @@ impl Publisher {
         let id = match self.requests.submit_as(id, edit) {
             Ok(id) => id,
             Err(QueueFull(edit)) => {
+                // What `before` queued waits on an edit that never comes.
+                self.requests.cancelled(id);
                 let RequestValue::Edit(payload) = edit.value else {
                     unreachable!("the queue hands back the request it was given");
                 };
