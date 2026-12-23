@@ -18,15 +18,16 @@ use std::sync::{Arc, Mutex};
 
 use super::super::timed_edits::status_of;
 use super::super::RenderEngine;
+use super::{document_patch, Built};
+use crate::invention::layout::InlineLayouts;
 use crate::invention::names::PresentationChanges;
 use crate::invention::publish::{queue_offline_adopting, QueueRefused, Retain};
 use crate::invention::reload::change::{Digest, DocumentPatch};
 use crate::invention::reload::commit::{stage, validate_control_updates};
-use crate::invention::reload::document::{self, Running};
+use crate::invention::reload::document;
 use crate::invention::reload::timed::{Unchained, TIMED_DEFINITIONS};
 use crate::invention::runtime::control_timing::ttl_samples;
 use crate::invention::runtime::timed::edit_time;
-use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
 use crate::invention::{audio_assets, Invention};
 use crate::rpc::{EditWhen, RequestStatus};
@@ -53,22 +54,15 @@ impl RenderEngine {
         if self.state.lock().unwrap().developments.loaded() != validated.definitions.loaded() {
             return Err(ReloadError::Invalid(TIMED_DEFINITIONS.to_string()));
         }
-        self.settle_timed_writes();
-        let running = Running {
-            state: &self.state,
-            surfaces: &self.control_surfaces,
-            governed: false,
-        };
-        let mut plan = document::plan(&running, &validated)?;
+        let mut plan = self.difference(&validated)?;
         let unchained = Unchained {
             state: &self.state,
             control_surfaces: &self.control_surfaces,
         };
         unchained.rebuild_unchained(&mut plan, &validated.resolved);
         let state = self.state.lock().unwrap();
-        let built: Vec<_> = plan.added.iter().chain(&plan.swapped).collect();
+        let patch = document_patch(&state, &plan, &validated.document);
         let retained = state.document.as_ref();
-        let patch = DocumentPatch::between(retained, &validated.document, &built);
         // What it changes of the layout and names as they stand now, made
         // again on them as they stand when it lands.
         let presentation = PresentationChanges::between(retained, &validated.document);
@@ -88,28 +82,26 @@ impl RenderEngine {
     /// with [`Self::request_status`] or [`Self::take_request_changes`].
     ///
     /// Nothing is parsed, validated or diffed; only the modules it adds or
-    /// rebuilds are built, now. Refused with nothing queued as
-    /// [`Self::apply_reload`] refuses a change (this render's graph is not
-    /// the one it was planned against), and as a timed edit batch is
-    /// refused: when it changes no structure, adds or removes a code or
-    /// agent module, names a time that can never come, writes a control
-    /// that cannot be timed, or another timed edit waits.
+    /// rebuilds are built, now. Refused, with nothing queued, as
+    /// [`Self::apply_reload`] refuses a change and as
+    /// [`Self::apply_edits_at`] refuses a batch. While it waits, whatever
+    /// cancels a batch queued there cancels it.
     ///
     /// Its control updates to modules it keeps play from the sample it
-    /// lands on. As it lands, the render adopts its document: the retained
-    /// one is patched, a module moved or named while it waited keeps where
-    /// it was moved and what it was called unless the reload moves or names
-    /// it, and an authored write recorded while it waited, to a module it
-    /// keeps and a control it does not update, is recorded again on top (of
-    /// the latest few dozen such writes; an older one plays on, but the
-    /// document holds the reload's value), and one to a control it updates
-    /// that the write was kept over is recorded as its copy plays on. A
-    /// write made on this render after the change was planned and before it
-    /// is queued is not: the document holds the planner's values for the
-    /// modules the change touches, as after [`Self::apply_reload`]. While it
-    /// waits, any other edit, batch or reload cancels it, as does an
-    /// authored write to a module it rebuilds or removes, or loading or
-    /// resetting the render.
+    /// lands on, and the render adopts its document then, by patching the
+    /// retained one. What changed here while it waited is carried over:
+    ///
+    /// - A module moved or named keeps its place and name, unless the
+    ///   reload moves or names it.
+    /// - An authored write to a control it leaves alone, on a module it
+    ///   keeps, is recorded again on top. Only the latest few dozen are: an
+    ///   older one plays on, but the document holds the reload's value.
+    /// - An authored write kept over one of its control updates is recorded
+    ///   as its copy plays on.
+    ///
+    /// A write made here after the change was planned and before it is
+    /// queued is not carried over: the document holds the planner's values
+    /// for the modules the change touches, as after [`Self::apply_reload`].
     pub fn apply_reload_at(
         &self,
         mut change: ReloadChange,
@@ -122,19 +114,11 @@ impl RenderEngine {
         if change.developments {
             return Err(ReloadError::Invalid(TIMED_DEFINITIONS.to_string()));
         }
-        let mut plan = change.take_plan();
-        let mut patch = std::mem::take(&mut change.document);
-        patch.rejoin(plan.added.iter().chain(&plan.swapped));
-        let (epoch, origin) = {
+        let (mut plan, patch, epoch, origin) = {
             let state = self.state.lock().unwrap();
-            let drifted = Digest::topology(&state) != change.from
-                || (state.document.is_none() && !patch.is_whole());
-            if drifted {
-                return Err(ReloadError::Apply(GraphCommandError::TopologyMoved));
-            }
-            super::carried_here(&mut plan, &state, &self.registry);
+            let (plan, patch) = self.accept(&mut change, &state)?;
             let origin = state.source_path().map(PathBuf::from);
-            (state.authored_epoch, origin)
+            (plan, patch, state.authored_epoch, origin)
         };
         let built = self.build(&self.registry, &plan)?;
         let updates = std::mem::take(&mut plan.control_updates);
@@ -161,7 +145,7 @@ impl RenderEngine {
         let targets = self.targets();
         let mut built = Some(built);
         let queued = queue_offline_adopting(graph, targets, (time, ttl), Some(retain), |change| {
-            let (swapped, added) = built.take().expect("staged once");
+            let Built { swapped, added } = built.take().expect("staged once");
             let writes =
                 (updates.iter()).map(|(id, key, value)| (id.as_str(), key.as_str(), value));
             stage(change, &plan, swapped, added, writes)?;
@@ -178,11 +162,15 @@ impl RenderEngine {
     }
 }
 
+/// What a timed reload changes of the layout and names, and the inline
+/// layouts it was planned against.
+type Presentation = (PresentationChanges, InlineLayouts);
+
 /// What a timed reload's render adopts as it lands, beside the graph's
 /// mirrors (see `publish::offline_timed`).
 struct Landing {
     patch: DocumentPatch,
-    presentation: Option<Box<(PresentationChanges, crate::invention::layout::InlineLayouts)>>,
+    presentation: Option<Box<Presentation>>,
     refreshed: Vec<(String, serde_json::Value)>,
     /// The overrides the document's settling dropped, by key.
     dropped: Vec<String>,
@@ -244,7 +232,7 @@ impl Landing {
 pub(super) fn patch_document(
     state: &mut RuntimeState,
     patch: DocumentPatch,
-    presentation: Option<&(PresentationChanges, crate::invention::layout::InlineLayouts)>,
+    presentation: Option<&Presentation>,
 ) {
     let current = presentation.and(state.document.as_ref().map(Invention::presented));
     patch.apply(&mut state.document);
