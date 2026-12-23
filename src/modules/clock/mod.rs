@@ -4,7 +4,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::control_request::{
     apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
@@ -35,9 +34,9 @@ const OUTPUTS: [&str; 7] = [
     "beat", "beat_d4", "beat_d2", "beat_x2", "beat_x4", "beat_x8", "bpm",
 ];
 
-/// How many beats apart each gate output's gates rise, in [`OUTPUTS`]
-/// order. `bpm` carries no gates, so it has no entry.
-const GATE_BEATS: [f64; 6] = [1.0, 4.0, 2.0, 0.5, 0.25, 0.125];
+/// How many gates a beat each gate output has, in [`OUTPUTS`] order. `bpm`
+/// carries no gates, so it has no entry.
+const GATES_PER_BEAT: [f64; OUTPUTS.len() - 1] = [1.0, 0.25, 0.5, 2.0, 4.0, 8.0];
 
 /// Factory for constructing Clock modules from configuration.
 pub struct ClockFactory;
@@ -133,13 +132,11 @@ impl ModuleFactory for ClockFactory {
 ///
 /// # Tempo changes are phase-continuous
 ///
-/// The running beat count is anchored to a *tempo epoch* — the
-/// `(sample, beats)` point at which the tempo last changed. Beats past the
-/// epoch accrue at the current samples-per-beat, so when `bpm` changes (e.g.
-/// a [`control_scheduler`](crate::modules::control_scheduler) writing a score
-/// tempo map) the beat count, and therefore every gate's phase, is continuous
-/// across the seam — no clipped or doubled pulse. With a constant tempo the
-/// epoch stays at `(0, 0)` and the beat count is simply `sample_count / spb`.
+/// The beat count is measured from a *tempo epoch*, the sample and beat at
+/// which the tempo last changed, at the current samples per beat. So when
+/// `bpm` changes (a [`control_scheduler`](crate::modules::control_scheduler)
+/// playing a score's tempo map, say) the count carries on from where it was,
+/// and no gate is clipped or doubled.
 ///
 /// # Beat position and reset
 ///
@@ -148,7 +145,7 @@ impl ModuleFactory for ClockFactory {
 /// the `beat` gate rises on. The `reset` control returns it to beat 0: its
 /// next sample is at position 0 exactly, so a reset every `N` beats loops
 /// them `N` beats long to the sample. (A new clock's first sample is one
-/// sample past 0, as it has always been.) The read-only
+/// sample past 0.) The read-only
 /// `position` control reports it. A reload keeps the position of a clock it
 /// keeps, unless the clock's config sets `reset_on_reload`.
 ///
@@ -163,12 +160,11 @@ pub struct Clock {
     gate_length: f32,
     cells: Arc<ControlCells>,
     sample_count: u64,
-    // Tempo epoch: the (sample, beats) anchor the continuous beat count is
-    // measured from. Re-anchored on every bpm change to keep phase continuous.
+    // The tempo epoch.
     epoch_sample: u64,
     epoch_beats: f64,
     last_bpm: f64,
-    // Timing state derived from the continuous beat count.
+    // The beat count at the latest sample.
     beats: f64,
     // Whether it has output a sample since it was built or reset, and the
     // beats begun before the latest reset (see `Timeline::beats_before`).
@@ -237,55 +233,24 @@ impl Clock {
     }
 
     fn update_signal(&mut self) {
-        let bpm = self.bpm();
-        // Re-anchor the epoch on a tempo change so the beat count stays
-        // continuous: beats accrued so far are preserved, and the new tempo
-        // takes effect from the previous sample forward (from this one, when
-        // latched for a request on its beat). Before the first sample since
-        // the clock was built or reset there is nothing to keep: the epoch
-        // already starts the count.
         if let Some(anchor) = self.reanchor(self.sample_count) {
             (self.epoch_sample, self.epoch_beats) = anchor;
         }
-        self.last_bpm = bpm;
+        self.last_bpm = self.bpm();
 
         let samples_per_beat = self.samples_per_beat();
         let elapsed = self.sample_count.saturating_sub(self.epoch_sample) as f64;
-        let beats = self.epoch_beats + elapsed / samples_per_beat;
-
-        self.beats = beats;
+        self.beats = self.epoch_beats + elapsed / samples_per_beat;
     }
 
     fn update_cached_outputs(&mut self, i: usize) {
         let gate_length = f64::from(self.gate_length);
-        let beats = self.beats;
-
-        // PWM gate at a subdivision of `pulses_per_beat` pulses per beat. The
-        // pulse phase is the fractional position within the current pulse;
-        // `gate_length` is the duty cycle, so a shorter note keeps a
-        // proportional gap. Phase comes from the continuous beat count, so a
-        // mid-stream tempo change never clips or doubles a pulse at the seam.
-        let pwm = |pulses_per_beat: f64| -> f32 {
-            let phase = (beats * pulses_per_beat).fract();
-            if phase < gate_length {
-                1.0
-            } else {
-                0.0
-            }
-        };
-
-        self.outputs.set(
-            i,
-            [
-                pwm(1.0),  // beat
-                pwm(0.25), // beat_d4: one pulse every 4 beats
-                pwm(0.5),  // beat_d2: one pulse every 2 beats
-                pwm(2.0),  // beat_x2: 2 pulses per beat
-                pwm(4.0),  // beat_x4: 4 pulses per beat
-                pwm(8.0),  // beat_x8: 8 pulses per beat
-                self.bpm,
-            ],
-        );
+        let mut frame = [self.bpm; OUTPUTS.len()];
+        for (gate, gates_per_beat) in frame.iter_mut().zip(GATES_PER_BEAT) {
+            let phase = (self.beats * gates_per_beat).fract();
+            *gate = if phase < gate_length { 1.0 } else { 0.0 };
+        }
+        self.outputs.set(i, frame);
     }
 
     /// Publishes the bar, the beat within it and the meter in force at the
@@ -313,31 +278,6 @@ impl Clock {
     /// Advances the clock by one sample (writes gate outputs to frame 0).
     pub fn tick(&mut self) {
         self.advance(0);
-    }
-
-    /// Returns the total number of samples elapsed since the clock started.
-    pub fn samples_elapsed(&self) -> u64 {
-        self.sample_count
-    }
-
-    /// Returns the total time elapsed since the clock started.
-    pub fn time_elapsed(&self) -> Duration {
-        Duration::from_secs_f64(self.sample_count as f64 / self.sample_rate as f64)
-    }
-
-    /// Returns the beats elapsed since the clock started, or since it was
-    /// last reset.
-    ///
-    /// This is the continuous beat count: across a tempo change it advances
-    /// smoothly rather than jumping, so it stays musically meaningful when the
-    /// clock's `bpm` is automated.
-    pub fn beats_elapsed(&self) -> f64 {
-        self.beats
-    }
-
-    /// Returns the sample rate this clock was configured with.
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
     }
 }
 
@@ -430,7 +370,7 @@ impl Module for Clock {
 
     fn gate_beats(&self, port: &str) -> Option<(u64, f64)> {
         let index = OUTPUTS.iter().position(|output| *output == port)?;
-        Some((self.instance, *GATE_BEATS.get(index)?))
+        Some((self.instance, 1.0 / GATES_PER_BEAT.get(index)?))
     }
 
     fn controls(&self) -> Vec<ControlMeta> {

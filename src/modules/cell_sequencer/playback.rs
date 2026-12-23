@@ -26,9 +26,8 @@ impl CellSequencer {
 
     pub(super) fn start_step(&mut self) {
         let step = self.get_step(self.current_sequence, self.current_step);
-        // The look-ahead stays within the cell: a held first step never
-        // continues the note before it, and a decorated one plays its chain
-        // on the beat.
+        // The look-ahead stays within the cell: no gate holds into a held
+        // first step, and a decorated one plays its chain on the beat.
         let next_index = self.current_step + 1;
         let next = (next_index < self.step_count())
             .then(|| self.get_step(self.current_sequence, next_index));

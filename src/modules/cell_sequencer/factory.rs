@@ -45,7 +45,7 @@ impl ModuleFactory for CellSequencerFactory {
                 ("velocity", "Velocity of the latest note, 0 to 1"),
                 ("step", "The current step's number, from 0"),
                 ("cell", "The number of the cell playing, from 0"),
-                ("ended", "Gate that rises when a one_shot bank finishes and stays high until reset, a cell selection or a switch to loop"),
+                ("ended", "Gate that rises when a one_shot bank finishes and stays high until reset, a selection of another cell or a switch to loop"),
             ],
         }
     }

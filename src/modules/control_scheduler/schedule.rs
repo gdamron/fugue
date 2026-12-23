@@ -32,7 +32,9 @@ pub(crate) type WeakDirectory = Weak<Mutex<SurfaceMap>>;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ScheduleValue {
+    /// For a numeric control.
     Number(f32),
+    /// For a boolean control.
     Bool(bool),
 }
 
@@ -247,85 +249,84 @@ impl ResolvedEntry {
 }
 
 /// Resolves schedule entries against the control surfaces of an invention.
-///
-/// Validates that every target module exists, is not the scheduler itself,
-/// exposes the named control, and that the control's value type matches the
-/// scheduled value. Returns entries stably sorted by `at_step` (ties keep schedule
-/// order).
+/// Returns them stably sorted by `at_step` (ties keep schedule order).
 pub(crate) fn resolve_schedule(
     entries: &[ScheduleEntry],
     own_id: &str,
     surfaces: &SurfaceMap,
 ) -> Result<Vec<ResolvedEntry>, String> {
-    let mut resolved = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if entry.module == own_id {
-            return Err(format!(
-                "schedule entry at step {}: a control_scheduler cannot target itself ('{}')",
-                entry.at_step, own_id
-            ));
-        }
-        let surface = surfaces.get(&entry.module).ok_or_else(|| {
-            format!(
-                "schedule entry at step {}: unknown module '{}' (or module has no controls)",
-                entry.at_step, entry.module
-            )
-        })?;
-        let current = surface.get_control(&entry.control).map_err(|err| {
-            format!(
-                "schedule entry at step {}: module '{}': {}",
-                entry.at_step, entry.module, err
-            )
-        })?;
-        match (&current, &entry.value) {
-            (ControlValue::Number(_), ScheduleValue::Number(_)) => {}
-            (ControlValue::Bool(_), ScheduleValue::Bool(_)) => {}
-            (ControlValue::String(_), _) => {
-                return Err(format!(
-                    "schedule entry at step {}: control '{}.{}' is a string control; \
-                     only numeric and boolean controls can be scheduled",
-                    entry.at_step, entry.module, entry.control
-                ));
-            }
-            _ => {
-                return Err(format!(
-                    "schedule entry at step {}: value type does not match control '{}.{}'",
-                    entry.at_step, entry.module, entry.control
-                ));
-            }
-        }
-        // A control is written by automation or not at all: a setter
-        // runs on a control thread, which the audio thread never waits on.
-        let Some(automation) = surface.automation(&entry.control) else {
-            return Err(format!(
-                "schedule entry at step {}: control '{}.{}' cannot be scheduled \
-                 (a read-only, payload or undeclared control)",
-                entry.at_step, entry.module, entry.control
-            ));
-        };
-        // A ramp writes on every block it crosses, so it would fire an
-        // event again and again: an event is jumped to, once.
-        if entry.ramp_steps.is_some() && automation.event {
-            return Err(format!(
-                "schedule entry at step {}: control '{}.{}' is a trigger; \
-                 it fires at a step and cannot be ramped",
-                entry.at_step, entry.module, entry.control
-            ));
-        }
-        let target = TableTarget(automation);
-        resolved.push(ResolvedEntry {
-            module: entry.module.clone(),
-            control: entry.control.clone(),
-            entry: TableEntry {
-                step: entry.at_step,
-                ramp_steps: entry.ramp_steps.unwrap_or(0),
-                value: entry.value.into(),
-                target,
-            },
-        });
-    }
+    let resolve = |entry: &ScheduleEntry| {
+        resolve_entry(entry, own_id, surfaces)
+            .map_err(|refusal| format!("schedule entry at step {}: {refusal}", entry.at_step))
+    };
+    let mut resolved = entries.iter().map(resolve).collect::<Result<Vec<_>, _>>()?;
     resolved.sort_by_key(ResolvedEntry::at_step);
     Ok(resolved)
+}
+
+/// Resolves one entry: its module must exist and not be the scheduler
+/// itself, and its control must be one automation can write, of the value's
+/// type.
+fn resolve_entry(
+    entry: &ScheduleEntry,
+    own_id: &str,
+    surfaces: &SurfaceMap,
+) -> Result<ResolvedEntry, String> {
+    let ScheduleEntry {
+        module, control, ..
+    } = entry;
+    if module == own_id {
+        return Err(format!(
+            "a control_scheduler cannot target itself ('{own_id}')"
+        ));
+    }
+    let surface = surfaces
+        .get(module)
+        .ok_or_else(|| format!("unknown module '{module}' (or module has no controls)"))?;
+    let current = surface
+        .get_control(control)
+        .map_err(|error| format!("module '{module}': {error}"))?;
+    match (&current, &entry.value) {
+        (ControlValue::Number(_), ScheduleValue::Number(_))
+        | (ControlValue::Bool(_), ScheduleValue::Bool(_)) => {}
+        (ControlValue::String(_), _) => {
+            return Err(format!(
+                "control '{module}.{control}' is a string control; \
+                 only numeric and boolean controls can be scheduled"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "value type does not match control '{module}.{control}'"
+            ));
+        }
+    }
+    // A control is written by automation or not at all: a setter
+    // runs on a control thread, which the audio thread never waits on.
+    let automation = surface.automation(control).ok_or_else(|| {
+        format!(
+            "control '{module}.{control}' cannot be scheduled \
+             (a read-only, payload or undeclared control)"
+        )
+    })?;
+    // A ramp writes on every block it crosses, so it would fire an
+    // event again and again: an event is jumped to, once.
+    if entry.ramp_steps.is_some() && automation.event {
+        return Err(format!(
+            "control '{module}.{control}' is a trigger; \
+             it fires at a step and cannot be ramped"
+        ));
+    }
+    Ok(ResolvedEntry {
+        module: module.clone(),
+        control: control.clone(),
+        entry: TableEntry {
+            step: entry.at_step,
+            ramp_steps: entry.ramp_steps.unwrap_or(0),
+            value: entry.value.into(),
+            target: TableTarget(automation),
+        },
+    })
 }
 
 #[cfg(test)]

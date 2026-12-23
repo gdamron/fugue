@@ -1,6 +1,8 @@
-//! Module-level tests: smoothing of control writes and crossfades.
+//! Module-level tests: smoothing of control writes, crossfades, and what
+//! each input does.
 
 use super::*;
+use crate::control_request::apply_declared;
 
 const SR: u32 = 48_000;
 
@@ -97,4 +99,198 @@ fn retriggers_carry_on_from_the_current_level() {
         let worst = max_step(&out);
         assert!(worst < 0.01, "{mode}: step {worst}");
     }
+}
+
+/// Runs `m` with input `port` fed from `value(frame)`.
+fn run_fed(m: &mut dyn Module, port: usize, frames: usize, value: impl Fn(usize) -> f32) {
+    m.set_input_connected(port, true);
+    for start in (0..frames).step_by(MAX_BLOCK) {
+        for (k, slot) in m.input_block_mut(port)[..MAX_BLOCK].iter_mut().enumerate() {
+            *slot = value(start + k);
+        }
+        m.process(MAX_BLOCK);
+    }
+}
+
+/// How often the first output of `m` crosses zero upwards in a second.
+fn cycles(m: &mut dyn Module) -> usize {
+    run(m, SR as usize, 64)
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count()
+}
+
+#[test]
+fn the_frequency_input_replaces_the_control_while_connected() {
+    let mut m = contour(serde_json::json!({ "frequency": 5.0 }));
+    run_fed(m.as_mut(), FREQUENCY_IN, 64, |_| 20.0);
+    let fed = cycles(m.as_mut());
+    assert!((19..=21).contains(&fed), "{fed} cycles");
+    m.set_input_connected(FREQUENCY_IN, false);
+    let left = cycles(m.as_mut());
+    assert!((4..=6).contains(&left), "{left} cycles");
+}
+
+#[test]
+fn frequency_mod_adds_hertz_by_its_depth() {
+    let config = serde_json::json!({ "frequency": 5.0, "frequency_mod_depth": 10.0 });
+    let mut m = contour(config);
+    run_fed(m.as_mut(), FREQUENCY_MOD_IN, 64, |_| 1.5);
+    let heard = cycles(m.as_mut());
+    assert!((19..=21).contains(&heard), "{heard} cycles");
+}
+
+#[test]
+fn a_clock_sets_the_cycle_until_it_is_disconnected() {
+    let mut m = contour(serde_json::json!({ "frequency": 1.0 }));
+    let period = 4_800;
+    let clock = |i: usize| f32::from(i % period < period / 2);
+    m.set_input_connected(CLOCK_IN, true);
+    let mut out = Vec::new();
+    for start in (0..SR as usize).step_by(64) {
+        for (k, slot) in m.input_block_mut(CLOCK_IN)[..64].iter_mut().enumerate() {
+            *slot = clock(start + k);
+        }
+        m.process(64);
+        out.extend_from_slice(&m.output_block(0)[..64]);
+    }
+    let clocked = out[2 * period..].windows(2);
+    let clocked = clocked.filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    assert!((7..=9).contains(&clocked), "{clocked} cycles in 8 periods");
+
+    m.set_input_connected(CLOCK_IN, false);
+    let left = cycles(m.as_mut());
+    assert!(left <= 2, "{left} cycles at 1 Hz");
+}
+
+/// The raw envelope over `periods` periods of a 4,800-sample clock, with a
+/// trigger at each frame of `triggers` when there are any.
+fn clocked_envelope(mode: &str, periods: usize, triggers: &[usize]) -> Vec<f32> {
+    let config = serde_json::json!({ "mode": mode, "output_mode": "envelope" });
+    let mut m = contour(config);
+    m.set_input_connected(CLOCK_IN, true);
+    m.set_input_connected(TRIGGER_IN, !triggers.is_empty());
+    let mut out = Vec::new();
+    for frame in 0..periods * 4_800 {
+        m.input_block_mut(CLOCK_IN)[0] = f32::from(frame % 4_800 < 100);
+        m.input_block_mut(TRIGGER_IN)[0] = f32::from(triggers.contains(&frame));
+        m.process(1);
+        out.push(m.output_block(1)[0]);
+    }
+    out
+}
+
+#[test]
+fn a_clock_with_no_trigger_starts_an_envelope_on_each_edge() {
+    for mode in ["ad", "ar"] {
+        let out = clocked_envelope(mode, 6, &[]);
+        for edge in (2..6).map(|period| period * 4_800) {
+            assert!(out[edge] < 0.05, "{mode}: {} on the edge", out[edge]);
+            let middle = out[edge + 2_400];
+            assert!(middle > 0.95, "{mode}: {middle} in the middle");
+        }
+    }
+}
+
+#[test]
+fn a_clock_with_a_trigger_sets_only_the_envelope_s_length() {
+    let start = 3 * 4_800 + 1_000;
+    let out = clocked_envelope("ad", 7, &[start]);
+    assert!(out[..start].iter().all(|&v| v < 0.001), "it waits");
+    assert!(out[start + 2_400] > 0.95, "it peaks half a period in");
+    assert!(out[start + 4_700] > 0.01, "it lasts the period");
+    assert!(out[start + 4_810..].iter().all(|&v| v < 0.001), "it rests");
+}
+
+#[test]
+fn an_audio_range_loop_ends_its_attack_and_its_cycle_once_a_cycle() {
+    let mut m = contour(serde_json::json!({
+        "range": "audio", "output_mode": "envelope", "frequency": 480.0,
+    }));
+    let (mut last, mut rises) = ([1.0; 2], [const { Vec::new() }; 2]);
+    for frame in 0..SR as usize {
+        m.process(1);
+        for (k, last) in last.iter_mut().enumerate() {
+            let gate = m.output_block(2 + k)[0];
+            if gate > 0.5 && *last <= 0.5 {
+                rises[k].push(frame);
+            }
+            *last = gate;
+        }
+    }
+    for rises in &rises {
+        assert!((479..=480).contains(&rises.len()), "{} gates", rises.len());
+        let apart = rises.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(apart.clone().all(|n| (99..=101).contains(&n)));
+    }
+    let apart = rises[0][100].abs_diff(rises[1][100]);
+    assert!((45..=55).contains(&apart), "{apart} samples apart");
+}
+
+/// Each modulation input does what moving its control does, scaled by its
+/// depth; one that is not a number moves nothing.
+#[test]
+fn modulation_inputs_move_their_control_by_their_depth() {
+    for (key, port) in [
+        ("shape", SHAPE_MOD_IN),
+        ("slope", SLOPE_MOD_IN),
+        ("smoothness", SMOOTHNESS_MOD_IN),
+    ] {
+        let depth = format!("{key}_mod_depth");
+        let render = |control: f32, input: Option<f32>| {
+            let config = serde_json::json!({ "frequency": 50.0, key: control, &depth: 0.5 });
+            let mut m = contour(config);
+            if let Some(value) = input {
+                m.set_input_connected(port, true);
+                m.input_block_mut(port).fill(value);
+            }
+            run(m.as_mut(), 4_800, 64)
+        };
+        let still = render(0.25, None);
+        let moved = render(0.75, None);
+        assert_ne!(still, moved, "{key}");
+        assert_eq!(render(0.25, Some(1.0)), moved, "{key}_mod");
+        assert_eq!(render(0.25, Some(f32::NAN)), still, "{key}_mod of NaN");
+    }
+}
+
+/// In `amplitude`, `shift` moves the contour from the first output to the
+/// last on its way up from the middle, where all are silent.
+#[test]
+fn amplitude_pans_the_contour_across_the_outputs() {
+    for (shift, loudest) in [
+        (0.5, None),
+        (0.6, Some(0)),
+        (0.7, Some(1)),
+        (0.8, Some(2)),
+        (0.9, Some(3)),
+        (1.0, Some(3)),
+    ] {
+        let mut m = contour(serde_json::json!({
+            "output_mode": "amplitude", "frequency": 50.0, "shift": shift,
+        }));
+        let mut peaks = [0.0f32; CHANNELS];
+        for _ in 0..150 {
+            m.process(64);
+            for (channel, peak) in peaks.iter_mut().enumerate() {
+                let block = &m.output_block(channel)[..64];
+                *peak = block.iter().fold(*peak, |p, v| p.max(v.abs()));
+            }
+        }
+        for (channel, &peak) in peaks.iter().enumerate() {
+            let heard = Some(channel) == loudest;
+            assert_eq!(peak > 0.5, heard, "shift {shift}: {peaks:?}");
+        }
+    }
+}
+
+#[test]
+fn a_choice_the_contour_does_not_have_is_refused() {
+    let mut m = contour(serde_json::json!({}));
+    for control in [MODE, RANGE, OUTPUT_MODE] {
+        let refused = apply_declared(m.as_mut(), control, RtValue::U32(9));
+        assert!(refused.is_err(), "{control:?}");
+    }
+    let config = serde_json::json!({ "mode": "sideways" });
+    assert!(ContourFactory.build(SR, &config).is_err());
 }

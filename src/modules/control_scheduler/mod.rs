@@ -17,6 +17,14 @@
 //! `crate::control_request::BeatTable`) or on another signal's edges (see
 //! `crate::control_request::EdgeCursors`). On a clock, the clock's reset
 //! starts the schedule again; on another signal, the `reset` input does.
+//! There a target computed before the scheduler's inputs (a sink, or one in
+//! a feedback group with them) takes its entry as the segment holding the
+//! edge ends: a block, or part of one.
+//!
+//! Unplugging the clock leaves the schedule at the step it reached, a ramp
+//! under way stopping where it stands. Plugging a clock in, moving to another
+//! of its outputs or replacing it starts the schedule over on that clock's
+//! next gate; moving to another signal plays on from the step reached.
 //!
 //! Inside a development, or in a feedback group, the scheduler plays the
 //! schedule itself, counting edges of `clock`. Its writes reach a target as
@@ -28,7 +36,10 @@
 //! [`GAIN_RAMP_MS`](crate::modules::mixer::GAIN_RAMP_MS), so a cut is a fade
 //! rather than a click. Gating or panning that must be sample-exact goes
 //! through the mixer's level and pan inputs. When two schedulers write one
-//! control at one sample, the later module's write lands.
+//! control at one sample, the later module's write lands, with two
+//! exceptions. An entry brought due by the later one writing the clock's tempo
+//! at that sample lands after that write, and a scheduler playing its
+//! schedule itself writes after all the others.
 //!
 //! # Ramps
 //!
@@ -80,9 +91,10 @@
 //! # Tempo maps
 //!
 //! A scheduler can also compile a score's tempo map into tempo automation. Set
-//! `tempo_map` to a `[{ at_step, bpm }]` array (typically spliced from a
-//! `fugue.score.v1` asset) and the module appends one schedule entry per
-//! change, writing the target clock's tempo at each step boundary:
+//! `tempo_map` to a `[{ at_step, bpm, ramp_steps }]` array (typically spliced
+//! from a `fugue.score.v1` asset; `ramp_steps` is optional) and the module
+//! appends one schedule entry per change, writing the target clock's tempo at
+//! each step boundary:
 //!
 //! ```json
 //! {
@@ -103,7 +115,6 @@
 //! entries merge with any explicit `schedule`. Patch the same clock output
 //! that drives the sequencers into this module's `clock` input.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::control_request::{
@@ -133,6 +144,7 @@ mod resolved;
 mod schedule;
 
 use super::ports::{rises, InputPorts, OutputPorts};
+use beat_table::Playing;
 use controls::{SCHEDULE, TABLE};
 use ramp::ActiveRamp;
 use resolved::{same_plan, ResolvedSchedule};
@@ -145,9 +157,6 @@ const INPUTS: [&str; 2] = ["clock", "reset"];
 const CLOCK_IN: usize = 0;
 const RESET_IN: usize = 1;
 const OUTPUTS: [&str; 1] = ["step"];
-
-/// The next scheduler's [`BeatTable::id`]: never reused.
-static NEXT_TABLE: AtomicUsize = AtomicUsize::new(1);
 
 /// Applies scheduled control changes on clock-gate step boundaries.
 ///
@@ -188,18 +197,7 @@ pub struct ControlScheduler {
     last_gate_in: f32,
     last_reset_in: f32,
 
-    /// Its schedule as the graph's drain plays it (see [`BeatTable`]): its
-    /// id, the plan it plays (changed by every adoption but a retarget),
-    /// who plays it (a [`Player`]), and the step the drain last told it,
-    /// with whether that step began on the sample it was told for.
-    table: usize,
-    plan: u64,
-    player: AtomicU8,
-    told_step: AtomicI64,
-    told_began: AtomicBool,
-    /// Who played its last block: the first block another plays in takes
-    /// up from the step reached.
-    followed: Player,
+    playing: Playing,
 
     inputs: InputPorts<{ INPUTS.len() }>,
     outputs: OutputPorts<{ OUTPUTS.len() }>,
@@ -222,12 +220,7 @@ impl ControlScheduler {
             first_gate_received: false,
             last_gate_in: 0.0,
             last_reset_in: 0.0,
-            table: NEXT_TABLE.fetch_add(1, Ordering::Relaxed),
-            plan: 0,
-            player: AtomicU8::new(Player::Module as u8),
-            told_step: AtomicI64::new(-1),
-            told_began: AtomicBool::new(false),
-            followed: Player::Module,
+            playing: Playing::new(),
             inputs: InputPorts::new(&INPUTS),
             outputs: OutputPorts::new(&OUTPUTS, [-1.0]),
         }
@@ -254,7 +247,7 @@ impl ControlScheduler {
         }
         std::mem::swap(&mut self.entries, &mut next.entries);
         std::mem::swap(&mut self.ramps, &mut next.ramps);
-        self.plan += 1;
+        self.playing.plan += 1;
         self.ramps.clear();
         self.skip_played();
         next
@@ -364,25 +357,14 @@ impl Module for ControlScheduler {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        let player = self.player();
-        let was = std::mem::replace(&mut self.followed, player);
-        if player == Player::Clock {
-            self.follow_drain(frames);
-        } else {
-            if was == Player::Clock {
-                // The drain may have played a step since the last block.
-                self.take_told();
-            } else if was != player {
-                // The other player played the entries up to this step, and
-                // ramps in flight stop where they stand.
-                self.skip_played();
-                self.ramps.clear();
-            }
+        match self.hand_over() {
+            Player::Clock => self.hold_told_step(frames),
             // On its edges the drain plays the entries, on the steps
             // counted here (see `crate::control_request::BeatTable`).
-            let play = player == Player::Module;
-            for i in 0..frames {
-                self.process_sample(i, play);
+            player => {
+                for i in 0..frames {
+                    self.process_sample(i, player == Player::Module);
+                }
             }
         }
         // Mirror the step counter into the controls at block rate.
@@ -499,5 +481,7 @@ mod payload_tests;
 mod player_tests;
 #[cfg(test)]
 mod queued_event_tests;
+#[cfg(test)]
+mod rebind_tests;
 #[cfg(test)]
 mod tests;

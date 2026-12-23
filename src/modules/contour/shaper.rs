@@ -31,7 +31,7 @@ type Fix = [f32; 4];
 
 impl RampShaper {
     /// The slope at `phase` (0..1), unipolar 0..1. AD and control-rate
-    /// cycles give an attack over 0..0.5 and a decay over 0..5..1, for the
+    /// cycles give an attack over 0..0.5 and a decay over 0.5..1, for the
     /// waveshaper's attack-decay curves; AR passes the phase on; an
     /// audio-rate cycle is a band-limited rise and fall.
     #[inline]

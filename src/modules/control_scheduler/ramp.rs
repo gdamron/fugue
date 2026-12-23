@@ -1,6 +1,7 @@
 //! The ramps a scheduler playing its own schedule runs, from its steps.
 
 use super::*;
+use crate::control_request::ramp_value;
 
 /// A ramp in flight: linear interpolation of one numeric control across step
 /// boundaries. Holds an index into the adopted schedule, never owned data, so
@@ -22,26 +23,18 @@ pub(super) struct ActiveRamp {
 }
 
 impl ActiveRamp {
+    /// Its value `steps` after its start. Progress is taken in `f32`, where
+    /// the drain's edge ramps take a boundary's in `f64`: one schedule's
+    /// values can differ in the last bit by who plays it.
+    fn value(&self, steps: f32) -> TableValue {
+        let progress = (steps / self.steps_total as f32).min(1.0);
+        TableValue::Number(ramp_value(self.from, self.to, f64::from(progress)))
+    }
+
     /// Whether a newer entry on its control, from anywhere, replaced it.
     fn replaced(&self, entry: &ResolvedEntry) -> bool {
         entry.entry.target.begun() > self.begun
     }
-}
-
-/// The ramp value `from + (to - from) * progress` for `progress` in `[0, 1]`.
-///
-/// Computed in `f64`: `to - from` overflows `f32` when the endpoints are far
-/// apart (`f32::MIN` to `f32::MAX`), which would write infinities, or NaN at
-/// progress 0. Every step is monotonic in `progress`, and the result is kept
-/// between the endpoints so rounding never overshoots `to` before the final
-/// boundary writes it exactly. Uses `max`/`min` rather than `clamp`, which
-/// panics on NaN bounds; a NaN `from` (never written by the scheduler) yields
-/// `to`. Allocation-free: safe on the audio thread.
-#[inline]
-pub(super) fn ramp_value(from: f32, to: f32, progress: f32) -> f32 {
-    let (from_wide, to_wide) = (f64::from(from), f64::from(to));
-    let value = (from_wide + (to_wide - from_wide) * f64::from(progress)) as f32;
-    value.max(from.min(to)).min(from.max(to))
 }
 
 impl ControlScheduler {
@@ -56,9 +49,8 @@ impl ControlScheduler {
         });
     }
 
-    /// Advances ramps in flight across a step boundary, writing the exact
-    /// boundary value `from + (to - from) * k / N` (see [`ramp_value`]; and
-    /// exactly `to` on the final boundary).
+    /// Advances ramps in flight across a step boundary, writing the value
+    /// there: exactly `to` on the final one.
     pub(super) fn advance_ramps_on_edge(&mut self) {
         let entries = &self.entries;
         self.ramps.retain_mut(|ramp| {
@@ -70,17 +62,15 @@ impl ControlScheduler {
                 entry.write(TableValue::Number(ramp.to));
                 false
             } else {
-                let progress = ramp.steps_done as f32 / ramp.steps_total as f32;
                 // A ramp held off by a higher tier is abandoned.
-                entry.write(TableValue::Number(ramp_value(ramp.from, ramp.to, progress)))
+                entry.write(ramp.value(ramp.steps_done as f32))
             }
         });
     }
 
     /// Writes interpolated values for ramps in flight between step
     /// boundaries. Progress within the step is estimated from the measured
-    /// step duration and clamped so the next boundary value is never
-    /// overshot before its edge arrives.
+    /// step duration, holding at the next boundary until its edge arrives.
     pub(super) fn update_ramps_between_edges(&mut self) {
         if self.ramps.is_empty() {
             return;
@@ -91,16 +81,7 @@ impl ControlScheduler {
         // A ramp held off by a higher tier is abandoned.
         self.ramps.retain(|ramp| {
             let entry = &entries[ramp.entry_idx];
-            if ramp.replaced(entry) {
-                return false;
-            }
-            let progress = ((ramp.steps_done as f32 + frac) / ramp.steps_total as f32).min(1.0);
-            let value = ramp_value(ramp.from, ramp.to, progress);
-            entry.write(TableValue::Number(value))
+            !ramp.replaced(entry) && entry.write(ramp.value(ramp.steps_done as f32 + frac))
         });
     }
 }
-
-#[cfg(test)]
-#[path = "ramp_tests.rs"]
-mod tests;

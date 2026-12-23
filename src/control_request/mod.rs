@@ -94,9 +94,9 @@ pub(crate) use outcome::outcome_channel;
 pub(crate) use outcome::{outcome_channel_reserving, OutcomeReceiver, OutcomeSender};
 pub(crate) use pending::{expired, Outcome, Outcomes, PendingStore, Refusal};
 pub(crate) use queue::QueueConsumer;
-pub(crate) use ramps::Ramps;
+pub(crate) use ramps::{ramp_value, Ramps};
 #[cfg(test)]
-pub(crate) use ramps::{ramp_value, BeatRamp, RAMP_CAPACITY, TABLE_RAMP_LIMIT};
+pub(crate) use ramps::{BeatRamp, RAMP_CAPACITY, TABLE_RAMP_LIMIT};
 pub(crate) use request::{
     BeatSpec, BeatTime, ControlIndex, ControlTarget, Intent, Request, RequestId, RequestValue,
     RtValue, Source, When,

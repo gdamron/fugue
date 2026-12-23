@@ -3,8 +3,10 @@
 /// Major or minor mode of a key signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyMode {
+    /// The major key the signature names.
     #[default]
     Major,
+    /// Its relative minor.
     Minor,
 }
 
