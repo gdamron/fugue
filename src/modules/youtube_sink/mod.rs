@@ -12,7 +12,7 @@ use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
 
 use super::rtmp_sink::{with_stream_keys, RtmpSink, RtmpSinkHandle, RtmpSinkStats};
-use super::stereo_sink_ports::PORTS;
+use super::stereo_tap::PORTS;
 
 mod native;
 

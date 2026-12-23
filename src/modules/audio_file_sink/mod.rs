@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
-use crate::modules::dac::{finite_or_silence, soft_clip};
-use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
-use crate::{Module, SinkModule, MAX_BLOCK};
+use crate::modules::dac::soft_clip;
+use crate::modules::stereo_tap::{StereoTap, PORTS};
+use crate::{Module, SinkModule};
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod memory;
@@ -102,18 +102,12 @@ impl ModuleFactory for AudioFileSinkFactory {
 
 /// Records the audio it is sent, and optionally plays it on too.
 pub struct AudioFileSink {
-    inputs: StereoSinkInputs,
-    outputs: StereoSinkOutputs,
+    tap: StereoTap,
     shared: SharedHandle,
     soft_clip: bool,
-    monitor: bool,
-    /// Zero block returned by `sink_block` when monitoring is disabled.
-    silence: [f32; MAX_BLOCK],
     /// Whether this sink has told its backend it is recording, which it
     /// does once, on the first block it processes.
     activated: bool,
-    /// Non-finite samples replaced with silence since the sink was built.
-    non_finite_samples: u64,
 }
 
 /// How much of the audio a recording holds.
@@ -140,14 +134,10 @@ impl AudioFileSink {
         monitor: bool,
     ) -> (Self, AudioFileSinkHandle) {
         let sink = Self {
-            inputs: StereoSinkInputs::new(),
-            outputs: StereoSinkOutputs::new(),
+            tap: StereoTap::new(monitor),
             shared: shared.clone(),
             soft_clip,
-            monitor,
-            silence: [0.0; MAX_BLOCK],
             activated: false,
-            non_finite_samples: 0,
         };
         let handle = AudioFileSinkHandle { shared };
         (sink, handle)
@@ -155,7 +145,7 @@ impl AudioFileSink {
 
     /// The same sink, sending what it records on to the output if `monitor`.
     pub fn with_monitor(mut self, monitor: bool) -> Self {
-        self.monitor = monitor;
+        self.tap.monitor = monitor;
         self
     }
 
@@ -186,21 +176,16 @@ impl Module for AudioFileSink {
             self.shared.activate();
         }
         let stopping = self.shared.is_stopping();
-        let mut replaced = 0;
-        for i in 0..frames {
-            let mut left = finite_or_silence(self.inputs.audio_left(i), &mut replaced);
-            let mut right = finite_or_silence(self.inputs.audio_right(i), &mut replaced);
-            if self.soft_clip {
-                left = soft_clip(left);
-                right = soft_clip(right);
-            }
-            self.outputs.set(i, left, right);
-
+        self.tap.process(frames, |left, right| {
+            let (left, right) = match self.soft_clip {
+                true => (soft_clip(left), soft_clip(right)),
+                false => (left, right),
+            };
             if !stopping {
                 self.shared.push(left, right);
             }
-        }
-        self.non_finite_samples += replaced;
+            (left, right)
+        });
         true
     }
 
@@ -213,33 +198,29 @@ impl Module for AudioFileSink {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        self.inputs.block_mut(index)
+        self.tap.input_block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        self.outputs.block(index)
+        self.tap.output_block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.tap.set_input(port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.tap.get_output(port)
     }
 }
 
 impl SinkModule for AudioFileSink {
     fn sink_block(&self) -> (&[f32], &[f32]) {
-        if self.monitor {
-            (self.outputs.left_block(), self.outputs.right_block())
-        } else {
-            (&self.silence, &self.silence)
-        }
+        self.tap.sink_block()
     }
 
     fn non_finite_samples(&self) -> u64 {
-        self.non_finite_samples
+        self.tap.non_finite_samples
     }
 }
 
