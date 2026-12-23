@@ -51,7 +51,9 @@ pub struct OutputBins {
 /// One channel's bins, oldest first: `min[n]` and `max[n]` bound bin `n`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelBins {
+    /// The smallest sample in each bin.
     pub min: Vec<f32>,
+    /// The largest sample in each bin.
     pub max: Vec<f32>,
 }
 
@@ -66,6 +68,7 @@ impl OutputBins {
         self.channels.first().map_or(0, |channel| channel.min.len())
     }
 
+    /// Whether the read returned no bins.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

@@ -37,10 +37,9 @@ impl Warning {
     }
 }
 
-#[cfg(test)]
 impl Warning {
     /// A warning about the module being built.
-    fn new(message: String) -> Self {
+    pub(crate) fn new(message: String) -> Self {
         Self {
             modules: Vec::new(),
             refused: None,

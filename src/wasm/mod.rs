@@ -5,10 +5,9 @@ use wasm_bindgen::prelude::*;
 
 use crate::{ControlValue, RenderEngine};
 
-mod difference;
+mod documents;
 mod edits;
 mod health;
-mod inspection;
 mod notes;
 mod preview;
 mod reload;
@@ -17,7 +16,6 @@ mod revision;
 mod samples;
 mod tables;
 mod timed;
-mod timed_edits;
 mod views;
 
 #[wasm_bindgen(js_name = FugueEngine)]
@@ -87,18 +85,18 @@ impl WasmFugueEngine {
             bytes,
             self.inner.sample_rate(),
         )
-        .map_err(|err| JsValue::from_str(&err))
+        .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = loadInvention)]
     /// Loads invention JSON into the render engine.
     pub fn load_invention(&mut self, json: &str) -> Result<(), JsValue> {
-        self.inner.load_json(json).map_err(to_js_error)
+        self.inner.load_json(json).map_err(js_error)
     }
 
     /// Resets engine state without reloading the invention definition.
     pub fn reset(&mut self) -> Result<(), JsValue> {
-        self.inner.reset().map_err(to_js_error)
+        self.inner.reset().map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = setControlNumber)]
@@ -111,7 +109,7 @@ impl WasmFugueEngine {
     ) -> Result<(), JsValue> {
         self.inner
             .set_control(module_id, key, ControlValue::Number(value))
-            .map_err(to_js_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = setControlBool)]
@@ -119,7 +117,7 @@ impl WasmFugueEngine {
     pub fn set_control_bool(&self, module_id: &str, key: &str, value: bool) -> Result<(), JsValue> {
         self.inner
             .set_control(module_id, key, ControlValue::Bool(value))
-            .map_err(to_js_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = setControlString)]
@@ -132,7 +130,7 @@ impl WasmFugueEngine {
     ) -> Result<(), JsValue> {
         self.inner
             .set_control(module_id, key, ControlValue::String(value.to_string()))
-            .map_err(to_js_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = setControls)]
@@ -155,13 +153,7 @@ impl WasmFugueEngine {
     /// with the refused write's `index`, `module_id`, `key`, `reason` and
     /// `message`; nothing was written.
     pub fn set_controls(&self, writes_json: &str) -> Result<String, JsValue> {
-        let writes: Vec<crate::ControlWrite> =
-            serde_json::from_str(writes_json).map_err(|err| {
-                rpc_error_value(&crate::rpc::RpcError::new(
-                    crate::rpc::RpcErrorCode::InvalidRequest,
-                    format!("invalid control writes JSON: {err}; nothing was applied"),
-                ))
-            })?;
+        let writes: Vec<crate::ControlWrite> = parse(writes_json, "control writes")?;
         let controls = (self.inner.write_controls(&writes)).map_err(|err| rpc_error_value(&err))?;
         let reply = serde_json::json!({ "controls": controls });
         Ok(reply.to_string())
@@ -170,36 +162,33 @@ impl WasmFugueEngine {
     #[wasm_bindgen(js_name = status)]
     /// Returns runtime status as a JSON string.
     pub fn status(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.inner.status())
-            .map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&self.inner.status())
     }
 
     #[wasm_bindgen(js_name = listModules)]
     /// Returns the current module snapshot as a JSON string.
     pub fn list_modules(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.inner.list_modules())
-            .map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&self.inner.list_modules())
     }
 
     #[wasm_bindgen(js_name = listConnections)]
     /// Returns the current connection snapshot as a JSON string.
     pub fn list_connections(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.inner.list_connections())
-            .map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&self.inner.list_connections())
     }
 
     #[wasm_bindgen(js_name = listCodeModules)]
     /// Returns discovered `code` modules and their runtime config as JSON.
     pub fn list_code_modules(&self) -> Result<String, JsValue> {
-        let modules = self.inner.list_code_modules().map_err(to_graph_error)?;
-        serde_json::to_string(&modules).map_err(|err| JsValue::from_str(&err.to_string()))
+        let modules = self.inner.list_code_modules().map_err(js_error)?;
+        to_json(&modules)
     }
 
     #[wasm_bindgen(js_name = getCodeModuleConfig)]
     /// Returns one `code` module's runtime config as JSON.
     pub fn get_code_module_config(&self, id: &str) -> Result<String, JsValue> {
-        let module = self.inner.get_code_module(id).map_err(to_graph_error)?;
-        serde_json::to_string(&module).map_err(|err| JsValue::from_str(&err.to_string()))
+        let module = self.inner.get_code_module(id).map_err(js_error)?;
+        to_json(&module)
     }
 
     #[wasm_bindgen(js_name = addModule)]
@@ -213,13 +202,13 @@ impl WasmFugueEngine {
         let config = parse_config_json(config_json)?;
         self.inner
             .add_module(id, module_type, &config)
-            .map_err(to_graph_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = removeModule)]
     /// Removes a module from the loaded graph.
     pub fn remove_module(&self, id: &str) -> Result<(), JsValue> {
-        self.inner.remove_module(id).map_err(to_graph_error)
+        self.inner.remove_module(id).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = applyEdits)]
@@ -251,9 +240,9 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEditsReport`]: crate::RenderEditsReport
     pub fn apply_edits(&self, edits_json: &str) -> Result<String, JsValue> {
-        let edits = edits::parse_edits(edits_json)?;
+        let edits = parse::<Vec<crate::rpc::StructuralEdit>>(edits_json, "edits")?;
         let report = (self.inner.apply_edits(&edits)).map_err(|err| rpc_error_value(&err))?;
-        serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&report)
     }
 
     #[wasm_bindgen(js_name = setCodeModuleStatus)]
@@ -261,7 +250,7 @@ impl WasmFugueEngine {
     pub fn set_code_module_status(&self, id: &str, status: &str) -> Result<(), JsValue> {
         self.inner
             .set_code_module_status(id, status)
-            .map_err(to_graph_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = setCodeModuleError)]
@@ -269,7 +258,7 @@ impl WasmFugueEngine {
     pub fn set_code_module_error(&self, id: &str, error: &str) -> Result<(), JsValue> {
         self.inner
             .set_code_module_error(id, error)
-            .map_err(to_graph_error)
+            .map_err(js_error)
     }
 
     /// Connects two module ports.
@@ -282,7 +271,7 @@ impl WasmFugueEngine {
     ) -> Result<(), JsValue> {
         self.inner
             .connect(from, from_port, to, to_port)
-            .map_err(to_graph_error)
+            .map_err(js_error)
     }
 
     /// Disconnects two module ports.
@@ -295,7 +284,7 @@ impl WasmFugueEngine {
     ) -> Result<(), JsValue> {
         self.inner
             .disconnect(from, from_port, to, to_port)
-            .map_err(to_graph_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = listControls)]
@@ -304,22 +293,19 @@ impl WasmFugueEngine {
         let controls = self
             .inner
             .list_controls(module_id.as_deref())
-            .map_err(to_graph_error)?;
+            .map_err(js_error)?;
         let payload: Vec<_> = controls
             .into_iter()
             .map(|(module_id, controls)| serde_json::json!({ "module_id": module_id, "controls": controls }))
             .collect();
-        serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&payload)
     }
 
     #[wasm_bindgen(js_name = getControl)]
     /// Returns a control value encoded as JSON.
     pub fn get_control_json(&self, module_id: &str, key: &str) -> Result<String, JsValue> {
-        let value = self
-            .inner
-            .get_control(module_id, key)
-            .map_err(to_js_error)?;
-        serde_json::to_string(&value).map_err(|err| JsValue::from_str(&err.to_string()))
+        let value = self.inner.get_control(module_id, key).map_err(js_error)?;
+        to_json(&value)
     }
 
     #[wasm_bindgen(js_name = renderInterleaved)]
@@ -331,7 +317,7 @@ impl WasmFugueEngine {
         let mut output = vec![0.0f32; samples];
         self.inner
             .render_interleaved(&mut output)
-            .map_err(to_js_error)?;
+            .map_err(js_error)?;
         Ok(output)
     }
 
@@ -350,7 +336,7 @@ impl WasmFugueEngine {
             .inner
             .take_levels()
             .ok_or_else(|| JsValue::from_str("no invention loaded"))?;
-        serde_json::to_string(&levels).map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&levels)
     }
 
     #[wasm_bindgen(js_name = finishAudioFileSink)]
@@ -359,8 +345,8 @@ impl WasmFugueEngine {
         let stats = self
             .inner
             .finish_audio_file_sink(module_id)
-            .map_err(to_js_error)?;
-        serde_json::to_string(&stats).map_err(|err| JsValue::from_str(&err.to_string()))
+            .map_err(js_error)?;
+        to_json(&stats)
     }
 
     #[wasm_bindgen(js_name = getAudioFileSinkWav)]
@@ -368,7 +354,7 @@ impl WasmFugueEngine {
     pub fn audio_file_sink_wav(&self, module_id: &str) -> Result<Vec<u8>, JsValue> {
         self.inner
             .audio_file_sink_wav_bytes(module_id)
-            .map_err(to_js_error)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = renderInterleavedInto)]
@@ -388,7 +374,7 @@ impl WasmFugueEngine {
         let frames = self
             .inner
             .render_interleaved(&mut self.render_buffer)
-            .map_err(to_js_error)?;
+            .map_err(js_error)?;
         output.copy_from(&self.render_buffer);
         Ok(frames)
     }
@@ -410,12 +396,24 @@ impl WasmFugueEngine {
     }
 }
 
-fn to_js_error(error: Box<dyn std::error::Error>) -> JsValue {
+fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
 
-fn to_graph_error(error: crate::GraphCommandError) -> JsValue {
-    JsValue::from_str(&error.to_string())
+fn to_json(value: &impl serde::Serialize) -> Result<String, JsValue> {
+    serde_json::to_string(value).map_err(js_error)
+}
+
+/// The daemon's `invalid_request` error.
+fn invalid(message: String) -> JsValue {
+    let code = crate::rpc::RpcErrorCode::InvalidRequest;
+    rpc_error_value(&crate::rpc::RpcError::new(code, message))
+}
+
+/// `json`, the argument `what`, read, or the daemon's `invalid_request`.
+fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, JsValue> {
+    serde_json::from_str(json)
+        .map_err(|err| invalid(format!("invalid {what} JSON: {err}; nothing was applied")))
 }
 
 /// `error` as JSON text a host can parse, or its message should it not
@@ -428,6 +426,6 @@ fn parse_config_json(config_json: Option<String>) -> Result<serde_json::Value, J
     match config_json {
         None => Ok(serde_json::Value::Null),
         Some(config_json) => serde_json::from_str(&config_json)
-            .map_err(|err| JsValue::from_str(&format!("invalid config JSON: {}", err))),
+            .map_err(|err| js_error(format!("invalid config JSON: {err}"))),
     }
 }

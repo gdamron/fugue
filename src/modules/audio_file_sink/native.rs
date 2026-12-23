@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::{AudioFileSink, AudioFileSinkHandle, MONITOR, SOFT_CLIP, TYPE_ID};
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::stereo_frame_ring::StereoFrameRing;
 
 mod file;
@@ -23,6 +23,7 @@ mod tests;
 use file::Destination;
 pub use file::OutputFormat;
 
+pub(super) const PATH: ConfigKey = ConfigKey::text("path");
 const DEFAULT_BUFFER_FRAMES: usize = 65_536;
 pub(super) const BUFFER_FRAMES: ConfigKey = ConfigKey::int::<usize>("buffer_frames");
 const NO_BUFFER: &str = "audio_file_sink buffer_frames must be greater than zero";
@@ -42,8 +43,7 @@ impl<'a> FileSinkConfig<'a> {
     pub(super) fn read(config: &'a serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let path = reader
-            .get("path")
-            .and_then(|value| value.as_str())
+            .text(&PATH)?
             .ok_or("audio_file_sink requires config.path")?;
         let buffer_frames = reader
             .int::<usize>(&BUFFER_FRAMES)?
@@ -54,8 +54,8 @@ impl<'a> FileSinkConfig<'a> {
         Ok(Self {
             path,
             buffer_frames,
-            soft_clip: reader.boolean(&SOFT_CLIP)?.unwrap_or(true),
-            monitor: reader.boolean(&MONITOR)?.unwrap_or(false),
+            soft_clip: or_warn(reader.boolean(&SOFT_CLIP)).unwrap_or(true),
+            monitor: or_warn(reader.boolean(&MONITOR)).unwrap_or(false),
         })
     }
 }

@@ -1,3 +1,17 @@
+//! Fugue is a music creation tool: an [`Invention`] document describes a
+//! piece as modules and the connections between them, and this library plays
+//! it, changes it while it plays, and renders it offline.
+//!
+//! [`InventionBuilder`] builds a document into a runtime that plays through
+//! an audio device; [`RenderEngine`] renders one block by block for a host
+//! that owns the audio thread. [`RuntimeController`] is the control thread's
+//! way into a playing piece.
+//!
+//! Module types come from the factories a [`ModuleRegistry`] holds: the
+//! built-in ones in [`modules`], a document's own developments, those of
+//! installed packages ([`pkg`]) and, with the `plugins` feature, WebAssembly
+//! components. A new built-in is a [`Module`] and its [`ModuleFactory`].
+
 pub mod agents;
 #[cfg(test)]
 mod alloc_counter;

@@ -1,21 +1,25 @@
 //! DAC module for audio output.
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::dac::inputs;
 use crate::modules::dac::output_stage::{finite_or_silence, soft_clip};
 use crate::modules::dac::outputs;
 use crate::{Module, SinkModule};
+
+const TYPE_ID: &str = "dac";
+const SOFT_CLIP: ConfigKey = ConfigKey::boolean("soft_clip");
 
 /// Factory for constructing DacModule instances from configuration.
 pub struct DacFactory;
 
 impl ModuleFactory for DacFactory {
     fn type_id(&self) -> &'static str {
-        "dac"
+        TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        const { &[crate::module_config::ConfigKey::boolean("soft_clip")] }
+    fn config_keys(&self) -> &'static [ConfigKey] {
+        &[SOFT_CLIP]
     }
 
     fn build(
@@ -25,8 +29,7 @@ impl ModuleFactory for DacFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let mut dac = DacModule::new();
 
-        // Optional: disable soft clipping (default is enabled)
-        if let Some(soft_clip) = config.get("soft_clip").and_then(|v| v.as_bool()) {
+        if let Some(soft_clip) = or_warn(ConfigReader::new(TYPE_ID, config).boolean(&SOFT_CLIP)) {
             dac.soft_clip = soft_clip;
         }
 

@@ -26,10 +26,9 @@
 //! Reads come from the cells, which hold what each control was last set
 //! to: applied, never pending. A payload control is the exception: no cell
 //! holds it, so reads report the last write the surface accepted (built,
-//! staged, submitted or applied offline), held here, as the old
-//! setters did: a live write refused after it was submitted (its module
-//! replaced meanwhile, the pending store full at an install) still reads
-//! back until the next write.
+//! staged, submitted or applied offline), held here: a live write refused
+//! after it was submitted (its module replaced meanwhile, the pending store
+//! full at an install) still reads back until the next write.
 //!
 //! # Locks
 //!

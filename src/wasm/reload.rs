@@ -6,10 +6,11 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::timed_edits::{parse as parse_when, whole_ms};
-use super::WasmFugueEngine;
+use super::edits::json;
+use super::timed::whole_ms;
+use super::{parse, to_json, WasmFugueEngine};
 use crate::rpc::{EditWhen, RpcError};
-use crate::{Invention, ReloadChange, ReloadError, ReloadReport};
+use crate::{Invention, ReloadChange, ReloadError};
 
 #[wasm_bindgen(js_class = FugueEngine)]
 impl WasmFugueEngine {
@@ -31,7 +32,7 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::reload`]: crate::RenderEngine::reload
     pub fn reload_invention(&mut self, json: &str) -> Result<String, JsValue> {
-        let invention = parse(json)?;
+        let invention = parse_invention(json)?;
         let reloaded = self.inner.reload(invention).map_err(refusal)?;
         let body = serde_json::json!({ "report": reloaded.report, "change": reloaded.change });
         Ok(body.to_string())
@@ -56,9 +57,8 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::apply_reload`]: crate::RenderEngine::apply_reload
     pub fn apply_reload(&mut self, change_json: &str) -> Result<String, JsValue> {
-        let change: ReloadChange = serde_json::from_str(change_json)
-            .map_err(|err| refusal(ReloadError::Invalid(format!("invalid change JSON: {err}"))))?;
-        report(self.inner.apply_reload(change))
+        let change = parse_change(change_json)?;
+        json(&self.inner.apply_reload(change).map_err(refusal)?)
     }
 
     #[wasm_bindgen(js_name = planReload)]
@@ -72,8 +72,11 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::plan_reload`]: crate::RenderEngine::plan_reload
     pub fn plan_reload(&self, json: &str) -> Result<String, JsValue> {
-        let change = self.inner.plan_reload(parse(json)?).map_err(refusal)?;
-        serde_json::to_string(&change).map_err(|err| JsValue::from_str(&err.to_string()))
+        let change = self
+            .inner
+            .plan_reload(parse_invention(json)?)
+            .map_err(refusal)?;
+        to_json(&change)
     }
 
     #[wasm_bindgen(js_name = applyReloadAt)]
@@ -97,26 +100,24 @@ impl WasmFugueEngine {
         when_json: &str,
         ttl_ms: Option<f64>,
     ) -> Result<String, JsValue> {
-        let change: ReloadChange = serde_json::from_str(change_json)
-            .map_err(|err| refusal(ReloadError::Invalid(format!("invalid change JSON: {err}"))))?;
-        let when: EditWhen = parse_when(when_json, "when")?;
+        let change = parse_change(change_json)?;
+        let when: EditWhen = parse(when_json, "when")?;
         let ttl_ms = ttl_ms.map(whole_ms).transpose()?;
         let status = self
             .inner
             .apply_reload_at(change, &when, ttl_ms)
             .map_err(refusal)?;
-        serde_json::to_string(&status).map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&status)
     }
 }
 
-fn parse(json: &str) -> Result<Invention, JsValue> {
+fn parse_invention(json: &str) -> Result<Invention, JsValue> {
     serde_json::from_str(json).map_err(|err| refusal(ReloadError::Invalid(err.to_string())))
 }
 
-fn report(reloaded: Result<ReloadReport, ReloadError>) -> Result<String, JsValue> {
-    let report = reloaded.map_err(refusal)?;
-    let value = serde_json::to_value(&report).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    Ok(value.to_string())
+fn parse_change(json: &str) -> Result<ReloadChange, JsValue> {
+    serde_json::from_str(json)
+        .map_err(|err| refusal(ReloadError::Invalid(format!("invalid change JSON: {err}"))))
 }
 
 /// A reload's refusal as the JSON text a binding throws.

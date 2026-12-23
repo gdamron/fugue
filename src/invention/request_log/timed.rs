@@ -24,11 +24,20 @@ use crate::invention::publish::BuiltModule;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LoggedWhen {
     /// On this sample.
-    AtSample { sample: u64 },
+    AtSample {
+        /// The sample.
+        sample: u64,
+    },
     /// This many samples after it was queued.
-    AfterSamples { samples: u64 },
+    AfterSamples {
+        /// How many.
+        samples: u64,
+    },
     /// On a clock's beat.
-    Beat { beat: LoggedBeat },
+    Beat {
+        /// The clock and its beat.
+        beat: LoggedBeat,
+    },
     /// Once a condition was met.
     Condition,
 }
@@ -38,24 +47,31 @@ pub enum LoggedWhen {
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LoggedEditOutcome {
-    /// It landed on `sample`, after every request applied at or before it;
-    /// `due` is the sample it was due at, when it landed late.
+    /// It landed, after every request applied at or before its sample.
     Landed {
+        /// The sample it landed on.
         sample: u64,
+        /// The sample it was due at, when it landed late.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         due: Option<u64>,
     },
-    /// It never applied: `reason` says why (the audio thread's refusal, in
-    /// snake case, such as `target_gone` or `expired`).
-    Refused { reason: String },
+    /// It never applied.
+    Refused {
+        /// The audio thread's refusal in snake case, such as `target_gone`
+        /// or `expired`.
+        reason: String,
+    },
 }
 
 /// A module a timed edit built.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct LoggedModule {
+    /// The module's id.
     pub id: String,
+    /// Its type.
     pub module_type: String,
+    /// The config it was built from.
     pub config: serde_json::Value,
     /// The control writes made through its setters once built, in order,
     /// before it was installed (an edit batch's to a module it builds).
@@ -67,7 +83,9 @@ pub struct LoggedModule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct LoggedSetting {
+    /// The control written.
     pub key: String,
+    /// What it was set to.
     pub value: crate::ControlValue,
 }
 
@@ -75,9 +93,13 @@ pub struct LoggedSetting {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct LoggedConnection {
+    /// The module it leaves.
     pub from: String,
+    /// The output it leaves by.
     pub from_port: String,
+    /// The module it enters.
     pub to: String,
+    /// The input it enters by.
     pub to_port: String,
 }
 
@@ -85,7 +107,9 @@ pub struct LoggedConnection {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct LoggedEdit {
+    /// When it was timed for.
     pub when: LoggedWhen,
+    /// Whether it landed.
     pub outcome: LoggedEditOutcome,
     /// The modules it removed.
     #[serde(default)]

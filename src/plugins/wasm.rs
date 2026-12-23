@@ -23,7 +23,9 @@ mod world;
 pub use cache::CACHE_DIR_ENV;
 pub use failure::WasmModuleHandle;
 
-/// Registry factory for manifest-backed Wasm modules.
+/// Builds `wasm_module` modules, each from the module package whose manifest
+/// its `manifest` config key names, with a [`WasmModuleHandle`] as its
+/// `handle`.
 pub struct WasmModuleFactory;
 
 impl ModuleFactory for WasmModuleFactory {
@@ -150,9 +152,9 @@ pub struct WasmModule {
     output_names: Vec<&'static str>,
     input_blocks: Vec<[f32; MAX_BLOCK]>,
     input_connected: Vec<bool>,
-    /// Latched after a guest trap; a trapped store fails every subsequent
-    /// call, so we stop calling into it instead of paying full call cost
-    /// per block.
+    /// Latched after a guest trap or error. A trapped store fails every later
+    /// call, at full cost, so the module is muted and ignores what it is
+    /// sent; an error would allocate its message on the audio thread.
     failed: bool,
     /// Where a failure is signalled for control threads to read.
     failure: FailureSignal,
@@ -166,7 +168,7 @@ impl WasmModule {
         manifest: &PackageManifest,
     ) -> Result<Self, Box<dyn Error>> {
         let engine = component_engine()?;
-        let component = cache::component(&engine, wasm_path, &cache::dir()?)?;
+        let component = cache::component(&engine, wasm_path, cache::dir())?;
         let guest = world::check_world(&engine, &component)?;
         let export = |name: &str| {
             component
@@ -338,6 +340,9 @@ impl Module for WasmModule {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
+        if self.failed {
+            return Ok(());
+        }
         let (result,) = self
             .set_input
             .call(&mut self.store, (port, value))
@@ -358,6 +363,9 @@ impl Module for WasmModule {
         if let Some(slot) = self.input_connected.get_mut(index) {
             *slot = connected;
         }
+        if self.failed {
+            return;
+        }
         if let Some(func) = &self.set_input_connected {
             let _ = func.call(&mut self.store, (index as u32, connected));
         }
@@ -370,6 +378,9 @@ impl Module for WasmModule {
     }
 
     fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
+        if self.failed {
+            return Ok(());
+        }
         let (result,) = self
             .set_control
             .call(&mut self.store, (key, value))

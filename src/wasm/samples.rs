@@ -13,7 +13,7 @@ use js_sys::{Float32Array, Int16Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::WasmFugueEngine;
+use super::{to_json, WasmFugueEngine};
 use crate::modules::sample_loading::in_pieces::{self, Description, Piece};
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -34,7 +34,7 @@ impl WasmFugueEngine {
         path: &str,
     ) -> Result<String, JsValue> {
         let description = in_pieces::describe(package, version, path)?;
-        serde_json::to_string(&description).map_err(|err| JsValue::from_str(&err.to_string()))
+        to_json(&description)
     }
 
     #[wasm_bindgen(

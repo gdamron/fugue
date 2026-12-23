@@ -52,6 +52,28 @@ fn a_boolean_key_reads_true_and_false_and_refuses_anything_else() {
 }
 
 #[test]
+fn a_text_key_reads_text_and_refuses_anything_else() {
+    const STEAL: ConfigKey = ConfigKey::text("steal");
+    let read = |config: Value| {
+        let read = ConfigReader::new("divisi", &config).text(&STEAL);
+        read.map(|text| text.map(str::to_string))
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(read(json!({})), Ok(None));
+    assert_eq!(read(json!({ "steal": null })), Ok(None));
+    assert_eq!(
+        read(json!({ "steal": "oldest" })),
+        Ok(Some("oldest".into()))
+    );
+    for value in [json!(1), json!(true), json!(["oldest"]), json!({})] {
+        assert_eq!(
+            read(json!({ "steal": value.clone() })),
+            Err(format!("divisi config 'steal' expects text, got {value}"))
+        );
+    }
+}
+
+#[test]
 fn an_integer_key_reads_integers_and_whole_floats() {
     assert_eq!(int_u8(json!({ "root_note": 72 })), Ok(Some(72)));
     assert_eq!(int_u8(json!({ "root_note": 72.0 })), Ok(Some(72)));

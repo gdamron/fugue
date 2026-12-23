@@ -5,12 +5,13 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Once;
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::Component;
 use wasmtime::Engine;
 
-const CACHE_VERSION: &str = "v1";
+const CACHE_VERSION: &str = "v2";
 
 /// Names the directory that holds compiled components, in place of
 /// `~/.fugue/cache/wasm`. It holds native code that runs as it loads, so only
@@ -33,28 +34,41 @@ pub(super) fn dir() -> Result<PathBuf, Box<dyn Error>> {
     Ok(super::fixture::target_dir().join("cache"))
 }
 
-/// The component at `wasm_path`, from `dir` if it was compiled before.
+/// The component at `wasm_path`, from the cache in `dir` if these bytes were
+/// compiled before. A cache that cannot be written is reported once, and
+/// every load then compiles.
 pub(super) fn component(
     engine: &Engine,
     wasm_path: &Path,
-    dir: &Path,
+    dir: Result<PathBuf, Box<dyn Error>>,
 ) -> Result<Component, Box<dyn Error>> {
     let bytes = fs::read(wasm_path)?;
-    let cached = dir.join(file_name(engine, wasm_path, &bytes));
-    if cached.exists() {
+    let cached = dir.map(|dir| dir.join(file_name(engine, &bytes)));
+    if let Some(cached) = cached.as_ref().ok().filter(|cached| cached.exists()) {
         // SAFETY: the file must be a component wasmtime serialized, unaltered.
         // Only `write_whole` below writes files of this name, renaming each
         // into place complete, and the directory is the user's own.
-        let component = unsafe { Component::deserialize_file(engine, &cached) };
+        let component = unsafe { Component::deserialize_file(engine, cached) };
         // One wasmtime itself refuses is compiled again.
         if let Ok(component) = component {
             return Ok(component);
         }
     }
     let component = Component::new(engine, &bytes)?;
-    fs::create_dir_all(dir)?;
-    write_whole(&cached, &component.serialize()?)?;
+    if let Err(error) = cached.and_then(|cached| store(&component, &cached)) {
+        static REPORT: Once = Once::new();
+        REPORT.call_once(|| eprintln!("compiled wasm modules are not being cached: {error}"));
+    }
     Ok(component)
+}
+
+fn store(component: &Component, cached: &Path) -> Result<(), Box<dyn Error>> {
+    let cannot_write = |error| format!("cannot write '{}': {error}", cached.display());
+    if let Some(dir) = cached.parent() {
+        fs::create_dir_all(dir).map_err(cannot_write)?;
+    }
+    write_whole(cached, &component.serialize()?).map_err(cannot_write)?;
+    Ok(())
 }
 
 /// Writes `path` in one step, so no reader sees part of it.
@@ -69,15 +83,14 @@ pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// Names the compiled form of `wasm` by its path, its bytes, and what the
-/// engine compiles for (wasmtime's version, its settings, the target).
-fn file_name(engine: &Engine, wasm_path: &Path, wasm: &[u8]) -> String {
+/// Names the compiled form of `wasm` by its bytes and what the engine compiles
+/// for (wasmtime's version, its settings, the target).
+fn file_name(engine: &Engine, wasm: &[u8]) -> String {
     let mut compatibility = DefaultHasher::new();
     (engine.precompile_compatibility_hash()).hash(&mut compatibility);
     let mut hasher = Sha256::new();
     hasher.update(CACHE_VERSION.as_bytes());
     hasher.update(compatibility.finish().to_le_bytes());
-    hasher.update(wasm_path.to_string_lossy().as_bytes());
     hasher.update(wasm);
     format!("{}.cwasm", crate::hex::lower_hex(&hasher.finalize()))
 }
@@ -100,13 +113,17 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (wasm, dir) = (temp.path().join("guest.wasm"), temp.path().join("cache"));
         fs::write(&wasm, "(component)").unwrap();
-        component(&engine, &wasm, &dir).unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
         let first = only_file(&dir);
-        component(&engine, &wasm, &dir).unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
         assert_eq!(only_file(&dir), first);
+        let copy = temp.path().join("copy.wasm");
+        fs::copy(&wasm, &copy).unwrap();
+        component(&engine, &copy, Ok(dir.clone())).unwrap();
+        assert_eq!(only_file(&dir), first, "named by its bytes, not its path");
 
         fs::write(&wasm, "(component (component))").unwrap();
-        component(&engine, &wasm, &dir).unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     }
 
@@ -116,11 +133,23 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (wasm, dir) = (temp.path().join("guest.wasm"), temp.path().join("cache"));
         fs::write(&wasm, "(component)").unwrap();
-        component(&engine, &wasm, &dir).unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
         let cached = only_file(&dir);
         let compiled = fs::read(&cached).unwrap();
         fs::write(&cached, "junk").unwrap();
-        component(&engine, &wasm, &dir).unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
         assert!(fs::read(only_file(&dir)).unwrap() == compiled);
+    }
+
+    #[test]
+    fn a_component_loads_without_a_cache_it_can_write() {
+        let engine = super::super::component_engine().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let (wasm, dir) = (temp.path().join("guest.wasm"), temp.path().join("cache"));
+        fs::write(&wasm, "(component)").unwrap();
+        fs::write(&dir, "a file").unwrap();
+        component(&engine, &wasm, Ok(dir.clone())).unwrap();
+        assert_eq!(fs::read(&dir).unwrap(), b"a file");
+        component(&engine, &wasm, Err("HOME is not set".into())).unwrap();
     }
 }

@@ -75,6 +75,27 @@ fn signalling_a_failure_makes_no_host_allocation_and_takes_no_lock() {
     );
 }
 
+#[test]
+fn a_failed_guest_is_never_called_again() {
+    let path = fixture::component_path();
+    let (mut module, _) =
+        load_component_parts(&path, 48_000, "{}", &fixture::manifest()).expect("load");
+    module.run_out_of_fuel();
+    assert!(!module.process(64));
+
+    // A call into a trapped store would return an error, allocating it.
+    let (results, allocs, frees) = allocator_events(|| {
+        let _audio = AudioThreadScope::enter();
+        module.set_input_connected(0, true);
+        (
+            module.set_input("frequency", 220.0),
+            module.set_control("frequency", 220.0),
+        )
+    });
+    assert_eq!(results, (Ok(()), Ok(())));
+    assert_eq!((allocs, frees), (0, 0));
+}
+
 /// A loaded fixture guest whose next call traps, with the handle that
 /// reads its failure.
 pub(crate) fn failing_guest(path: &std::path::Path) -> (GraphModule, WasmModuleHandle) {

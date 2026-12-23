@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::memory::MemoryRecording;
 use super::{AudioFileSink, AudioFileSinkHandle, MONITOR, SOFT_CLIP, TYPE_ID};
-use crate::module_config::{ConfigKey, ConfigReader};
+use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 
 pub(super) const MAX_FRAMES: ConfigKey = ConfigKey::int::<usize>("max_frames");
 pub(super) const MAX_DURATION: ConfigKey = ConfigKey::float("max_duration");
@@ -32,8 +32,8 @@ impl MemorySinkConfig {
         let reader = ConfigReader::new(TYPE_ID, config);
         Ok(Self {
             max_frames: max_frames(&reader, sample_rate)?,
-            soft_clip: reader.boolean(&SOFT_CLIP)?.unwrap_or(true),
-            monitor: reader.boolean(&MONITOR)?.unwrap_or(false),
+            soft_clip: or_warn(reader.boolean(&SOFT_CLIP)).unwrap_or(true),
+            monitor: or_warn(reader.boolean(&MONITOR)).unwrap_or(false),
         })
     }
 }

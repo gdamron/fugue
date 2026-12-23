@@ -61,14 +61,7 @@ impl ModuleFactory for AudioFileSinkFactory {
 
     fn config_keys(&self) -> &'static [ConfigKey] {
         #[cfg(not(target_arch = "wasm32"))]
-        return const {
-            &[
-                native::BUFFER_FRAMES,
-                ConfigKey::text("path"),
-                SOFT_CLIP,
-                MONITOR,
-            ]
-        };
+        return const { &[native::BUFFER_FRAMES, native::PATH, SOFT_CLIP, MONITOR] };
         #[cfg(target_arch = "wasm32")]
         return const { &[wasm::MAX_FRAMES, wasm::MAX_DURATION, SOFT_CLIP, MONITOR] };
     }
@@ -346,22 +339,5 @@ mod tests {
         assert!(factory.is_sink());
         assert_eq!(factory.input_ports(), Some(&PORTS[..]));
         assert_eq!(factory.output_ports(), Some(&PORTS[..]));
-    }
-
-    #[test]
-    fn a_switch_that_is_not_a_boolean_is_refused() {
-        for key in ["soft_clip", "monitor"] {
-            let mut config = serde_json::json!({ "path": "take.wav", "max_frames": 1 });
-            config[key] = "off".into();
-            let inspected = AudioFileSinkFactory.build_for_inspection(48_000, &config);
-            let built = AudioFileSinkFactory.build(48_000, &config);
-            for refused in [inspected, built] {
-                let error = refused.err().expect("text is no switch").to_string();
-                assert!(
-                    error.contains(&format!("'{key}' expects true or false")),
-                    "{error}"
-                );
-            }
-        }
     }
 }

@@ -4,8 +4,8 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::{rpc_error_value, WasmFugueEngine};
-use crate::rpc::{RpcError, RpcErrorCode, StructuralEdit};
+use super::{invalid, js_error, parse, rpc_error_value, WasmFugueEngine};
+use crate::rpc::StructuralEdit;
 use crate::Invention;
 
 #[wasm_bindgen(js_class = FugueEngine)]
@@ -23,7 +23,7 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::apply_edits_planned`]: crate::RenderEngine::apply_edits_planned
     pub fn apply_edits_planned(&self, edits_json: &str) -> Result<String, JsValue> {
-        let edits = parse_edits(edits_json)?;
+        let edits: Vec<StructuralEdit> = parse(edits_json, "edits")?;
         let report =
             (self.inner.apply_edits_planned(&edits)).map_err(|err| rpc_error_value(&err))?;
         json(&report)
@@ -40,7 +40,8 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::edited_document`]: crate::RenderEngine::edited_document
     pub fn edit_document(&self, document_json: &str, edits_json: &str) -> Result<String, JsValue> {
-        let (document, edits) = (parse_document(document_json)?, parse_edits(edits_json)?);
+        let document = parse_document(document_json)?;
+        let edits: Vec<StructuralEdit> = parse(edits_json, "edits")?;
         let edited =
             (self.inner.edited_document(&document, &edits)).map_err(|err| rpc_error_value(&err))?;
         json(&edited)
@@ -64,7 +65,8 @@ impl WasmFugueEngine {
     ///
     /// [`RenderEngine::edited_unbuilt`]: crate::RenderEngine::edited_unbuilt
     pub fn edited_unbuilt(&self, document_json: &str, edits_json: &str) -> Result<String, JsValue> {
-        let (document, edits) = (parse_document(document_json)?, parse_edits(edits_json)?);
+        let document = parse_document(document_json)?;
+        let edits: Vec<StructuralEdit> = parse(edits_json, "edits")?;
         let edited =
             (self.inner.edited_unbuilt(&document, &edits)).map_err(|err| rpc_error_value(&err))?;
         json(&edited)
@@ -79,18 +81,9 @@ fn parse_document(document_json: &str) -> Result<Invention, JsValue> {
     })
 }
 
-pub(super) fn parse_edits(edits_json: &str) -> Result<Vec<StructuralEdit>, JsValue> {
-    serde_json::from_str(edits_json)
-        .map_err(|err| invalid(format!("invalid edits JSON: {err}; nothing was applied")))
-}
-
-/// As the engine's other answers are made: through a `Value`, so an f32
-/// reads back as the f64 it holds, as the daemon gives it.
-fn json(value: &impl serde::Serialize) -> Result<String, JsValue> {
-    let value = serde_json::to_value(value).map_err(|err| JsValue::from_str(&err.to_string()))?;
+/// `value` as JSON text made through a `Value`, so an f32 reads back as the
+/// f64 it holds, as the daemon gives it.
+pub(super) fn json(value: &impl serde::Serialize) -> Result<String, JsValue> {
+    let value = serde_json::to_value(value).map_err(js_error)?;
     Ok(value.to_string())
-}
-
-fn invalid(message: String) -> JsValue {
-    rpc_error_value(&RpcError::new(RpcErrorCode::InvalidRequest, message))
 }
