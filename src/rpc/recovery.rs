@@ -218,8 +218,24 @@ impl RpcCommand {
             // Fenced to the session it names, so a replacement refuses it.
             | Self::FlushSession { .. } => ReplayPolicy::Resend,
             // Performance writes (see the module docs), installs, and shutdown,
-            // which could stop a replacement daemon.
-            _ => ReplayPolicy::Never,
+            // which could stop a replacement daemon. The authoring commands
+            // were answered above.
+            Self::SetControl { .. }
+            | Self::SetControls { .. }
+            | Self::InstallPackage(_)
+            | Self::Shutdown
+            | Self::LoadInvention { .. }
+            | Self::UnloadInvention
+            | Self::PauseInvention
+            | Self::ResumeInvention
+            | Self::AddModule { .. }
+            | Self::RemoveModule { .. }
+            | Self::Connect { .. }
+            | Self::Disconnect { .. }
+            | Self::SwapModule { .. }
+            | Self::ReloadInvention { .. }
+            | Self::ApplyEdits { .. }
+            | Self::LoadExample { .. } => ReplayPolicy::Never,
         }
     }
 }

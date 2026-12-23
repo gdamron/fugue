@@ -261,53 +261,38 @@ fn invalid_edit_error_carries_a_structured_detail() {
 }
 
 #[test]
-fn every_failure_reason_has_a_snake_case_wire_name() {
+fn every_failure_reason_and_op_has_its_wire_name() {
     use EditFailureReason::*;
-    let names: Vec<String> = [
-        InvalidName,
-        UnknownModule,
-        DuplicateModule,
-        UnknownModuleType,
-        InvalidConfig,
-        UnknownPort,
-        ConnectionExists,
-        ConnectionNotFound,
-        UnknownControl,
-        InvalidControlValue,
-    ]
-    .into_iter()
-    .map(|reason| {
-        serde_json::to_value(reason)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string()
-    })
-    .collect();
-    assert_eq!(
-        names,
-        [
-            "invalid_name",
-            "unknown_module",
-            "duplicate_module",
-            "unknown_module_type",
-            "invalid_config",
-            "unknown_port",
-            "connection_exists",
-            "connection_not_found",
-            "unknown_control",
-            "invalid_control_value",
-        ]
-    );
-    for op in [
-        EditOp::AddModule,
-        EditOp::RemoveModule,
-        EditOp::SwapModule,
-        EditOp::Connect,
-        EditOp::Disconnect,
-        EditOp::SetControl,
+    for (reason, name) in [
+        (InvalidName, "invalid_name"),
+        (UnknownModule, "unknown_module"),
+        (DuplicateModule, "duplicate_module"),
+        (UnknownModuleType, "unknown_module_type"),
+        (InvalidConfig, "invalid_config"),
+        (UnknownPort, "unknown_port"),
+        (ConnectionExists, "connection_exists"),
+        (ConnectionNotFound, "connection_not_found"),
+        (UnknownControl, "unknown_control"),
+        (InvalidControlValue, "invalid_control_value"),
+        (InvalidPosition, "invalid_position"),
+        (UnknownDevelopment, "unknown_development"),
+        (ReadOnlyDevelopment, "read_only_development"),
+        (DevelopmentNotWritten, "development_not_written"),
     ] {
-        assert_eq!(serde_json::to_value(op).unwrap(), json!(op.as_str()));
+        assert_eq!(serde_json::to_value(reason).unwrap(), json!(name));
+    }
+    for (op, name) in [
+        (EditOp::AddModule, "add_module"),
+        (EditOp::RemoveModule, "remove_module"),
+        (EditOp::SwapModule, "swap_module"),
+        (EditOp::Connect, "connect"),
+        (EditOp::Disconnect, "disconnect"),
+        (EditOp::SetControl, "set_control"),
+        (EditOp::MoveModules, "move_modules"),
+        (EditOp::NameModules, "name_modules"),
+    ] {
+        assert_eq!(op.as_str(), name);
+        assert_eq!(serde_json::to_value(op).unwrap(), json!(name));
     }
 }
 
