@@ -5,9 +5,10 @@
 //!
 //! # Dynamics
 //!
-//! The `velocity` output carries the velocity of the grace sounding, or else
-//! of the latest note struck: its step's `velocity`, or 1.0 when it has none.
-//! Held steps, rests and releases keep it. Patch it into a voice's level or
+//! The `velocity` output carries the velocity of the latest attack: a note's
+//! is its step's `velocity`, or 1.0 when it has none, and a grace's a share of
+//! it. It changes on the sample the gate rises; held steps, rests, releases
+//! and steps whose gate never opens keep it. Patch it into a voice's level or
 //! brightness (a VCA's `level`, say) to realize the score's dynamic marks.
 //!
 //! # Grace notes
@@ -131,7 +132,7 @@ pub const MAX_STEPS: usize = 1024;
 ///
 /// - `frequency` - Pitch in Hz (0.0 during a rest)
 /// - `gate` - High while a note sounds
-/// - `velocity` - Velocity of the grace sounding, or else of the latest note
+/// - `velocity` - Velocity of the latest attack, set as the gate rises
 /// - `step` - Current step, from 0
 /// - `cell` - Cell playing, from 0
 /// - `ended` - Latches to 1.0 when a one-shot bank has played through
@@ -385,3 +386,5 @@ mod request_tests;
 mod selection_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod velocity_tests;

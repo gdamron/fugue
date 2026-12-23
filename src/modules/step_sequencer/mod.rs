@@ -175,11 +175,6 @@ pub struct StepSequencer {
     /// clock edges are ignored until reset (or a switch back to loop mode).
     finished: bool,
     voice: StepVoice,
-    /// The `velocity` output: the latest attack's velocity, latched as the
-    /// gate rises.
-    velocity: f32,
-    /// The gate output was high on the previous sample.
-    gate_was_high: bool,
 
     // Edge detection state
     last_gate_in: f32,
@@ -210,8 +205,6 @@ impl StepSequencer {
             restart: false,
             finished: false,
             voice: StepVoice::new(sample_rate),
-            velocity: 1.0,
-            gate_was_high: false,
             last_gate_in: 0.0,
             last_reset_in: 0.0,
             inputs: InputPorts::new(&INPUTS),
@@ -298,7 +291,7 @@ impl StepSequencer {
             gate_length,
             bridges,
             next,
-            gate_was_high: self.gate_was_high,
+            counts_silenced_gate: true,
         });
     }
 
@@ -349,18 +342,12 @@ impl StepSequencer {
         }
 
         let sounding = self.voice.next_sample();
-        // Velocity moves only as an attack starts: the sample the gate
-        // rises, never under a sounding note or its release.
-        if sounding.gate && !self.gate_was_high {
-            self.velocity = sounding.velocity;
-        }
-        self.gate_was_high = sounding.gate;
         self.outputs.set(
             i,
             [
                 sounding.frequency,
                 f32::from(sounding.gate),
-                self.velocity,
+                sounding.velocity,
                 self.current_step as f32,
                 f32::from(self.finished),
             ],

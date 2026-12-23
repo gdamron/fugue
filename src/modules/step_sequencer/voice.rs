@@ -22,9 +22,9 @@ pub(crate) struct StepCue {
     pub bridges: bool,
     /// The step whose grace chain may sound at this step's tail, if any.
     pub next: Option<Step>,
-    /// The gate was high on the sample before this edge, whatever the voice
-    /// holds now (a reset on the edge itself has already silenced it).
-    pub gate_was_high: bool,
+    /// Whether a gate high on the sample before this edge counts as still
+    /// high, though a reset on the edge itself has silenced it.
+    pub counts_silenced_gate: bool,
 }
 
 /// What the voice sounds for one sample.
@@ -32,7 +32,8 @@ pub(crate) struct Sounding {
     /// In Hz, 0 with no note.
     pub frequency: f32,
     pub gate: bool,
-    /// Velocity of the grace sounding, or else of the latest note struck.
+    /// Velocity of the latest attack, a grace's or a note's. It changes only
+    /// as the gate rises, so a ringing tail never hears it move; 1 at first.
     pub velocity: f32,
 }
 
@@ -128,6 +129,9 @@ pub(crate) struct StepVoice {
     /// over-estimated, as before the second clock edge or in a sudden
     /// accelerando), and only a release edge retriggers an envelope.
     retrigger_dip: bool,
+    /// The gate sounded on the last sample.
+    gate_was_high: bool,
+    attack_velocity: f32,
 
     graces: GracePlayer,
     upcoming: Option<UpcomingChain>,
@@ -158,6 +162,8 @@ impl StepVoice {
             velocity: 1.0,
             gate: Gate::LOW,
             retrigger_dip: false,
+            gate_was_high: false,
+            attack_velocity: 1.0,
             graces: GracePlayer::idle(),
             upcoming: None,
             chain_started: false,
@@ -215,7 +221,9 @@ impl StepVoice {
     /// way, a grace chain still sounding included.
     pub fn start_step(&mut self, cue: StepCue) {
         let step = &cue.step;
-        let still_high = cue.gate_was_high || self.gate.is_high() || self.graces.is_active();
+        let still_high = (cue.counts_silenced_gate && self.gate_was_high)
+            || self.gate.is_high()
+            || self.graces.is_active();
         let chain_on_beat = !step.grace.is_empty() && (self.grace_on_beat || !self.chain_started);
         self.drop_graces();
 
@@ -308,10 +316,15 @@ impl StepVoice {
             None => (self.note, self.gate.is_high(), self.velocity),
         };
         let dip = std::mem::take(&mut self.retrigger_dip);
+        let gate = gate && !dip;
+        if gate && !self.gate_was_high {
+            self.attack_velocity = velocity;
+        }
+        self.gate_was_high = gate;
         Sounding {
             frequency: note.map_or(0.0, |note| self.frequency(note)),
-            gate: gate && !dip,
-            velocity,
+            gate,
+            velocity: self.attack_velocity,
         }
     }
 

@@ -414,6 +414,7 @@ fn test_cell_sequencer_velocity_follows_step_velocity() {
     soft.velocity = Some(0.25);
     let mut seq = CellSequencer::new(10)
         .with_step_count(4)
+        .with_gate_length(1.0)
         .with_cells(vec![vec![
             soft,
             Step::held(),

@@ -44,8 +44,7 @@ impl CellSequencer {
             gate_length,
             bridges: next.as_ref().is_some_and(|next| next.held),
             next,
-            // Only the note the voice holds counts here.
-            gate_was_high: false,
+            counts_silenced_gate: false,
         });
     }
 

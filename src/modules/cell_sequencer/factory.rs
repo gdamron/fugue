@@ -42,7 +42,7 @@ impl ModuleFactory for CellSequencerFactory {
             outputs: &[
                 ("frequency", "Pitch of the current note in Hz, for an oscillator's frequency; 0 during a rest"),
                 ("gate", "Gate held while a note sounds: for gate_length of its step, and on through held steps; low on a rest"),
-                ("velocity", "Velocity of the latest note, 0 to 1"),
+                ("velocity", "The latest note's velocity, 0 to 1, set as its gate rises"),
                 ("step", "The current step's number, from 0"),
                 ("cell", "The number of the cell playing, from 0"),
                 ("ended", "Gate that rises when a one_shot bank finishes and stays high until reset, a selection of another cell or a switch to loop"),
