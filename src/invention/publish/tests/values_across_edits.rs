@@ -9,6 +9,7 @@ use super::*;
 use crate::control_request::{
     BeatSpec, Condition, Edge, Outcome, Predicate, Request, RequestValue, RtValue, When,
 };
+use crate::invention::graph::MAX_INSTALLS_PER_BLOCK;
 use crate::test_support::dial::{DialFactory, DIAL, LEVEL};
 
 /// Blocks rendered after the edit: past the clock's next beat.
