@@ -17,7 +17,8 @@
 
 use super::conditions::{limit, WAITING_RESERVE};
 use super::hold::Standing;
-use super::pending::{expired, Outcome, Outcomes, Refusal};
+use super::outcome::{Outcome, Outcomes, Refusal};
+use super::pending::expired;
 use super::ramps::{Ramps, RAMP_CAPACITY};
 use super::request::{BeatSpec, ControlTarget, Request, RequestId, RequestValue, RtValue, When};
 use super::staged::Applying;
@@ -26,12 +27,15 @@ use super::timeline::Timeline;
 
 mod cursor;
 mod edges;
+mod goal;
 mod ramp;
 mod room;
 
 pub(crate) use cursor::{Cursors, StepClock, CURSOR_CAPACITY};
 pub(crate) use edges::{EdgeCursors, EdgeHost, Ports};
 pub(crate) use room::RampRoom;
+
+use goal::{missed_at, Goal, Watch};
 
 /// What watches need of the graph: its modules' timelines, and applying a
 /// request as a sample-timed one is applied.
@@ -93,150 +97,6 @@ pub(crate) trait BeatHost {
         value: RequestValue,
         outcomes: &mut Outcomes,
     ) -> Result<(), Outcome>;
-}
-
-/// The beat a watch waits for, in its clock's positions.
-#[derive(Clone, Copy)]
-enum Goal {
-    /// [`BeatSpec::After`], until the watch is first passed over.
-    After(f64),
-    /// [`Self::Count`] set at the start of the pass that first saw it,
-    /// before any request of that pass applied: not yet looked at.
-    Armed { position: f64, beats_before: u64 },
-    /// A position, as of when the clock had begun `beats_before` beats
-    /// before its latest reset (see [`Timeline::beats_before`]).
-    Count { position: f64, beats_before: u64 },
-    /// [`BeatSpec::Grid`], and the beat it waits for next as of
-    /// `beats_before`, once looked for.
-    Grid {
-        every: f64,
-        offset: f64,
-        repeat: bool,
-        next: Option<(f64, u64)>,
-    },
-    /// [`BeatSpec::Bar`], and the bar line it waits for as of
-    /// `beats_before` and the clock's [`Timeline::bar_lines_moved`], once
-    /// looked for.
-    Bar { next: Option<(f64, u64, u64)> },
-}
-
-struct Watch {
-    request: Request,
-    /// Its clock, in the order of its target's generation.
-    clock: usize,
-    goal: Goal,
-    /// The sample it last applied at, if it repeats (or lost that beat to
-    /// a higher rank).
-    applied: Option<u64>,
-    /// Whether a repeat has settled: at the first beat it applied on.
-    settled: bool,
-    /// The latest sample a repeat latched its clock on and lost the beat,
-    /// reported as it ends if it never applied.
-    latched: Option<u64>,
-}
-
-impl Watch {
-    /// The position it waits for, and whether it was set just now (so a
-    /// clock already past it has not missed it).
-    fn target(&mut self, timeline: &dyn Timeline, now: u64) -> (f64, bool) {
-        let begun = timeline.beats_before();
-        match self.goal {
-            Goal::After(beats) => {
-                let position = timeline.position().max(0.0) + beats;
-                self.goal = Goal::Count {
-                    position,
-                    beats_before: begun,
-                };
-                (position, true)
-            }
-            // Each reset since jumps the count to the next whole beat.
-            Goal::Count {
-                position,
-                beats_before,
-            } => (position - begun.saturating_sub(beats_before) as f64, false),
-            Goal::Armed {
-                position,
-                beats_before,
-            } => {
-                self.goal = Goal::Count {
-                    position,
-                    beats_before,
-                };
-                (position - begun.saturating_sub(beats_before) as f64, true)
-            }
-            Goal::Grid {
-                next: Some((next, beats_before)),
-                ..
-            } if beats_before == begun => (next, false),
-            // Set again after a reset, from the new beat 0.
-            Goal::Grid {
-                every,
-                offset,
-                repeat,
-                ..
-            } => {
-                let from = if self.applied == Some(now) {
-                    timeline.position_after(1)
-                } else {
-                    timeline.position()
-                };
-                let next = grid_after(from, every, offset);
-                self.goal = Goal::Grid {
-                    every,
-                    offset,
-                    repeat,
-                    next: Some((next, begun)),
-                };
-                (next, true)
-            }
-            Goal::Bar {
-                next: Some((next, beats_before, moved)),
-            } if beats_before == begun && moved == timeline.bar_lines_moved() => (next, false),
-            Goal::Bar { .. } => {
-                let from = timeline.position();
-                let next = timeline.next_bar_line(from).unwrap_or_else(|| {
-                    grid_after(from, f64::from(super::request::UNMETERED_BAR), 0.0)
-                });
-                self.goal = Goal::Bar {
-                    next: Some((next, begun, timeline.bar_lines_moved())),
-                };
-                (next, true)
-            }
-        }
-    }
-
-    fn repeats(&self) -> bool {
-        matches!(self.goal, Goal::Grid { repeat: true, .. })
-    }
-}
-
-/// The least `offset + m * every` past `from`.
-fn grid_after(from: f64, every: f64, offset: f64) -> f64 {
-    let offset = offset.rem_euclid(every);
-    let mut m = ((from - offset) / every).floor() + 1.0;
-    if offset + (m - 1.0) * every > from {
-        m -= 1.0;
-    }
-    if offset + m * every <= from {
-        m += 1.0;
-    }
-    offset + m * every
-}
-
-/// The sample a clock now past `target` reached it at, estimated at its
-/// current tempo: before `now`, unless a reset at `now` passed it (the
-/// clock has not started since), which is on time.
-fn missed_at(timeline: &dyn Timeline, target: f64, now: u64) -> u64 {
-    if timeline.position() < 0.0 {
-        return now;
-    }
-    let rate = timeline.position_after(1) - timeline.position();
-    let past = if rate > 0.0 && rate.is_finite() {
-        ((timeline.position() - target) / rate).floor() as u64
-    } else {
-        0
-    };
-    now.saturating_sub(past.saturating_add(1))
 }
 
 /// The finest repeating grid, in beats (a 256th note): each application

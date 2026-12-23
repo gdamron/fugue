@@ -44,7 +44,7 @@ A [`Request`](../src/control_request/request.rs) carries:
 Keys are resolved and values coerced on the control thread, so no string
 ever reaches the audio thread. Every request leaves the audio thread's hands
 exactly once, through `Outcomes::settle` in
-[`pending.rs`](../src/control_request/pending.rs), as `Applied`,
+[`outcome.rs`](../src/control_request/outcome.rs), as `Applied`,
 `AppliedLate`, `Superseded`, `Overridden` or `Refused(reason)`, and the
 outcome goes back on a bounded channel. When that channel is full, the
 outcome is dropped and counted rather than block the audio thread.

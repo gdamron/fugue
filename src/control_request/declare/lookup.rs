@@ -3,7 +3,8 @@
 
 use std::borrow::Cow;
 
-use super::{same_bytes, ControlDecl};
+use super::validate::same_bytes;
+use super::ControlDecl;
 use crate::control_request::ControlIndex;
 
 /// The index `decls` declares `key` at: the first, for a key declared

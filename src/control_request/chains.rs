@@ -6,7 +6,7 @@
 
 use super::condition::MAX_PARTS;
 use super::conditions::CONDITION_ROOM;
-use super::pending::Outcome;
+use super::outcome::Outcome;
 use super::request::RequestId;
 
 /// Settles a store remembers unless told how many it must

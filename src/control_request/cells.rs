@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::automation::{AutomationSlots, EventQueue, EventReserve};
 use super::hold::Holds;
-use super::pending::Refusal;
+use super::outcome::Refusal;
 use super::request::{ControlIndex, RtValue};
 use super::staged::Staged;
 use crate::Module;
