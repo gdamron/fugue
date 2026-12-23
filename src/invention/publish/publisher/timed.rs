@@ -22,7 +22,7 @@ use crate::invention::declared::{RequestPort, WriteOptions};
 use crate::invention::graph::{Fate, TIMED_EDIT_MODULE};
 use crate::invention::publish::change::{BuiltModule, PreparedChange, TopologyMirror};
 use crate::invention::publish::rebind::Packed;
-use crate::invention::publish::timed_status::{CancelCause, Ledger};
+use crate::invention::publish::timed_status::{CancelCause, Ledger, Touched};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
 use crate::modules::control_scheduler::Written;
@@ -265,26 +265,13 @@ impl Publisher {
     }
 
     /// What the timed edit waiting, if any, does to module `id` as a write
-    /// to its control `key` meets it: removes it (`Some(true)`) or rebuilds
-    /// it fresh (`Some(false)`). `None` when it keeps it, or rebuilds it
-    /// taking over the running instance, or none waits. A payload written
-    /// to an instance taken over (a sample its voices play) meets the
-    /// voices it adds built with the one before, so that counts as fresh.
-    pub(crate) fn timed_replaces(&self, id: &str, key: &str) -> Option<bool> {
+    /// to its control `key` meets it (see [`TopologyMirror::touched`]).
+    pub(crate) fn timed_replaces(&self, id: &str, key: &str) -> Option<Touched> {
         let waiting = self.timed.as_ref()?;
         if !self.mirror.modules.contains_key(id) {
             return None;
         }
-        if !waiting.mirror.modules.contains_key(id) {
-            return Some(true);
-        }
-        // A module it rebuilds taking over the running instance plays on
-        // with what is written to it meanwhile: it keeps it.
-        waiting
-            .built
-            .get(id)
-            .filter(|module| !module.carried || module.takes_payload(key))
-            .map(|_| false)
+        waiting.mirror.touched(&waiting.built, (id, key))
     }
 
     /// Whether the timed edit waiting rebuilds module `id` taking over its
@@ -335,24 +322,9 @@ impl Publisher {
     /// (one whose write to the control does not replace it, see
     /// `LiveGraph::reconcile_authored`) with the copy it queued, if any.
     /// One landed already: the write follows its writes. One that writes
-    /// the control as it lands: the write is kept over it, a copy chained
-    /// to the landing as the edit's own write is, at the write's rank, and
-    /// to the write applying ([`Condition::kept`]).
-    ///
-    /// The write must then be queued with the copy's [`Kept::write`] id,
-    /// straight after it. The audio thread meets requests in the order they
-    /// are queued and applies those waiting on a condition in the order it
-    /// received them, and at one sample, of equal rank, the later wins: the
-    /// copy, queued after the edit and so after its write, plays at the
-    /// landing, and the edit's value never sounds when the copy reaches the
-    /// audio thread before the landing; held back past it, the copy plays
-    /// as soon as it does (see [`Ledger::kept`]). A copy replaces the copy
-    /// kept before it as it reaches the audio thread, holding one slot
-    /// however long a drag. A write that loses at its own sample breaks its
-    /// copy, so a value that never played is not re-asserted as the edit
-    /// lands. The copy carries the write's intent and ttl, so its hold is
-    /// the author's own, refusing no later write a plain one would not, and
-    /// it expires as the write would.
+    /// the control as it lands: the write is kept over it by a copy, as
+    /// `timed_chain` describes. The write must then be queued with the
+    /// copy's [`Kept::write`] id, straight after it.
     ///
     /// `None`, with nothing queued, when neither: none waits, it does not
     /// write the control, or the write cannot be kept (an event, the

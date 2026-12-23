@@ -90,12 +90,10 @@ impl LiveGraph {
         now: Option<&Authoring>,
     ) {
         let mut publisher = self.lock();
-        let touches = match publisher.timed_replaces(module_id, key) {
-            Some(true) => Some(Touched::Removed),
-            Some(false) => Some(Touched::Rebuilt),
-            None => (publisher.timed_chains(module_id, key) && publisher.timed_id() != safe)
-                .then_some(Touched::Written),
-        };
+        let touches = publisher.timed_replaces(module_id, key).or_else(|| {
+            let written = publisher.timed_chains(module_id, key) && publisher.timed_id() != safe;
+            written.then_some(Touched::Written)
+        });
         let mut cancelled = false;
         if let Some(touches) = touches {
             let cause = || CancelCause::AuthoredWrite {

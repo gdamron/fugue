@@ -58,22 +58,14 @@ pub(crate) struct OfflineAdoption {
 }
 
 impl OfflineAdoption {
-    /// What the edit does to module `module_id` as it lands, if it removes
-    /// or rebuilds it, as a write to its control `key` meets it (see
-    /// `Publisher::timed_replaces`).
+    /// What the edit does to module `module_id` as a write to its control
+    /// `key` meets it (see [`TopologyMirror::touched`]).
     pub(crate) fn touches(&self, module_id: &str, key: &str) -> Option<Touched> {
+        let (mirror, built) = (&self.prepared.mirror, &self.prepared.built);
         if !self.previous.contains(module_id) {
             return None;
         }
-        if let Some(module) = self.prepared.built.get(module_id) {
-            // One taking over the running instance keeps what is written
-            // to it meanwhile.
-            (!module.carried || module.takes_payload(key)).then_some(Touched::Rebuilt)
-        } else if !self.prepared.mirror.modules.contains_key(module_id) {
-            Some(Touched::Removed)
-        } else {
-            None
-        }
+        mirror.touched(built, (module_id, key))
     }
 
     /// Whether it takes over module `module_id`'s instance and `key` is a
@@ -111,7 +103,8 @@ pub(crate) enum QueueRefused {
 /// agent module, `time` names a clock or module that is not there, a write
 /// cannot be timed or does not fit its control, another timed edit waits,
 /// it changes no structure (`ControlError`), the queue is full, or a timed
-/// edit the render landed has yet to be adopted (`TopologyMoved`). What a refused change built drops off the lock.
+/// edit the render landed has yet to be adopted (`TopologyMoved`). What a
+/// refused change built drops off the lock.
 pub(crate) fn queue_offline(
     graph: &Arc<Mutex<SignalGraph>>,
     targets: OfflineTargets<'_>,

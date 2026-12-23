@@ -3,9 +3,10 @@
 use indexmap::IndexMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::order;
+use super::{order, BuiltModule};
 use crate::invention::graph::RoutingConnection;
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::publish::timed_status::Touched;
 use crate::invention::runtime::{GraphCommandError, ModuleInstance};
 use crate::invention::timelines::{Context, Flow};
 use crate::{FeedbackCut, GraphModule};
@@ -71,6 +72,25 @@ pub(crate) struct TopologyMirror {
 }
 
 impl TopologyMirror {
+    /// What an edit leaving this topology, with the modules it `built`,
+    /// does to module `id`, now running, as a write to its control `key`
+    /// meets it: `None` when it keeps it, or rebuilds it taking over the
+    /// running instance, which plays on with what is written to it
+    /// meanwhile. A payload written to an instance taken over (a sample its
+    /// voices play) meets the voices the edit adds built with the one
+    /// before, so that counts as rebuilt.
+    pub(in crate::invention::publish) fn touched(
+        &self,
+        built: &IndexMap<String, BuiltModule>,
+        (id, key): (&str, &str),
+    ) -> Option<Touched> {
+        if !self.modules.contains_key(id) {
+            return Some(Touched::Removed);
+        }
+        let module = built.get(id)?;
+        (!module.carried || module.takes_payload(key)).then_some(Touched::Rebuilt)
+    }
+
     /// Mirrors the modules and edges of a graph about to go live.
     pub(crate) fn of(
         modules: &IndexMap<String, ModuleInstance>,

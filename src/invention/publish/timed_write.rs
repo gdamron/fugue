@@ -87,10 +87,8 @@ pub(crate) struct Timed {
 /// Resolves `time` for a write to module `module_id`, under `publisher`
 /// and the log, both locked as the write is submitted, every outcome
 /// received. `conditions` says whether a condition can be submitted (room
-/// among the watches, a value rather than a payload). One on a sample is
-/// refused while [`SAMPLE_TIMED_CAPACITY`] such writes wait, and any while
-/// [`TIMED_WRITE_CAPACITY`] timed writes do; a `reserved` one while
-/// [`SAMPLE_TIMED_RESERVE`] and [`TIMED_RESERVE`] more do.
+/// among the watches, a value rather than a payload). Refused without room
+/// to wait (see [`check_room`]).
 pub(crate) fn resolve(
     time: WriteTime<'_>,
     module_id: &str,
