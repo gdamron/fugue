@@ -26,9 +26,17 @@ pub fn is_child(test: &str) -> bool {
     std::env::var(CHILD).as_deref() == Ok(test)
 }
 
-/// Runs `test` in a process of its own, its environment set by `configure`.
-/// Panics unless it passes there.
+/// Runs `test`, the test that calls this, in a process of its own, its
+/// environment set by `configure`. Panics unless it passes there.
 pub fn run(test: &str, configure: impl FnOnce(&mut Command)) {
+    // Another test's name would run that one, and this one would check
+    // nothing. With one test thread, tests run on the main one.
+    let caller = std::thread::current();
+    let caller = caller.name().filter(|name| *name != "main");
+    assert!(
+        caller.is_none_or(|caller| caller == test),
+        "{caller:?} names {test}"
+    );
     let mut child = Command::new(std::env::current_exe().unwrap());
     child
         .args([test, "--exact", "--include-ignored", "--nocapture"])

@@ -12,10 +12,15 @@ use fugue::{
 };
 use serde_json::{json, Value};
 
+#[path = "../support/offline.rs"]
+mod offline;
 #[path = "../support/pump.rs"]
 mod pump;
+#[path = "../support/signal.rs"]
+mod signal;
 
 pub use pump::RATE as SAMPLE_RATE;
+pub use signal::assert_identical;
 
 // ---------------------------------------------------------------------------
 // Documents
@@ -103,13 +108,11 @@ pub fn flat(definition: &Value, modules: &[Value], connections: &[Value]) -> Inv
 // Rendering
 
 /// Renders `frames` stereo frames offline at `block`.
-pub fn offline(doc: Invention, frames: usize, block: usize) -> Vec<f32> {
+pub fn render_offline(doc: Invention, frames: usize, block: usize) -> Vec<f32> {
     let mut engine = fugue::RenderEngine::new(SAMPLE_RATE);
     engine.load_invention(doc).unwrap();
     engine.set_block_size(block);
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
+    offline::interleaved(&mut engine, frames)
 }
 
 /// Plays `doc` live through a capture backend for `blocks` callbacks of
@@ -130,21 +133,6 @@ pub fn live(registry: ModuleRegistry, doc: Invention, blocks: usize, block: usiz
     }
     running.stop();
     out
-}
-
-/// Asserts two renders are bit-for-bit identical.
-pub fn assert_identical(a: &[f32], b: &[f32], label: &str) {
-    assert_eq!(a.len(), b.len(), "{label}: length mismatch");
-    let first = a
-        .iter()
-        .zip(b)
-        .position(|(x, y)| x.to_bits() != y.to_bits());
-    if let Some(i) = first {
-        panic!(
-            "{label}: first difference at sample {i} ({} vs {})",
-            a[i], b[i]
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------

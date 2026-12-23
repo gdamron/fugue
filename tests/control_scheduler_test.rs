@@ -6,6 +6,9 @@
 use fugue::modules::mixer::gain_ramp_frames;
 use fugue::{ControlValue, Invention, RenderEngine};
 
+#[path = "support/offline.rs"]
+mod offline;
+
 const SAMPLE_RATE: u32 = 48_000;
 /// Frames between beat edges after the first (see SCHEDULED_CUT_INVENTION).
 const STEP_FRAMES: usize = 128;
@@ -81,19 +84,10 @@ const SCHEDULED_CUT_INVENTION: &str = r#"{
     ]
 }"#;
 
-/// Renders `frames` mono-summed output frames one block at a time.
+/// Renders `frames` mono-summed output frames.
 fn render_frames(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
-    let block = engine.block_size();
-    let mut buffer = vec![0.0f32; block * 2];
-    let mut output = Vec::with_capacity(frames);
-    while output.len() < frames {
-        let n = (frames - output.len()).min(block);
-        engine.render_interleaved(&mut buffer[..n * 2]).unwrap();
-        for k in 0..n {
-            output.push(buffer[k * 2] + buffer[k * 2 + 1]);
-        }
-    }
-    output
+    let (left, right) = offline::render(engine, frames);
+    left.iter().zip(&right).map(|(l, r)| l + r).collect()
 }
 
 #[test]

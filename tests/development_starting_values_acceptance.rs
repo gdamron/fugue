@@ -19,7 +19,11 @@
 use fugue::{ControlValue, RenderEngine};
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
+#[path = "support/offline.rs"]
+mod offline;
+
+use offline::left;
+
 /// Frames checked from the first sample on: more than a few blocks.
 const FRAMES: usize = 2_048;
 
@@ -115,26 +119,6 @@ fn level_trim_decibels(config: Value) -> Value {
 
 // -- rendering ------------------------------------------------------------------
 
-/// The document loaded; the load must succeed.
-fn load(doc: &Value) -> RenderEngine {
-    let mut engine = RenderEngine::new(RATE);
-    if let Err(e) = engine.load_json(&doc.to_string()) {
-        panic!("the load failed: {e}\n{doc:#}");
-    }
-    engine
-}
-
-/// The first `frames` frames, interleaved stereo, from the first sample.
-fn render(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
-    let mut out = vec![0.0; frames * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
-}
-
-fn left(interleaved: &[f32]) -> Vec<f32> {
-    interleaved.chunks(2).map(|frame| frame[0]).collect()
-}
-
 /// Every frame of `out` is `expected`, to within rounding.
 fn assert_steady(out: &[f32], expected: f32) {
     for (i, &x) in out.iter().enumerate() {
@@ -161,11 +145,11 @@ fn number(engine: &RenderEngine, module: &str, key: &str) -> f32 {
 /// A config of only valid values reports no warning.
 #[test]
 fn a_config_of_valid_values_reports_no_warning() {
-    let engine = load(&level_trim_decibels(
+    let engine = offline::engine(&level_trim_decibels(
         json!({ "level": 0.25, "trim": 0.5, "decibels": -12.0 }),
     ));
     assert!(engine.load_warnings().is_empty());
-    let none = load(&level_trim_decibels(json!({})));
+    let none = offline::engine(&level_trim_decibels(json!({})));
     assert!(none.load_warnings().is_empty());
 }
 
@@ -173,7 +157,7 @@ fn a_config_of_valid_values_reports_no_warning() {
 /// one reports none.
 #[test]
 fn the_warnings_are_those_of_the_last_load() {
-    let mut engine = load(&level_trim_decibels(json!({ "level": "loud" })));
+    let mut engine = offline::engine(&level_trim_decibels(json!({ "level": "loud" })));
     assert_eq!(engine.load_warnings().len(), 1);
     let clean = level_trim_decibels(json!({ "level": 0.5 }));
     engine.load_json(&clean.to_string()).unwrap();
@@ -200,7 +184,7 @@ fn a_refused_value_on_a_fan_out_control_is_reported_and_the_rest_start() {
         )
     };
 
-    let mut engine = load(&fan_out(json!({ "level": "loud", "decibels": -12.0 })));
+    let mut engine = offline::engine(&fan_out(json!({ "level": "loud", "decibels": -12.0 })));
     let warnings = engine.load_warnings();
     assert!(!warnings.is_empty(), "the refused value is reported");
     for name in ["voice", "lead", "level"] {
@@ -209,12 +193,12 @@ fn a_refused_value_on_a_fan_out_control_is_reported_and_the_rest_start() {
             "no warning names `{name}`: {warnings:?}"
         );
     }
-    assert_steady(&left(&render(&mut engine, FRAMES)), level_of(-12.0));
+    assert_steady(&left(&mut engine, FRAMES), level_of(-12.0));
 
     // Valid, both targets start at the value: 0.5 * 0.5 through the chain.
-    let mut engine = load(&fan_out(json!({ "level": 0.5, "decibels": -12.0 })));
+    let mut engine = offline::engine(&fan_out(json!({ "level": 0.5, "decibels": -12.0 })));
     assert!(engine.load_warnings().is_empty());
-    assert_steady(&left(&render(&mut engine, FRAMES)), 0.25 * level_of(-12.0));
+    assert_steady(&left(&mut engine, FRAMES), 0.25 * level_of(-12.0));
 }
 
 // -- coerced values ---------------------------------------------------------------
@@ -240,27 +224,27 @@ fn an_out_of_range_value_starts_at_the_clamped_value() {
         .push(json!({
             "from": "quiet", "from_port": "audio", "to": "vca", "to_port": "audio"
         }));
-    let mut engine = load(&quiet);
-    assert_steady(&left(&render(&mut engine, FRAMES)), 0.05 * level_of(24.0));
+    let mut engine = offline::engine(&quiet);
+    assert_steady(&left(&mut engine, FRAMES), 0.05 * level_of(24.0));
 
-    let mut engine = load(&level_decibels_polyphony(
+    let mut engine = offline::engine(&level_decibels_polyphony(
         json!({ "level": 1.5, "decibels": -12.0 }),
     ));
-    assert_steady(&left(&render(&mut engine, FRAMES)), level_of(-12.0));
+    assert_steady(&left(&mut engine, FRAMES), level_of(-12.0));
 
-    let mut engine = load(&level_decibels_polyphony(
+    let mut engine = offline::engine(&level_decibels_polyphony(
         json!({ "level": -0.5, "decibels": -12.0 }),
     ));
-    assert_steady(&left(&render(&mut engine, FRAMES)), 0.0);
+    assert_steady(&left(&mut engine, FRAMES), 0.0);
 }
 
 /// An integer control given a value above its range (resonator `polyphony`
 /// of 9) starts at what a live write of 9 leaves it at: 4.
 #[test]
 fn an_out_of_range_integer_starts_at_the_value_a_live_write_holds_it_at() {
-    let started = load(&level_decibels_polyphony(json!({ "polyphony": 9 })));
+    let started = offline::engine(&level_decibels_polyphony(json!({ "polyphony": 9 })));
 
-    let written = load(&level_decibels_polyphony(json!({})));
+    let written = offline::engine(&level_decibels_polyphony(json!({})));
     written
         .set_control("lead", "polyphony", ControlValue::Number(9.0))
         .unwrap();

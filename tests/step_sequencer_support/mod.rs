@@ -2,38 +2,22 @@
 
 use std::ops::Range;
 
-use fugue::RenderEngine;
 use serde_json::{json, Value};
 
+#[path = "../support/offline.rs"]
+pub mod offline;
 #[path = "../support/signal.rs"]
 mod signal;
 
 pub use signal::rises;
 
-pub const RATE: u32 = 48_000;
 /// 240 BPM at 48 kHz: a step (one clock beat) is 12,000 samples.
 pub const BPM: f64 = 240.0;
 pub const STEP: usize = 12_000;
 
 /// Renders `json` offline for `frames` frames, as (left, right).
 pub fn render(json: &str, frames: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut engine = RenderEngine::new(RATE);
-    engine.set_seed(Some(1));
-    engine
-        .load_json(json)
-        .unwrap_or_else(|err| panic!("the invention loads: {err}"));
-    let mut block = vec![0.0f32; 1024];
-    let (mut left, mut right) = (Vec::with_capacity(frames), Vec::with_capacity(frames));
-    while left.len() < frames {
-        engine.render_interleaved(&mut block).unwrap();
-        for &[l, r] in block.as_chunks::<2>().0 {
-            left.push(l);
-            right.push(r);
-        }
-    }
-    left.truncate(frames);
-    right.truncate(frames);
-    (left, right)
+    offline::render(&mut offline::engine_from(json, Some(1)), frames)
 }
 
 /// A document of `modules` and `connections` (each `[from, port, to, port]`).

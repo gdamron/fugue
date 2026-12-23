@@ -13,6 +13,8 @@
 
 use fugue::RenderEngine;
 
+#[path = "support/offline.rs"]
+mod offline;
 #[path = "support/signal.rs"]
 mod signal;
 
@@ -139,12 +141,10 @@ fn invention(pedaled: bool) -> String {
 
 /// Renders `seconds` of the invention and returns the left channel.
 fn render(json: &str, seconds: f32) -> Vec<f32> {
+    let frames = (seconds * SAMPLE_RATE as f32) as usize;
     let mut engine = RenderEngine::new(SAMPLE_RATE);
     engine.load_json(json).unwrap();
-    let frames = (seconds * SAMPLE_RATE as f32) as usize;
-    let mut interleaved = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut interleaved).unwrap();
-    interleaved.iter().step_by(2).copied().collect()
+    offline::left(&mut engine, frames)
 }
 
 /// Goertzel power of `signal` at `frequency`, normalized by window length —

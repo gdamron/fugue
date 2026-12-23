@@ -37,8 +37,8 @@ fn audible(samples: &[f32]) {
 fn assert_matches_flat(def: &Value, modules: &[Value], conns: &[Value], label: &str) -> Vec<f32> {
     let mut at_64 = Vec::new();
     for block in [64usize, 37, 1] {
-        let dev = offline(wrapped(def, modules, conns), FRAMES, block);
-        let flat = offline(flat(def, modules, conns), FRAMES, block);
+        let dev = render_offline(wrapped(def, modules, conns), FRAMES, block);
+        let flat = render_offline(flat(def, modules, conns), FRAMES, block);
         audible(&flat);
         assert_identical(&dev, &flat, &format!("{label} block={block}"));
         if block == 64 {
@@ -194,7 +194,7 @@ fn c3_development_without_a_loop_runs_block_wise() {
 fn c7_live_and_offline_agree_for_a_loop_with_acyclic_members() {
     let (def, modules, conns) = loop_with_head_and_tail();
     let blocks = FRAMES / BLOCK;
-    let rendered = offline(wrapped(&def, &modules, &conns), blocks * BLOCK, BLOCK);
+    let rendered = render_offline(wrapped(&def, &modules, &conns), blocks * BLOCK, BLOCK);
     let heard = live(
         ModuleRegistry::default(),
         wrapped(&def, &modules, &conns),

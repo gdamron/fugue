@@ -1,10 +1,12 @@
 //! The invention seed: every unseeded melody, chance and noise module plays
 //! a stream derived from the seed and its module id, and nothing else moves.
 
-use fugue::RenderEngine;
 use serde_json::{json, Value};
 
-const SAMPLE_RATE: u32 = 48_000;
+#[path = "support/offline.rs"]
+mod offline;
+
+use offline::RATE as SAMPLE_RATE;
 
 /// Each random source with no seed, driving one oscillator or the output.
 fn sources(extra: &[Value]) -> Value {
@@ -40,12 +42,8 @@ fn sources(extra: &[Value]) -> Value {
 
 /// Two seconds of interleaved stereo.
 fn render(document: &Value, seed: Option<u64>) -> Vec<f32> {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.set_seed(seed);
-    engine.load_json(&document.to_string()).unwrap();
-    let mut out = vec![0.0f32; SAMPLE_RATE as usize * 2 * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
+    let mut engine = offline::engine_from(&document.to_string(), seed);
+    offline::interleaved(&mut engine, 2 * SAMPLE_RATE as usize)
 }
 
 fn bits(samples: &[f32]) -> Vec<u32> {

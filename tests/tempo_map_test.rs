@@ -9,26 +9,12 @@
 
 use fugue::{ControlValue, RenderEngine};
 
+#[path = "support/offline.rs"]
+mod offline;
 #[path = "support/signal.rs"]
 mod signal;
 
 use signal::rises;
-
-/// Renders `frames` frames one block at a time and returns the left channel,
-/// which the inventions below drive directly with the clock's beat gate.
-fn render_gate(engine: &mut RenderEngine, frames: usize) -> Vec<f32> {
-    let block = engine.block_size();
-    let mut buffer = vec![0.0f32; block * 2];
-    let mut output = Vec::with_capacity(frames);
-    while output.len() < frames {
-        let n = (frames - output.len()).min(block);
-        engine.render_interleaved(&mut buffer[..n * 2]).unwrap();
-        for k in 0..n {
-            output.push(buffer[k * 2]);
-        }
-    }
-    output
-}
 
 /// A clock whose tempo map (spliced as a control_scheduler `tempo_map`) starts
 /// at 22_500 BPM (128 samples/beat at 48 kHz) and speeds up to 28_800 BPM
@@ -68,7 +54,7 @@ fn tempo_map_beat_edges_are_phase_continuous_across_the_change() {
     engine.load_json(TEMPO_MAP_INVENTION).unwrap();
     engine.set_block_size(1);
 
-    let gate = render_gate(&mut engine, 800);
+    let gate = offline::left(&mut engine, 800);
     let edges = rises(&gate);
 
     // Before the change, four beats at 128 samples/beat: frames 0, 127, 255,
@@ -116,7 +102,7 @@ fn tempo_map_render_is_byte_identical() {
     let render = || {
         let mut engine = RenderEngine::new(48_000);
         engine.load_json(TEMPO_MAP_INVENTION).unwrap();
-        render_gate(&mut engine, 4_096)
+        offline::left(&mut engine, 4_096)
     };
     let first: Vec<u32> = render().into_iter().map(f32::to_bits).collect();
     let second: Vec<u32> = render().into_iter().map(f32::to_bits).collect();
@@ -159,7 +145,7 @@ fn tempo_map_ramp_slows_smoothly_ritardando() {
         .unwrap();
     engine.set_block_size(64);
 
-    let gate = render_gate(&mut engine, 48_000 * 5);
+    let gate = offline::left(&mut engine, 48_000 * 5);
     let edges = rises(&gate);
     let spacings: Vec<i64> = edges
         .windows(2)
@@ -219,7 +205,7 @@ fn tempo_map_scale_multiplies_the_written_bpm() {
         .unwrap();
     engine.set_block_size(1);
 
-    render_gate(&mut engine, 959);
+    offline::left(&mut engine, 959);
     assert_eq!(
         engine.get_control("clock", "bpm").unwrap(),
         ControlValue::Number(6000.0),
@@ -228,7 +214,7 @@ fn tempo_map_scale_multiplies_the_written_bpm() {
 
     // Frame 959 is the step-2 edge; the clock applies the write (from its
     // automation slot) as it processes the next sample.
-    render_gate(&mut engine, 2);
+    offline::left(&mut engine, 2);
     assert_eq!(
         engine.get_control("clock", "bpm").unwrap(),
         ControlValue::Number(3000.0),

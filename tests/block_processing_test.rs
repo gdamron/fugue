@@ -5,27 +5,18 @@
 //! cycles fall back to sample-by-sample so a back-edge always observes a true
 //! one-sample delay regardless of where block boundaries land.
 
-use fugue::RenderEngine;
+#[path = "support/offline.rs"]
+mod offline;
+#[path = "support/signal.rs"]
+mod signal;
+
+use signal::assert_identical;
 
 /// Renders `frames` stereo frames of `json` at the given `block_size`.
 fn render_at(json: &str, frames: usize, block_size: usize) -> Vec<f32> {
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(json).unwrap();
+    let mut engine = offline::engine_from(json, None);
     engine.set_block_size(block_size);
-    let mut out = vec![0.0f32; frames * 2];
-    engine.render_interleaved(&mut out).unwrap();
-    out
-}
-
-/// Asserts two renders are bit-for-bit identical.
-fn assert_identical(a: &[f32], b: &[f32], label: &str) {
-    assert_eq!(a.len(), b.len(), "{label}: length mismatch");
-    for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
-        assert_eq!(
-            x, y,
-            "{label}: sample {i} differs ({x} vs {y}) — block size changed the output"
-        );
-    }
+    offline::interleaved(&mut engine, frames)
 }
 
 /// An acyclic voice: clock → adsr → vca.cv, lfo → osc.fm, osc → filter → vca → dac.

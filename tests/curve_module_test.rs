@@ -6,7 +6,11 @@ use fugue::rpc::{RegistryScope, TypeDetail};
 use fugue::{Invention, ModuleRegistry, RenderEngine};
 use serde_json::{json, Value};
 
-const RATE: u32 = 48_000;
+#[path = "support/offline.rs"]
+mod offline;
+
+use offline::RATE;
+
 const FRAMES: usize = 4800;
 /// The frames a rebuilt module's audio takes to come in: 10 ms.
 const RAMP: usize = 480;
@@ -101,9 +105,7 @@ fn upside_down() -> Value {
 }
 
 fn render(engine: &mut RenderEngine) -> Vec<f32> {
-    let mut output = vec![0.0; FRAMES * 2];
-    engine.render_interleaved(&mut output).unwrap();
-    output
+    offline::interleaved(engine, FRAMES)
 }
 
 fn engine_playing(invention: Invention) -> RenderEngine {
