@@ -9,7 +9,7 @@ use crate::control_request::{
     Condition, ControlIndex, ControlTarget, Request, RequestId, RtValue, Source, When,
     CONDITION_CAPACITY,
 };
-use crate::invention::graph::{OfflineWrite, SignalGraph};
+use crate::invention::graph::{OfflineRequests, OfflineWrite, SignalGraph};
 use crate::invention::publish::timed_chain::{
     check_chain_room, kept_copy, lands_with, lists, meets, resolve_chained, Meets,
 };
@@ -75,20 +75,17 @@ pub(super) fn resolve_offline_chain(
     writes.iter().map(resolve).collect()
 }
 
-/// Submits `chain` on `locked`'s queue, each waiting on edit `edit`
+/// Submits `chain` on an `offline` render's queue, each waiting on edit `edit`
 /// applying, before the edit itself is queued, so the render has every
 /// write waiting when it lands. Returns what each write is to. Never
 /// fails, since the caller checked room for the chain and the edit under
 /// the graph's lock; if it does (`QueueFull`), the edit is marked
 /// cancelled, so the writes already queued are refused.
 pub(super) fn submit_offline_chain(
-    locked: &mut SignalGraph,
+    offline: &mut OfflineRequests,
     edit: RequestId,
     chain: Vec<OfflineChained>,
 ) -> Result<Vec<(String, String)>, GraphCommandError> {
-    let Some(offline) = locked.offline.as_mut() else {
-        return Err(GraphCommandError::AudioThreadStopped);
-    };
     let when = lands_with(edit);
     let mut chained = Vec::with_capacity(chain.len());
     for OfflineChained {

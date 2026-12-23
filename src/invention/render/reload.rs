@@ -265,7 +265,7 @@ impl RenderEngine {
             .flat_map(|module| module.warnings.iter().cloned())
             .collect();
         let mut control_updates = Vec::new();
-        let mirrors = (&self.control_surfaces, &*self.module_ports, &*self.state);
+        let mirrors = self.mirrors();
         let settle = || self.settle_timed_writes();
         let edit = |change: &mut GraphChange| {
             let writes =

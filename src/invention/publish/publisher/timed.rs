@@ -24,6 +24,7 @@ use crate::invention::publish::change::{
     payload_to_carried, BuiltModule, PreparedChange, TopologyMirror,
 };
 use crate::invention::publish::rebind::Packed;
+use crate::invention::publish::timed::refuse_untimable;
 use crate::invention::publish::timed_chain::{kept_copy, lists, meets, Meets};
 use crate::invention::publish::timed_status::{CancelCause, Ledger, Touched};
 use crate::invention::runtime::GraphCommandError;
@@ -94,19 +95,14 @@ impl Publisher {
         before: impl FnOnce(RequestId) -> Result<(), GraphCommandError>,
     ) -> Result<RequestId, Refused> {
         let refuse = |error, change| Err(Refused { error, change });
-        let control = |message: &str| GraphCommandError::ControlError(message.into());
         if prepared.base_generation != self.generation {
             return refuse(GraphCommandError::TopologyMoved, prepared);
         }
         if !self.audio_alive() {
             return refuse(GraphCommandError::AudioThreadStopped, prepared);
         }
-        if self.timed.is_some() {
-            let waiting = "A timed edit already waits; try again once it lands";
-            return refuse(control(waiting), prepared);
-        }
-        if prepared.publication.is_none() {
-            return refuse(control("Only a structural edit can be timed"), prepared);
+        if let Err(error) = refuse_untimable(self.timed.is_some(), prepared.publication.is_some()) {
+            return refuse(error, prepared);
         }
         if !self.requests.has_room() {
             return refuse(GraphCommandError::QueueFull, prepared);

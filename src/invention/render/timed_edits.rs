@@ -20,7 +20,7 @@ use crate::control_request::RequestId;
 use crate::invention::audio_assets;
 use crate::invention::edits::{refuse_mixed, EditedCandidate};
 use crate::invention::graph::SignalGraph;
-use crate::invention::publish::{queue_offline, QueueRefused, LEDGER_CAPACITY};
+use crate::invention::publish::{queue_offline, OfflineTargets, QueueRefused, LEDGER_CAPACITY};
 use crate::invention::runtime::control_timing::ttl_samples;
 use crate::invention::runtime::timed::{edit_time, parse_id, wire_status};
 use crate::rpc::{check_edit_batch, EditWhen, RequestStatus, RpcError, StructuralEdit};
@@ -75,12 +75,7 @@ impl RenderEngine {
         let ttl = ttl_samples(self.sample_rate, ttl_ms);
         let mut failure = None;
         let mut swapped = Vec::new();
-        let targets = (
-            &self.control_surfaces,
-            &self.module_ports,
-            &self.state,
-            &self.handles,
-        );
+        let targets = self.targets();
         // A module the batch writes is rebuilt fresh, built with its
         // writes, as the daemon does: one taking over would play on without
         // them.
@@ -111,6 +106,16 @@ impl RenderEngine {
             QueueRefused::Queue(error) => RpcError::from(error),
         })?;
         Ok(status_of(graph, id).expect("an edit just queued has a status"))
+    }
+
+    /// What a timed edit commits to as it is adopted.
+    pub(super) fn targets(&self) -> OfflineTargets<'_> {
+        OfflineTargets {
+            surfaces: &self.control_surfaces,
+            ports: &self.module_ports,
+            state: &self.state,
+            handles: &self.handles,
+        }
     }
 
     /// Where timed request `id` stands, while the render remembers it (the

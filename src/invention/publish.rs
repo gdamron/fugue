@@ -77,15 +77,14 @@ pub(crate) use change::{
 };
 pub(crate) use contested::Contested;
 pub(crate) use count_only::count_only_swap;
-pub(crate) use mirrors::Committed;
-use mirrors::Mirrors;
+pub(crate) use mirrors::{Committed, Mirrors};
 pub(crate) use offline_chain::keep_offline_authored;
 pub(crate) use offline_timed::{
     adopt_offline, queue_offline, queue_offline_adopting, reconcile_offline,
-    reconcile_offline_payload, OfflineAdoption, OfflineRetain, QueueRefused,
+    reconcile_offline_payload, OfflineAdoption, OfflineTargets, QueueRefused,
 };
 pub(crate) use pending::{Announcement, Authoring, DocumentStep, PendingLog, PendingWrite};
-pub(crate) use publisher::{kept_until, Publisher, Refused};
+pub(crate) use publisher::{kept_until, Publisher, Refused, Retain};
 pub(crate) use publisher::{
     BEAT_WATCH_CAPACITY, OUTCOME_QUEUE_CAPACITY, PAYLOAD_RETIRE_HOLD, PENDING_REQUEST_CAPACITY,
     REQUEST_QUEUE_CAPACITY, TIMED_OUTCOME_RESERVE,

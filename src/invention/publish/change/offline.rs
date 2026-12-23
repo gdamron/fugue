@@ -3,23 +3,22 @@
 //! An offline render edits through the same change a live graph does: an
 //! upsert drops connections through ports the new module lacks, surviving
 //! schedulers whose targets the change rebuilds re-resolve against the new
-//! instances (see [`super::rebind::Rescheduling`]), and a change removing a module a
-//! schedule still targets, without writing a schedule that no longer does,
-//! is refused with nothing changed. The change compiles the same
-//! publication, with the same handovers (see `publish::rebind`), and the
-//! graph installs it as the audio thread installs a live one: survivors
+//! instances (see [`super::rebind::Rescheduling`]), and a change removing a
+//! module a schedule still targets, without writing a schedule that no
+//! longer does, is refused with nothing changed. The change compiles the
+//! same publication, with the same handovers (see `publish::rebind`), and
+//! the graph installs it as the audio thread installs a live one: survivors
 //! keep their feedback carry and unconnected inputs, a rebuilt module may
-//! take over from the instance it replaces. Only the transport differs:
-//! the publication is installed at once, under the lock the render takes,
+//! take over from the instance it replaces. Only the transport differs: the
+//! publication is installed at once, under the lock the render takes,
 //! rather than queued for an audio thread.
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{BuiltModule, GraphChange, PreparedChange, TopologyMirror};
 use crate::invention::declared::offline_route;
 use crate::invention::graph::{Publication, SignalGraph};
-use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::publisher::Published;
 use crate::invention::publish::rebind;
 use crate::invention::publish::CancelCause;
@@ -27,14 +26,6 @@ use crate::invention::publish::{Committed, Mirrors};
 use crate::invention::runtime::GraphCommandError;
 use crate::invention::state::RuntimeState;
 use crate::modules::control_scheduler::SurfaceDirectory;
-
-/// The runtime mirrors an offline edit commits with the graph: the
-/// control-surface directory, module ports and runtime state.
-pub(crate) type OfflineMirrors<'a> = (
-    &'a SurfaceDirectory,
-    &'a Mutex<IndexMap<String, ModulePorts>>,
-    &'a Mutex<RuntimeState>,
-);
 
 /// Applies `edit` to an offline render's `graph` as one change, and commits
 /// `mirrors` with it, all under the graph's lock, so concurrent edits commit
@@ -51,7 +42,7 @@ pub(crate) type OfflineMirrors<'a> = (
 /// landed.
 pub(crate) fn edit_offline(
     graph: &Arc<Mutex<SignalGraph>>,
-    mirrors: OfflineMirrors<'_>,
+    mirrors: Mirrors<'_>,
     timing: (bool, &dyn Fn()),
     edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
 ) -> Result<Committed, GraphCommandError> {
@@ -60,26 +51,25 @@ pub(crate) fn edit_offline(
 
 /// [`edit_offline`], with `adopt`, when given, run on the runtime state in
 /// the same step as the change commits, under the graph's lock, as a live
-/// commit adopts a reload's document (see `Publisher::commit_adopting`):
+/// commit adopts a reload's document (see `LiveGraph::commit_adopting`):
 /// no other edit commits between the two. It runs, and a timed edit
 /// waiting is cancelled, even when the change makes no structural change,
 /// as a live commit that adopts cancels one.
 pub(crate) fn edit_offline_adopting(
     graph: &Arc<Mutex<SignalGraph>>,
-    mirrors: OfflineMirrors<'_>,
+    mirrors: Mirrors<'_>,
     (landing, settle): (bool, &dyn Fn()),
     edit: impl FnOnce(&mut GraphChange) -> Result<(), GraphCommandError>,
     adopt: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Result<Committed, GraphCommandError> {
-    let (directory, _, state) = mirrors;
     let mut locked = lock_adopted(graph, settle)?;
-    let (prepared, discarded) = prepare_offline(&mut locked, directory, edit);
+    let (prepared, discarded) = prepare_offline(&mut locked, mirrors.surfaces, edit);
     let prepared = match prepared {
         Ok(Some(prepared)) => prepared,
         Ok(None) => {
             if let Some(adopt) = adopt {
                 locked.cancel_offline_edit(|| CancelCause::Commit);
-                adopt(&mut state.lock().unwrap());
+                adopt(&mut mirrors.state.lock().unwrap());
             }
             return Ok(Committed::default());
         }
@@ -194,7 +184,7 @@ pub(in crate::invention::publish) fn commit_offline(
     graph: &Arc<Mutex<SignalGraph>>,
     previous: IndexSet<String>,
     prepared: PreparedChange,
-    (surfaces, ports, state): OfflineMirrors<'_>,
+    mirrors: Mirrors<'_>,
     retain: Option<impl FnOnce(&mut RuntimeState)>,
 ) -> Committed {
     let PreparedChange {
@@ -206,11 +196,6 @@ pub(in crate::invention::publish) fn commit_offline(
     for schedule in packed.written {
         schedule.record();
     }
-    let mirrors = Mirrors {
-        surfaces,
-        ports,
-        state,
-    };
     let route = |id: &str| offline_route(graph, id);
     let adopting = retain.is_some();
     mirrors.commit(

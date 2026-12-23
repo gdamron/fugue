@@ -75,8 +75,8 @@ pub use master::MasterLevels;
 pub(crate) use master::MasterObservers;
 pub(crate) use offline_edits::{LandedEdit, WaitingEdit};
 pub(crate) use offline_timed::{
-    offline_timed_requests, settle_offline, AuthoredWrite, OfflineSettled, OfflineWrite,
-    SettledWrite,
+    offline_timed_requests, settle_offline, AuthoredWrite, OfflineRequests, OfflineSettled,
+    OfflineWrite, SettledWrite,
 };
 pub(crate) use publication::{
     vacant, AudioLink, Fate, Handover, InputWrite, Publication, SurvivorRemap, MAX_INPUT_PORT_NAME,
