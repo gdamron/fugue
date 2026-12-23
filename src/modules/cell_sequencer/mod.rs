@@ -49,6 +49,9 @@
 //! cell playing) switches to it, at once or at the cycle end. A request
 //! past the bank's end plays its last cell: it is clamped against the bank
 //! as it is acted on, so a selection written with a new bank finds it.
+//!
+//! An immediate change silences the note, and the next clock edge plays the
+//! new cell's first step.
 
 use serde_json::Value;
 use std::sync::Arc;
@@ -154,8 +157,9 @@ pub struct CellSequencer {
     current_sequence: usize,
     pending_sequence: Option<usize>,
     current_step: usize,
-    /// A reset since the last clock edge: the next edge plays step 0
-    /// rather than advancing past it (the step period is still measured).
+    /// A reset or an immediate cell change since the last clock edge: the
+    /// next edge plays step 0 rather than advancing past it (the step period
+    /// is still measured).
     restart: bool,
     /// One-shot playback of the bank has completed; `ended` latches high and
     /// clock edges are ignored until reset or an explicit cell selection.

@@ -95,10 +95,8 @@ fn test_one_shot_explicit_selection_rearms_and_restarts() {
     seq.process(1);
     assert_eq!(seq.get_output("ended").unwrap(), 0.0, "selection re-arms");
 
-    // Selection primes step 0 immediately (as with live cell switches), so
-    // the first clock advances to step 1; the bank then plays through and
-    // ends again.
-    for expected_cell in [0.0, 1.0, 1.0] {
+    // The bank then plays through from the cell's first step and ends again.
+    for expected_cell in [0.0, 0.0, 1.0, 1.0] {
         advance_gate(&mut seq);
         assert_eq!(seq.get_output("cell").unwrap(), expected_cell);
     }

@@ -31,9 +31,7 @@ impl CellSequencer {
         self.pending_sequence = None;
         self.switch_to_cell(sequence_index);
         self.voice.silence();
-        // The new cell's first pitch shows before a clock edge plays it.
-        let first = self.get_step(sequence_index, 0);
-        self.voice.set_note(first.note);
+        self.restart = true;
     }
 
     /// Plays `cell` from its first step.
@@ -41,7 +39,7 @@ impl CellSequencer {
         self.current_sequence = cell;
         self.selected = cell;
         self.current_step = 0;
-        self.voice.set_note(None);
+        self.voice.forget_note();
         self.set_cell(cell);
         self.set_loop_count(0);
     }

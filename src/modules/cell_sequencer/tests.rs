@@ -243,12 +243,16 @@ fn test_cell_sequencer_next_cell_switches_immediately() {
     assert_eq!(seq.current_cell(), 1);
     assert_eq!(seq.current_step(), 0);
     assert_eq!(seq.get_output("cell").unwrap(), 1.0);
-    let expected = Note::new(60).frequency();
-    assert!((seq.get_output("frequency").unwrap() - expected).abs() < 0.01);
+    // Silent, at no pitch, until the next edge plays the cell's first step.
+    assert_eq!(seq.get_output("frequency").unwrap(), 0.0);
+    assert_eq!(seq.get_output("gate").unwrap(), 0.0);
 
-    advance_gate(&mut seq);
-    let expected = Note::new(62).frequency();
-    assert!((seq.get_output("frequency").unwrap() - expected).abs() < 0.01);
+    for (step, note) in [(0, 60), (1, 62), (2, 64)] {
+        advance_gate(&mut seq);
+        assert_eq!(seq.current_step(), step);
+        let expected = Note::new(note).frequency();
+        assert!((seq.get_output("frequency").unwrap() - expected).abs() < 0.01);
+    }
 }
 
 #[test]

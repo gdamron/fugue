@@ -199,10 +199,9 @@ impl StepVoice {
         self.drop_graces();
     }
 
-    /// Sets the pitch the voice shows without striking it; a held step
-    /// continues it.
-    pub fn set_note(&mut self, note: Option<i8>) {
-        self.note = note;
+    /// Leaves a held step no note to continue.
+    pub fn forget_note(&mut self) {
+        self.note = None;
     }
 
     fn drop_graces(&mut self) {
