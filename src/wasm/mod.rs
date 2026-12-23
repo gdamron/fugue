@@ -420,9 +420,5 @@ fn rpc_error_value(error: &crate::rpc::RpcError) -> JsValue {
 }
 
 fn parse_config_json(config_json: Option<String>) -> Result<serde_json::Value, JsValue> {
-    match config_json {
-        None => Ok(serde_json::Value::Null),
-        Some(config_json) => serde_json::from_str(&config_json)
-            .map_err(|err| js_error(format!("invalid config JSON: {err}"))),
-    }
+    config_json.map_or(Ok(serde_json::Value::Null), |json| parse(&json, "config"))
 }
