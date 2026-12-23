@@ -426,8 +426,8 @@ use cache::Hashing;
 pub use catalog::ContentCatalog;
 use closure::{OnDemand, Source, Walk};
 use storage::{
-    canonical, contained, hash, hash_audio_asset, open_audio_asset, read_file, read_lock,
-    revision_of, workspace_refs,
+    canonical, contained, hash, hash_audio_asset, open_audio_asset, path_under, read_file,
+    read_lock, revision_of, workspace_refs,
 };
 pub(crate) use storage::{directory, package_read_guard, read_receipt};
 pub use storage::{receipt_path, ContentReceipt};
@@ -537,3 +537,5 @@ mod source_checkout_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workspace_path_tests;

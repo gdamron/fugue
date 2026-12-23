@@ -62,10 +62,8 @@ impl ContentRoots {
         closure: &mut Closure,
     ) -> Result<()> {
         if let Some(id) = self.checkout_id(root) {
-            let relative = path
-                .strip_prefix(canonical(root, "content_not_found")?)
-                .map_err(|e| err("outside_root", e))?;
-            let key = format!("checkout:{id}:{}", relative.to_string_lossy());
+            let name = path_under(&canonical(root, "content_not_found")?, path)?;
+            let key = format!("checkout:{id}:{name}");
             closure.record_checkout_read(key, hash(bytes))?;
         }
         Ok(())
@@ -148,10 +146,7 @@ pub(super) fn file(
     closure: &mut Closure,
 ) -> Result<()> {
     if source.manifest.is_none() {
-        let relative = path
-            .strip_prefix(source.root)
-            .map_err(|e| err("outside_root", e))?;
-        let key = format!("file:{}", relative.to_string_lossy());
+        let key = format!("file:{}", path_under(source.root, path)?);
         closure.fingerprints.insert(key, digest()?);
     }
     Ok(())
