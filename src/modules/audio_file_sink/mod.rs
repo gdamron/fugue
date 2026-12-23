@@ -15,6 +15,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::module_config::ConfigKey;
 use crate::modules::dac::{finite_or_silence, soft_clip};
 use crate::modules::stereo_sink_ports::{StereoSinkInputs, StereoSinkOutputs, PORTS};
 use crate::{Module, SinkModule, MAX_BLOCK};
@@ -34,6 +35,8 @@ use wasm::SharedHandle;
 pub struct AudioFileSinkFactory;
 
 const TYPE_ID: &str = "audio_file_sink";
+const SOFT_CLIP: ConfigKey = ConfigKey::boolean("soft_clip");
+const MONITOR: ConfigKey = ConfigKey::boolean("monitor");
 
 impl ModuleFactory for AudioFileSinkFactory {
     fn build_for_inspection(
@@ -42,9 +45,9 @@ impl ModuleFactory for AudioFileSinkFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         #[cfg(not(target_arch = "wasm32"))]
-        native::inspection_config(config)?;
+        native::FileSinkConfig::read(config)?;
         #[cfg(target_arch = "wasm32")]
-        wasm::max_frames(config, _sample_rate)?;
+        wasm::MemorySinkConfig::read(config, _sample_rate)?;
         Ok(crate::factory::inspection_sink(&PORTS, &PORTS))
     }
 
@@ -52,26 +55,18 @@ impl ModuleFactory for AudioFileSinkFactory {
         TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [crate::module_config::ConfigKey] {
-        use crate::module_config::ConfigKey;
+    fn config_keys(&self) -> &'static [ConfigKey] {
         #[cfg(not(target_arch = "wasm32"))]
         return const {
             &[
                 native::BUFFER_FRAMES,
                 ConfigKey::text("path"),
-                ConfigKey::boolean("soft_clip"),
-                ConfigKey::boolean("monitor"),
+                SOFT_CLIP,
+                MONITOR,
             ]
         };
         #[cfg(target_arch = "wasm32")]
-        return const {
-            &[
-                wasm::MAX_FRAMES,
-                wasm::MAX_DURATION,
-                ConfigKey::boolean("soft_clip"),
-                ConfigKey::boolean("monitor"),
-            ]
-        };
+        return const { &[wasm::MAX_FRAMES, wasm::MAX_DURATION, SOFT_CLIP, MONITOR] };
     }
 
     fn build(
@@ -367,5 +362,22 @@ mod tests {
         assert!(factory.is_sink());
         assert_eq!(factory.input_ports(), Some(&PORTS[..]));
         assert_eq!(factory.output_ports(), Some(&PORTS[..]));
+    }
+
+    #[test]
+    fn a_switch_that_is_not_a_boolean_is_refused() {
+        for key in ["soft_clip", "monitor"] {
+            let mut config = serde_json::json!({ "path": "take.wav", "max_frames": 1 });
+            config[key] = "off".into();
+            let inspected = AudioFileSinkFactory.build_for_inspection(48_000, &config);
+            let built = AudioFileSinkFactory.build(48_000, &config);
+            for refused in [inspected, built] {
+                let error = refused.err().expect("text is no switch").to_string();
+                assert!(
+                    error.contains(&format!("'{key}' expects true or false")),
+                    "{error}"
+                );
+            }
+        }
     }
 }

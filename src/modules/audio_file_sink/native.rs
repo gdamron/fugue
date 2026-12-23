@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::{AudioFileSink, AudioFileSinkHandle, TYPE_ID};
+use super::{AudioFileSink, AudioFileSinkHandle, MONITOR, SOFT_CLIP, TYPE_ID};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::stereo_frame_ring::StereoFrameRing;
 
@@ -25,53 +25,62 @@ pub use file::OutputFormat;
 
 const DEFAULT_BUFFER_FRAMES: usize = 65_536;
 pub(super) const BUFFER_FRAMES: ConfigKey = ConfigKey::int::<usize>("buffer_frames");
+const NO_BUFFER: &str = "audio_file_sink buffer_frames must be greater than zero";
 
 /// Shared handle type used by [`AudioFileSink`] on native targets.
 pub(super) type SharedHandle = Arc<NativeAudioFileSinkShared>;
 
-/// Parses the native sink configuration and constructs the module.
+/// The sink's config, checked without opening its destination.
+pub(super) struct FileSinkConfig<'a> {
+    path: &'a str,
+    buffer_frames: usize,
+    soft_clip: bool,
+    monitor: bool,
+}
+
+impl<'a> FileSinkConfig<'a> {
+    pub(super) fn read(config: &'a serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
+        let reader = ConfigReader::new(TYPE_ID, config);
+        let path = reader
+            .get("path")
+            .and_then(|value| value.as_str())
+            .ok_or("audio_file_sink requires config.path")?;
+        let buffer_frames = reader
+            .int::<usize>(&BUFFER_FRAMES)?
+            .unwrap_or(DEFAULT_BUFFER_FRAMES);
+        if buffer_frames == 0 {
+            return Err(NO_BUFFER.into());
+        }
+        Ok(Self {
+            path,
+            buffer_frames,
+            soft_clip: reader.boolean(&SOFT_CLIP)?.unwrap_or(true),
+            monitor: reader.boolean(&MONITOR)?.unwrap_or(false),
+        })
+    }
+}
+
+/// Builds the module from its config.
 pub(super) fn build(
     config: &serde_json::Value,
     sample_rate: u32,
 ) -> Result<(AudioFileSink, AudioFileSinkHandle), Box<dyn std::error::Error>> {
-    let (path, buffer_frames) = inspection_config(config)?;
-    let soft_clip = config
-        .get("soft_clip")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(true);
-    let monitor = config
-        .get("monitor")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-    let format = OutputFormat::from_path(path);
+    let config = FileSinkConfig::read(config)?;
     AudioFileSink::new(
-        path.into(),
-        format,
+        config.path.into(),
+        OutputFormat::from_path(config.path),
         sample_rate,
-        soft_clip,
-        monitor,
-        buffer_frames,
+        config.soft_clip,
+        config.monitor,
+        config.buffer_frames,
     )
 }
 
-/// Validates construction parameters without opening the destination file.
-pub(super) fn inspection_config(
-    config: &serde_json::Value,
-) -> Result<(&str, usize), Box<dyn std::error::Error>> {
-    let path = config
-        .get("path")
-        .and_then(|value| value.as_str())
-        .ok_or("audio_file_sink requires config.path")?;
-    let buffer_frames = ConfigReader::new(TYPE_ID, config)
-        .int::<usize>(&BUFFER_FRAMES)?
-        .unwrap_or(DEFAULT_BUFFER_FRAMES);
-    if buffer_frames == 0 {
-        return Err("audio_file_sink buffer_frames must be greater than zero".into());
-    }
-    Ok((path, buffer_frames))
-}
-
 impl AudioFileSink {
+    /// A sink that records to `path` as `format`, and its handle. Refuses a
+    /// path that cannot be written, but creates the file only once the sink
+    /// first processes audio. `buffer_frames` is how many frames may wait for
+    /// the writer thread before new ones are dropped. Control thread.
     pub fn new(
         path: PathBuf,
         format: OutputFormat,
@@ -81,7 +90,7 @@ impl AudioFileSink {
         buffer_frames: usize,
     ) -> Result<(Self, AudioFileSinkHandle), Box<dyn std::error::Error>> {
         if buffer_frames == 0 {
-            return Err("audio_file_sink buffer_frames must be greater than zero".into());
+            return Err(NO_BUFFER.into());
         }
 
         let destination = Destination {
