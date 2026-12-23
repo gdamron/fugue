@@ -122,6 +122,40 @@ fn times_too_large_or_too_fine_to_add_exactly_are_refused_with_their_measure() {
 }
 
 #[test]
+fn a_score_of_more_steps_than_one_may_hold_is_refused() {
+    // One note a tick long in a 5/4 measure of twenty million ticks.
+    let tick = note("C", 4, None, 1, "");
+    let err = convert_musicxml(&doc(&measure(4_000_000, 5, &tick))).unwrap_err();
+    assert!(
+        err.contains("into 20000000 steps") && err.contains("(1)"),
+        "{err}"
+    );
+
+    // Within the limit in one lane, past it once notes that overlap need three.
+    let overlapping = (tick + "<backup><duration>1</duration></backup>").repeat(3);
+    let err = convert_musicxml(&doc(&measure(2_000_000, 4, &overlapping))).unwrap_err();
+    assert!(
+        err.contains("into 8000000 steps") && err.contains("(3)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn forty_bars_of_mixed_tuplets_import() {
+    // An eighth triplet, a 16th quintuplet and septuplet, and a 32nd, in
+    // each of 8 lanes.
+    let lengths = [280, 168, 120, 105];
+    let notes: String = (lengths.iter())
+        .map(|length| note("C", 4, None, *length, ""))
+        .collect();
+    let back = lengths.iter().sum::<i32>();
+    let lanes = (notes + &format!("<backup><duration>{back}</duration></backup>")).repeat(8);
+    let (score, report) = convert(&measure(840, 160, &lanes));
+    assert_eq!(score.cells.len(), 8);
+    assert_eq!(report.steps_per_cell * 8, 1_075_200);
+}
+
+#[test]
 fn a_document_of_rests_is_refused() {
     let rest = "<note><rest/><duration>2</duration></note>";
     let err = convert_musicxml(&doc(&measure(1, 2, rest))).unwrap_err();

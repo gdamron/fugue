@@ -79,6 +79,15 @@ pub struct ConvertReport {
     pub warnings: Vec<String>,
 }
 
+/// The most steps an imported score may hold, its cells and pedal lanes
+/// together. One grid serves the whole piece, so ordinary music asks for
+/// many: 40 bars of piano that mix triplets, quintuplets, septuplets and
+/// 32nds over 8 lanes need over a million. A step takes about 17 bytes to
+/// convert, so some 270 MB at the limit. Written as JSON it takes 700 to 800,
+/// which is the caller's to weigh. Without a limit a small file could ask for
+/// more memory than any host has.
+pub const MAX_SCORE_STEPS: usize = 16_000_000;
+
 /// Converts a MusicXML string into a validated-shape [`Score`].
 pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
     let options = roxmltree::ParsingOptions {
@@ -120,31 +129,38 @@ pub fn convert_musicxml(xml: &str) -> Result<(Score, ConvertReport), String> {
         return Err("MusicXML document has no pitched notes".to_string());
     }
 
-    let grid = Grid::of(&parts)?;
-    report.measures = first.capacities.len();
-    report.steps_per_cell = grid.steps;
-    report.rhythm_grid = note_value_name(grid.step);
-
-    let mut cells = Vec::new();
+    let mut voices = Vec::new();
     for part in &parts {
         let dynamics = build_dynamic_curve(&part.dynamic_events, &mut report);
         for ((_, voice), events) in &part.voices {
             let events = resolve_notes(events.clone(), &dynamics, &mut report);
-            let lanes = assign_lanes(events);
             let label = if parts.len() > 1 {
                 format!("part {} voice {}", part.id, voice)
             } else {
                 format!("voice {}", voice)
             };
-            for lane in &lanes {
-                cells.push(emit_lane(lane, &grid, &label)?);
-            }
-            report.lanes.push((label, lanes.len()));
+            voices.push((label, assign_lanes(events)));
         }
     }
+    let pedaled: Vec<_> = (parts.iter())
+        .filter(|part| !part.pedal_events.is_empty())
+        .collect();
 
-    let mut pedal = Vec::new();
-    for part in parts.iter().filter(|part| !part.pedal_events.is_empty()) {
+    let lanes: usize = voices.iter().map(|(_, lanes)| lanes.len()).sum();
+    let grid = Grid::of(&parts, lanes + pedaled.len())?;
+    report.measures = first.capacities.len();
+    report.steps_per_cell = grid.steps;
+    report.rhythm_grid = note_value_name(grid.step);
+
+    let mut cells = Vec::with_capacity(lanes);
+    for (label, lanes) in voices {
+        for lane in &lanes {
+            cells.push(emit_lane(lane, &grid, &label)?);
+        }
+        report.lanes.push((label, lanes.len()));
+    }
+    let mut pedal = Vec::with_capacity(pedaled.len());
+    for part in pedaled {
         let lane = build_pedal_lane(&part.pedal_events, &grid, &part.id, &mut report)?;
         pedal.push(lane);
     }
@@ -180,8 +196,9 @@ struct Grid {
 
 impl Grid {
     /// The coarsest grid on which everything in `parts` (whose measures
-    /// agree) falls on a step: the GCD of its times and lengths.
-    fn of(parts: &[PartEvents]) -> Result<Self, String> {
+    /// agree) falls on a step: the GCD of its times and lengths. Refused
+    /// when `lanes` lanes on it would pass [`MAX_SCORE_STEPS`].
+    fn of(parts: &[PartEvents], lanes: usize) -> Result<Self, String> {
         let first = &parts[0];
         let notes = parts.iter().flat_map(|part| part.voices.values().flatten());
         let pedal = parts.iter().flat_map(|part| &part.pedal_events);
@@ -195,13 +212,23 @@ impl Grid {
         let total = (first.capacities.iter()).fold(Rat::new(0, 1), |sum, c| sum + *c);
         let mut grid = Self { step, steps: 0 };
         grid.steps = grid.steps_in(total)?;
+        if grid.steps > MAX_SCORE_STEPS / lanes.max(1) {
+            return Err(format!(
+                "the score's finest rhythm divides it into {} steps for each of its lanes \
+                 ({lanes}), and a score may hold {MAX_SCORE_STEPS} in all; quantize it to a \
+                 coarser grid",
+                grid.steps
+            ));
+        }
         Ok(grid)
     }
 
     /// How many steps `time` spans.
     fn steps_in(&self, time: Rat) -> Result<usize, String> {
         let steps = time.div_exact(self.step);
-        steps.map(|steps| steps as usize).ok_or_else(|| {
+        // More than a `usize` holds is more than any limit on it allows.
+        let count = |steps| usize::try_from(steps).unwrap_or(usize::MAX);
+        steps.map(count).ok_or_else(|| {
             let (num, den) = (time.num(), time.den());
             format!("internal: {num}/{den} quarter notes is off the rhythm grid")
         })

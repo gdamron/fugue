@@ -68,3 +68,19 @@ fn an_archive_without_a_readable_score_is_refused() {
     assert!(refusal(&missing).contains("cannot read 'gone.xml'"));
     assert!(refusal(b"PK\x03\x04 cut short").contains("not a readable .mxl"));
 }
+
+#[test]
+fn an_entry_that_expands_past_its_limit_is_refused() {
+    assert_eq!(text_within(&b"score"[..], 5).unwrap(), "score");
+    let error = text_within(&b"score"[..], 4).unwrap_err();
+    assert!(error.contains("expands past"), "{error}");
+    // One that never ends is read no further than the limit.
+    assert!(text_within(std::io::repeat(b' '), 4).is_err());
+}
+
+#[test]
+fn an_archive_larger_than_a_document_may_be_imports() {
+    let padding = " ".repeat(crate::pkg::read_limit::DOCUMENT_READ_LIMIT as usize);
+    let bytes = archive(&[("a.xml", &(score("Long") + &padding))]);
+    assert_eq!(title(&bytes).as_deref(), Some("Long"));
+}
