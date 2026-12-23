@@ -17,25 +17,28 @@ use fugue::{
 };
 use serde_json::{json, Value};
 
+#[path = "support/document.rs"]
+mod document;
 #[path = "support/either_way.rs"]
 mod either_way;
+#[path = "support/signal.rs"]
+mod signal;
+
+use document::conn as wire;
 
 use either_way::{Mode, Rig, BLOCK, RATE};
+use signal::{max_diff, peak};
 
 /// The first 24 ms: a glide from a default to the set value would show.
 const WINDOW: usize = 18 * BLOCK;
 
 // -- documents -----------------------------------------------------------------
 
-fn range(r: Option<(f64, f64)>) -> Value {
-    r.map_or(Value::Null, |(min, max)| json!({ "min": min, "max": max }))
-}
-
 /// An exposed-control entry; `range` is left out when `None`.
 fn exposed(name: &str, module: &str, control: &str, r: Option<(f64, f64)>) -> Value {
     let mut entry = json!({ "name": name, "module": module, "control": control });
-    if let Some(r) = r {
-        entry["range"] = range(Some(r));
+    if let Some((min, max)) = r {
+        entry["range"] = json!({ "min": min, "max": max });
     }
     entry
 }
@@ -43,10 +46,6 @@ fn exposed(name: &str, module: &str, control: &str, r: Option<(f64, f64)>) -> Va
 fn constant(id: &str) -> Value {
     json!({ "id": id, "type": "oscillator",
             "config": { "waveform": "square", "frequency": 0.001 } })
-}
-
-fn wire(from: &str, from_port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port })
 }
 
 /// The `kit` definition: `rate` and `level` take the given ranges, `gain`
@@ -167,17 +166,6 @@ fn assert_reads(rig: &mut Rig, key: &str, want: f32, label: &str) {
     assert!(near(got, want), "{label}: {key} reads {got}, wanted {want}");
 }
 
-fn max_abs(y: &[f32]) -> f32 {
-    y.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
-fn max_difference(a: &[f32], b: &[f32]) -> f32 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f32::max)
-}
-
 /// The first `WINDOW` left-channel samples of `doc`, offline and live.
 fn first_blocks(doc: &Value) -> [(&'static str, Vec<f32>); 2] {
     Rig::both(doc).map(|(name, mut rig)| (name, rig.render(WINDOW)))
@@ -198,7 +186,7 @@ fn a_loaded_instance_reports_the_declared_range_and_the_aliased_one_otherwise() 
         let controls = rig.controls();
         assert_bounds(&controls, "rate", (0.05, 10.0), mode);
         assert_bounds(&controls, "level", (0.0, 1.0), mode);
-        // No range declared: the aliased control's own, as today.
+        // No range declared: the aliased control's own.
         assert_bounds(&controls, "gain", (0.0, 2.0), mode);
     }
 }
@@ -254,12 +242,27 @@ fn a_configured_value_outside_the_range_is_clamped_when_built() {
         (json!({ "rate": 3.0 }), "rate", 3.0),
         (json!({ "level": 1.5 }), "level", 1.0),
         (json!({ "level": 0.4 }), "level", 0.4),
-        // No range: the value stands, as today.
+        // No range: the value stands.
         (json!({ "gain": 1.5 }), "gain", 1.5),
     ];
     for (config, key, want) in cases {
         for (mode, mut rig) in Rig::both(&document(ranged(), config.clone())) {
             assert_reads(&mut rig, key, want, &format!("{mode} config {config}"));
+        }
+    }
+}
+
+#[test]
+fn a_default_outside_the_range_starts_at_its_nearest_end() {
+    // The kit's lfo runs at 2 Hz and its mixer at 1 unless told otherwise.
+    for (rate, level, want) in [
+        ((5.0, 10.0), (0.0, 0.5), (5.0, 0.5)),
+        ((0.1, 1.0), (1.5, 2.0), (1.0, 1.5)),
+    ] {
+        let doc = document(kit(Some(rate), Some(level)), json!({}));
+        for (mode, mut rig) in Rig::both(&doc) {
+            assert_reads(&mut rig, "rate", want.0, mode);
+            assert_reads(&mut rig, "level", want.1, mode);
         }
     }
 }
@@ -271,16 +274,13 @@ fn the_first_audio_block_plays_the_clamped_starting_value() {
     let unranged = first_blocks(&document(kit(None, None), json!({ "level": 1.5 })));
     for i in 0..2 {
         let mode = clamped[i].0;
-        assert!(
-            max_abs(&clamped[i].1) > 0.01,
-            "{mode}: the render is audible"
-        );
-        let off = max_difference(&over[i].1, &clamped[i].1);
+        assert!(peak(&clamped[i].1) > 0.01, "{mode}: the render is audible");
+        let off = max_diff(&over[i].1, &clamped[i].1);
         assert!(
             off <= 1e-5,
             "{mode}: 1.5 plays {off} away from the clamped 1.0"
         );
-        let unclamped = max_difference(&unranged[i].1, &clamped[i].1);
+        let unclamped = max_diff(&unranged[i].1, &clamped[i].1);
         assert!(
             unclamped > 0.05,
             "{mode}: without a range 1.5 plays louder than 1.0"
@@ -294,7 +294,7 @@ fn a_fan_out_clamps_every_target_to_the_range_declared_on_one_entry() {
     for (first, second) in [(Some(LEVEL), None), (None, Some(LEVEL))] {
         let over = first_blocks(&document(pair(first, second), json!({ "level": 1.5 })));
         for i in 0..2 {
-            let off = max_difference(&over[i].1, &reference[i].1);
+            let off = max_diff(&over[i].1, &reference[i].1);
             assert!(
                 off <= 1e-5,
                 "{} {first:?}/{second:?}: 1.5 plays {off} away from 1.0",
@@ -460,6 +460,34 @@ fn a_range_outside_the_aliased_range_or_inverted_is_refused_naming_everything() 
 }
 
 #[test]
+fn a_range_that_is_not_two_numbers_or_not_on_a_number_is_refused() {
+    let loads = |control: &str, range: Value| {
+        let mut definition = kit(None, None);
+        definition["controls"][0]["control"] = json!(control);
+        definition["controls"][0]["range"] = range;
+        let doc = document(definition, json!({}));
+        let built = serde_json::from_value(doc.clone())
+            .is_ok_and(|doc| InventionBuilder::new(RATE).build(doc).is_ok());
+        let offline = RenderEngine::new(RATE).load_json(&doc.to_string()).is_ok();
+        assert_eq!(built, offline, "{control}: {doc}");
+        built
+    };
+    let good = json!({ "min": 0.5, "max": 1.0 });
+    assert!(loads("rate", good.clone()));
+    assert!(!loads("waveform", good), "a choice has no range to narrow");
+    for malformed in [
+        json!({ "min": 0.5 }),
+        json!({ "max": 1.0 }),
+        json!({}),
+        json!({ "min": "low", "max": 1.0 }),
+        json!({ "min": 0.5, "max": null }),
+        json!(1.0),
+    ] {
+        assert!(!loads("rate", malformed.clone()), "{malformed}");
+    }
+}
+
+#[test]
 fn a_reload_to_a_bad_range_is_refused_and_leaves_the_instance_untouched() {
     let mut rig = Rig::start(Mode::Live, &document(ranged(), json!({ "rate": 3.0 })));
     for (label, definition, _, _) in bad_ranges() {
@@ -521,8 +549,8 @@ fn a_development_without_ranges_renders_as_the_same_wiring_flat() {
     let want = first_blocks(&flat);
     let got = first_blocks(&document(kit(None, None), json!({ "level": 1.5 })));
     for i in 0..2 {
-        assert!(max_abs(&want[i].1) > 0.01, "{}: audible", want[i].0);
-        let off = max_difference(&got[i].1, &want[i].1);
+        assert!(peak(&want[i].1) > 0.01, "{}: audible", want[i].0);
+        let off = max_diff(&got[i].1, &want[i].1);
         assert!(off <= 1e-6, "{}: {off} from the flat render", got[i].0);
     }
 }

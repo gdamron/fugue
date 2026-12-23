@@ -1,11 +1,14 @@
 //! Integration tests for the graph command queue (runtime mutation).
 
-use fugue::{ControlValue, Invention, RunningInvention};
+use fugue::{ControlValue, GraphCommandError, Invention, RunningInvention};
 
 #[path = "support/pump.rs"]
 mod pump;
+#[path = "support/signal.rs"]
+mod signal;
 
 use pump::{Pump, BLOCK, RATE};
+use signal::peak;
 
 fn build_simple_invention() -> (RunningInvention, Pump) {
     let json = r#"
@@ -52,7 +55,7 @@ fn cable(from: &str, to: &str, to_port: &str) -> (String, String, String) {
 /// The largest sample of `blocks` blocks, once a change's fade has ended.
 fn level(pump: &Pump, blocks: usize) -> f32 {
     pump.render(20);
-    pump.left(blocks).iter().fold(0.0, |m, s| m.max(s.abs()))
+    peak(&pump.left(blocks))
 }
 
 /// Cycles started in four seconds, from the second block on.
@@ -71,7 +74,7 @@ fn test_set_nonexistent_module_is_refused() {
     let result = running.set_module_input("nonexistent", "frequency", 100.0);
     assert!(matches!(
         result,
-        Err(fugue::GraphCommandError::UnknownModule(id)) if id == "nonexistent"
+        Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"
     ));
     running.stop();
 }
@@ -80,10 +83,7 @@ fn test_set_nonexistent_module_is_refused() {
 fn test_set_nonexistent_port_is_refused() {
     let (running, _pump) = build_simple_invention();
     let result = running.set_module_input("osc", "nonexistent", 100.0);
-    assert!(matches!(
-        result,
-        Err(fugue::GraphCommandError::InvalidPort(_))
-    ));
+    assert!(matches!(result, Err(GraphCommandError::InvalidPort(_))));
     running.stop();
 }
 
@@ -131,15 +131,23 @@ fn test_add_module_exposes_its_controls() {
 }
 
 #[test]
+fn adding_a_module_under_an_id_in_use_replaces_it_where_it_stands() {
+    let (running, pump) = build_simple_invention();
+    let config = serde_json::json!({"frequency": 220.0});
+    running.add_module("osc", "oscillator", &config).unwrap();
+    assert_eq!(modules(&running), ["osc", "dac"]);
+    assert_eq!(cables(&running), [cable("osc", "dac", "audio")]);
+    pump.render(20);
+    assert_eq!(cycles_in_four_seconds(&pump).div_ceil(4), 220);
+    running.stop();
+}
+
+#[test]
 fn test_add_module_unknown_type_fails() {
     let (running, _pump) = build_simple_invention();
     let config = serde_json::json!({});
     let result = running.add_module("x", "nonexistent", &config);
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModuleType(t) => assert_eq!(t, "nonexistent"),
-        other => panic!("Expected UnknownModuleType, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModuleType(t)) if t == "nonexistent"));
     running.stop();
 }
 
@@ -205,7 +213,10 @@ fn test_swap_module_prunes_incompatible_connections() {
 fn test_swap_module_invalid_type_keeps_existing_module() {
     let (running, _pump) = build_simple_invention();
     let result = running.swap_module("osc", "not_a_module", &serde_json::json!({}), true);
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(GraphCommandError::UnknownModuleType(_))
+    ));
 
     let snapshot = running.full_snapshot();
     let osc = snapshot
@@ -215,6 +226,31 @@ fn test_swap_module_invalid_type_keeps_existing_module() {
         .expect("original module remains present");
     assert_eq!(osc.info.module_type, "oscillator");
     assert_eq!(snapshot.connections.len(), 1);
+    running.stop();
+}
+
+#[test]
+fn a_swap_told_to_keep_no_connections_leaves_the_module_unpatched() {
+    let (running, pump) = build_simple_invention();
+    assert!(level(&pump, 10) > 0.1, "the oscillator plays");
+    let config = serde_json::json!({"frequency": 220.0});
+    running
+        .swap_module("osc", "oscillator", &config, false)
+        .unwrap();
+    assert_eq!(modules(&running), ["osc", "dac"]);
+    assert!(cables(&running).is_empty());
+    assert_eq!(level(&pump, 10), 0.0);
+    let frequency = running.get_control("osc", "frequency").unwrap();
+    assert_eq!(frequency, ControlValue::Number(220.0));
+    running.stop();
+}
+
+#[test]
+fn swapping_an_unknown_module_is_refused_and_adds_none() {
+    let (running, _pump) = build_simple_invention();
+    let result = running.swap_module("other", "vca", &serde_json::json!({}), true);
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "other"));
+    assert_eq!(modules(&running), ["osc", "dac"]);
     running.stop();
 }
 
@@ -245,11 +281,7 @@ fn an_added_module_is_heard_once_connected_and_gone_once_removed() {
 fn test_connect_unknown_source_module_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.connect("nonexistent", "audio", "dac", "audio");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModule(id) => assert_eq!(id, "nonexistent"),
-        other => panic!("Expected UnknownModule, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"));
     running.stop();
 }
 
@@ -257,11 +289,7 @@ fn test_connect_unknown_source_module_fails() {
 fn test_connect_unknown_dest_module_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "audio", "nonexistent", "audio");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModule(id) => assert_eq!(id, "nonexistent"),
-        other => panic!("Expected UnknownModule, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"));
     running.stop();
 }
 
@@ -269,17 +297,7 @@ fn test_connect_unknown_dest_module_fails() {
 fn test_connect_invalid_output_port_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "bad_port", "dac", "audio");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::InvalidPort(msg) => {
-            assert!(
-                msg.contains("bad_port"),
-                "Error should mention the bad port: {}",
-                msg
-            );
-        }
-        other => panic!("Expected InvalidPort, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::InvalidPort(msg)) if msg.contains("bad_port")));
     running.stop();
 }
 
@@ -287,17 +305,7 @@ fn test_connect_invalid_output_port_fails() {
 fn test_connect_invalid_input_port_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "audio", "dac", "bad_port");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::InvalidPort(msg) => {
-            assert!(
-                msg.contains("bad_port"),
-                "Error should mention the bad port: {}",
-                msg
-            );
-        }
-        other => panic!("Expected InvalidPort, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::InvalidPort(msg)) if msg.contains("bad_port")));
     running.stop();
 }
 
@@ -313,11 +321,11 @@ fn a_disconnected_module_stays_and_is_silent() {
 }
 
 #[test]
-fn disconnecting_an_unknown_module_changes_nothing() {
+fn disconnecting_a_cable_that_is_not_there_changes_nothing() {
     let (running, _pump) = build_simple_invention();
-    running
-        .disconnect("nonexistent", "audio", "dac", "audio")
-        .unwrap();
+    for (from, to_port) in [("nonexistent", "audio"), ("osc", "audio_left")] {
+        running.disconnect(from, "audio", "dac", to_port).unwrap();
+    }
     assert_eq!(cables(&running), [cable("osc", "dac", "audio")]);
     running.stop();
 }
@@ -374,11 +382,7 @@ fn test_list_controls_succeeds() {
 fn test_list_controls_unknown_module_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.list_controls("nonexistent");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModule(id) => assert_eq!(id, "nonexistent"),
-        other => panic!("Expected UnknownModule, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"));
     running.stop();
 }
 
@@ -386,12 +390,10 @@ fn test_list_controls_unknown_module_fails() {
 fn test_list_all_controls() {
     let (running, _pump) = build_simple_invention();
     let all = running.list_all_controls();
-    let module_ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
-    assert!(
-        module_ids.contains(&"osc"),
-        "Expected 'osc' in module list, got: {:?}",
-        module_ids
-    );
+    // The dac has no controls, so it is not listed.
+    let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["osc"]);
+    assert!(all[0].1.iter().any(|control| control.key == "frequency"));
     running.stop();
 }
 
@@ -399,11 +401,7 @@ fn test_list_all_controls() {
 fn test_get_control_unknown_module_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.get_control("nonexistent", "frequency");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModule(id) => assert_eq!(id, "nonexistent"),
-        other => panic!("Expected UnknownModule, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"));
     running.stop();
 }
 
@@ -411,11 +409,7 @@ fn test_get_control_unknown_module_fails() {
 fn test_get_control_invalid_key_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.get_control("osc", "bad_key");
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::ControlError(_) => {}
-        other => panic!("Expected ControlError, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::ControlError(_))));
     running.stop();
 }
 
@@ -435,11 +429,7 @@ fn a_written_control_reads_back_once_applied() {
 fn test_set_control_unknown_module_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.set_control("nonexistent", "frequency", ControlValue::Number(440.0));
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::UnknownModule(id) => assert_eq!(id, "nonexistent"),
-        other => panic!("Expected UnknownModule, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::UnknownModule(id)) if id == "nonexistent"));
     running.stop();
 }
 
@@ -447,11 +437,7 @@ fn test_set_control_unknown_module_fails() {
 fn test_set_control_invalid_key_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.set_control("osc", "bad_key", ControlValue::Number(1.0));
-    assert!(result.is_err());
-    match result.unwrap_err() {
-        fugue::GraphCommandError::ControlError(_) => {}
-        other => panic!("Expected ControlError, got: {:?}", other),
-    }
+    assert!(matches!(result, Err(GraphCommandError::ControlError(_))));
     running.stop();
 }
 
