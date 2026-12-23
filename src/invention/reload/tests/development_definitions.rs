@@ -268,14 +268,16 @@ fn developments_holding_a_loader_are_found_through_nesting_and_inheritance() {
     ));
     let definitions = DevelopmentDefinitions::resolve(&document).unwrap();
 
-    let mut found: Vec<String> = (definitions.loaded.holding_packages(&["sample_player"]))
-        .into_iter()
-        .collect();
+    let mut found: Vec<String> = (definitions
+        .loaded
+        .holding_packages(|kind| kind == "sample_player"))
+    .into_iter()
+    .collect();
     found.sort();
     assert_eq!(found, ["holds_nested", "inner", "loader", "uses_loader"]);
     assert!(definitions
         .loaded
-        .holding_packages(&["sample_kit"])
+        .holding_packages(|kind| kind == "sample_kit")
         .is_empty());
 }
 
@@ -309,7 +311,9 @@ fn a_development_whose_scope_a_repeated_alias_left_unloaded_may_hold_packages() 
     ));
     let definitions = DevelopmentDefinitions::resolve(&document).unwrap();
 
-    let found = definitions.loaded.holding_packages(&["sample_kit"]);
+    let found = definitions
+        .loaded
+        .holding_packages(|kind| kind == "sample_kit");
     assert_eq!(found, ["a".to_string()].into_iter().collect());
 
     // What that inner `a` declares is inherited (`b`, declared before the
@@ -329,7 +333,7 @@ fn a_development_whose_scope_a_repeated_alias_left_unloaded_may_hold_packages() 
     let definitions = DevelopmentDefinitions::resolve(&document).unwrap();
     assert!(definitions
         .loaded
-        .holding_packages(&["sample_kit"])
+        .holding_packages(|kind| kind == "sample_kit")
         .is_empty());
 }
 
@@ -345,7 +349,7 @@ fn a_development_playing_a_wasm_module_counts_as_holding_package_content() {
             "connections": []
         }"#);
     let definitions = DevelopmentDefinitions::resolve(&document).unwrap();
-    let loaders = crate::invention::reload::governed::DEVELOPMENT_LOADERS;
-    let found = definitions.loaded.holding_packages(&loaders);
+    let loads = crate::invention::reload::governed::loads_in_development;
+    let found = definitions.loaded.holding_packages(loads);
     assert_eq!(found, ["wrapped".to_string()].into_iter().collect());
 }

@@ -27,27 +27,24 @@ const PACKAGE_LOADERS: [&str; 4] = [
     "sample_slicer",
 ];
 
-/// What makes a development instance hold package content: the
-/// [`PACKAGE_LOADERS`], and a WASM module, which keeps the component its
-/// module package held as it was built. (A top-level WASM module is kept:
-/// the lockfile does not verify its component.)
-pub(super) const DEVELOPMENT_LOADERS: [&str; 5] = [
-    "sample_player",
-    "sample_kit",
-    "sample_instrument",
-    "sample_slicer",
-    "wasm_module",
-];
+/// Whether a module of type `module_type` inside a development makes its
+/// instance hold package content: one of the [`PACKAGE_LOADERS`], or a WASM
+/// module, which keeps the component its module package held as it was
+/// built. (A top-level WASM module is kept: the lockfile does not verify its
+/// component.)
+pub(super) fn loads_in_development(module_type: &str) -> bool {
+    PACKAGE_LOADERS.contains(&module_type) || module_type == "wasm_module"
+}
 
 /// Under another policy than the graph was built under (`built_under`:
 /// another lockfile or none), a module that may hold package content is
 /// rebuilt rather than kept: what it holds was loaded under that policy, and
 /// never verified against the candidate's. That is a package loader, an
-/// agent naming a definition, or an
-/// instance of a development that may hold what one loads or a `$asset`
-/// expands (`LoadedDevelopments::holding_packages`): an alias passes a
-/// package ref to a loader unchanged, so its config does not change with the
-/// policy. Everything else keeps playing, development instances that load
+/// agent naming a definition, or an instance of a development that may hold
+/// what one loads or a `$asset` expands
+/// (`LoadedDevelopments::holding_packages`): an alias passes a package ref
+/// to a loader unchanged, so its config does not change with the policy.
+/// Everything else keeps playing, development instances that load
 /// nothing included: their definitions were read again under the
 /// candidate's lock, and an unchanged one built what is running. Runs as a
 /// timed or untimed reload plans, under the candidate's lock
@@ -63,7 +60,7 @@ pub(super) fn rebuild_under_another_policy(
     let holding = validated
         .definitions
         .loaded
-        .holding_packages(&DEVELOPMENT_LOADERS);
+        .holding_packages(loads_in_development);
     // An agent that names a definition holds the prompt its packages
     // composed.
     let holds_packages = |spec: &crate::ModuleSpec| {
@@ -76,10 +73,6 @@ pub(super) fn rebuild_under_another_policy(
         .filter(|spec| plan.unchanged.contains(&spec.id) && holds_packages(spec))
         .cloned()
         .collect();
-    let is_rebuilt = |id: &String| rebuilt.iter().any(|spec| spec.id == *id);
-    plan.unchanged.retain(|id| !is_rebuilt(id));
-    plan.control_updates.retain(|(id, ..)| !is_rebuilt(id));
-    plan.refreshed_configs.retain(|(id, _)| !is_rebuilt(id));
     // A count change or a rebuild of an instance holding packages takes
     // nothing over: its running modules hold what the previous policy
     // loaded.
@@ -89,5 +82,7 @@ pub(super) fn rebuild_under_another_policy(
         .collect();
     plan.carried.retain(|id| !holding_ids.contains(id));
     plan.kept.retain(|id| !holding_ids.contains(id));
-    plan.swapped.extend(rebuilt);
+    for spec in rebuilt {
+        plan.rebuild(spec);
+    }
 }

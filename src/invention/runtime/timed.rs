@@ -96,46 +96,60 @@ pub(crate) fn parse_id(id: &str) -> Option<RequestId> {
 
 /// The time `when` names, a beat counting on its clock or else on the clock
 /// `module` counts on, or the invention's first clock without one. Refuses
-/// beats that are not finite and not negative, and grids whose step is not
-/// positive.
+/// beats that name no time to come (see [`after_beats`], [`next_beat`] and
+/// [`next_bar`]).
 pub(crate) fn edit_time<'a>(
     when: &'a EditWhen,
     module: Option<&'a str>,
 ) -> Result<EditTime<'a>, GraphCommandError> {
-    let refuse = |message: &str| Err(GraphCommandError::ControlError(message.to_string()));
     let (clock, spec) = match when {
         EditWhen::AtSample { sample } => return Ok(EditTime::AtSample(*sample)),
         EditWhen::AfterSamples { samples } => return Ok(EditTime::AfterSamples(*samples)),
-        EditWhen::AfterBeats { beats, clock } => {
-            if !(beats.is_finite() && *beats >= 0.0) {
-                return refuse("`after_beats` needs a finite number of beats, not negative");
-            }
-            (clock, BeatSpec::After(*beats))
-        }
+        EditWhen::AfterBeats { beats, clock } => (clock, after_beats(*beats)?),
         EditWhen::NextBeat {
             every,
             offset,
             clock,
-        } => {
-            if !(every.is_finite() && *every > 0.0 && offset.is_finite() && *offset >= 0.0) {
-                return refuse("`next_beat` needs a positive `every` and an `offset` not negative");
-            }
-            (clock, grid(*every, *offset))
-        }
+        } => (clock, next_beat(*every, *offset)?),
         EditWhen::NextBar {
             beats_per_bar,
             clock,
-        } => {
-            let Some(beats_per_bar) = beats_per_bar else {
-                return Ok(on_clock(clock, module, BeatSpec::Bar));
-            };
-            if !(beats_per_bar.is_finite() && *beats_per_bar > 0.0) {
-                return refuse("`next_bar` needs a positive `beats_per_bar`");
-            }
-            (clock, grid(*beats_per_bar, 0.0))
-        }
+        } => (clock, next_bar(*beats_per_bar)?),
     };
     Ok(on_clock(clock, module, spec))
+}
+
+fn refuse(message: &str) -> GraphCommandError {
+    GraphCommandError::ControlError(message.to_string())
+}
+
+/// The time `beats` from now: finite, and not negative.
+pub(super) fn after_beats(beats: f32) -> Result<BeatSpec, GraphCommandError> {
+    if !(beats.is_finite() && beats >= 0.0) {
+        return Err(refuse(
+            "`after_beats` needs a finite number of beats, not negative",
+        ));
+    }
+    Ok(BeatSpec::After(beats))
+}
+
+/// The next beat `offset`, not negative, past a multiple of `every`, above 0.
+pub(super) fn next_beat(every: f32, offset: f32) -> Result<BeatSpec, GraphCommandError> {
+    if !(every.is_finite() && every > 0.0 && offset.is_finite() && offset >= 0.0) {
+        return Err(refuse(
+            "`next_beat` needs a positive `every` and an `offset` not negative",
+        ));
+    }
+    Ok(grid(every, offset))
+}
+
+/// The next bar line: the clock's own, or of bars of `beats_per_bar`, above 0.
+pub(super) fn next_bar(beats_per_bar: Option<f32>) -> Result<BeatSpec, GraphCommandError> {
+    match beats_per_bar {
+        None => Ok(BeatSpec::Bar),
+        Some(beats) if beats.is_finite() && beats > 0.0 => Ok(grid(beats, 0.0)),
+        Some(_) => Err(refuse("`next_bar` needs a positive `beats_per_bar`")),
+    }
 }
 
 /// `spec` counted on `clock`, else on the clock `module` counts on, else on

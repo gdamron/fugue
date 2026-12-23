@@ -44,6 +44,18 @@ pub(crate) struct ReloadPlan {
     pub(crate) unchanged: Vec<String>,
 }
 
+impl ReloadPlan {
+    /// Rebuilds from `spec` a module it keeps, whose build then sets what
+    /// it writes, stores and warns of.
+    pub(super) fn rebuild(&mut self, spec: ModuleSpec) {
+        self.unchanged.retain(|id| *id != spec.id);
+        self.control_updates.retain(|(id, ..)| *id != spec.id);
+        self.refreshed_configs.retain(|(id, _)| *id != spec.id);
+        self.set_aside.retain(|(id, _)| *id != spec.id);
+        self.swapped.push(spec);
+    }
+}
+
 /// A module type's config keys, and those of them only a reload reads
 /// ([`crate::ModuleFactory::reload_keys`]).
 pub(crate) type TypeKeys = (&'static [ConfigKey], &'static [&'static str]);

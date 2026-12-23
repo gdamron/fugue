@@ -122,13 +122,9 @@ impl RunningInvention {
         })
     }
 
-    /// Applies `plan`'s structural changes to a change begun against the
-    /// current topology and prepares it (see [`GraphChange::prepare`]).
-    /// `swapped` and `added` are the modules built for `plan.swapped` and
-    /// `plan.added`, in the same order. Control updates are the caller's to
-    /// make, but `writes` names them, so a surviving scheduler whose target
-    /// the plan rebuilds or removes re-resolves the schedule written to it
-    /// (see [`GraphChange::reschedule`]).
+    /// Stages `plan` (see [`stage`], which takes the same modules and
+    /// writes) in a change begun against the current topology, and prepares
+    /// it (see [`GraphChange::prepare`]).
     ///
     /// Fails with [`GraphCommandError::TopologyMoved`] when the graph has
     /// changed since `base_generation`, and with the preparation's error when
