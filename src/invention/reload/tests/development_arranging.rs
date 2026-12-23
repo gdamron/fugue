@@ -84,6 +84,30 @@ fn a_timed_reload_landing_keeps_an_inline_move_made_while_it_waits() {
 }
 
 #[test]
+fn a_timed_reload_changing_a_definition_is_refused_with_nothing_queued() {
+    let document = |voice: Value| piece(json!([{ "name": "voice", "definition": voice }]));
+    let mut running = start(&document(voice()).to_string());
+    let before = (running.document().unwrap(), running.live.generation());
+    let mut retuned = voice();
+    retuned["modules"][0]["config"] = json!({ "frequency": 330.0 });
+    let next = doc(&document(retuned).to_string());
+
+    let when = crate::rpc::EditWhen::AfterSamples { samples: 64 };
+    let refused = running.reload_at(next.clone(), &when, None);
+    let message = crate::invention::reload::timed::TIMED_DEFINITIONS;
+    assert!(
+        matches!(&refused, Err(ReloadError::Invalid(reason)) if reason == message),
+        "{refused:?}"
+    );
+    running.pump.render(4);
+    running.live.adopt_landed();
+    let after = (running.document().unwrap(), running.live.generation());
+    assert_eq!(after, before);
+    // Untimed, it applies.
+    running.reload(next).expect("reloads");
+}
+
+#[test]
 fn a_timed_reload_that_moves_inside_itself_keeps_its_own_arrangement() {
     let declared = json!([{ "name": "voice", "definition": voice() }]);
     let mut running = start(&piece(declared).to_string());
