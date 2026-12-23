@@ -34,7 +34,8 @@ pub struct FrozenLock {
     path: PathBuf,
     lockfile: Lockfile,
     packages_dir: PathBuf,
-    /// `packages_dir` with every link resolved, when it exists.
+    /// `packages_dir` with every link resolved as the lock was found, if it
+    /// existed then.
     canonical_packages: Option<PathBuf>,
     /// Each locked package verified so far, by id.
     verified: Mutex<BTreeMap<String, Arc<Verified>>>,
@@ -252,40 +253,47 @@ impl FrozenLock {
         )
     }
 
-    /// `file` relative to the packages dir, when it lies in it: as spelled,
-    /// when that is the configured or the canonical spelling of the dir
-    /// followed by a locked id and plain names, else as the filesystem
-    /// names it, with its parent's links, `..` and case resolved
-    /// (`packs/../packs/<id>`, `packs/<ID>` on a case-insensitive volume, a
-    /// path relative to the working dir).
+    /// `file` relative to the packages dir, when it lies in the dir of a
+    /// locked package there: as spelled, else as the filesystem names it,
+    /// with its parent's links, `..` and case resolved (`packs/../packs/<id>`,
+    /// `packs/<ID>` on a case-insensitive volume, a path relative to the
+    /// working dir).
     /// Only the parent is resolved, so a link inside a package still names
     /// a file the integrity skipped.
+    ///
+    /// The packages dir is the configured one, what it resolved to as the
+    /// lock was found and what it resolves to now, since it may be made, or a
+    /// link to it pointed elsewhere, after that. A dir that a link named only
+    /// in between is not remembered.
     fn package_relative(&self, file: &Path) -> Option<PathBuf> {
-        let as_spelled = |relative: &Path| {
-            let mut parts = relative.components();
-            matches!(parts.next(), Some(Component::Normal(id))
-                if id.to_str().is_some_and(|id| self.lockfile.packages.contains_key(id)))
-                && parts.all(|part| matches!(part, Component::Normal(_)))
+        let now = std::fs::canonicalize(&self.packages_dir).ok();
+        let dirs = [
+            Some(&self.packages_dir),
+            self.canonical_packages.as_ref(),
+            now.as_ref(),
+        ];
+        let in_locked_package = |file: &Path| {
+            (dirs.iter().flatten())
+                .filter_map(|dir| file.strip_prefix(dir).ok())
+                .find(|relative| self.names_locked_package(relative))
+                .map(Path::to_path_buf)
         };
-        let spellings = std::iter::once(&self.packages_dir).chain(&self.canonical_packages);
-        for dir in spellings {
-            match file.strip_prefix(dir) {
-                Ok(relative) if as_spelled(relative) => return Some(relative.to_path_buf()),
-                Ok(_) => break,
-                Err(_) => {}
-            }
-        }
-        // A bare file name's parent is the working dir.
-        let parent = file
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let canonical = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
-            .ok()?
-            .join(file.file_name()?);
-        let relative = canonical
-            .strip_prefix(self.canonical_packages.as_ref()?)
-            .ok()?;
-        Some(relative.to_path_buf())
+        in_locked_package(file).or_else(|| {
+            // A bare file name's parent is the working dir.
+            let parent = file
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty());
+            let canonical = std::fs::canonicalize(parent.unwrap_or(Path::new("."))).ok()?;
+            in_locked_package(&canonical.join(file.file_name()?))
+        })
+    }
+
+    /// Whether `relative` is a locked id followed by plain names.
+    fn names_locked_package(&self, relative: &Path) -> bool {
+        let mut parts = relative.components();
+        matches!(parts.next(), Some(Component::Normal(id))
+            if id.to_str().is_some_and(|id| self.lockfile.packages.contains_key(id)))
+            && parts.all(|part| matches!(part, Component::Normal(_)))
     }
 
     /// Whether `other` governs as this lock does: the same lockfile, the
