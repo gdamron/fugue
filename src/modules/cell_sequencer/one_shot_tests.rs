@@ -51,6 +51,37 @@ fn test_one_shot_plays_bank_through_and_fires_end() {
     }
 }
 
+/// A bank restarted after its clock kept running plays its first step at the
+/// clock's length, not the whole time it waited, however it is restarted.
+#[test]
+fn a_finished_bank_restarted_late_keeps_the_clocks_step_length() {
+    for restart in ["reset", "next_cell"] {
+        let mut seq = CellSequencer::new(1000)
+            .with_step_count(1)
+            .with_gate_length(0.5)
+            .with_one_shot(true)
+            .with_cells(vec![vec![Step::note(0)], vec![Step::note(4)]]);
+        let mut high = 0;
+        // Two steps, the edge that ends the bank, three ignored edges, then a
+        // restart with the seventh edge.
+        for edge in 0..7 {
+            high = 0;
+            for sample in 0..100 {
+                let on = f32::from(sample == 0);
+                seq.set_input("clock", on).unwrap();
+                seq.set_input(restart, if edge == 6 { on } else { 0.0 })
+                    .unwrap();
+                seq.process(1);
+                high += u32::from(seq.get_output("gate").unwrap() > 0.5);
+            }
+        }
+        assert!(
+            (45..=55).contains(&high),
+            "half of a 100-sample step after {restart}: {high}"
+        );
+    }
+}
+
 #[test]
 fn test_one_shot_reset_rearms_current_cell() {
     let mut seq = CellSequencer::new(44_100)

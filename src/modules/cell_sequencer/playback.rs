@@ -111,16 +111,13 @@ impl CellSequencer {
             self.set_finished(false);
         }
 
-        // Once a one-shot bank has finished, clock edges are ignored until
-        // reset or an explicit cell selection.
-        if rises(clock, self.last_gate_in) && !self.finished {
+        if rises(clock, self.last_gate_in) {
+            // Edges a finished one-shot bank ignores still keep time, so
+            // the first step after it plays at the clock's length.
             let advances = self.voice.clock_edge() && !self.restart;
-            self.restart = false;
-            if advances {
-                self.advance_step();
-            }
             if !self.finished {
-                self.start_step();
+                self.restart = false;
+                self.play_edge(advances);
             }
         }
 
@@ -141,6 +138,17 @@ impl CellSequencer {
         self.last_reset_in = reset;
         self.last_next_cell_in = next_cell;
         self.last_previous_cell_in = previous_cell;
+    }
+
+    /// Plays the step a clock edge starts: the next one when it `advances`,
+    /// or the current one.
+    fn play_edge(&mut self, advances: bool) {
+        if advances {
+            self.advance_step();
+        }
+        if !self.finished {
+            self.start_step();
+        }
     }
 
     /// Moves to the step a clock edge starts. At the cycle's end that is the
