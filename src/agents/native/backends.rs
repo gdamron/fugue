@@ -32,14 +32,17 @@ struct LocalHarness {
 /// `local_command` reads config-defined commands over stdin/stdout,
 /// `local:*` uses named local harness presets such as `local:claude` or
 /// `local:codex`, and provider backends use API keys from the environment.
-/// Once `stopped` is set, a local command is killed and a provider's reply is
-/// no longer waited for.
+/// Once `stopped` is set, nothing is asked: a local command is killed and a
+/// provider's reply is no longer waited for.
 pub(super) fn call_backend(
     backend: &str,
     config: &Value,
     packet: &Value,
     stopped: &Stopped,
 ) -> Result<BackendResult, String> {
+    if stopped.is_set() {
+        return Err("the agent was stopped".to_string());
+    }
     if backend.starts_with("test:") {
         let text = match config.get("test_response") {
             Some(Value::String(text)) => text.clone(),
@@ -429,12 +432,13 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_agent_looks_for_no_harness() {
+    fn a_stopped_agent_starts_no_program() {
         let stopped = Stopped::default();
         stopped.set();
-        for backend in ["local:auto", "local:claude"] {
-            let refusal = call_backend(backend, &json!({}), &packet(), &stopped).unwrap_err();
-            assert_eq!(refusal, "claude was stopped", "{backend}");
+        let config = json!({ "command": "fugue-no-such-command" });
+        for backend in ["local_command", "local:auto", "local:claude"] {
+            let refusal = call_backend(backend, &config, &packet(), &stopped).unwrap_err();
+            assert_eq!(refusal, "the agent was stopped", "{backend}");
         }
     }
 
