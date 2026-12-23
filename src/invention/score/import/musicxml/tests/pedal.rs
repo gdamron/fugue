@@ -134,3 +134,15 @@ fn a_pedal_down_twice_is_a_retake_and_a_change_while_up_is_ignored() {
     );
     assert!(warned("already down"), "{:?}", report.warnings);
 }
+
+#[test]
+fn a_pedal_mark_between_notes_refines_the_grid() {
+    // Pedal down an eighth into a half note, with no shorter note to give
+    // the grid that eighth.
+    let off_beat = "<backup><duration>3</duration></backup>".to_string() + &pedal("start");
+    let content = note("C", 4, None, 4, "") + &off_beat;
+    let (score, _) = convert(&measure(2, 2, &content));
+    assert_eq!(score.rhythm_grid.as_deref(), Some("8th_note"));
+    assert_eq!(shape(&score.cells[0]), "0 H H H");
+    assert_eq!(shape(&score.pedal[0]), ". 0 H H");
+}

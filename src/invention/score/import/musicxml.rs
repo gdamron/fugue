@@ -41,7 +41,7 @@ use dynamics::{build_dynamic_curve, velocity_at, DynamicSegment};
 use lanes::{assign_lanes, emit_lane, merge_ties, NoteEvent};
 use metadata::extract_metadata;
 use part::{read_part, PartEvents};
-use pedal::build_pedal_lane;
+use pedal::{build_pedal_lane, PedalEvent};
 use tempo::build_tempo_map;
 
 /// Base MIDI note all step offsets are relative to. Middle C keeps every
@@ -181,9 +181,11 @@ impl Grid {
     fn of(parts: &[PartEvents]) -> Result<Self, String> {
         let first = &parts[0];
         let notes = parts.iter().flat_map(|part| part.voices.values().flatten());
+        let pedal = parts.iter().flat_map(|part| &part.pedal_events);
         let step = (first.capacities.iter().copied())
             .chain(notes.flat_map(|note| [note.onset, note.duration]))
             .chain(first.tempo_events.iter().map(|(onset, _)| *onset))
+            .chain(pedal.map(PedalEvent::onset))
             .filter(|time| !time.is_zero())
             .reduce(Rat::gcd)
             .ok_or("MusicXML document has no notes")?;
