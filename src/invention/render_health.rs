@@ -7,17 +7,17 @@
 //! player's worklet marks paced. A paced render measures the time it takes,
 //! with one clock read before and one after each render (never per sample),
 //! over tumbling windows of one second of audio. It is *short of time* once
-//! a window's share of its duration is over 70%, and no longer after five
-//! windows in a row each under 50%.
+//! a window takes too large a share of its duration, and no longer after a
+//! few calm windows in a row (see [`TimeWindows`]).
 //!
-//! While short of time, tails retire at 60 dB under their own peak instead
-//! of 80 (or at the configured threshold, when that is already nearer the
-//! peak). Nothing else changes: no sounding voice is taken, and a render no
+//! While short of time, tails retire at [`SHORT_THRESHOLD_DB`] under their
+//! own peak, or at the configured threshold when that is already nearer the
+//! peak. Nothing else changes: no sounding voice is taken, and a render no
 //! device paces (an offline render, a bench, a preview) reads no clock and
-//! is never short of time. A tail found due at 60 dB in the block that
-//! closes the fifth calm window is a pending retirement: it can clear in
-//! the next block, after recovery, without being checked again at 80, and
-//! counts as retired while not short of time; accepted as rare.
+//! is never short of time. A tail found due in the block that ends the
+//! shortage can clear in the next, without being checked again at the
+//! configured threshold, and counts as retired while not short of time;
+//! accepted as rare.
 //!
 //! [`ForcedSlow`] makes renders slow on purpose, for tests.
 
@@ -32,7 +32,7 @@ pub use report::RenderReport;
 pub(crate) use report::{GraphCounts, TailCount};
 pub use watch::RenderHealthWatch;
 
-use crate::invention::development::rest::retire::{threshold, RetiringScope};
+use crate::invention::development::rest::retire::threshold;
 use crate::ForcedSlow;
 
 use slowing::Slowing;
@@ -42,14 +42,33 @@ use windows::TimeWindows;
 /// render is short of time, in decibels.
 pub(crate) const SHORT_THRESHOLD_DB: f32 = 60.0;
 
-/// The fractions of a tail's peak it retires at, not short of time and
-/// short of time, for a render configured to retire at `decibels`.
-/// Control thread: computes with `powf`.
-pub(crate) fn retire_fractions(decibels: f32) -> (f32, f32) {
-    (
-        threshold(decibels),
-        threshold(decibels.min(SHORT_THRESHOLD_DB)),
-    )
+/// The fractions of its own peak a tail retires at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RetireFractions {
+    /// While the render keeps up.
+    in_time: f32,
+    /// While it is short of time.
+    short: f32,
+}
+
+impl RetireFractions {
+    /// For a render configured to retire at `decibels`. Control thread:
+    /// computes with `powf`.
+    pub(crate) fn of(decibels: f32) -> Self {
+        Self {
+            in_time: threshold(decibels),
+            short: threshold(decibels.min(SHORT_THRESHOLD_DB)),
+        }
+    }
+
+    /// The fraction for a render that is `short` of time, or not.
+    #[inline]
+    pub(crate) fn at(&self, short: bool) -> f32 {
+        match short {
+            true => self.short,
+            false => self.in_time,
+        }
+    }
 }
 
 /// The clock a render is measured by, in milliseconds: `Instant` natively,
@@ -77,6 +96,10 @@ impl Clock {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            #[cfg(test)]
+            if let Some(ms) = stepped_clock::read() {
+                return ms;
+            }
             self.epoch.elapsed().as_secs_f64() * 1000.0
         }
     }
@@ -150,20 +173,11 @@ impl Pacing {
         let spent = clock.now_ms() - started;
         self.windows.add(frames as u64, spent)
     }
-
-    /// Retires tails at `fractions.1` while short of time, at `fractions.0`
-    /// otherwise (see [`retire_fractions`]), on this thread until dropped.
-    #[inline]
-    pub(crate) fn retiring(&self, fractions: (f32, f32)) -> RetiringScope {
-        let fraction = match self.short() {
-            true => fractions.1,
-            false => fractions.0,
-        };
-        RetiringScope::enter(Some(fraction))
-    }
 }
 
 #[cfg(test)]
 mod shrink_tests;
+#[cfg(test)]
+mod stepped_clock;
 #[cfg(test)]
 mod tests;

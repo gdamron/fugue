@@ -10,9 +10,9 @@
 use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use super::{retire_fractions, GraphCounts, Pacing, RenderReport, TailCount};
+use super::{GraphCounts, Pacing, RenderReport, RetireFractions, TailCount};
 use crate::audio_thread::ControlLock;
-use crate::invention::development::rest::retire::DEFAULT_THRESHOLD_DB;
+use crate::invention::development::rest::retire::{RetiringScope, DEFAULT_THRESHOLD_DB};
 use crate::invention::graph::SignalGraph;
 use crate::modules::dac::ForcedSlowCell;
 use crate::{AudioDiagnostics, ForcedSlow};
@@ -147,8 +147,7 @@ pub(crate) struct LiveRender {
     health: Arc<LiveHealth>,
     paced: bool,
     pacing: Pacing,
-    /// The fractions of its peak a tail retires at, not short and short.
-    fractions: (f32, f32),
+    fractions: RetireFractions,
     tails: TailCount,
     /// Frames between publications of the graph's counts.
     publish_every: u64,
@@ -164,7 +163,7 @@ impl LiveRender {
             health,
             paced,
             pacing: Pacing::new(sample_rate),
-            fractions: retire_fractions(DEFAULT_THRESHOLD_DB),
+            fractions: RetireFractions::of(DEFAULT_THRESHOLD_DB),
             tails: TailCount::default(),
             publish_every: u64::from((sample_rate / PUBLISHED_PER_SECOND).max(1)),
             unpublished: 0,
@@ -190,7 +189,8 @@ impl LiveRender {
         let slow = self.health.forced_slow.get();
         let started = self.pacing.begin(self.paced, slow);
         {
-            let _retiring = self.pacing.retiring(self.fractions);
+            let fraction = self.fractions.at(self.pacing.short());
+            let _retiring = RetiringScope::enter(Some(fraction));
             render(graph);
         }
         self.unpublished += frames as u64;
@@ -234,36 +234,42 @@ mod tests {
     #[test]
     fn a_report_never_mixes_two_publications() {
         let health = Arc::new(LiveHealth::new(None));
-        let writer = health.clone();
-        let writer = std::thread::spawn(move || {
-            for n in 1..=200_000u64 {
-                writer.publish(|health| {
-                    let store = |count: &AtomicU64| count.store(n, Ordering::Relaxed);
-                    store(&health.tails_retired);
-                    store(&health.resting);
-                    store(&health.awake);
-                    store(&health.tails_retired_short);
-                    health.share.store((n as f64).to_bits(), Ordering::Relaxed);
-                    health.short.store(n % 2 == 1, Ordering::Relaxed);
-                });
+        let enough = Arc::new(AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (health, enough) = (health.clone(), enough.clone());
+            move || {
+                for n in (1..).take_while(|_| !enough.load(Ordering::Relaxed)) {
+                    health.publish(|health| {
+                        let store = |count: &AtomicU64| count.store(n, Ordering::Relaxed);
+                        store(&health.tails_retired);
+                        store(&health.resting);
+                        store(&health.awake);
+                        store(&health.tails_retired_short);
+                        health.share.store((n as f64).to_bits(), Ordering::Relaxed);
+                        health.short.store(n % 2 == 1, Ordering::Relaxed);
+                    });
+                }
             }
         });
-        let mut mixed = 0;
-        while !writer.is_finished() {
+        // Until reports of this many publications were read.
+        let (mut read, mut last, mut mixed) = (0, 0, 0);
+        while read < 1000 {
             let report = health.report();
             let n = report.tails_retired;
-            let whole = [
-                report.voices_resting,
-                report.voices_awake,
-                report.tails_retired_short_of_time,
-            ]
-            .iter()
-            .all(|count| *count == n)
-                && (n == 0
-                    || (report.time_share == Some(n as f64)
-                        && report.short_of_time == (n % 2 == 1)));
-            mixed += usize::from(!whole);
+            let whole = RenderReport {
+                voices_resting: n,
+                voices_awake: n,
+                tails_retired: n,
+                tails_retired_short_of_time: n,
+                short_of_time: n % 2 == 1,
+                time_share: (n > 0).then_some(n as f64),
+                late_renders: 0,
+            };
+            mixed += usize::from(report != whole);
+            read += usize::from(n != last);
+            last = n;
         }
+        enough.store(true, Ordering::Relaxed);
         writer.join().unwrap();
         assert_eq!(mixed, 0, "reports that mixed two publications");
     }
