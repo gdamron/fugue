@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use fugue::{AudioBackend, Invention, InventionBuilder};
+use fugue::{Invention, InventionBuilder, NullBackend};
 use serde_json::{json, Value};
 
 mod minimum_core_version_support;
@@ -106,24 +106,12 @@ fn a_saved_document_using_a_range_loads_again() {
 
 #[test]
 fn a_live_session_using_a_range_saves_a_minimum_of_its_release() {
-    struct Silent;
-    impl AudioBackend for Silent {
-        fn sample_rate(&self) -> u32 {
-            48_000
-        }
-        fn start(
-            &mut self,
-            _: Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>,
-        ) -> Result<(), Box<dyn std::error::Error>> {
-            Ok(())
-        }
-        fn stop(&mut self) {}
-    }
-
     let (runtime, _) = InventionBuilder::new(48_000)
         .build(parse(&kit_document(kit_definition(true))))
         .expect("builds");
-    let running = runtime.start_with_backend(Silent).expect("starts");
+    let running = runtime
+        .start_with_backend(NullBackend::new(48_000))
+        .expect("starts");
     let document = running
         .document_to_save()
         .expect("the document is retained");

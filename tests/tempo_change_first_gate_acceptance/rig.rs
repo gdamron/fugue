@@ -3,16 +3,16 @@
 //! sequencer's gate on the right. The change is a write to the clock's `bpm`
 //! control and nothing else.
 
-use std::sync::{Arc, Mutex};
-
 use fugue::rpc::{ControlTiming, ControlWhen};
-use fugue::{
-    AudioBackend, ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder,
-    RenderEngine,
-};
+use fugue::{ControlValue, ControlWrite, ControlWriteIntent, Invention, RenderEngine};
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
+#[path = "../support/pump.rs"]
+mod pump;
+
+use pump::BLOCK;
+pub use pump::RATE;
+
 /// Gate lengths are checked to this many samples: sequencers measure a step
 /// as the integer gap between clock edges.
 pub const TOLERANCE: i64 = 2;
@@ -20,7 +20,6 @@ pub const TOLERANCE: i64 = 2;
 pub const PATTERN: usize = 4;
 /// Steps recorded after the one the change lands in or on.
 pub const AFTER: usize = 10;
-const BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Module {
@@ -155,23 +154,6 @@ impl Case {
     }
 }
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 /// What the dac sent: the clock's gate and the sequencer's gate.
 pub struct Recording {
     pub clock: Vec<f32>,
@@ -208,9 +190,7 @@ pub fn record(case: &Case, module: Module, delivery: Delivery) -> Recording {
         }
         Delivery::LiveAtSample | Delivery::LiveNextBar => {
             let invention: Invention = serde_json::from_value(document).unwrap();
-            let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-            let slot = Arc::new(Mutex::new(None));
-            let running = runtime.start_with_backend(Capture(slot.clone())).unwrap();
+            let (running, pump) = pump::play(invention);
             let when = match delivery {
                 Delivery::LiveAtSample => ControlWhen::AtSample {
                     sample: write_at as u64,
@@ -234,24 +214,13 @@ pub fn record(case: &Case, module: Module, delivery: Delivery) -> Recording {
                 Delivery::LiveNextBar => (4.5 * step_samples(case.from_bpm)) as usize,
                 _ => 0,
             };
-            let mut write = Some(write);
-            let (mut clock, mut gate) = (Vec::new(), Vec::new());
-            {
-                let mut slot = slot.lock().unwrap();
-                let render = slot.as_mut().expect("backend started");
-                let (mut l, mut r) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
-                while clock.len() < frames {
-                    if clock.len() >= request_at {
-                        if let Some(write) = write.take() {
-                            let acks = running.write_controls(&[write]);
-                            assert!(acks.error.is_none(), "{:?}", acks.error);
-                        }
-                    }
-                    render(&mut l, &mut r);
-                    clock.extend_from_slice(&l);
-                    gate.extend_from_slice(&r);
-                }
-            }
+            let before = request_at.div_ceil(BLOCK);
+            let (mut clock, mut gate) = pump.render(before);
+            let acks = running.write_controls(&[write]);
+            assert!(acks.error.is_none(), "{:?}", acks.error);
+            let (rest_clock, rest_gate) = pump.render(frames / BLOCK - before);
+            clock.extend(rest_clock);
+            gate.extend(rest_gate);
             running.stop();
             Recording { clock, gate }
         }

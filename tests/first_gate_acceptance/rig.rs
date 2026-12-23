@@ -1,12 +1,15 @@
 //! A clock driving a sequencer, recorded through the dac on both surfaces:
 //! the clock's gate on the left channel and the sequencer's gate on the right.
 
-use std::sync::{Arc, Mutex};
-
-use fugue::{AudioBackend, Invention, InventionBuilder, RenderEngine};
+use fugue::{Invention, RenderEngine};
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
+#[path = "../support/pump.rs"]
+mod pump;
+
+use pump::BLOCK;
+pub use pump::RATE;
+
 /// Gate lengths are checked to this many samples: step lengths at
 /// fractional tempos vary by a sample.
 pub const TOLERANCE: i64 = 2;
@@ -120,23 +123,6 @@ impl Case {
     }
 }
 
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
-
 /// What the dac sent: the clock's gate and the sequencer's gate.
 pub struct Recording {
     pub clock: Vec<f32>,
@@ -159,20 +145,8 @@ pub fn record(case: &Case, module: Module, surface: Surface) -> Recording {
         }
         Surface::Live => {
             let invention: Invention = serde_json::from_value(document).unwrap();
-            let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-            let slot = Arc::new(Mutex::new(None));
-            let running = runtime.start_with_backend(Capture(slot.clone())).unwrap();
-            let (mut clock, mut gate) = (Vec::new(), Vec::new());
-            {
-                let mut slot = slot.lock().unwrap();
-                let render = slot.as_mut().expect("backend started");
-                let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
-                while clock.len() < frames {
-                    render(&mut l, &mut r);
-                    clock.extend_from_slice(&l);
-                    gate.extend_from_slice(&r);
-                }
-            }
+            let (running, pump) = pump::play(invention);
+            let (clock, gate) = pump.render(frames.div_ceil(BLOCK));
             running.stop();
             Recording { clock, gate }
         }

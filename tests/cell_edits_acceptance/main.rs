@@ -10,37 +10,22 @@ mod declaration;
 mod document;
 mod live;
 mod one_cell;
+#[path = "../support/pump.rs"]
+mod pump;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use fugue::rpc::{ApplyEditsReport, StructuralEdit};
-use fugue::{AudioBackend, ControlValue, Invention, InventionBuilder, RpcError, RunningInvention};
+use fugue::{ControlValue, Invention, RpcError, RunningInvention};
+use pump::Pump;
 use serde_json::{json, Value};
 
-pub const RATE: u32 = 48_000;
-type Render = Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>;
-
-/// A backend that renders only when the test asks it to.
-struct Capture(Arc<Mutex<Option<Render>>>);
-
-impl AudioBackend for Capture {
-    fn sample_rate(&self) -> u32 {
-        RATE
-    }
-    fn start(&mut self, render: Render) -> Result<(), Box<dyn std::error::Error>> {
-        *self.0.lock().unwrap() = Some(render);
-        Ok(())
-    }
-    fn stop(&mut self) {
-        self.0.lock().unwrap().take();
-    }
-}
+pub use pump::RATE;
 
 /// A running piece, rendered by hand in 64-frame blocks.
 pub struct Piece {
     pub running: RunningInvention,
-    slot: Arc<Mutex<Option<Render>>>,
+    pump: Pump,
 }
 
 impl Piece {
@@ -53,28 +38,13 @@ impl Piece {
     }
 
     fn start(invention: Invention) -> Piece {
-        let (runtime, _) = InventionBuilder::new(RATE)
-            .build(invention)
-            .expect("builds");
-        let slot = Arc::new(Mutex::new(None));
-        let running = runtime
-            .start_with_backend(Capture(slot.clone()))
-            .expect("starts");
-        Piece { running, slot }
+        let (running, pump) = pump::play(invention);
+        Piece { running, pump }
     }
 
     /// Renders `blocks` blocks; returns the left and right channels.
     pub fn render(&self, blocks: usize) -> (Vec<f32>, Vec<f32>) {
-        let mut slot = self.slot.lock().unwrap();
-        let render = slot.as_mut().expect("backend started");
-        let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
-        let (mut l, mut r) = (Vec::new(), Vec::new());
-        for _ in 0..blocks {
-            render(&mut left, &mut right);
-            l.extend_from_slice(&left);
-            r.extend_from_slice(&right);
-        }
-        (l, r)
+        self.pump.render(blocks)
     }
 
     /// A standalone authored `set_control` of JSON text.
