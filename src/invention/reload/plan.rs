@@ -333,6 +333,9 @@ fn replay_replaced(
     true
 }
 
+/// A stored JSON scalar as the f32, flag or text its control reads back,
+/// to compare with one; a write carries [`json_scalar`] instead, which
+/// keeps the text of a number an f32 misreads.
 pub(crate) fn scalar_control_value(value: &serde_json::Value) -> Option<ControlValue> {
     match value {
         serde_json::Value::Number(number) => Some(ControlValue::Number(number.as_f64()? as f32)),

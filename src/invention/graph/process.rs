@@ -17,7 +17,9 @@ impl SignalGraph {
     /// Process groups run in topological order: acyclic modules a whole block at
     /// a time, feedback cycles in chunks of their shortest declared delay
     /// (see [`super::chunks`]) or else sample-by-sample. Zero heap
-    /// allocations.
+    /// allocations on a graph compiled before it plays, as a publication's
+    /// is; one that is not, or an install that falls back to recompiling
+    /// (counted in the backend's diagnostics), compiles here and allocates.
     ///
     /// The block runs as segments split at each pending control request's
     /// sample (see [`super::requests`]); with none due it is one segment.

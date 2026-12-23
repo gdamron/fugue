@@ -14,6 +14,7 @@
 //! still measures, so its first gate, and its first after a tempo change,
 //! keep their guess.
 
+use super::beats::only_source;
 use super::SignalGraph;
 use crate::control_request::{flush_staged, take_automation};
 
@@ -64,13 +65,7 @@ impl SignalGraph {
     fn expected_clock_step(&self, index: usize) -> Option<u32> {
         let (id, instance) = self.modules.get_index(index)?;
         let input = instance.module().measured_clock_input()?;
-        let mut sources = self
-            .edges
-            .iter()
-            .filter(|edge| edge.to_module == *id && edge.to_port == input);
-        let (Some(edge), None) = (sources.next(), sources.next()) else {
-            return None;
-        };
+        let edge = only_source(&self.edges, id, input)?;
         let clock = self.modules.get(&edge.from_module)?.module();
         let (_, beats) = clock.gate_beats(&edge.from_port)?;
         let timeline = clock.timeline()?;

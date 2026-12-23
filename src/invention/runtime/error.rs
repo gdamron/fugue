@@ -1,4 +1,7 @@
-/// Error type for graph command operations.
+//! Why an edit, a write or a control operation on a running invention did
+//! not take effect.
+
+/// Why an operation on a running invention was refused.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum GraphCommandError {

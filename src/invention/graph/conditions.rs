@@ -87,7 +87,7 @@ impl ConditionHost for SignalGraph {
         outcomes: &mut Outcomes,
     ) -> Result<(), Outcome> {
         // Requests apply through `Superseding`, which stages; this host
-        // applies at once, as it always has.
+        // applies at once.
         self.apply_now(target, standing, value, outcomes)
     }
 }

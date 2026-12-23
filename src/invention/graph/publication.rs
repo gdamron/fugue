@@ -19,10 +19,13 @@
 //! never allocates, frees, or locks either.
 //!
 //! Writes and retirements travel on [`crate::spsc`] rings, whose
-//! audio-side ends (a claimed [`Consumer`](crate::spsc::Consumer) for writes, the [`Producer`](crate::spsc::Producer) for
+//! audio-side ends (a claimed [`Consumer`] for writes, the [`Producer`] for
 //! retirements) allocate, lock and wait for nothing, even while the
 //! control-side peer is preempted mid-operation. (std's bounded channel can
 //! spin or yield then.)
+//!
+//! [`Consumer`]: crate::spsc::Consumer
+//! [`Producer`]: crate::spsc::Producer
 
 use indexmap::IndexMap;
 
@@ -41,9 +44,7 @@ mod offline_landing;
 mod remap;
 
 pub(crate) use handover::Handover;
-pub(crate) use landing::FateGuard;
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use landing::{Fate, TIMED_EDIT_MODULE};
+pub(crate) use landing::{Fate, FateGuard, TIMED_EDIT_MODULE};
 pub(super) use link::Disposition;
 pub(crate) use link::{AudioLink, InputWrite, MAX_INPUT_PORT_NAME, MAX_INSTALLS_PER_BLOCK};
 pub(crate) use remap::SurvivorRemap;
@@ -57,7 +58,7 @@ pub(crate) struct Publication {
     /// Whether each entry of `modules` (by index) is a survivor placeholder.
     pub(crate) survivor: Vec<bool>,
     /// Whether each entry of `modules` (by index) took over from the running
-    /// instance it replaces (see [`Module::inherit`]). All false until the
+    /// instance it replaces (see [`Module::take_over`]). All false until the
     /// audio thread installs the publication; prepared at full length, so
     /// marking an entry never allocates.
     pub(crate) inherited: Vec<bool>,

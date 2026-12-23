@@ -29,9 +29,8 @@ const PACKAGE_LOADERS: [&str; 4] = [
 
 /// What makes a development instance hold package content: the
 /// [`PACKAGE_LOADERS`], and a WASM module, which keeps the component its
-/// module package held as it was built (the lockfile does not verify that,
-/// so a top-level one is not rebuilt, but a development instance was before
-/// it was told apart from one that loads nothing).
+/// module package held as it was built. (A top-level WASM module is kept:
+/// the lockfile does not verify its component.)
 pub(super) const DEVELOPMENT_LOADERS: [&str; 5] = [
     "sample_player",
     "sample_kit",

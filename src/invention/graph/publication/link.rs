@@ -320,8 +320,8 @@ impl SignalGraph {
     /// buffer, since `Module::set_input` takes a name and the module cannot
     /// stay borrowed for it. Allocation-free as long as the module's own
     /// `set_input` is. A write to an input gliding to rest after an unpatch
-    /// (see [`crate::invention::graph::releases`]) takes it over: the input lets go of the
-    /// glide and holds the value written.
+    /// (see [`crate::invention::graph::releases`]) takes it over: the input
+    /// lets go of the glide and holds the value written.
     pub(in crate::invention::graph) fn apply_input(
         &mut self,
         module_idx: usize,
