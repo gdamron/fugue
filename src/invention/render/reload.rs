@@ -30,6 +30,7 @@ use crate::{
     ControlValue, DevelopmentDefinitions, Invention, ModuleRegistry, ModuleSpec, ReloadChange,
     ReloadError, ReloadReport, Reloaded,
 };
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// A control update on a module a reload keeps: its module, key and value.
@@ -344,7 +345,9 @@ enum Adoption {
 /// control whose write fails.
 enum Replaced {
     Document(Option<Box<Invention>>),
-    Specs(Vec<ModuleSpec>),
+    /// The specs it held of the modules written, and the file it was read
+    /// from, which a relative path in them is relative to.
+    Specs(Vec<ModuleSpec>, Option<PathBuf>),
 }
 
 impl Adoption {
@@ -365,11 +368,12 @@ impl Adoption {
                 presentation,
                 held,
             } => {
+                let source = state.source_path().map(PathBuf::from);
                 adopted.adopt(state);
                 // Every module's config is the document's now.
                 state.written_since.clear();
                 timed::patch_document(state, *patch, presentation.as_deref());
-                Replaced::Specs(held)
+                Replaced::Specs(held, source)
             }
         }
     }
@@ -380,7 +384,10 @@ impl Replaced {
     fn document(self, state: &RuntimeState) -> Option<Invention> {
         match self {
             Self::Document(document) => document.map(|document| *document),
-            Self::Specs(held) => state.document.as_ref().map(|now| before(now, held)),
+            Self::Specs(held, source_path) => state.document.as_ref().map(|now| Invention {
+                source_path,
+                ..before(now, held)
+            }),
         }
     }
 }

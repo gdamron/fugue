@@ -2,7 +2,7 @@
 //! that fails here alone, and an instance whose config here is not the
 //! planner's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -46,11 +46,17 @@ fn config(engine: &RenderEngine, id: &str) -> Value {
 /// rest of the change is made, and the document keeps the sample that plays.
 #[test]
 fn a_write_that_fails_here_alone_is_reported_and_the_document_keeps_what_it_held() {
-    // Patched in place, and patched ahead as a definition changes.
-    for tone in [300.0, 400.0] {
+    // Patched in place, and patched ahead as a definition changes; read from
+    // the same directory, and from another.
+    for (tone, moved) in [(300.0, false), (400.0, false), (300.0, true), (400.0, true)] {
         let dir = tempfile::tempdir().unwrap();
-        wav(dir.path(), "old.wav", 480);
-        let new = wav(dir.path(), "new.wav", 480);
+        let old = PathBuf::from(wav(dir.path(), "old.wav", 480));
+        let to = match moved {
+            true => dir.path().join("moved"),
+            false => dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(&to).unwrap();
+        let new = wav(&to, "new.wav", 480);
         // Each rate decodes a file for itself, so the first render's decode
         // of the new sample does not serve the second.
         let load = |sample_rate| {
@@ -60,7 +66,7 @@ fn a_write_that_fails_here_alone_is_reported_and_the_document_keeps_what_it_held
             engine
         };
         let (mut checked, mut told) = (load(48_000), load(44_100));
-        let reloaded = sampled(dir.path(), "new.wav", 330.0, tone);
+        let reloaded = sampled(&to, "new.wav", 330.0, tone);
         let reloaded = checked.reload(reloaded).unwrap();
         assert!(reloaded.report.controls_failed.is_empty());
         std::fs::remove_file(new).unwrap();
@@ -71,7 +77,9 @@ fn a_write_that_fails_here_alone_is_reported_and_the_document_keeps_what_it_held
             .collect();
         assert_eq!(failed, [("kick", "asset")], "{report:?}");
         assert_eq!(report.controls_updated, ["osc.frequency"]);
-        assert_eq!(config(&told, "kick")["asset"], "old.wav");
+        let kept = config(&told, "kick")["asset"].as_str().unwrap().to_string();
+        let kept = to.join(kept).canonicalize();
+        assert_eq!(kept.ok(), old.canonicalize().ok(), "moved: {moved}, {tone}");
         assert_eq!(config(&told, "osc")["frequency"], 330.0);
     }
 }
