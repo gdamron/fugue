@@ -492,3 +492,56 @@ fn a_provider_error_stays_reachable_for_every_requirement_field() {
         assert_eq!(err.to_string(), message);
     }
 }
+
+fn skill(id: &str, version: &str) -> PackageManifest {
+    manifest(id, version, "skill", &[], None)
+}
+
+fn agent(deps: &[&str], skills: &[&str]) -> PackageManifest {
+    let mut agent = manifest("fugue.test.agent", "1.0.0", "agent", deps, None);
+    agent.skills = Some(skills.iter().map(|skill| skill.to_string()).collect());
+    agent
+}
+
+#[test]
+fn an_agents_skills_resolve_and_lock_as_edges_once_each() {
+    let provider = FakeProvider::new()
+        .add_manifest(skill("fugue.skill.a", "1.0.0"))
+        .add_manifest(skill("fugue.skill.a", "1.2.0"));
+    let root = agent(&["fugue.skill.a@^1.0.0"], &["fugue.skill.a@>=1.1.0"]);
+    let resolved = resolve_package(&root, &provider).unwrap();
+    assert_eq!(*provider.acquired.borrow(), ["fugue.skill.a@1.2.0"]);
+    let versions = (resolved.iter())
+        .map(|package| (package.manifest.id.clone(), package.version.clone()))
+        .collect();
+    assert_eq!(locked_edges(&root, &versions), ["fugue.skill.a@1.2.0"]);
+}
+
+#[test]
+fn a_skill_requirement_that_cannot_be_met_names_the_id_and_why() {
+    let mut for_people = skill("fugue.skill.people", "1.0.0");
+    for_people.targets = vec![Target::ExternalAgent];
+    let provider = FakeProvider::new()
+        .add("fugue.test.pad", "1.0.0", &[])
+        .add_manifest(for_people)
+        .add_manifest(skill("fugue.skill.a", "1.0.0"))
+        .add_manifest(skill("fugue.skill.a", "2.0.0"));
+    for (deps, skills, why) in [
+        (
+            &[][..],
+            &["fugue.test.pad@^1.0.0"][..],
+            "is a `development` package",
+        ),
+        (&[], &["fugue.skill.people@^1.0.0"], "lack `in-graph-agent`"),
+        (&[], &["fugue.skill.gone@^1.0.0"], "fugue.skill.gone"),
+        (&[], &["fugue.skill.a@^3.0.0"], "fugue.skill.a"),
+        (
+            &["fugue.skill.a@^1.0.0"],
+            &["fugue.skill.a@^2.0.0"],
+            "fugue.skill.a",
+        ),
+    ] {
+        let error = resolve_err(&agent(deps, skills), &provider);
+        assert!(error.contains(why), "{skills:?}: {error}");
+    }
+}
