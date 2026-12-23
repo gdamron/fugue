@@ -221,3 +221,7 @@ fn fetch(_: &RuntimeController, args: &[JsValue], context: &mut Context) -> JsRe
     let reply = json!({ "ok": status < 400, "status": status, "text": text });
     json_to_js(&reply, context)
 }
+
+#[cfg(test)]
+#[path = "graph_api_tests.rs"]
+mod tests;
