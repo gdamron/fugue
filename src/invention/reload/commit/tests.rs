@@ -24,8 +24,8 @@ const BASE: &str = r#"{
 }"#;
 
 /// BASE with osc1's frequency changed (a control update), osc2 and spare
-/// removed, osc3 added, osc1 disconnected from the dac, and osc3 wired to
-/// the dac and into osc1's FM input.
+/// removed, osc3 added, osc1 disconnected from the dac and wired into osc3's
+/// FM input, and osc3 wired to the dac.
 const EDITED: &str = r#"{
     "version": "1.0.0",
     "modules": [
