@@ -3,8 +3,7 @@
 //! `StepSequencer` module driven sample by sample):
 //!
 //! - The `gate` stays high on every sample from the note's attack until the
-//!   last held step's gate ends, which is where a held step's gate ends
-//!   today: one measured step duration from its edge, less a sample.
+//!   last held step's gate ends, one measured step duration from its edge, less a sample.
 //! - A held step does not re-attack: an envelope on the gate does not
 //!   retrigger, velocity and frequency hold, and the played-note report
 //!   shows one note.
