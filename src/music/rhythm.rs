@@ -21,7 +21,7 @@ impl Rat {
     /// When `den` is not positive.
     pub fn new(num: i64, den: i64) -> Self {
         assert!(den > 0, "Rat denominator must be positive");
-        let g = gcd_i64(num.unsigned_abs(), den.unsigned_abs()).max(1) as i64;
+        let g = gcd(num.unsigned_abs().into(), den.unsigned_abs().into()).max(1) as i64;
         Self {
             num: num / g,
             den: den / g,
@@ -38,18 +38,26 @@ impl Rat {
         self.den
     }
 
-    /// GCD of two rationals: gcd(a/b, c/d) = gcd(ad, cb) / bd.
+    /// GCD of two rationals: gcd(a/b, c/d) = gcd(ad, cb) / bd, never negative,
+    /// and the other one's size when one is 0.
     ///
     /// The GCD of a set of onsets/durations is the coarsest grid every value
     /// sits on exactly — how importers infer a piece's rhythm grid.
+    ///
+    /// # Panics
+    ///
+    /// When the grid is too fine for an `i64` denominator.
     pub fn gcd(self, other: Rat) -> Rat {
-        Rat::new(
-            gcd_i64(
-                (self.num * other.den).unsigned_abs(),
-                (other.num * self.den).unsigned_abs(),
-            ) as i64,
-            self.den * other.den,
-        )
+        let (a, b) = (i128::from(self.num), i128::from(self.den));
+        let (c, d) = (i128::from(other.num), i128::from(other.den));
+        let num = gcd((a * d).unsigned_abs(), (c * b).unsigned_abs());
+        let den = (b * d).unsigned_abs();
+        let shared = gcd(num, den).max(1);
+        let reduced = |part: u128| i64::try_from(part / shared).expect("a grid an i64 can hold");
+        Rat {
+            num: reduced(num),
+            den: reduced(den),
+        }
     }
 
     /// `self / grid` when it is an exact non-negative integer — the step
@@ -114,7 +122,7 @@ impl Ord for Rat {
     }
 }
 
-fn gcd_i64(mut a: u64, mut b: u64) -> u64 {
+fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -153,7 +161,8 @@ pub fn note_value_name(quarters: Rat) -> String {
     }
 }
 
-/// The duration in quarter notes of a name [`note_value_name`] gives.
+/// The duration in quarter notes of a name [`note_value_name`] gives, or
+/// `None` for any other name and for a fraction too large to hold.
 pub fn note_value_from_name(name: &str) -> Option<Rat> {
     if let Some((per_whole, _)) = NOTE_VALUES.iter().find(|(_, named)| *named == name) {
         return Some(Rat::new(4, *per_whole));
@@ -162,7 +171,7 @@ pub fn note_value_from_name(name: &str) -> Option<Rat> {
     let num = num.parse::<i64>().ok().filter(|&n| n > 0)?;
     let den = den.parse::<i64>().ok().filter(|&d| d > 0)?;
     let whole = Rat::new(num, den);
-    Some(Rat::new(whole.num * 4, whole.den))
+    Some(Rat::new(whole.num.checked_mul(4)?, whole.den))
 }
 
 #[cfg(test)]
@@ -185,10 +194,24 @@ mod tests {
     }
 
     #[test]
+    fn gcd_takes_zero_negative_and_huge_values() {
+        let quarter = Rat::new(1, 4);
+        assert_eq!(Rat::new(0, 1).gcd(quarter), quarter);
+        assert_eq!(quarter.gcd(Rat::new(0, 1)), quarter);
+        assert_eq!(Rat::new(0, 1).gcd(Rat::new(0, 1)), Rat::new(0, 1));
+        assert_eq!(Rat::new(-3, 4).gcd(Rat::new(1, 2)), quarter);
+        // Their products do not fit an i64, but their grid does.
+        let huge = Rat::new(3 << 60, 5);
+        assert_eq!(huge.gcd(Rat::new(1, 1 << 40)), Rat::new(1, 5 << 40));
+    }
+
+    #[test]
     fn div_exact_yields_grid_steps_only_when_exact() {
         assert_eq!(Rat::new(3, 2).div_exact(Rat::new(1, 2)), Some(3));
         assert_eq!(Rat::new(1, 3).div_exact(Rat::new(1, 2)), None);
         assert_eq!(Rat::new(-1, 2).div_exact(Rat::new(1, 2)), None);
+        assert_eq!(Rat::new(1, 2).div_exact(Rat::new(0, 1)), None);
+        assert_eq!(Rat::new(0, 1).div_exact(Rat::new(1, 2)), Some(0));
     }
 
     #[test]
@@ -206,6 +229,11 @@ mod tests {
         }
         assert_eq!(note_value_from_name("not_a_value"), None);
         assert_eq!(note_value_from_name("0/4_whole_note"), None);
+        assert_eq!(note_value_from_name("-1/4_whole_note"), None);
+        assert_eq!(note_value_from_name("1/0_whole_note"), None);
+        // Four quarters to each whole note would not fit.
+        let huge = format!("{}/1_whole_note", i64::MAX);
+        assert_eq!(note_value_from_name(&huge), None);
     }
 
     #[test]
