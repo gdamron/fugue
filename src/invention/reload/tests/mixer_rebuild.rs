@@ -178,12 +178,6 @@ fn a_level_written_just_before_a_rebuild_that_adds_a_channel_does_not_step() {
     );
 }
 
-/// The retained document as saving writes it and loading reads it back.
-fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
-
 /// What a cold build of `document`'s mixer holds at `key`.
 fn built(document: &Invention, key: &str) -> ControlValue {
     let registry = ModuleRegistry::default();

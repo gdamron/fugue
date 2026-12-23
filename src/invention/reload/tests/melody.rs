@@ -4,7 +4,6 @@
 //! development's config is applied.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 
 /// A melody whose scale is written as JSON text, as a document saved
 /// after a whole-scale write holds it.
@@ -19,21 +18,6 @@ const MELODY: &str = r#"{
         { "from": "tune", "from_port": "frequency", "to": "dac", "to_port": "audio" }
     ]
 }"#;
-
-fn number(value: f32) -> ControlValue {
-    ControlValue::Number(value)
-}
-
-fn start_pumped(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
-}
-
-/// The retained document as saving writes it and loading reads it back.
-fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
 
 fn read(running: &RunningInvention, id: &str, key: &str) -> ControlValue {
     running.get_control(id, key).unwrap()

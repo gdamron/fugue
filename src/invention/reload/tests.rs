@@ -3,7 +3,7 @@
 use super::*;
 use crate::invention::builder::InventionBuilder;
 use crate::invention::format::ModuleSpec;
-use crate::invention::manual_backend::Settled;
+use crate::invention::manual_backend::{start_manual, Pump, Settled, SAMPLE_RATE};
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
 use crate::modules::NullBackend;
 use crate::{ControlValue, ModuleRegistry};
@@ -40,6 +40,21 @@ mod sample_levels;
 
 fn doc(json: &str) -> Invention {
     Invention::from_json(json).unwrap()
+}
+
+fn number(value: f32) -> ControlValue {
+    ControlValue::Number(value)
+}
+
+/// The invention `json` describes, its blocks rendered through the pump.
+fn start_pumped(json: &str) -> (RunningInvention, Pump) {
+    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
+    start_manual(runtime)
+}
+
+/// The retained document as saving writes it and loading reads it back.
+fn saved(running: &RunningInvention) -> Invention {
+    doc(&running.document().unwrap().to_json().unwrap())
 }
 
 /// Modules exposing the controls `has_control` says, of types declaring no

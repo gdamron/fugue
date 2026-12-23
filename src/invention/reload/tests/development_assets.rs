@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::sample_levels::{constant_wav, saved, start_pumped};
+use super::sample_levels::{constant_wav, start_pumped};
 use super::*;
 
 /// Writes `shape` to `m.asset`, a waveform, as `write` makes it, and checks

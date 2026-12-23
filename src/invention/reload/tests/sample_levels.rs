@@ -49,12 +49,6 @@ pub(super) fn start_pumped(document: Invention) -> (RunningInvention, Pump) {
     start_manual(runtime)
 }
 
-/// The retained document as saving writes it and loading reads it back.
-pub(super) fn saved(running: &RunningInvention) -> Invention {
-    let json = running.document().unwrap().to_json().unwrap();
-    Invention::from_json(&json).unwrap()
-}
-
 /// Sounds the first slot or zone with `sound` and returns the loudest
 /// left-channel sample over the next blocks (a kit's past the fade of the
 /// play it cut off). An instrument's note is then
