@@ -2,31 +2,32 @@
 //! audio thread applies a request, so a write lands between samples and
 //! takes effect from the next step.
 
-use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
+use crate::control_request::{
+    index_of, options, ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue,
+};
 use crate::modules::seeded_stream::seed_decl;
 use crate::music::scales::{KEY_NAMES, KEY_SPELLINGS, SCALE_NAMES};
 
-pub(super) const MODE: ControlIndex = ControlIndex(0);
-pub(super) const BIAS: ControlIndex = ControlIndex(1);
-pub(super) const SPREAD: ControlIndex = ControlIndex(2);
-pub(super) const VALUE_BIAS: ControlIndex = ControlIndex(3);
-pub(super) const STEPS: ControlIndex = ControlIndex(4);
-pub(super) const KEY: ControlIndex = ControlIndex(5);
-pub(super) const SCALE: ControlIndex = ControlIndex(6);
-pub(super) const LOW_NOTE: ControlIndex = ControlIndex(7);
-pub(super) const RANGE: ControlIndex = ControlIndex(8);
-pub(super) const REPETITION: ControlIndex = ControlIndex(9);
-pub(super) const LOOP_LENGTH: ControlIndex = ControlIndex(10);
-pub(super) const SEED: ControlIndex = ControlIndex(11);
-pub(super) const RATE: ControlIndex = ControlIndex(12);
-pub(super) const JITTER: ControlIndex = ControlIndex(13);
+use super::rhythm::Mode;
+use super::timing::Rate;
 
-/// The rhythm modes, in [`super::rhythm::Mode`] order.
-pub(super) const MODES: &[&str] = &["complementary", "independent", "divider"];
+pub(super) const MODE: ControlIndex = index_of(DECLS, "mode");
+pub(super) const BIAS: ControlIndex = index_of(DECLS, "bias");
+pub(super) const SPREAD: ControlIndex = index_of(DECLS, "spread");
+pub(super) const VALUE_BIAS: ControlIndex = index_of(DECLS, "value_bias");
+pub(super) const STEPS: ControlIndex = index_of(DECLS, "steps");
+pub(super) const KEY: ControlIndex = index_of(DECLS, "key");
+pub(super) const SCALE: ControlIndex = index_of(DECLS, "scale");
+pub(super) const LOW_NOTE: ControlIndex = index_of(DECLS, "low_note");
+pub(super) const RANGE: ControlIndex = index_of(DECLS, "range");
+pub(super) const REPETITION: ControlIndex = index_of(DECLS, "repetition");
+pub(super) const LOOP_LENGTH: ControlIndex = index_of(DECLS, "loop_length");
+pub(super) const SEED: ControlIndex = index_of(DECLS, "seed");
+pub(super) const RATE: ControlIndex = index_of(DECLS, "rate");
+pub(super) const JITTER: ControlIndex = index_of(DECLS, "jitter");
 
-/// Steps per clock pulse, in [`super::timing::Rate`] order: a step every
-/// 4th, 3rd or 2nd pulse, one per pulse, or 2 to 4 per pulse.
-pub(super) const RATES: &[&str] = &["div4", "div3", "div2", "x1", "x2", "x3", "x4"];
+const MODES: &[&str] = &options(&Mode::CHOICES);
+const RATES: &[&str] = &options(&Rate::CHOICES);
 
 /// The longest repetition loop, in steps.
 pub(super) const MAX_LOOP: usize = 16;

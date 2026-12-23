@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, choice, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -393,15 +393,15 @@ impl Module for Contour {
             (SLOPE_MOD_DEPTH, RtValue::F32(v)) => self.slope_mod_depth = v,
             (SMOOTHNESS_MOD_DEPTH, RtValue::F32(v)) => self.smoothness_mod_depth = v,
             (MODE, RtValue::U32(position)) => {
-                modes.ramp = RampMode::from_position(position).ok_or(Refusal::Invalid)?;
+                modes.ramp = choice(&RampMode::CHOICES, position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             (RANGE, RtValue::U32(position)) => {
-                modes.range = Range::from_position(position).ok_or(Refusal::Invalid)?;
+                modes.range = choice(&Range::CHOICES, position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             (OUTPUT_MODE, RtValue::U32(position)) => {
-                modes.output = OutputMode::from_position(position).ok_or(Refusal::Invalid)?;
+                modes.output = choice(&OutputMode::CHOICES, position).ok_or(Refusal::Invalid)?;
                 self.ask(modes);
             }
             _ => return Err(Refusal::Unsupported),

@@ -221,31 +221,3 @@ fn a_payload_of_another_kind_is_refused_and_handed_back() {
     assert_eq!(refusal, Refusal::Unsupported);
     assert_eq!(read(&seq, "cell_count"), 2.0);
 }
-
-/// Every index names the control the table declares at it.
-#[test]
-fn control_indices_follow_the_table() {
-    let named = [
-        (table::ROOT_NOTE, "root_note"),
-        (table::STEP_COUNT, "step_count"),
-        (table::FOLLOW_CELL_LENGTH, "follow_cell_length"),
-        (table::GATE_LENGTH, "gate_length"),
-        (table::SELECT_CELL, "select_cell"),
-        (table::WAIT_FOR_CYCLE_END, "wait_for_cycle_end"),
-        (table::CELLS, "cells"),
-        (table::MODE, "mode"),
-        (table::LOOP_COUNT, "loop_count"),
-        (table::CELL, "cell"),
-        (table::CELL_COUNT, "cell_count"),
-        (table::NEXT_CELL, "next_cell"),
-        (table::GRACE_DURATION, "grace_duration"),
-        (table::GRACE_VELOCITY, "grace_velocity"),
-        (table::GRACE_PLACEMENT, "grace_placement"),
-        (table::ENDED, "ended"),
-    ];
-    assert_eq!(table::TABLE.len(), named.len() + MAX_CELLS);
-    assert_eq!(table::TABLE.resolve("cells.0"), Some(table::CELL_PARTS));
-    for (index, key) in named {
-        assert_eq!(table::TABLE.resolve(key), Some(index), "{key}");
-    }
-}

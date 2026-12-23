@@ -149,25 +149,6 @@ fn the_controls_are_listed_in_order_and_show_the_pattern() {
     assert!(module.get_control("pattern").is_err());
 }
 
-/// The hand-numbered indices name the controls the table declares.
-#[test]
-fn control_indices_follow_the_table() {
-    let named = [
-        ("root_note", controls::ROOT_NOTE),
-        ("step_count", controls::STEP_COUNT),
-        ("gate_length", controls::GATE_LENGTH),
-        ("pattern", controls::PATTERN),
-        ("mode", controls::MODE),
-        ("grace_duration", controls::GRACE_DURATION),
-        ("grace_placement", controls::GRACE_PLACEMENT),
-        ("ended", controls::ENDED),
-    ];
-    for (key, index) in named {
-        assert_eq!(TABLE.resolve(key), Some(index), "{key}");
-    }
-    assert_eq!(TABLE.len(), named.len());
-}
-
 /// One development key cannot fan a pattern out to two sequencers: each
 /// would retire a pattern for one request.
 #[test]

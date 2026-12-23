@@ -14,8 +14,8 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, choice, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
@@ -322,7 +322,7 @@ impl Module for Chance {
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
         let applied = match (control, value) {
             (MODE, RtValue::U32(position)) => {
-                self.mode = Mode::from_position(position).ok_or(Refusal::Invalid)?;
+                self.mode = choice(&Mode::CHOICES, position).ok_or(Refusal::Invalid)?;
                 value
             }
             (KEY, RtValue::U32(position)) if (position as usize) < KEY_NAMES.len() => {
@@ -338,7 +338,7 @@ impl Module for Chance {
             (KEY | SCALE, RtValue::U32(_)) => return Err(Refusal::Invalid),
             (RATE, RtValue::U32(position)) => {
                 self.clock
-                    .set_rate(Rate::from_position(position).ok_or(Refusal::Invalid)?);
+                    .set_rate(choice(&Rate::CHOICES, position).ok_or(Refusal::Invalid)?);
                 value
             }
             (SEED, RtValue::F32(seed)) => {

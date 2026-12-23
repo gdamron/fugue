@@ -1,26 +1,30 @@
 //! The contour's declared controls.
 
-use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
+use crate::control_request::{
+    index_of, options, ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue,
+};
 
-pub(super) const FREQUENCY: ControlIndex = ControlIndex(0);
-pub(super) const SHAPE: ControlIndex = ControlIndex(1);
-pub(super) const SLOPE: ControlIndex = ControlIndex(2);
-pub(super) const SMOOTHNESS: ControlIndex = ControlIndex(3);
-pub(super) const SHIFT: ControlIndex = ControlIndex(4);
-pub(super) const MODE: ControlIndex = ControlIndex(5);
-pub(super) const RANGE: ControlIndex = ControlIndex(6);
-pub(super) const OUTPUT_MODE: ControlIndex = ControlIndex(7);
-pub(super) const FREQUENCY_MOD_DEPTH: ControlIndex = ControlIndex(8);
-pub(super) const SHAPE_MOD_DEPTH: ControlIndex = ControlIndex(9);
-pub(super) const SLOPE_MOD_DEPTH: ControlIndex = ControlIndex(10);
-pub(super) const SMOOTHNESS_MOD_DEPTH: ControlIndex = ControlIndex(11);
+use super::modes::{OutputMode, RampMode, Range};
+
+pub(super) const FREQUENCY: ControlIndex = index_of(DECLS, "frequency");
+pub(super) const SHAPE: ControlIndex = index_of(DECLS, "shape");
+pub(super) const SLOPE: ControlIndex = index_of(DECLS, "slope");
+pub(super) const SMOOTHNESS: ControlIndex = index_of(DECLS, "smoothness");
+pub(super) const SHIFT: ControlIndex = index_of(DECLS, "shift");
+pub(super) const MODE: ControlIndex = index_of(DECLS, "mode");
+pub(super) const RANGE: ControlIndex = index_of(DECLS, "range");
+pub(super) const OUTPUT_MODE: ControlIndex = index_of(DECLS, "output_mode");
+pub(super) const FREQUENCY_MOD_DEPTH: ControlIndex = index_of(DECLS, "frequency_mod_depth");
+pub(super) const SHAPE_MOD_DEPTH: ControlIndex = index_of(DECLS, "shape_mod_depth");
+pub(super) const SLOPE_MOD_DEPTH: ControlIndex = index_of(DECLS, "slope_mod_depth");
+pub(super) const SMOOTHNESS_MOD_DEPTH: ControlIndex = index_of(DECLS, "smoothness_mod_depth");
 
 pub(super) const MIN_FREQUENCY: f32 = 0.001;
 pub(super) const MAX_FREQUENCY_HZ: f32 = 20000.0;
 
-pub(super) const MODES: &[&str] = &["ad", "looping", "ar"];
-pub(super) const RANGES: &[&str] = &["control", "audio"];
-pub(super) const OUTPUT_MODES: &[&str] = &["envelope", "amplitude", "phase", "ratio"];
+const MODES: &[&str] = &options(&RampMode::CHOICES);
+const RANGES: &[&str] = &options(&Range::CHOICES);
+const OUTPUT_MODES: &[&str] = &options(&OutputMode::CHOICES);
 
 /// A 0-to-1 control, 0.5 by default.
 const fn unit(key: &'static str, description: &'static str) -> ControlDecl {

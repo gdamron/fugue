@@ -394,3 +394,24 @@ fn automation_holds_a_whole_number_truncated_then_clamped() {
         assert_eq!(automation.current(), Some(held), "{written}");
     }
 }
+
+/// Every module's indices come from its declarations by key: an indexed
+/// declaration's is its first, and those after it follow all it takes.
+#[test]
+fn an_index_is_found_by_its_key() {
+    const fn number(key: &'static str) -> ControlDecl {
+        let kind = DeclKind::Number { min: 0.0, max: 1.0 };
+        ControlDecl::new(key, kind, RtValue::F32(0.0), "")
+    }
+    const DECLS: &[ControlDecl] = &[
+        number("first"),
+        number("level").indexed(3),
+        number("lev"),
+        number("last"),
+    ];
+    let table = ControlTable::of(DECLS);
+    for key in ["first", "lev", "last"] {
+        assert_eq!(table.resolve(key), Some(index_of(DECLS, key)), "{key}");
+    }
+    assert_eq!(table.resolve("level.0"), Some(index_of(DECLS, "level")));
+}

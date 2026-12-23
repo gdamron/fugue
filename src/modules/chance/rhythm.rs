@@ -14,14 +14,13 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn from_position(position: u32) -> Option<Self> {
-        match position {
-            0 => Some(Self::Complementary),
-            1 => Some(Self::Independent),
-            2 => Some(Self::Divider),
-            _ => None,
-        }
-    }
+    /// Each choice under the name the control gives it, in the order it
+    /// lists them.
+    pub(super) const CHOICES: [(&'static str, Self); 3] = [
+        ("complementary", Self::Complementary),
+        ("independent", Self::Independent),
+        ("divider", Self::Divider),
+    ];
 }
 
 /// Steps in a divider bar.

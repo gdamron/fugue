@@ -83,8 +83,8 @@ pub(crate) use conditions::{
     ConditionHost, Conditions, WatchSlots, CONDITION_CAPACITY, CONDITION_ROOM, WAITING_RESERVE,
 };
 pub(crate) use declare::{
-    integer_domain, ControlContext, ControlDecl, ControlTable, DeclKind, PayloadCodec, Prepared,
-    ValueReader, Writer,
+    choice, index_of, integer_domain, options, ControlContext, ControlDecl, ControlTable, DeclKind,
+    PayloadCodec, Prepared, ValueReader, Writer,
 };
 pub(crate) use event::{EventCounter, EventCursor};
 pub(crate) use hold::{admits_hold, kept_hold, take_hold, FrameScope, Rank, Standing};
