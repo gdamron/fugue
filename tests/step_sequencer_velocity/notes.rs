@@ -2,13 +2,11 @@
 //! invention with `RunningInvention::take_notes`. The sequencer's
 //! velocity output is connected to nothing: reports read it regardless.
 
-use std::time::{Duration, Instant};
-
-use fugue::{Invention, InventionBuilder, NoteChange};
+use fugue::{Invention, NoteChange};
 use serde_json::json;
 
-use super::rig::{clock, dac, document, sequencer, RATE, TOLERANCE};
-use super::shared::NullAudioBackend;
+use super::pump;
+use super::rig::{clock, dac, document, sequencer, STEP, TOLERANCE};
 
 /// Plays `pattern` live until `count` notes have started, and returns them.
 fn started_notes(pattern: serde_json::Value, count: usize) -> Vec<NoteChange> {
@@ -24,19 +22,14 @@ fn started_notes(pattern: serde_json::Value, count: usize) -> Vec<NoteChange> {
         &[["clock", "beat", "seq", "clock"]],
     );
     let invention = Invention::from_json(&json).unwrap();
-    let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    let running = runtime
-        .start_with_backend(NullAudioBackend::new(RATE))
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let (running, pump) = pump::play(invention);
     let mut started = Vec::new();
-    while started.len() < count {
-        assert!(
-            Instant::now() < deadline,
-            "only {} notes started",
-            started.len()
-        );
-        std::thread::sleep(Duration::from_millis(20));
+    // A step at a time, for at most two passes more than `count` steps.
+    for _ in 0..count * 4 {
+        if started.len() >= count {
+            break;
+        }
+        pump.render(STEP.div_ceil(pump::BLOCK));
         let changes = running.take_notes();
         assert_eq!(changes.missed, 0, "no note change was dropped");
         started.extend(
@@ -47,6 +40,7 @@ fn started_notes(pattern: serde_json::Value, count: usize) -> Vec<NoteChange> {
         );
     }
     running.stop();
+    assert!(started.len() >= count, "only {started:?} started");
     started
 }
 

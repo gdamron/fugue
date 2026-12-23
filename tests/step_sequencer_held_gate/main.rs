@@ -16,9 +16,8 @@
 //! - Grace-note principals (either placement, deferred or not) hold through
 //!   a following held step at the principal's velocity.
 
-#[path = "../support/mod.rs"]
-#[allow(dead_code)]
-mod shared;
+#[path = "../support/pump.rs"]
+mod pump;
 
 mod rig;
 

@@ -2,39 +2,24 @@
 //! `RunningInvention::take_notes`, shows a note and its held step as one
 //! note, not a second one at the held step's edge.
 
-use std::time::{Duration, Instant};
-
-use fugue::{Invention, InventionBuilder, NoteChange};
+use fugue::{Invention, NoteChange};
 use serde_json::json;
 
-use super::rig::{clock, dac, document, sequencer, RATE, STEP};
-use super::shared::NullAudioBackend;
+use super::pump;
+use super::rig::{clock, dac, document, sequencer, STEP};
 
-/// Plays `pattern` live until `count` of its notes have ended, and returns
-/// every note change the sequencer reported by then.
-fn played_notes(pattern: serde_json::Value, count: usize) -> Vec<NoteChange> {
+/// Plays `passes` passes of `pattern` live, and returns every note change
+/// the sequencer reported.
+fn played_notes(pattern: serde_json::Value, passes: usize) -> Vec<NoteChange> {
+    let steps = pattern.as_array().unwrap().len() * passes;
     let json = document(
         vec![clock(), sequencer(pattern, json!({})), dac()],
         &[["clock", "beat", "seq", "clock"]],
     );
-    let invention = Invention::from_json(&json).unwrap();
-    let (runtime, _) = InventionBuilder::new(RATE).build(invention).unwrap();
-    let running = runtime
-        .start_with_backend(NullAudioBackend::new(RATE))
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let (running, pump) = pump::play(Invention::from_json(&json).unwrap());
     let mut changes = Vec::new();
-    while changes
-        .iter()
-        .filter(|note: &&NoteChange| note.end.is_some())
-        .count()
-        < count
-    {
-        assert!(
-            Instant::now() < deadline,
-            "notes stopped ending: {changes:?}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
+    for _ in 0..steps {
+        pump.render(STEP.div_ceil(pump::BLOCK));
         let taken = running.take_notes();
         assert_eq!(taken.missed, 0, "no note change was dropped");
         changes.extend(
@@ -53,6 +38,7 @@ fn a_note_and_its_held_step_report_as_one_note() {
     let pattern = json!([{ "note": null }, { "note": 0 }, { "held": true }, { "note": null }]);
     let changes = played_notes(pattern, 3);
     let ended: Vec<&NoteChange> = changes.iter().filter(|n| n.end.is_some()).collect();
+    assert_eq!(ended.len(), 3, "one note a pass: {changes:?}");
     for note in &ended {
         assert_eq!(note.pitch.round(), 60.0, "{note:?}");
         let length = note.end.unwrap().frame - note.start.frame;
