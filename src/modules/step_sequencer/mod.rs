@@ -119,7 +119,7 @@ pub const DEFAULT_ROOT_NOTE: u8 = 48;
 ///   the gate rises and holds through the note, its release, rests and held
 ///   steps, so a ringing tail never sees it jump; 1.0 before any note. The
 ///   stored velocity is heard only where this output is connected.
-/// - `step` - Current step number (0 to steps-1)
+/// - `step` - Current step number (0 to `step_count` - 1)
 /// - `ended` - End-of-sequence gate: 0.0 while playing; latches to 1.0 when a
 ///   one-shot pattern completes (exactly one rising edge per playthrough) and
 ///   stays high until `reset` or a switch back to loop mode
@@ -170,7 +170,7 @@ pub struct StepSequencer {
     /// The pattern, kept whole: a written one arrives as a payload, and
     /// the one it replaces is retired off the audio thread.
     pattern: Shared<Vec<Step>>,
-    /// Current step index (0 to steps-1).
+    /// Current step index (0 to `step_count` - 1).
     current_step: usize,
     /// A reset since the last clock edge: the next edge plays step 0
     /// rather than advancing past it (the step period is still measured).

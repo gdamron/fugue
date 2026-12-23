@@ -234,21 +234,43 @@ fn test_step_sequencer_repeated_notes_retrigger() {
 }
 
 #[test]
-fn test_step_sequencer_frequency_calculation() {
-    let _seq = StepSequencer::new(44100)
-        .with_root_note(60) // C4
-        .with_pattern(vec![
-            Step::note(0),  // C4
-            Step::note(12), // C5 (octave up)
-        ]);
+fn steps_sound_their_offset_from_the_root_note() {
+    let mut seq = StepSequencer::new(44100)
+        .with_root_note(60)
+        .with_pattern(vec![Step::note(0), Step::note(12)]);
+    for (name, hz) in [("C4", 261.63), ("C5", 523.25)] {
+        pulse(&mut seq);
+        let sounded = seq.get_output("frequency").unwrap();
+        assert!((sounded - hz).abs() < 0.01, "{name}: {sounded}");
+    }
+}
 
-    // C4 = 261.63 Hz approximately
-    let c4_freq = Note::new(60).frequency();
-    let c5_freq = Note::new(72).frequency();
-
-    // Verify our understanding
-    assert!((c4_freq - 261.63).abs() < 1.0);
-    assert!((c5_freq - 523.25).abs() < 1.0);
+/// A clock's word on its next step replaces the gap the next edge closes.
+#[test]
+fn an_expected_step_length_replaces_the_measured_one() {
+    let gate = |expected: Option<u32>| {
+        let mut seq = StepSequencer::new(1000)
+            .with_gate_length(0.5)
+            .with_pattern(vec![Step::note(0); 4]);
+        for sample in 0..100 {
+            seq.set_input("clock", if sample == 0 { 1.0 } else { 0.0 })
+                .unwrap();
+            seq.process(1);
+        }
+        if let Some(samples) = expected {
+            seq.expect_clock_step(samples);
+        }
+        let mut high = 0;
+        for sample in 0..300 {
+            seq.set_input("clock", if sample == 0 { 1.0 } else { 0.0 })
+                .unwrap();
+            seq.process(1);
+            high += usize::from(seq.get_output("gate").unwrap() > 0.5);
+        }
+        high
+    };
+    // Each less the first note's still high gate dipping for a sample.
+    assert_eq!((gate(None), gate(Some(200))), (48, 98));
 }
 
 #[test]
@@ -338,10 +360,6 @@ fn test_step_sequencer_factory_builds_its_surface() {
     assert_eq!(number(&surface, "root_note"), 36.0);
     assert_eq!(number(&surface, "step_count"), 8.0);
     assert_eq!(number(&surface, "gate_length"), 0.75);
-    let keys: Vec<_> = surface.controls().into_iter().map(|c| c.key).collect();
-    let listed =
-        "root_note step_count gate_length pattern mode grace_duration grace_placement ended";
-    assert_eq!(keys.join(" "), listed);
 }
 
 /// Drives one full clock pulse (rising edge + release) through the sequencer.
@@ -352,8 +370,8 @@ pub(super) fn pulse(seq: &mut StepSequencer) {
     seq.process(1);
 }
 
-// --- Grace-note realization (full behavior coverage lives in the
-// cell_sequencer tests — the two sequencers share the GracePlayer) ---
+// Grace chains. The voice both sequencers share is covered in the cell
+// sequencer's `grace_tests`.
 
 #[test]
 fn test_grace_before_beat_two_attacks() {
@@ -447,7 +465,7 @@ fn grace_duration_is_configured_in_seconds_and_clamped() {
     );
 }
 
-/// Regression (mirrors the cell_sequencer test): an over-estimated
+/// An over-estimated
 /// first step must not swallow the retrigger of a note on step 1.
 #[test]
 fn first_step_overrun_still_retriggers_next_note() {

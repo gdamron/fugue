@@ -325,7 +325,6 @@ fn a_fractional_or_out_of_range_root_note_is_refused() {
             .as_deref(),
         Some("melody config 'root_note' expects a whole number from 0 to 255, got 72.5")
     );
-    // Was read `as u8`, so 256 played as 0.
     assert_eq!(
         built(serde_json::json!({ "root_note": 256 }))
             .err()

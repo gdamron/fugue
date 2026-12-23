@@ -18,6 +18,16 @@ impl ModuleFactory for ControlSchedulerFactory {
         CONTROL_SCHEDULER_TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("clock", "Gate: each rising edge is a step, the first being step 0 (from the clock output that drives the sequencers, say)"),
+                ("reset", "Gate: a rising edge starts the schedule again from step 0; on a clock's own gate at the top level, the clock's reset does instead"),
+            ],
+            outputs: &[("step", "The current step's number, from 0; -1 before the first clock edge")],
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         const {
             &[

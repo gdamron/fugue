@@ -78,6 +78,26 @@ impl ModuleFactory for ContourFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[
+                ("trigger", "Gate: a rising edge starts an ad envelope or restarts a loop; an ar envelope rises while it is high"),
+                ("clock", "Gate: each rising edge restarts the cycle, which lasts as long as the time between the last two"),
+                ("frequency", "Cycles per second; while connected it replaces the control"),
+                ("frequency_mod", "Added to the frequency, frequency_mod_depth Hz per unit"),
+                ("shape_mod", "Added to shape, scaled by shape_mod_depth"),
+                ("slope_mod", "Added to slope, scaled by slope_mod_depth"),
+                ("smoothness_mod", "Added to smoothness, scaled by smoothness_mod_depth"),
+            ],
+            outputs: &[
+                ("contour.0", "The contour, -1 to 1 looping or 0 to 1 as an envelope; output_mode and shift relate the four outputs. In envelope mode, at the level and polarity shift sets"),
+                ("contour.1", "The contour as contour.0, panned, shifted in phase or at a related frequency; in envelope mode, a plain unshaped copy"),
+                ("contour.2", "The contour as contour.0, panned, shifted in phase or at a related frequency; in envelope mode, a gate that rises as the attack ends"),
+                ("contour.3", "The contour as contour.0, panned, shifted in phase or at a related frequency; in envelope mode, a gate that rises as the cycle ends"),
+            ],
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         &[]
     }
