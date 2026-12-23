@@ -450,7 +450,7 @@ fn targets_asked_on_the_audio_thread_never_wait_for_the_control_thread() {
     assert_eq!(module.control_targets(), ["mixer"]);
 
     let ctrl = module.ctrl.clone();
-    let _held = ctrl.hold_state_lock();
+    let _held = ctrl.held();
     let _audio = crate::audio_thread::AudioThreadScope::enter();
     assert_eq!(module.control_targets(), ["mixer"]);
 }
