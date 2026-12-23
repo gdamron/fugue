@@ -338,9 +338,9 @@ fn scan_end_gate_finds_a_cell_sequencers_end() {
 
 #[test]
 fn only_ended_counts_as_an_end_gate() {
-    assert!(super::is_end_output("ended"));
+    assert!(crate::invention::graph::ended::is_end_output("ended"));
     // The sample modules name a one-sample pulse `end`; it is no end of piece.
-    assert!(!super::is_end_output("end"));
+    assert!(!crate::invention::graph::ended::is_end_output("end"));
 }
 
 #[test]
