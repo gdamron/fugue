@@ -23,7 +23,7 @@ fn developments(extra: &[Value]) -> Value {
     json!([{ "name": "pad", "definition": pad_voice(extra) }])
 }
 
-/// The eight-note arpeggio of the finding's eight-voice pad.
+/// An eight-note arpeggio for the eight-voice pad.
 fn sequencer() -> Value {
     json!({ "id": "seq", "type": "step_sequencer", "config": {
         "root_note": 48, "step_count": 8, "gate_length": 0.9,
