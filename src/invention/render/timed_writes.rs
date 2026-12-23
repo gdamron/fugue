@@ -25,10 +25,35 @@ use crate::invention::publish::{adopt_offline, reconcile_offline};
 use crate::invention::runtime::control_timing::settled_as;
 use crate::rpc::ControlRequestSettled;
 
-/// The timed writes settled and not yet taken, oldest first: the latest
-/// [`TIMED_WRITE_ROOM`], as many as may wait at once.
-#[derive(Default)]
-pub(super) struct SettledWrites(ControlLock<VecDeque<ControlRequestSettled>>);
+/// What a host has yet to take, oldest first: the latest `N`.
+pub(super) struct Latest<T, const N: usize>(ControlLock<VecDeque<T>>);
+
+impl<T, const N: usize> Default for Latest<T, N> {
+    fn default() -> Self {
+        Self(ControlLock::default())
+    }
+}
+
+impl<T, const N: usize> Latest<T, N> {
+    /// Keeps `items` too, the oldest kept making room.
+    pub(super) fn extend(&self, items: impl IntoIterator<Item = T>) {
+        let mut kept = self.0.lock().unwrap();
+        for item in items {
+            if kept.len() == N {
+                kept.pop_front();
+            }
+            kept.push_back(item);
+        }
+    }
+
+    /// Takes all it keeps.
+    pub(super) fn take(&self) -> Vec<T> {
+        self.0.lock().unwrap().drain(..).collect()
+    }
+}
+
+/// The timed writes settled and not yet taken: as many as may wait at once.
+pub(super) type SettledWrites = Latest<ControlRequestSettled, TIMED_WRITE_ROOM>;
 
 impl RenderEngine {
     /// Every timed write that settled since the last call, as the daemon's
@@ -37,7 +62,7 @@ impl RenderEngine {
     /// when none were taken for a while.
     pub fn take_settled_writes(&self) -> Vec<ControlRequestSettled> {
         self.settle_timed_writes();
-        self.settled_writes.0.lock().unwrap().drain(..).collect()
+        self.settled_writes.take()
     }
 
     /// Receives what became of the timed writes the last renders settled:
@@ -64,14 +89,11 @@ impl RenderEngine {
         if settled.writes.is_empty() {
             return;
         }
-        let mut kept = self.settled_writes.0.lock().unwrap();
-        for SettledWrite { id, write, outcome } in settled.writes {
-            if kept.len() == TIMED_WRITE_ROOM {
-                kept.pop_front();
-            }
-            let written = (write.module_id, write.key);
-            kept.push_back(settled_as(id, written, write.beat, Some(outcome)));
-        }
+        let writes = settled.writes.into_iter();
+        self.settled_writes.extend(writes.map(|settled| {
+            let SettledWrite { id, write, outcome } = settled;
+            settled_as(id, (write.module_id, write.key), write.beat, Some(outcome))
+        }));
     }
 }
 

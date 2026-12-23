@@ -11,12 +11,10 @@
 //! request ids start again with the next invention, as each of a daemon's
 //! inventions numbers its own.
 
-use std::collections::VecDeque;
-
 use super::batch::{batch_refusal, built_ids, check_names, BatchRun};
 use super::batch_writes::CheckedBatch;
+use super::timed_writes::Latest;
 use super::RenderEngine;
-use crate::audio_thread::ControlLock;
 use crate::control_request::RequestId;
 use crate::invention::audio_assets;
 use crate::invention::edits::{refuse_mixed, EditedCandidate};
@@ -29,8 +27,7 @@ use crate::ControlValue;
 
 /// The statuses of a replaced invention's timed edits that changed before
 /// it was replaced, not yet taken: its latest few dozen.
-#[derive(Default)]
-pub(super) struct EditChanges(ControlLock<VecDeque<RequestStatus>>);
+pub(super) type EditChanges = Latest<RequestStatus, LEDGER_CAPACITY>;
 
 impl RenderEngine {
     /// [`Self::apply_edits`], landing `when` rather than at once, unless
@@ -123,7 +120,7 @@ impl RenderEngine {
     /// first, its last state the one it was left in.
     pub fn take_request_changes(&self) -> Vec<RequestStatus> {
         self.settle_timed_writes();
-        let mut changes: Vec<_> = self.edit_changes.0.lock().unwrap().drain(..).collect();
+        let mut changes = self.edit_changes.take();
         changes.extend(self.graph.as_ref().map(ledger_changes).unwrap_or_default());
         changes
     }
@@ -131,15 +128,8 @@ impl RenderEngine {
     /// Keeps the changes of the invention about to be replaced, its timed
     /// edit settled, for [`Self::take_request_changes`].
     pub(super) fn keep_request_changes(&self) {
-        let Some(graph) = &self.graph else {
-            return;
-        };
-        let mut kept = self.edit_changes.0.lock().unwrap();
-        for change in ledger_changes(graph) {
-            if kept.len() == LEDGER_CAPACITY {
-                kept.pop_front();
-            }
-            kept.push_back(change);
+        if let Some(graph) = &self.graph {
+            self.edit_changes.extend(ledger_changes(graph));
         }
     }
 }

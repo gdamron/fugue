@@ -248,6 +248,20 @@ pub(super) fn built_ids(edits: &[StructuralEdit]) -> HashSet<&str> {
     built.map(|(id, ..)| id).collect()
 }
 
+/// Refuses `edit`, one that places or names modules, when a module it
+/// names does not `exist`; any other edit names none here.
+pub(super) fn check_presented(
+    edit: &StructuralEdit,
+    exists: impl Fn(&str) -> bool,
+) -> Result<(), Refusal> {
+    let missing = match edit {
+        StructuralEdit::MoveModules { positions, .. } => positions.keys().find(|id| !exists(id)),
+        StructuralEdit::NameModules { names } => names.keys().find(|id| !exists(id)),
+        _ => None,
+    };
+    missing.map_or(Ok(()), |id| Err(unknown_module(id)))
+}
+
 /// The id, type and config of the module `edit` builds, if it builds one:
 /// an `add_module` or a `swap_module`.
 fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde_json::Value)> {
@@ -383,15 +397,8 @@ impl<'a> BatchRun<'a> {
             // or as its module was built.
             StructuralEdit::SetControl { .. } => {}
             // The document's alone: each module named must exist here.
-            StructuralEdit::MoveModules { positions, .. } => {
-                if let Some(id) = positions.keys().find(|id| !change.contains(id)) {
-                    return Err(unknown_module(id));
-                }
-            }
-            StructuralEdit::NameModules { names } => {
-                if let Some(id) = names.keys().find(|id| !change.contains(id)) {
-                    return Err(unknown_module(id));
-                }
+            StructuralEdit::MoveModules { .. } | StructuralEdit::NameModules { .. } => {
+                check_presented(edit, |id| change.contains(id))?;
             }
         }
         Ok(())

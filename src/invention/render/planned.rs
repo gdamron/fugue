@@ -11,16 +11,16 @@
 //! document whose modules the render holds, changing nothing, and
 //! [`RenderEngine::edited_unbuilt`] makes it with no module built.
 
+use super::batch::{check_names, check_presented};
+use super::batch_writes::no_document;
 use super::{RenderEditsReport, RenderEngine};
 use crate::invention::authored_document;
-use crate::invention::edits::refusals::{unknown_module, Refusal};
+use crate::invention::edits::refusals::Refusal;
 use crate::invention::edits::{
     check_offline, edit_unbuilt, only_presentation, plan_edits, refuse_development_moves,
     refuse_mixed, report_for, EditedCandidate,
 };
-use crate::rpc::{
-    check_edit_batch, ApplyEditsReport, EditFailure, RpcError, RpcErrorCode, StructuralEdit,
-};
+use crate::rpc::{check_edit_batch, ApplyEditsReport, EditFailure, RpcError, StructuralEdit};
 use crate::Invention;
 
 impl RenderEngine {
@@ -101,7 +101,7 @@ impl RenderEngine {
             return refuse_mixed(edits, false);
         }
         check_edit_batch(edits)?;
-        super::batch::check_names(edits)?;
+        check_names(edits)?;
         let state = self.state.lock().unwrap();
         refuse_development_moves(edits, state.developments.loaded())
     }
@@ -118,28 +118,14 @@ impl RenderEngine {
         self.settle_timed_writes();
         let mut state = self.state.lock().unwrap();
         let untouched = state.modules.len();
-        let document = state.document.as_mut().ok_or_else(|| {
-            RpcError::new(
-                RpcErrorCode::Unsupported,
-                "the render keeps no authored document to edit; nothing was applied",
-            )
-        })?;
+        let document = state.document.as_mut().ok_or_else(no_document)?;
         // Every module checked before any is moved or named: all or none.
         for (index, edit) in edits.iter().enumerate() {
-            let missing = match edit {
-                StructuralEdit::MoveModules { positions, .. } => {
-                    positions.keys().find(|id| !has_module(document, id))
-                }
-                StructuralEdit::NameModules { names } => {
-                    names.keys().find(|id| !has_module(document, id))
-                }
-                _ => None,
-            };
-            if let Some(id) = missing {
-                let Refusal(reason, message) = unknown_module(id);
-                let failure = EditFailure::new(index, edit.op(), reason, message);
-                return Err(RpcError::invalid_edit(failure));
-            }
+            check_presented(edit, |id| has_module(document, id)).map_err(
+                |Refusal(reason, message)| {
+                    RpcError::invalid_edit(EditFailure::new(index, edit.op(), reason, message))
+                },
+            )?;
         }
         let mut report = RenderEditsReport::default();
         report.batch.edit_count = edits.len();
