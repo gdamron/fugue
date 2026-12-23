@@ -158,6 +158,22 @@ fn reset_rearms_the_schedule() {
     assert_eq!(mixer.level(0), 0.5, "entry re-fires after reset");
 }
 
+/// On one sample the reset comes first, and the edge plays step 0.
+#[test]
+fn a_reset_on_a_clock_edge_plays_step_zero_on_it() {
+    let (mut module, mixer, _dir) =
+        setup(r#"[{ "at_step": 0, "module": "mixer", "control": "level.0", "value": 0.5 }]"#);
+    pulse(&mut module, 3);
+    pulse(&mut module, 3);
+    mixer.set_level(0, 1.0);
+
+    module.set_input("reset", 1.0).unwrap();
+    module.set_input("clock", 1.0).unwrap();
+    module.process(1);
+    assert_eq!(module.get_output("step").unwrap(), 0.0);
+    assert_eq!(mixer.level(0), 0.5);
+}
+
 #[test]
 fn reset_ends_a_ramp_in_flight() {
     let (mut module, mixer, _dir) = setup(
@@ -348,6 +364,46 @@ fn resolution_rejects_bad_schedules() {
         let err = module.controls().set_schedule_json(json).unwrap_err();
         assert!(err.contains(needle), "expected '{}' in '{}'", needle, err);
     }
+}
+
+/// Before it is attached a scheduler takes any schedule that parses, and
+/// finds its targets as it is attached. Checking a schedule finds them, and
+/// refuses the scheduler itself once it knows its own id.
+#[test]
+fn a_schedule_written_before_it_is_attached_resolves_as_it_is() {
+    let to = |module: &str| {
+        let entry = r#"[{ "at_step": 0, "module": "ID", "control": "level.0", "value": 0.5 }]"#;
+        entry.replace("ID", module)
+    };
+    let (_, mixer, directory) = setup("[]");
+    let surfaces = directory.lock().unwrap().clone();
+    let ctrl = ControlSchedulerControls::new(Vec::new());
+    let check = |module: &str| {
+        let written = ControlValue::from(to(module));
+        ctrl.validate_control("schedule", &written, &surfaces)
+    };
+    check("mixer").unwrap();
+    check("nobody").unwrap_err();
+
+    ctrl.set_schedule_json(&to("nobody")).unwrap();
+    ctrl.attach("mixer", &directory).unwrap_err();
+    ctrl.set_schedule_json(&to("mixer")).unwrap();
+    let itself = ctrl.attach("mixer", &directory).unwrap_err();
+    ctrl.attach("sched", &directory).unwrap();
+    assert_eq!(ctrl.target_module_ids(), ["mixer"]);
+
+    ctrl.name_unattached("mixer");
+    check("mixer").expect("it is attached as sched");
+    let other = ControlSchedulerControls::new(Vec::new());
+    other.name_unattached("mixer");
+    let written = ControlValue::from(to("mixer"));
+    let refusal = other.validate_control("schedule", &written, &surfaces);
+    assert_eq!(refusal.unwrap_err(), itself);
+
+    let mut module = ControlScheduler::new(48_000, ctrl);
+    module.settle();
+    pulse(&mut module, 3);
+    assert_eq!(mixer.level(0), 0.5);
 }
 
 #[test]

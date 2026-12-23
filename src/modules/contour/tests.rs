@@ -113,16 +113,62 @@ fn smoothness_rounds_below_the_middle_and_folds_above() {
     assert!(folded.1 > plain.1, "{folded:?} {plain:?}");
 }
 
-/// A mode change crossfades: no output step larger than the cycle's own.
+/// The largest step between samples on any of the outputs.
+fn worst_step(outputs: &[Vec<f32>; 4]) -> f32 {
+    outputs.iter().map(|out| max_step(out)).fold(0.0, f32::max)
+}
+
+/// A change of any choice crossfades: no output steps further than the
+/// cycle's own slope, on either side of it, takes it.
 #[test]
-fn a_mode_change_crossfades() {
-    let mut m = contour(serde_json::json!({ "frequency": 200.0, "range": "audio" }));
-    let steady = run(m.as_mut(), 4800, 128);
-    let bound = max_step(&steady[480..]);
-    m.set_control("mode", 0.0).unwrap();
-    let after = run(m.as_mut(), 4800, 128);
-    let worst = max_step(&[&steady[steady.len() - 1..], &after[..]].concat());
-    assert!(worst <= bound * 1.5, "step {worst}, steady {bound}");
+fn a_change_of_choice_crossfades() {
+    for (control, from, position) in [
+        ("mode", "looping", 0.0),
+        ("range", "control", 1.0),
+        ("range", "audio", 0.0),
+        ("output_mode", "phase", 1.0),
+        ("output_mode", "amplitude", 2.0),
+    ] {
+        let mut config = serde_json::json!({ "frequency": 200.0, "shift": 0.9 });
+        config[control] = from.into();
+        let mut m = contour(config);
+        run_all(m.as_mut(), 960);
+        let before = worst_step(&run_all(m.as_mut(), 1920));
+        let last = m.output_block(0)[63];
+        m.set_control(control, position).unwrap();
+        let during = run_all(m.as_mut(), 1920);
+        let after = worst_step(&run_all(m.as_mut(), 1920));
+        let bound = 1.5 * before.max(after);
+        let join = (during[0][0] - last).abs();
+        let worst = worst_step(&during).max(join);
+        assert!(
+            worst <= bound,
+            "{control} from {from}: {worst} over {bound}"
+        );
+    }
+}
+
+/// A change made during a crossfade waits for it to end, then fades in turn.
+#[test]
+fn a_change_during_a_crossfade_waits_for_it() {
+    // At 100 Hz a crossfade lasts two cycles: 960 samples.
+    let (phase, amplitude) = (2.0, 1.0);
+    let [mut changed_once, mut changed_twice] = [(); 2].map(|()| {
+        let config = serde_json::json!({ "frequency": 100.0, "shift": 0.9 });
+        let mut m = contour(config);
+        run_all(m.as_mut(), 1920);
+        m.set_control("output_mode", amplitude).unwrap();
+        run_all(m.as_mut(), 448);
+        m
+    });
+    changed_twice.set_control("output_mode", phase).unwrap();
+    let once = run_all(changed_once.as_mut(), 1920);
+    let twice = run_all(changed_twice.as_mut(), 1920);
+    for (once, twice) in once.iter().zip(&twice) {
+        let parted = once.iter().zip(twice).position(|(a, b)| a != b);
+        assert!((512..520).contains(&parted.unwrap()), "{parted:?}");
+        assert!(max_step(twice) < 1.5 * max_step(&twice[1472..]));
+    }
 }
 
 /// Renders output 0 with `trigger` fed from `gate(frame)`.
@@ -353,4 +399,20 @@ fn a_choice_the_contour_does_not_have_is_refused() {
     }
     let config = serde_json::json!({ "mode": "sideways" });
     assert!(ContourFactory.build(SR, &config).is_err());
+}
+
+/// An input rests where unpatching it changes nothing; a clock has no such
+/// value.
+#[test]
+fn an_input_at_rest_sounds_as_if_unpatched() {
+    let config = serde_json::json!({ "frequency": 300.0, "slope": 0.3 });
+    let unpatched = run(contour(config.clone()).as_mut(), 1024, 64);
+    for port in (0..INPUTS.len()).filter(|&port| port != CLOCK_IN) {
+        let mut m = contour(config.clone());
+        let rest = m.input_rest(port).unwrap();
+        m.set_input_connected(port, true);
+        m.input_block_mut(port).fill(rest);
+        assert_eq!(run(m.as_mut(), 1024, 64), unpatched, "{}", INPUTS[port]);
+    }
+    assert_eq!(contour(config).input_rest(CLOCK_IN), None);
 }

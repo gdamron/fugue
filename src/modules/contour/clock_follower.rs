@@ -23,7 +23,7 @@ impl ClockFollower {
         self.high = high;
         if rose {
             if let Some(since) = self.since_edge {
-                self.period = Some(since + 1);
+                self.period = Some(since.saturating_add(1));
             }
             self.since_edge = Some(0);
         } else if let Some(since) = self.since_edge.as_mut() {
@@ -64,5 +64,17 @@ mod tests {
         assert_eq!(phases[200], Some(0.0));
         assert_eq!(phases[250], Some(0.5));
         assert_eq!(clock.frequency(), Some(0.01));
+    }
+
+    /// A clock stopped for longer than its count holds is read as the
+    /// longest period.
+    #[test]
+    fn an_edge_after_the_longest_wait_is_read() {
+        let mut clock = ClockFollower {
+            since_edge: Some(u32::MAX),
+            ..ClockFollower::default()
+        };
+        assert_eq!(clock.step(1.0), (true, Some(0.0)));
+        assert_eq!(clock.frequency(), Some(1.0 / f64::from(u32::MAX)));
     }
 }
