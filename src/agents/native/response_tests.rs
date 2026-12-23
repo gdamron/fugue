@@ -131,6 +131,7 @@ fn a_mapping_that_cannot_be_read_writes_nothing() {
             json!("absent"),
             "unknown apply control 'osc:absent'",
         ),
+        ("control", json!("waveform"), "waveform"),
     ] {
         let mut bad = good.clone();
         bad[key] = value;
@@ -142,5 +143,20 @@ fn a_mapping_that_cannot_be_read_writes_nothing() {
             ControlValue::Number(220.0)
         );
     }
+    running.stop();
+}
+
+#[test]
+fn a_value_of_the_wrong_kind_for_its_control_writes_nothing() {
+    let running = piece();
+    let good = json!({ "from": "hz", "to": "osc", "control": "frequency", "type": "number" });
+    let bad = json!({ "from": "word", "to": "osc", "control": "frequency" });
+    let response = json!({ "hz": 300, "word": "x" });
+    let error = apply(&running, json!([good, bad]), response).unwrap_err();
+    assert!(error.contains("frequency"), "{error}");
+    assert_eq!(
+        running.get_control("osc", "frequency").unwrap(),
+        ControlValue::Number(220.0)
+    );
     running.stop();
 }
