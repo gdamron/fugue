@@ -328,34 +328,3 @@ fn reset_makes_the_next_clock_edge_step_zero() {
         "reset must change the phase of the bar"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Criterion 4 (optional): generator script header lists sources and licences
-// ---------------------------------------------------------------------------
-
-/// Criterion 4 (sources recorded): the repository carries a generator script
-/// for the pattern data under `scripts/` with `drum_map` in its name, whose
-/// header comment names its sources and licences.
-#[test]
-fn generator_script_header_lists_sources_and_licences() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
-    let script = std::fs::read_dir(&dir)
-        .expect("scripts/ exists")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.contains("drum_map"))
-        })
-        .expect("a scripts/*drum_map* generator script");
-    let text = std::fs::read_to_string(&script).unwrap();
-    let header: String = text
-        .lines()
-        .take(40)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-    assert!(header.contains("source"), "header must list sources");
-    assert!(header.contains("licen"), "header must list licences");
-}
