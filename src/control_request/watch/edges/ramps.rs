@@ -117,9 +117,8 @@ impl EdgeRamps {
 
     /// Starts entry `index` of table `id`'s ramp (on module `target`), from
     /// where its control stands. Returns false for an entry with none: it
-    /// jumps to its value. A control holding no number is skipped, as a
-    /// scheduler always skipped it; with no room the entry jumps to its
-    /// value, counted in `beat_ramps`.
+    /// jumps to its value. A control holding no number is skipped; with
+    /// no room the entry jumps to its value, counted in `beat_ramps`.
     pub(super) fn start(
         &mut self,
         id: usize,

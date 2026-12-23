@@ -205,7 +205,7 @@ pub(crate) struct Request {
     pub(crate) when: When,
     pub(crate) intent: Intent,
     pub(crate) source: Source,
-    /// Orders requests within a source's tier (A4); higher wins.
+    /// Orders requests within a source's tier; higher wins.
     pub(crate) priority: i16,
     /// How many samples after the count published at submission the
     /// request may still apply; past that it is refused

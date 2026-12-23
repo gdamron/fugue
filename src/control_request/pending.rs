@@ -171,8 +171,9 @@ impl PendingStore {
     ///
     /// `apply` owns the value it is handed. A payload it either keeps or
     /// retires, applied or refused, retiring at most
-    /// [`MAX_RETIRES_PER_REQUEST`](crate::payload::MAX_RETIRES_PER_REQUEST) values in all (the payload or the value
-    /// it replaces); a plain value retires nothing.
+    /// [`MAX_RETIRES_PER_REQUEST`](crate::payload::MAX_RETIRES_PER_REQUEST)
+    /// values in all (the payload or the value it replaces); a plain value
+    /// retires nothing.
     pub(crate) fn apply_due(
         &mut self,
         now: u64,

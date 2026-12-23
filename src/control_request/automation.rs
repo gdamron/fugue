@@ -13,14 +13,15 @@
 //! sample in a feedback group. So the slots need no ordering of their own
 //! and use `Relaxed` throughout; control threads never touch them. A slot
 //! holds only the latest write, so writes coalesce per block (per sample in
-//! a feedback group), last one wins. A refused write is counted, never formatted.
+//! a feedback group), last one wins. A refused write is counted, never
+//! formatted.
 //!
 //! A write to a control a higher tier holds (see [`super::hold`]) is
 //! dropped and counted, never stored, and its writer told, so a ramp is
-//! abandoned and a ramp's next start reads the held value. A schedule entry firing is
-//! automation's next event on its control ([`Automation::begin`]): it
-//! frees the control first, and replaces every ramp an earlier entry on it
-//! started, whoever played either (see [`Automation::begun`]).
+//! abandoned and a ramp's next start reads the held value. A schedule entry
+//! firing is automation's next event on its control ([`Automation::begin`]):
+//! it frees the control first, and replaces every ramp an earlier entry on
+//! it started, whoever played either (see [`Automation::begun`]).
 //!
 //! A module whose events must each play, a chord's notes at one step,
 //! queues them instead of coalescing them (see [`events`]). Writes taken

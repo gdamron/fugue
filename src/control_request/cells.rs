@@ -21,7 +21,7 @@ pub(crate) fn holds_state(table: &super::ControlTable, index: ControlIndex) -> b
 /// The value each of a module's declared controls holds, published for
 /// control threads to read back (`get_control`, describe).
 ///
-/// # Writers (R1)
+/// # Writers
 ///
 /// Before the module runs, the control thread building it is the only
 /// writer: its initial state, and writes made before it is bound. Once it
@@ -40,9 +40,7 @@ pub(crate) fn holds_state(table: &super::ControlTable, index: ControlIndex) -> b
 /// Stores are `Release` and loads `Acquire`, so a reader that sees a value
 /// also sees every cell the same writer published before it. Cells are
 /// otherwise independent: two controls read one after the other may straddle
-/// an apply. State that must be read as one across several controls needs
-/// a snapshot of its own (a seqlock, with the first module that has such
-/// state: melody's scale).
+/// an apply.
 pub(crate) struct ControlCells {
     cells: Box<[AtomicU64]>,
     /// Writes automation made on the audio thread, waiting for the module
