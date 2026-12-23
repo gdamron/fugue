@@ -70,7 +70,7 @@ fn same_audio_bytes_are_accepted_or_refused_on_both_paths() {
 fn workspace_audio_over_the_document_limit_lists_and_imports() {
     let (_temp, roots) = roots();
     fs::create_dir_all(&roots.workspace).unwrap();
-    // Sparse, so it costs no disk;
+    // Sparse, so it costs no disk.
     fs::File::create(roots.workspace.join("long.wav"))
         .unwrap()
         .set_len(DOCUMENT_READ_LIMIT + 1)
