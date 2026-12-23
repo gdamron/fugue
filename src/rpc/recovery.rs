@@ -243,8 +243,7 @@ impl RpcRequest {
             RpcRequestPayload::Command(command)
                 if command.requires_ticket() && self.mutation.is_none() =>
             {
-                Err(RpcError::new(
-                    RpcErrorCode::InvalidRequest,
+                Err(RpcError::invalid_request(
                     "this command requires a mutation ticket; attach one minted from the \
                      latest revision you have seen and reuse it on every retry",
                 ))
@@ -337,14 +336,12 @@ impl MutationLedger {
         revisions: &RevisionTracker,
     ) -> Result<Admission, RpcError> {
         if ticket.id.is_empty() || ticket.id.len() > MAX_MUTATION_ID_BYTES {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
-                format!("mutation id must be 1 to {MAX_MUTATION_ID_BYTES} bytes"),
-            ));
+            return Err(RpcError::invalid_request(format!(
+                "mutation id must be 1 to {MAX_MUTATION_ID_BYTES} bytes"
+            )));
         }
         if command.replay_policy() != ReplayPolicy::ResendWithTicket {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
+            return Err(RpcError::invalid_request(
                 "mutation tickets apply to authoring commands only",
             ));
         }
@@ -357,25 +354,19 @@ impl MutationLedger {
             }));
         }
         if ticket.issued_at.revision > current.revision {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
-                format!(
-                    "mutation ticket was issued at revision {}, ahead of the daemon's {}",
-                    ticket.issued_at.revision, current.revision
-                ),
-            ));
+            return Err(RpcError::invalid_request(format!(
+                "mutation ticket was issued at revision {}, ahead of the daemon's {}",
+                ticket.issued_at.revision, current.revision
+            )));
         }
 
         let fingerprint = fingerprint(command);
         if let Some(entry) = self.entries.iter().find(|entry| entry.id == ticket.id) {
             if entry.fingerprint != fingerprint {
-                return Err(RpcError::new(
-                    RpcErrorCode::InvalidRequest,
-                    format!(
-                        "mutation id '{}' was already used for a different command",
-                        ticket.id
-                    ),
-                ));
+                return Err(RpcError::invalid_request(format!(
+                    "mutation id '{}' was already used for a different command",
+                    ticket.id
+                )));
             }
             return Ok(Admission::Replay(Box::new(match &entry.outcome {
                 RecordedOutcome::Committed(revision) => RpcResponsePayload::MutationCommitted {

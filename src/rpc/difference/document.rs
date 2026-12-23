@@ -2,7 +2,8 @@
 //! daemon: the browser engine's `diffInventions`. The query, its limits and
 //! its refusals are the daemon's own, so a page answers as `GetDiff` does.
 
-use super::{invalid, DiffBaseline, DiffQuery, DiffSource, SoundingValue};
+use super::{DiffBaseline, DiffQuery, DiffSource, SoundingValue};
+use crate::rpc::error::parse_json;
 use crate::rpc::{RpcError, RpcErrorCode, RuntimeRevision};
 use crate::Invention;
 
@@ -25,14 +26,14 @@ pub struct DiffTexts<'a> {
 /// One page of the differences, as compact JSON text: the daemon's
 /// `Diff` page. Malformed JSON is `InvalidRequest`.
 pub fn diff_documents(texts: &DiffTexts<'_>) -> Result<String, RpcError> {
-    let revision: RuntimeRevision = parse("revision", texts.revision)?;
-    let query: Option<DiffQuery> = parse("diff query", texts.query)?;
+    let revision: RuntimeRevision = parse_json("revision", texts.revision)?;
+    let query: Option<DiffQuery> = parse_json("diff query", texts.query)?;
     let kind: DiffBaseline = serde_json::from_value(texts.kind.into())
-        .map_err(|_| invalid("baseline kind must be \"loaded\" or \"saved\""))?;
-    let sounding: Vec<SoundingValue> = parse("sounding values", texts.sounding)?;
+        .map_err(|_| RpcError::invalid_request("baseline kind must be \"loaded\" or \"saved\""))?;
+    let sounding: Vec<SoundingValue> = parse_json("sounding values", texts.sounding)?;
     let document = |what: &str, text: &str| {
         Invention::from_json(text)
-            .map_err(|error| invalid(&format!("invalid {what} JSON: {error}")))
+            .map_err(|error| RpcError::invalid_request(format!("invalid {what} JSON: {error}")))
     };
     let (baseline, current) = (
         document("baseline", texts.baseline)?,
@@ -46,8 +47,4 @@ pub fn diff_documents(texts: &DiffTexts<'_>) -> Result<String, RpcError> {
     };
     let page = source.page(&query.unwrap_or_default())?;
     serde_json::to_string(&page).map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))
-}
-
-fn parse<T: serde::de::DeserializeOwned>(what: &str, text: &str) -> Result<T, RpcError> {
-    serde_json::from_str(text).map_err(|error| invalid(&format!("invalid {what} JSON: {error}")))
 }

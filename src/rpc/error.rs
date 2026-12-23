@@ -2,8 +2,9 @@
 
 use super::{ControlWriteRefusal, EditFailure, RevisionConflict};
 use crate::GraphCommandError;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+/// Why a request failed: a code to act on and a message to show.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct RpcError {
@@ -31,6 +32,7 @@ pub struct RpcError {
 }
 
 impl RpcError {
+    /// An error with no structured detail.
     pub fn new(code: RpcErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -42,8 +44,14 @@ impl RpcError {
         }
     }
 
+    /// The refusal of a request this daemon or build cannot serve.
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(RpcErrorCode::Unsupported, message)
+    }
+
+    /// The refusal of a malformed or out-of-bounds request.
+    pub(crate) fn invalid_request(message: impl Into<String>) -> Self {
+        Self::new(RpcErrorCode::InvalidRequest, message)
     }
 
     /// This refusal with `details`, the fields its host gives with it.
@@ -55,57 +63,56 @@ impl RpcError {
     /// Builds the refusal for an unmet revision precondition. The caller must
     /// have mutated nothing.
     pub fn revision_conflict(conflict: RevisionConflict) -> Self {
+        let message = conflict.describe();
         Self {
-            code: RpcErrorCode::RevisionConflict,
-            message: conflict.describe(),
             conflict: Some(Box::new(conflict)),
-            edit: None,
-            write: None,
-            details: None,
+            ..Self::new(RpcErrorCode::RevisionConflict, message)
         }
     }
 
     /// Builds the refusal for one edit of an `ApplyEdits` batch. The caller
     /// must have changed nothing: the whole batch is refused.
     pub fn invalid_edit(failure: EditFailure) -> Self {
+        let message = format!(
+            "edit {} ({}) refused: {}; nothing was applied",
+            failure.index, failure.op, failure.message
+        );
         Self {
-            code: RpcErrorCode::InvalidEdit,
-            message: format!(
-                "edit {} ({}) refused: {}; nothing was applied",
-                failure.index, failure.op, failure.message
-            ),
-            conflict: None,
             edit: Some(Box::new(failure)),
-            write: None,
-            details: None,
+            ..Self::new(RpcErrorCode::InvalidEdit, message)
         }
     }
 
     /// Builds the refusal for one write of a control batch. The caller must
     /// have written nothing: the whole batch is refused.
     pub fn invalid_control_write(refusal: ControlWriteRefusal) -> Self {
+        let message = format!(
+            "write {} ({}.{}) refused: {}; nothing was applied",
+            refusal.index, refusal.module_id, refusal.key, refusal.message
+        );
         Self {
-            code: RpcErrorCode::InvalidControlWrite,
-            message: format!(
-                "write {} ({}.{}) refused: {}; nothing was applied",
-                refusal.index, refusal.module_id, refusal.key, refusal.message
-            ),
-            conflict: None,
-            edit: None,
             write: Some(Box::new(refusal)),
-            details: None,
+            ..Self::new(RpcErrorCode::InvalidControlWrite, message)
         }
     }
 }
 
+/// `text` as JSON, or a refusal that names `what` it should be.
+pub(super) fn parse_json<T: DeserializeOwned>(what: &str, text: &str) -> Result<T, RpcError> {
+    serde_json::from_str(text)
+        .map_err(|error| RpcError::invalid_request(format!("invalid {what} JSON: {error}")))
+}
+
+/// What kind of failure an [`RpcError`] is.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RpcErrorCode {
-    /// The discovery request contains an invalid selector or exceeds an input limit.
+    /// The request is malformed or exceeds an input limit.
     InvalidRequest,
-    /// The discovery response exceeds its documented size bound.
+    /// The response would exceed its documented size bound.
     ResponseTooLarge,
+    /// The client speaks another [`RPC_SCHEMA_VERSION`](super::RPC_SCHEMA_VERSION).
     IncompatibleSchemaVersion,
     /// The request's `expected_revision` did not match the daemon's current
     /// revision. Nothing was mutated; the error carries a
@@ -123,16 +130,24 @@ pub enum RpcErrorCode {
     /// the whole batch was. Nothing was written; the error carries a
     /// [`ControlWriteRefusal`] naming the write and the reason.
     InvalidControlWrite,
+    /// The audio thread is gone, so the change could not reach it.
     AudioThreadStopped,
+    /// No module of that type is registered.
     UnknownModuleType,
+    /// The module type refused its config, or failed to build.
     ModuleBuildFailed,
+    /// No module has that id.
     UnknownModule,
+    /// The module has no port of that name.
     InvalidPort,
+    /// The control does not exist, or refused the value.
     ControlError,
+    /// This daemon or build cannot serve the request.
     Unsupported,
     /// The daemon could not save its session. The music and the live state
     /// are unaffected; the daemon keeps retrying.
     SessionPersistFailed,
+    /// The daemon failed for a reason that is not the request's fault.
     Internal,
 }
 

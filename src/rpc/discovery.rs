@@ -46,12 +46,9 @@ impl ModuleTypeIndex {
         let mut names = match types {
             Some(types) => {
                 if types.is_empty() || types.len() > MAX_DISCOVERY_TYPES {
-                    return Err(RpcError::new(
-                        RpcErrorCode::InvalidRequest,
-                        format!(
-                            "types must contain between 1 and {MAX_DISCOVERY_TYPES} exact names"
-                        ),
-                    ));
+                    return Err(RpcError::invalid_request(format!(
+                        "types must contain between 1 and {MAX_DISCOVERY_TYPES} exact names"
+                    )));
                 }
                 for name in types {
                     validate_name(name)?;
@@ -147,8 +144,7 @@ impl DescribeModuleQuery {
         if self.module_type.is_some() == self.module_id.is_some()
             || (self.module_id.is_some() && self.config.is_some())
         {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
+            return Err(RpcError::invalid_request(
                 "pass either type (with optional config) or module_id, exclusively",
             ));
         }
@@ -160,10 +156,7 @@ impl DescribeModuleQuery {
         )?;
         if let Some(config) = &self.config {
             if !fits(config, 16_384)? {
-                return Err(RpcError::new(
-                    RpcErrorCode::InvalidRequest,
-                    "config exceeds 16384 bytes",
-                ));
+                return Err(RpcError::invalid_request("config exceeds 16384 bytes"));
             }
         }
         Ok(())
@@ -172,8 +165,7 @@ impl DescribeModuleQuery {
 
 fn validate_name(name: &str) -> Result<(), RpcError> {
     if name.is_empty() || name.len() > 256 {
-        return Err(RpcError::new(
-            RpcErrorCode::InvalidRequest,
+        return Err(RpcError::invalid_request(
             "type names and module IDs must contain 1–256 UTF-8 bytes",
         ));
     }

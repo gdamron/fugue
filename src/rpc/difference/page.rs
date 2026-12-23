@@ -2,7 +2,7 @@
 //! loaded or saved, one sentence on the whole, and pages that hold the
 //! inspection limits with the revision in the cursor.
 
-use super::{differences, invalid, DiffEntry, Differences, PerformedValue, SoundingValue};
+use super::{differences, DiffEntry, Differences, PerformedValue, SoundingValue};
 use crate::rpc::inspection::fits;
 use crate::rpc::{RevisionConflict, RpcError, RpcErrorCode, RuntimeRevision};
 use crate::rpc::{MAX_INSPECTION_BYTES, MAX_INSPECTION_ENTRIES};
@@ -97,7 +97,7 @@ impl DiffSource<'_> {
     /// One page of the differences, as `query` asks.
     pub fn page(&self, query: &DiffQuery) -> Result<DiffPage, RpcError> {
         if !(1..=MAX_INSPECTION_ENTRIES).contains(&query.limit) {
-            return Err(invalid("limit must be between 1 and 100"));
+            return Err(RpcError::invalid_request("limit must be between 1 and 100"));
         }
         if let Some(cursor) = &query.cursor {
             if let Some(conflict) = RevisionConflict::between(&cursor.revision, self.revision) {
@@ -108,7 +108,7 @@ impl DiffSource<'_> {
         let digest = digest(self.baseline.1, &found)?;
         let offset = match &query.cursor {
             Some(cursor) if cursor.digest != digest => {
-                return Err(invalid(CHANGED));
+                return Err(RpcError::invalid_request(CHANGED));
             }
             Some(cursor) => cursor.offset,
             None => 0,
@@ -116,7 +116,9 @@ impl DiffSource<'_> {
         let (changes, performed) = (found.changes, found.performed);
         let total = changes.len() + performed.len();
         if offset > total {
-            return Err(invalid("continuation offset exceeds the differences"));
+            return Err(RpcError::invalid_request(
+                "continuation offset exceeds the differences",
+            ));
         }
         let mut page = DiffPage {
             revision: self.revision.clone(),

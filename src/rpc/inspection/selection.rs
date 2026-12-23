@@ -1,5 +1,5 @@
 use super::{
-    entry, invalid, InspectionCoverage as Coverage, InspectionEntry, InspectionSelection, RpcError,
+    entry, InspectionCoverage as Coverage, InspectionEntry, InspectionSelection, RpcError,
 };
 use crate::invention::development::voices::VOICE_COUNT;
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ pub(super) fn select(
         InspectionSelection::Value { pointer } => {
             let value = root
                 .pointer(pointer)
-                .ok_or_else(|| invalid("authored pointer not found"))?;
+                .ok_or_else(|| RpcError::invalid_request("authored pointer not found"))?;
             match value {
                 Value::Object(object) => {
                     for (key, value) in object {
@@ -57,7 +57,9 @@ pub(super) fn select(
                 .iter()
                 .enumerate()
                 .find(|(_, m)| m["id"] == *id)
-                .ok_or_else(|| invalid("module not found in authored scope; use overview"))?;
+                .ok_or_else(|| {
+                    RpcError::invalid_request("module not found in authored scope; use overview")
+                })?;
             out.push(entry(
                 format!("{scope}/modules/{index}"),
                 module,
@@ -78,7 +80,11 @@ pub(super) fn select(
                 .iter()
                 .enumerate()
                 .find(|(_, d)| d["name"] == *name)
-                .ok_or_else(|| invalid("development not found in authored scope; use overview"))?;
+                .ok_or_else(|| {
+                    RpcError::invalid_request(
+                        "development not found in authored scope; use overview",
+                    )
+                })?;
             out.push(development_entry(scope, index, development));
             let mut ids = BTreeSet::new();
             let mut assets = BTreeSet::new();
@@ -113,26 +119,26 @@ fn document<'a>(root: &'a Value, scope: &str) -> Result<&'a Value, RpcError> {
     if !scope.is_empty() {
         let parts: Vec<_> = scope.strip_prefix('/').unwrap_or("").split('/').collect();
         if parts.len() % 3 != 0 {
-            return Err(invalid(
+            return Err(RpcError::invalid_request(
                 "scope must point to an inline development definition",
             ));
         }
         for part in parts.chunks(3) {
             if part[0] != "developments" || part[2] != "definition" {
-                return Err(invalid(
+                return Err(RpcError::invalid_request(
                     "scope must point to an inline development definition",
                 ));
             }
             let index = part[1]
                 .parse::<usize>()
-                .map_err(|_| invalid("invalid development index"))?;
+                .map_err(|_| RpcError::invalid_request("invalid development index"))?;
             if index.to_string() != part[1] {
-                return Err(invalid(
+                return Err(RpcError::invalid_request(
                     "development index must use canonical decimal notation",
                 ));
             }
             doc = doc.get("developments").and_then(|v| v.get(index)).and_then(|v| v.get("definition"))
-                .filter(|v| v.is_object()).ok_or_else(|| invalid("inline development scope not found; external declarations are read with get_development"))?;
+                .filter(|v| v.is_object()).ok_or_else(|| RpcError::invalid_request("inline development scope not found; external declarations are read with get_development"))?;
         }
     }
     Ok(doc)
