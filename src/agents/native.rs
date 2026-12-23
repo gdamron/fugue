@@ -1,15 +1,12 @@
-use std::collections::HashMap;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::Mutex;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::invention::{RuntimeController, RuntimeModuleInfo};
+use crate::module_workers::ModuleWorkers;
 use crate::modules::AgentControls;
 use crate::ControlValue;
 
@@ -18,30 +15,24 @@ mod context;
 mod controls;
 mod response;
 
-use backends::*;
-use context::*;
-use controls::*;
-use response::*;
-
-enum HostCommand {
-    Stop,
-}
-
-struct AgentHost {
-    command_tx: Sender<HostCommand>,
-    join: JoinHandle<()>,
-}
+use backends::{call_backend, stubbed_backend};
+use context::{build_request_packet, history_limits, trim_history};
+use controls::{
+    agent_controls, get_bool, get_number, get_string, now_ms, set_string, set_telemetry,
+    string_config,
+};
+use response::{apply_response, parse_json_response, validate_response};
 
 /// Manages one background worker per running `agent` module.
 ///
-/// This mirrors the script host lifecycle used by `code` modules. Workers
-/// are started when an invention starts or an `agent` module is added at
+/// Workers are started when an invention starts or an `agent` module is added at
 /// runtime, and stopped when their module or invention is removed. Keeping
 /// this manager outside the audio graph avoids network calls, process
 /// spawning, JSON parsing, and history allocation on the audio thread.
 #[derive(Default)]
 pub struct AgentManager {
-    hosts: Mutex<HashMap<String, AgentHost>>,
+    /// Workers take no commands, only their stop.
+    hosts: ModuleWorkers<Infallible>,
     /// Whether workers started from now on answer every request from a
     /// stub rather than their backend (see [`Self::set_stubbed`]).
     stubbed: AtomicBool,
@@ -60,9 +51,7 @@ impl AgentManager {
     /// Starts workers for every `agent` module in the current runtime.
     pub fn start_all(&self, controller: RuntimeController) {
         for module in controller.snapshot.list_modules() {
-            if module.module_type == "agent" {
-                self.start_module(controller.clone(), module);
-            }
+            self.start_module(controller.clone(), module);
         }
     }
 
@@ -77,47 +66,37 @@ impl AgentManager {
             return;
         }
 
-        self.stop_module(&module.id);
-        let module_id = module.id.clone();
-        let (command_tx, command_rx) = mpsc::channel();
+        let RuntimeModuleInfo { id, config, .. } = module;
         let stubbed = self.stubbed.load(Ordering::Relaxed);
-        let join = thread::spawn(move || {
-            run_host(module_id, module.config, controller, command_rx, stubbed)
+        self.hosts.start(id.clone(), move |stopped| {
+            run_host(id, config, controller, stopped, stubbed)
         });
-        self.hosts
-            .lock()
-            .unwrap()
-            .insert(module.id, AgentHost { command_tx, join });
     }
 
     /// Stops the worker associated with `module_id`, if one is running.
     pub fn stop_module(&self, module_id: &str) {
-        if let Some(host) = self.hosts.lock().unwrap().remove(module_id) {
-            let _ = host.command_tx.send(HostCommand::Stop);
-            let _ = host.join.join();
-        }
+        self.hosts.stop(module_id);
+    }
+
+    /// Stops all running agent workers.
+    pub fn stop_all(&self) {
+        self.hosts.stop_all();
     }
 
     /// How many agent workers are running.
     #[cfg(test)]
     pub(crate) fn running(&self) -> usize {
-        self.hosts.lock().unwrap().len()
-    }
-
-    /// Stops all running agent workers.
-    pub fn stop_all(&self) {
-        let module_ids: Vec<String> = self.hosts.lock().unwrap().keys().cloned().collect();
-        for module_id in module_ids {
-            self.stop_module(&module_id);
-        }
+        self.hosts.running()
     }
 }
 
+/// Serves one `agent` module's trigger and reset edges until `stopped`
+/// disconnects.
 fn run_host(
     module_id: String,
     config: Value,
     controller: RuntimeController,
-    command_rx: mpsc::Receiver<HostCommand>,
+    stopped: Receiver<Infallible>,
     stubbed: bool,
 ) {
     set_string(&controller, &module_id, "status", "idle");
@@ -135,13 +114,10 @@ fn run_host(
     let mut history: Vec<Value> = Vec::new();
 
     loop {
-        match command_rx.recv_timeout(Duration::from_millis(25)) {
-            Ok(HostCommand::Stop) => {
-                set_string(&controller, &module_id, "status", "stopped");
-                return;
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {}
+        let waited = stopped.recv_timeout(Duration::from_millis(25));
+        if waited == Err(RecvTimeoutError::Disconnected) {
+            set_string(&controller, &module_id, "status", "stopped");
+            return;
         }
 
         let Some(current) = agent_controls(&controller, &module_id) else {
@@ -261,12 +237,8 @@ fn service_request(
 
     if let Some(parsed) = &parsed {
         validate_response(response_config, parsed)?;
-        set_string(
-            controller,
-            module_id,
-            "last_parsed_response",
-            &parsed.to_string(),
-        );
+        let shown = parsed.to_string();
+        set_string(controller, module_id, "last_parsed_response", &shown);
         apply_response(module_id, config, controller, parsed)?;
     } else {
         set_string(controller, module_id, "last_parsed_response", "");
