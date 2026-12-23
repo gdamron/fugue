@@ -92,7 +92,7 @@ fn a_selection_landing_as_one_shot_falls_into_the_next_cell_plays() {
     // Playback falls through from the cell asked for: on to the end gate.
     edge(&mut seq);
     edge(&mut seq);
-    assert!(seq.finished, "cell 3 was the last");
+    assert_eq!(read(&seq, "ended"), 1.0, "cell 3 was the last");
     assert_eq!(read(&seq, "select_cell"), 3.0, "the request, untouched");
 }
 

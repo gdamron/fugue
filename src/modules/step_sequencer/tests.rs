@@ -1,4 +1,5 @@
 use super::*;
+use crate::music::Note;
 
 #[test]
 fn test_step_sequencer_basic() {
@@ -124,35 +125,6 @@ fn resets_on_every_edge_keep_the_step_length_measured() {
             high += (seq.get_output("gate").unwrap() > 0.5) as u32;
         }
         assert_eq!(seq.current_step(), 0, "edge {edge}");
-    }
-    assert!(
-        (45..=55).contains(&high),
-        "half of a 100-sample step: {high}"
-    );
-}
-
-/// A one-shot pattern reset after its clock kept running plays its first
-/// step at the clock's length, not the whole time it waited.
-#[test]
-fn a_finished_one_shot_reset_late_keeps_the_clocks_step_length() {
-    let mut seq = StepSequencer::new(1000)
-        .with_step_count(2)
-        .with_gate_length(0.5)
-        .with_one_shot(true)
-        .with_pattern(vec![Step::note(0), Step::note(4)]);
-    let mut high = 0;
-    // Two steps, the edge that ends the pattern, three ignored edges, then a
-    // reset with the seventh edge.
-    for edge in 0..7 {
-        high = 0;
-        for sample in 0..100 {
-            let on = if sample == 0 { 1.0 } else { 0.0 };
-            seq.set_input("clock", on).unwrap();
-            seq.set_input("reset", if edge == 6 { on } else { 0.0 })
-                .unwrap();
-            seq.process(1);
-            high += (seq.get_output("gate").unwrap() > 0.5) as u32;
-        }
     }
     assert!(
         (45..=55).contains(&high),
@@ -310,43 +282,6 @@ fn test_step_sequencer_step_output() {
 }
 
 #[test]
-fn test_parse_step_formats() {
-    // Object with note and gate
-    let step = parse_step(&serde_json::json!({"note": 5, "gate_length": 0.8})).unwrap();
-    assert_eq!(step.note, Some(5));
-    assert_eq!(step.gate_length, Some(0.8));
-    assert!(!step.held);
-
-    // Held continuation
-    let step = parse_step(&serde_json::json!({"held": true})).unwrap();
-    assert_eq!(step.note, None);
-    assert!(step.held);
-
-    // Object with null note (rest)
-    let step = parse_step(&serde_json::json!({"note": null})).unwrap();
-    assert_eq!(step.note, None);
-    assert!(!step.held);
-
-    // Simple integer
-    let step = parse_step(&serde_json::json!(7)).unwrap();
-    assert_eq!(step.note, Some(7));
-
-    // Null value
-    let step = parse_step(&serde_json::Value::Null).unwrap();
-    assert_eq!(step.note, None);
-
-    assert!(parse_step(&serde_json::json!({"held": true, "note": 0})).is_err());
-    assert!(parse_step(&serde_json::json!({"held": true, "gate_length": 1.0})).is_err());
-    assert!(parse_step(&serde_json::json!({"held": "yes"})).is_err());
-}
-
-#[test]
-fn test_step_serializes_held_without_note_field() {
-    let value = serde_json::to_value(Step::held()).unwrap();
-    assert_eq!(value, serde_json::json!({"held": true}));
-}
-
-#[test]
 fn test_step_sequencer_negative_note_offset() {
     let mut seq = StepSequencer::new(44100)
         .with_root_note(60) // C4
@@ -383,7 +318,7 @@ fn test_step_sequencer_controls_affect_processing() {
 }
 
 /// The surface a step sequencer built from `config` has.
-fn surface_of(config: serde_json::Value) -> Arc<dyn crate::ControlSurface> {
+pub(super) fn surface_of(config: serde_json::Value) -> Arc<dyn crate::ControlSurface> {
     let built = StepSequencerFactory.build(44100, &config).unwrap();
     assert!(built.handles.is_empty());
     built.control_surface.unwrap()
@@ -410,178 +345,11 @@ fn test_step_sequencer_factory_builds_its_surface() {
 }
 
 /// Drives one full clock pulse (rising edge + release) through the sequencer.
-fn pulse(seq: &mut StepSequencer) {
+pub(super) fn pulse(seq: &mut StepSequencer) {
     seq.set_input("clock", 1.0).unwrap();
     seq.process(1);
     seq.set_input("clock", 0.0).unwrap();
     seq.process(1);
-}
-
-#[test]
-fn test_one_shot_plays_once_and_fires_end() {
-    let mut seq = StepSequencer::new(44100)
-        .with_step_count(4)
-        .with_pattern(vec![
-            Step::note(0),
-            Step::note(2),
-            Step::note(4),
-            Step::note(5),
-        ])
-        .with_one_shot(true);
-
-    // Steps 0..3 play normally; end stays low throughout.
-    for expected_step in 0..4 {
-        pulse(&mut seq);
-        assert_eq!(seq.current_step(), expected_step);
-        assert_eq!(
-            seq.get_output("ended").unwrap(),
-            0.0,
-            "end must stay low mid-pattern"
-        );
-        assert!(seq.get_output("frequency").unwrap() > 0.0);
-    }
-
-    // The next clock edge marks the final step's completion: silence + end.
-    pulse(&mut seq);
-    assert_eq!(
-        seq.get_output("ended").unwrap(),
-        1.0,
-        "end fires at completion"
-    );
-    assert_eq!(seq.get_output("frequency").unwrap(), 0.0, "voice is silent");
-    assert_eq!(seq.get_output("gate").unwrap(), 0.0);
-
-    // Further clocks are ignored; end stays latched (exactly one rising edge).
-    for _ in 0..3 {
-        pulse(&mut seq);
-        assert_eq!(seq.get_output("ended").unwrap(), 1.0);
-        assert_eq!(seq.get_output("frequency").unwrap(), 0.0);
-    }
-}
-
-#[test]
-fn test_one_shot_reset_rearms() {
-    let mut seq = StepSequencer::new(44100)
-        .with_step_count(2)
-        .with_pattern(vec![Step::note(0), Step::note(2)])
-        .with_one_shot(true);
-
-    for _ in 0..3 {
-        pulse(&mut seq);
-    }
-    assert_eq!(seq.get_output("ended").unwrap(), 1.0);
-
-    // Reset clears the latch and re-arms playback from step 0.
-    seq.set_input("reset", 1.0).unwrap();
-    seq.process(1);
-    seq.set_input("reset", 0.0).unwrap();
-    seq.process(1);
-    assert_eq!(seq.get_output("ended").unwrap(), 0.0, "reset clears end");
-
-    pulse(&mut seq);
-    let first = Note::new(DEFAULT_ROOT_NOTE).frequency();
-    assert!(
-        (seq.get_output("frequency").unwrap() - first).abs() < 0.01,
-        "plays again from step 0 after reset"
-    );
-    pulse(&mut seq);
-    pulse(&mut seq);
-    assert_eq!(
-        seq.get_output("ended").unwrap(),
-        1.0,
-        "second playthrough ends too"
-    );
-}
-
-#[test]
-fn test_switching_to_loop_clears_finished() {
-    let mut seq = StepSequencer::new(44100)
-        .with_step_count(2)
-        .with_pattern(vec![Step::note(0), Step::note(2)])
-        .with_one_shot(true);
-
-    for _ in 0..3 {
-        pulse(&mut seq);
-    }
-    assert_eq!(seq.get_output("ended").unwrap(), 1.0);
-
-    seq.set_control("mode", 0.0).unwrap(); // back to loop
-    pulse(&mut seq);
-    assert_eq!(
-        seq.get_output("ended").unwrap(),
-        0.0,
-        "loop mode clears end"
-    );
-    assert!(
-        seq.get_output("frequency").unwrap() > 0.0,
-        "playback resumes"
-    );
-}
-
-#[test]
-fn test_loop_mode_end_never_fires() {
-    let mut seq = StepSequencer::new(44100)
-        .with_step_count(2)
-        .with_pattern(vec![Step::note(0), Step::note(2)]);
-
-    for _ in 0..10 {
-        pulse(&mut seq);
-        assert_eq!(seq.get_output("ended").unwrap(), 0.0);
-    }
-    // Wrapped several times, still playing.
-    assert!(seq.get_output("frequency").unwrap() > 0.0);
-}
-
-#[test]
-fn test_mode_control_round_trips() {
-    let seq = StepSequencer::new(44100);
-    let meta = Module::controls(&seq);
-    assert_eq!(meta.iter().filter(|c| c.key == "mode").count(), 1);
-
-    let surface = surface_of(serde_json::json!({}));
-    assert_eq!(surface.get_control("mode").unwrap(), "loop".into());
-    surface.set_control("mode", "one_shot".into()).unwrap();
-    assert_eq!(surface.get_control("mode").unwrap(), "one_shot".into());
-    assert!(surface.set_control("mode", "bounce".into()).is_err());
-    let built = surface_of(serde_json::json!({ "mode": "one_shot" }));
-    assert_eq!(built.get_control("mode").unwrap(), "one_shot".into());
-}
-
-#[test]
-fn test_parse_step_grace_formats() {
-    let step = parse_step(&serde_json::json!({"note": 10, "grace": [-2]})).unwrap();
-    assert_eq!(step.note, Some(10));
-    assert_eq!(step.grace.iter().collect::<Vec<_>>(), vec![-2]);
-
-    // Absent, null, and empty arrays all mean "no graces".
-    for value in [
-        serde_json::json!({"note": 10}),
-        serde_json::json!({"note": 10, "grace": null}),
-        serde_json::json!({"note": 10, "grace": []}),
-    ] {
-        assert!(parse_step(&value).unwrap().grace.is_empty());
-    }
-
-    assert!(parse_step(&serde_json::json!({"note": null, "grace": [5]})).is_err());
-    assert!(parse_step(&serde_json::json!({"note": 0, "grace": [1, 2, 3, 4, 5]})).is_err());
-    assert!(parse_step(&serde_json::json!({"note": 0, "grace": "fast"})).is_err());
-    assert!(parse_step(&serde_json::json!({"note": 0, "grace": [900]})).is_err());
-    assert!(parse_step(&serde_json::json!({"held": true, "grace": [5]})).is_err());
-}
-
-#[test]
-fn test_step_grace_serde_round_trip() {
-    let step = Step::note_with_grace(10, &[-2, 3]);
-    let value = serde_json::to_value(&step).unwrap();
-    assert_eq!(value, serde_json::json!({"note": 10, "grace": [-2, 3]}));
-
-    let parsed: Step = serde_json::from_value(value).unwrap();
-    assert_eq!(parsed.note, Some(10));
-    assert_eq!(parsed.grace, step.grace);
-
-    // Steps without graces serialize exactly as before the field existed.
-    let value = serde_json::to_value(Step::note(5)).unwrap();
-    assert_eq!(value, serde_json::json!({"note": 5}));
 }
 
 // --- Grace-note realization (full behavior coverage lives in the
@@ -667,75 +435,6 @@ fn test_grace_placement_control_on_beat() {
     assert!((stream[onsets[0]].0 - grace_freq).abs() < 0.01);
 }
 
-fn pattern_of(config: serde_json::Value) -> Result<Vec<Step>, String> {
-    let built = StepSequencerFactory
-        .build(44_100, &config)
-        .map_err(|error| error.to_string())?;
-    let pattern = built.control_surface.unwrap().get_control("pattern")?;
-    controls::parse_pattern_json(pattern.as_string()?)
-}
-
-#[test]
-fn pattern_numbers_read_whole_floats_as_written() {
-    let pattern = pattern_of(serde_json::json!({
-        "pattern": [{ "note": 2.0, "grace": [-1.0] }, 4.0, { "note": -3, "gate_length": 2 }]
-    }))
-    .unwrap();
-    // `{"note": 2.0}` was a rest, and a bare `4.0` was refused.
-    assert_eq!(pattern[0].note, Some(2));
-    assert_eq!(pattern[0].grace.iter().collect::<Vec<_>>(), vec![-1]);
-    assert_eq!(pattern[1].note, Some(4));
-    // Gate and velocity stay clamped to 0..=1.
-    assert_eq!(
-        (pattern[2].note, pattern[2].gate_length),
-        (Some(-3), Some(1.0))
-    );
-}
-
-#[test]
-fn pattern_numbers_are_refused_with_their_path() {
-    let refused = |pattern: serde_json::Value| {
-        pattern_of(serde_json::json!({ "pattern": pattern })).unwrap_err()
-    };
-    let note = "expects a whole number from -128 to 127";
-    assert_eq!(
-        refused(serde_json::json!([0, { "note": 2.5 }])),
-        format!("step_sequencer config 'pattern[1].note' {note}, got 2.5")
-    );
-    // `as i8` used to wrap 300 to 44.
-    assert!(refused(serde_json::json!([{ "note": 300 }])).contains("'pattern[0].note'"));
-    // A note of another type was a rest.
-    assert!(refused(serde_json::json!([{ "note": "C4" }])).contains("'pattern[0].note'"));
-    assert_eq!(
-        refused(serde_json::json!([7.5])),
-        format!("step_sequencer config 'pattern[0]' {note}, got 7.5")
-    );
-    assert!(
-        refused(serde_json::json!([{ "note": 0, "grace": [1, 1.5] }]))
-            .contains("'pattern[0].grace[1]' expects a whole number")
-    );
-    for field in ["gate_length", "velocity"] {
-        let error = refused(serde_json::json!([{ "note": 0, field: 1e39 }]));
-        assert!(
-            error.contains(&format!("'pattern[0].{field}' expects a finite number")),
-            "{error}"
-        );
-    }
-    // The JSON text a written `pattern` control records is refused the same way.
-    let config = serde_json::json!({ "pattern": r#"[{"note": 0.5}]"# });
-    assert!(pattern_of(config)
-        .unwrap_err()
-        .contains("'pattern[0].note'"));
-}
-
-#[test]
-fn pattern_reads_as_an_array_or_as_the_json_text_of_one() {
-    let array = pattern_of(serde_json::json!({ "pattern": [{ "note": 0 }, null, 7] })).unwrap();
-    let text = pattern_of(serde_json::json!({ "pattern": r#"[{"note": 0}, null, 7]"# })).unwrap();
-    assert_eq!(format!("{array:?}"), format!("{text:?}"));
-    assert_eq!(array.len(), 3);
-}
-
 #[test]
 fn grace_duration_is_configured_in_seconds_and_clamped() {
     let build = |config: serde_json::Value| number(&surface_of(config), "grace_duration");
@@ -748,28 +447,32 @@ fn grace_duration_is_configured_in_seconds_and_clamped() {
     );
 }
 
+/// Regression (mirrors the cell_sequencer test): an over-estimated
+/// first step must not swallow the retrigger of a note on step 1.
 #[test]
-fn the_pattern_control_reads_step_numbers_by_the_same_rules() {
-    let surface = surface_of(serde_json::json!({}));
-    let write = |json: &str| surface.set_control("pattern", json.into());
-    write(r#"[{"note": 2.0}, 3.0]"#).unwrap();
-    let pattern = surface.get_control("pattern").unwrap();
-    let pattern = controls::parse_pattern_json(pattern.as_string().unwrap()).unwrap();
-    let notes: Vec<_> = pattern.iter().map(|step| step.note).collect();
-    assert_eq!(notes, vec![Some(2), Some(3)]);
-    let error = write(r#"[{"note": 2.5}]"#).unwrap_err();
-    assert!(error.contains("'note' expects a whole number"), "{error}");
-}
+fn first_step_overrun_still_retriggers_next_note() {
+    let mut seq = StepSequencer::new(1000)
+        .with_step_count(4)
+        .with_gate_length(0.95)
+        .with_pattern(vec![
+            Step::note(0),
+            Step::note(5),
+            Step::rest(),
+            Step::rest(),
+        ]);
 
-#[test]
-fn steps_refuse_unknown_fields() {
-    // A step is closed: the score format's old `amplitude` is refused rather
-    // than silently dropping the step's level.
-    let error = parse_step(&serde_json::json!({"note": 0, "amplitude": 0.5})).unwrap_err();
-    assert!(
-        error.to_string().contains("unknown step field 'amplitude'"),
-        "{error}"
-    );
-    let step = parse_step(&serde_json::json!({"note": 0, "velocity": 0.5})).unwrap();
-    assert_eq!(step.velocity, Some(0.5));
+    let mut rising_edges = 0;
+    let mut last_gate = 0.0;
+    for sample in 0..400 {
+        let clock = if sample % 100 < 50 { 1.0 } else { 0.0 };
+        seq.set_input("clock", clock).unwrap();
+        seq.process(1);
+        let gate = seq.get_output("gate").unwrap();
+        if gate > 0.5 && last_gate <= 0.5 {
+            rising_edges += 1;
+        }
+        last_gate = gate;
+    }
+
+    assert_eq!(rising_edges, 2);
 }

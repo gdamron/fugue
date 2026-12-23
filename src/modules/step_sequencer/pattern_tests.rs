@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::alloc_counter::allocator_events;
+use crate::music::Note;
 use crate::payload::{Payload, Retired};
 
 fn notes(offsets: &[i8]) -> Vec<Step> {
