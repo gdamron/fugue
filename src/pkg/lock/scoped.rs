@@ -1,10 +1,9 @@
 //! Frozen-load verification scoped to the packages an invention uses.
 //!
-//! [`Lockfile::verify`] byte-hashes every locked package, so a frozen load's
-//! cost grew with the size of the installed library. A package the invention
-//! never reaches cannot change what is heard, so frozen loads hash only the
-//! packages the invention uses plus their locked dependencies — still full
-//! content hashes, never mtime/size stamps.
+//! A package the invention never reaches cannot change what is heard, so a
+//! frozen load hashes only the packages the invention uses and their locked
+//! dependencies, however many the lockfile pins. The hashes cover full
+//! contents, never mtime/size stamps.
 
 use std::collections::BTreeSet;
 use std::error::Error;

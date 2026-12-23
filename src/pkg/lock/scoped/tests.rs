@@ -98,7 +98,7 @@ fn frozen_load_rejects_a_corrupted_used_package_or_dependency() {
 fn frozen_load_rejects_a_corrupted_package_chosen_only_through_an_alias() {
     let tmp = tempfile::tempdir().unwrap();
     let (candidates, packs, mut invention) = setup(tmp.path());
-    // Codex's repro: the development exposes its sample player's `asset` as
+    // The development exposes its sample player's `asset` as
     // `sample`, and only the instance config names the package.
     invention.modules = serde_json::from_value(json!([{"id": "d", "type": "drums",
         "config": {"sample": "fugue.demo.unused@1:sample.wav"}}]))

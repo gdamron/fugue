@@ -278,8 +278,7 @@ pub struct DepRef {
 
 impl DepRef {
     /// Parse a dep string of the form `id@requirement`. Both halves must be
-    /// non-empty; the requirement is not parsed further here (the resolver
-    /// ticket owns that).
+    /// non-empty; the requirement is not parsed here.
     pub fn parse(raw: &str) -> Option<Self> {
         let (id, req) = raw.split_once('@')?;
         if id.is_empty() || req.is_empty() {

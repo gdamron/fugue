@@ -1,6 +1,6 @@
 //! One test per way a frozen session could load package bytes its governing
-//! lockfile never verified (see `AUDIT.md` of the frozen-lock fix): each
-//! fails with resolution left to the loaders' own version choices.
+//! lockfile never verified: each fails with resolution left to the loaders'
+//! own version choices.
 
 use super::super::governing::*;
 use super::*;
@@ -132,7 +132,6 @@ fn asset_of(invention: &Invention) -> String {
 
 #[test]
 fn control_writes_load_the_locked_version_not_a_newer_one() {
-    // The cited Codex finding: an aliased `set_asset` resolved with no pin.
     let tmp = tempfile::tempdir().unwrap();
     let (packs, lock) = kit_with_newer(tmp.path());
     with_packs_dir(&packs, || {

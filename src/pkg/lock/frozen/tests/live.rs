@@ -1,6 +1,6 @@
 //! A live write or edit loads under the lock its graph was built under, not
 //! the session's slot, which a host moves as a reload commits rather than in
-//! the same step (the fifth Codex round on the frozen-lock fix).
+//! the same step.
 
 use super::bytes::{playable_kit, sampler};
 use super::*;
