@@ -1,4 +1,8 @@
+//! An engine's basics: rendering, resetting, building a piece by hand, and
+//! what its control writes take.
+
 use super::end_gate_tests::ONE_SHOT_INVENTION;
+use super::test_support::{first_difference, loaded, render_frames};
 use super::RenderEngine;
 use crate::ControlValue;
 
@@ -17,38 +21,39 @@ pub(super) const SIMPLE_INVENTION: &str = r#"{
 }"#;
 
 #[test]
-fn render_engine_renders_interleaved_audio() {
+fn a_render_with_nothing_loaded_or_half_a_frame_is_refused() {
     let mut engine = RenderEngine::new(48_000);
+    let error = engine.render_interleaved(&mut [0.0; 4]).unwrap_err();
+    assert_eq!(error.to_string(), "no invention loaded");
     engine.load_json(SIMPLE_INVENTION).unwrap();
-    engine
-        .perform_control("vca", "level", ControlValue::Number(0.5))
-        .unwrap();
+    let error = engine.render_interleaved(&mut [0.0; 3]).unwrap_err();
+    assert_eq!(error.to_string(), "output buffer length must be even");
+    assert_eq!(engine.render_interleaved(&mut [0.0; 4]).unwrap(), 2);
+}
 
-    let mut output = [0.0f32; 16];
-    let frames = engine.render_interleaved(&mut output).unwrap();
-
-    assert_eq!(frames, 8);
-    assert!(output.iter().any(|sample| sample.abs() > 0.0));
+/// A reset starts the piece over with its own values: it plays what a fresh
+/// load plays.
+#[test]
+fn a_reset_plays_as_a_fresh_load() {
+    let (mut engine, mut fresh) = (loaded(SIMPLE_INVENTION), loaded(SIMPLE_INVENTION));
+    let level = ControlValue::Number(0.2);
+    engine.perform_control("vca", "level", level).unwrap();
+    render_frames(&mut engine, 1000);
+    engine.reset().unwrap();
+    let level = engine.get_control("vca", "level").unwrap();
+    assert_eq!(level, ControlValue::Number(1.0));
+    let played = [&mut engine, &mut fresh].map(|engine| render_frames(engine, 1000));
+    assert_eq!(first_difference(&played[0], &played[1]), None);
 }
 
 #[test]
-fn render_engine_reset_restores_state() {
+fn a_retire_threshold_that_is_not_a_positive_number_is_ignored() {
     let mut engine = RenderEngine::new(48_000);
-    engine.load_json(SIMPLE_INVENTION).unwrap();
-    engine
-        .perform_control("vca", "level", ControlValue::Number(0.0))
-        .unwrap();
-
-    let mut silent = [0.0f32; 8];
-    engine.render_interleaved(&mut silent).unwrap();
-
-    engine
-        .perform_control("vca", "level", ControlValue::Number(0.8))
-        .unwrap();
-    engine.reset().unwrap();
-
-    let level = engine.get_control("vca", "level").unwrap();
-    assert_eq!(level, ControlValue::Number(1.0));
+    engine.set_retire_threshold(72.0);
+    for refused in [0.0, -60.0, f32::NAN, f32::INFINITY] {
+        engine.set_retire_threshold(refused);
+        assert_eq!(engine.retire_threshold(), 72.0, "{refused}");
+    }
 }
 
 #[test]
@@ -70,7 +75,7 @@ fn reset_loads_the_last_invention_loaded_however_it_was_loaded() {
 }
 
 #[test]
-fn render_engine_supports_runtime_graph_mutation() {
+fn a_piece_built_by_edits_plays_as_the_same_piece_loaded() {
     let mut engine = RenderEngine::new(48_000);
     engine
         .load_json(
@@ -103,9 +108,13 @@ fn render_engine_supports_runtime_graph_mutation() {
     assert_eq!(engine.list_modules().len(), 3);
     assert_eq!(engine.list_connections().len(), 2);
 
-    let mut output = [0.0f32; 16];
-    engine.render_interleaved(&mut output).unwrap();
-    assert!(output.iter().any(|sample| sample.abs() > 0.0));
+    // It plays as the piece loaded with the same modules and level plays.
+    let mut whole = loaded(SIMPLE_INVENTION);
+    let level = ControlValue::Number(0.5);
+    whole.perform_control("vca", "level", level).unwrap();
+    let played = [&mut engine, &mut whole].map(|engine| render_frames(engine, 1000));
+    assert_eq!(first_difference(&played[0], &played[1]), None);
+    assert!(played[0].iter().any(|sample| sample.abs() > 0.1));
 }
 
 #[test]

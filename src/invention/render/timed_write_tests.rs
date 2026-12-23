@@ -12,6 +12,7 @@ use super::test_support::{
     self, beat_sample, daemon_render, edits, engine, first_difference, recorded, render, AFTER,
     BLOCK, LEAD_IN,
 };
+use super::timed_writes::Latest;
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
 use crate::invention::manual_backend::Pump;
@@ -407,4 +408,15 @@ fn a_write_waiting_through_an_edit_lands_on_its_module_and_sample() {
         engine.get_control("osc2", "frequency").unwrap(),
         110.0.into()
     );
+}
+
+/// A host that takes nothing for a while finds the latest that settled: as
+/// many as may wait at once.
+#[test]
+fn only_the_latest_settled_writes_wait_to_be_taken() {
+    let kept = Latest::<u32, 3>::default();
+    kept.extend(0..2);
+    kept.extend(2..5);
+    assert_eq!(kept.take(), [2, 3, 4]);
+    assert!(kept.take().is_empty());
 }
