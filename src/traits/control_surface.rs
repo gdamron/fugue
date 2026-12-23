@@ -8,10 +8,18 @@ use crate::control_request::{Automation, RtValue};
 use crate::invention::declared::{Declaration, Queued, Route, WriteOptions};
 use crate::payload::Payload;
 
-/// Shared runtime control surface for a module.
+/// A module's controls, shared with control threads while the module
+/// itself runs on the audio thread. Every method is for control threads
+/// unless it says otherwise: it may lock and allocate.
 pub trait ControlSurface: Send + Sync {
+    /// Every control clients see, with the value each holds now.
     fn controls(&self) -> Vec<ControlMeta>;
+
+    /// The value control `key` holds, or why it cannot be read.
     fn get_control(&self, key: &str) -> Result<ControlValue, String>;
+
+    /// Writes `value` to control `key`, or says why it is refused. A
+    /// running module takes a declared control's write at its next block.
     fn set_control(&self, key: &str, value: ControlValue) -> Result<(), String>;
 
     /// Ids of modules whose controls this module writes while processing,

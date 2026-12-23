@@ -2,13 +2,10 @@
 
 use super::Module;
 
-/// A module that collects output for external destinations.
-///
-/// Sink modules are the final stage in signal chains, sending audio to
-/// destinations like audio devices (DAC), files, or network streams.
-/// They drive the pull-based processing: the signal graph pulls from
-/// all sink modules each sample, which triggers recursive processing
-/// of their upstream dependencies.
+/// A module at the end of a signal chain, whose output joins the master
+/// output the engine sends on: to an audio device, a file or a stream. The
+/// graph processes it as any other module, then mixes its
+/// [`sink_block`](Self::sink_block).
 ///
 /// # Example
 ///
@@ -29,8 +26,7 @@ use super::Module;
 pub trait SinkModule: Module {
     /// Returns the collected stereo output blocks after [`Module::process`].
     ///
-    /// Both slices are valid for `[..frames]` after processing the block. The
-    /// signal graph mixes these into the engine's interleaved output. Mono
+    /// Both slices are valid for `[..frames]` after processing the block. Mono
     /// sinks return the same buffer for both channels.
     fn sink_block(&self) -> (&[f32], &[f32]);
 

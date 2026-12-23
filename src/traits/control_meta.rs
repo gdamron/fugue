@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ControlScale, ControlValue, ControlWidget, NumberHints};
 
-/// Type-specific metadata describing a control value.
+/// What kind of value a control takes, and how an editor offers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub enum ControlKind {
@@ -19,17 +19,16 @@ pub enum ControlKind {
         #[serde(default, skip_serializing_if = "NumberHints::is_empty")]
         hints: NumberHints,
     },
+    /// A switch, or an event when [`ControlMeta::event`] is set.
     Bool,
+    /// Text.
     String {
+        /// The options a choice takes; `None` for free text.
         options: Option<Vec<String>>,
     },
 }
 
-/// Metadata about a single control exposed by a module.
-///
-/// Controls are parameters that can be adjusted at runtime via user interaction
-/// (knobs, sliders, buttons). This metadata enables UIs to display appropriate
-/// widgets with correct ranges and labels.
+/// One control a module offers, as clients list it and editors show it.
 ///
 /// # Example
 ///
@@ -67,8 +66,7 @@ pub struct ControlMeta {
     /// The declared default: the value the control's type starts it at
     /// when a piece leaves it out (for a development, the value its
     /// definition starts it at), given only where it differs from
-    /// `default`, so a control holding it serializes as before. The
-    /// declared default is this where given, else `default`;
+    /// `default`. The declared default is this where given, else `default`;
     /// [`ControlMeta::declared`] reads it so.
     ///
     /// Some controls declare none, and give none here: a payload (which no
@@ -113,24 +111,31 @@ fn left_out_default() -> ControlValue {
 }
 
 impl ControlMeta {
-    /// Creates a numeric control metadata entry.
-    pub fn number(key: impl Into<String>, description: impl Into<String>) -> Self {
+    /// A control with nothing more said of it.
+    fn of(key: String, description: String, kind: ControlKind, default: ControlValue) -> Self {
         Self {
-            key: key.into(),
-            description: description.into(),
-            default: ControlValue::Number(0.0),
+            key,
+            description,
+            default,
             declared_default: None,
-            kind: ControlKind::Number {
-                min: 0.0,
-                max: 1.0,
-                hints: NumberHints::default(),
-            },
+            kind,
             read_only: false,
             event: false,
             label: None,
-            option_labels: Default::default(),
+            option_labels: BTreeMap::new(),
             widget: None,
         }
+    }
+
+    /// A number from 0 to 1, starting at 0: see [`Self::with_range`] and
+    /// [`Self::with_default`].
+    pub fn number(key: impl Into<String>, description: impl Into<String>) -> Self {
+        let kind = ControlKind::Number {
+            min: 0.0,
+            max: 1.0,
+            hints: NumberHints::default(),
+        };
+        Self::of(key.into(), description.into(), kind, 0.0.into())
     }
 
     /// The value its type starts the control at when a piece leaves it out:
@@ -194,36 +199,16 @@ impl ControlMeta {
         self
     }
 
-    /// Creates a boolean control metadata entry.
+    /// A switch starting at `default`.
     pub fn boolean(key: impl Into<String>, description: impl Into<String>, default: bool) -> Self {
-        Self {
-            key: key.into(),
-            description: description.into(),
-            default: ControlValue::Bool(default),
-            declared_default: None,
-            kind: ControlKind::Bool,
-            read_only: false,
-            event: false,
-            label: None,
-            option_labels: Default::default(),
-            widget: None,
-        }
+        let kind = ControlKind::Bool;
+        Self::of(key.into(), description.into(), kind, default.into())
     }
 
-    /// Creates a string control metadata entry.
+    /// Free text, starting empty: see [`Self::with_options`] for a choice.
     pub fn string(key: impl Into<String>, description: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            description: description.into(),
-            default: ControlValue::String(String::new()),
-            declared_default: None,
-            kind: ControlKind::String { options: None },
-            read_only: false,
-            event: false,
-            label: None,
-            option_labels: Default::default(),
-            widget: None,
-        }
+        let kind = ControlKind::String { options: None };
+        Self::of(key.into(), description.into(), kind, "".into())
     }
 
     /// Sets the allowed values for a string control.

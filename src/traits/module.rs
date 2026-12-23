@@ -7,18 +7,16 @@ use crate::control_request::{
 use crate::invention::timelines::Enclosure;
 use crate::payload::{Payload, Retired};
 
-/// The core abstraction for all synthesis components.
+/// A module: the unit the signal graph runs.
 ///
-/// Every module in the synthesis graph implements this trait.
-/// Modules process a **block** of audio frames at a time. Each module owns one
-/// pre-allocated buffer per input and output port (sized to [`MAX_BLOCK`](super::MAX_BLOCK)). The
-/// signal graph copies upstream output blocks into a module's input buffers,
-/// calls [`Module::process`] for the block, then reads the module's output
-/// buffers to feed downstream modules.
+/// It processes a **block** of audio frames at a time. Each module owns one
+/// pre-allocated buffer per input and output port (sized to
+/// [`MAX_BLOCK`](super::MAX_BLOCK)). The signal graph copies upstream output
+/// blocks into a module's input buffers, calls [`Module::process`] for the
+/// block, then reads the module's output buffers to feed downstream modules.
 ///
-/// All signals are `f32` values. The meaning of a signal is determined by which port
-/// it connects to, not by its type. This design mirrors real modular synthesizers where
-/// everything is voltage.
+/// Every signal is `f32`: what one means is up to the port it connects to,
+/// as a voltage's is in a modular synthesizer.
 ///
 /// # Example
 ///
@@ -85,6 +83,8 @@ pub trait Module: Send {
     /// [`Module::set_input_connected`]. The module must write `frames` samples
     /// to each of its output port buffers.
     ///
+    /// Runs on the audio thread: it must not allocate, free, lock or block.
+    ///
     /// Returns `true` if the module is still active, `false` if it should be removed.
     fn process(&mut self, frames: usize) -> bool;
 
@@ -112,7 +112,8 @@ pub trait Module: Send {
 
     /// Returns the names of all input ports this module accepts.
     ///
-    /// Port names should be stable and descriptive (e.g., "frequency", "gate", "frequency_mod", "level").
+    /// Port names should be stable and descriptive (e.g., "frequency",
+    /// "gate", "frequency_mod", "level").
     fn inputs(&self) -> &[&str];
 
     /// Returns the names of all output ports this module provides.
@@ -185,10 +186,10 @@ pub trait Module: Send {
     ///
     /// The default, 0, is what an unconnected input holds. A port that
     /// yields to a control when unconnected (an oscillator's `frequency`)
-    /// rests at that control's value. `None` lets the port go at once, as
-    /// before: for one whose value selects rather than sets (a key, a cell,
-    /// a tempo), or whose unconnected meaning no value reaches (a right
-    /// input that falls back to the left).
+    /// rests at that control's value. `None` lets the port go at once: for
+    /// one whose value selects rather than sets (a key, a cell, a tempo), or
+    /// whose unconnected meaning no value reaches (a right input that falls
+    /// back to the left).
     ///
     /// Only a port losing its last connection rests. One that loses some of
     /// several stays connected, and the graph glides it from the old sum to
@@ -277,15 +278,17 @@ pub trait Module: Send {
     fn retire(&mut self) {}
 
     /// How many times the development instances in this module, itself
-    /// included and at any depth, retired a tail since it was built. For
-    /// tests and benches.
+    /// included and at any depth, retired a tail since it was built: part
+    /// of the render health report. Asked on the audio thread, as
+    /// [`Self::development_instances`] is.
     fn tails_retired(&self) -> u64 {
         0
     }
 
     /// How many development instances in this module, itself included and
-    /// at any depth, rested through the last block (see [`rest`]). For
-    /// tests and benches.
+    /// at any depth, rested through the last block (see [`rest`]): part of
+    /// the render health report. Asked on the audio thread, as
+    /// [`Self::development_instances`] is.
     fn resting_instances(&self) -> usize {
         0
     }
