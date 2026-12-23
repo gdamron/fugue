@@ -2,6 +2,7 @@
 //! authored write moves the epoch once per write and the document holds
 //! it; a performed write or one to an event control records nothing.
 
+use super::test_support::loaded;
 use super::RenderEngine;
 use crate::{ControlValue, ControlWrite};
 
@@ -10,12 +11,6 @@ const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
     {"id":"clock","type":"clock","config":{"bpm":120}},
     {"id":"dac","type":"dac","config":{"soft_clip":false}}],
   "connections":[{"from":"osc","from_port":"audio","to":"dac","to_port":"audio"}]}"#;
-
-fn loaded() -> RenderEngine {
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(DOCUMENT).unwrap();
-    engine
-}
 
 fn writes(json: &str) -> Vec<ControlWrite> {
     serde_json::from_str(json).unwrap()
@@ -31,7 +26,7 @@ fn held(engine: &RenderEngine, id: &str, key: &str) -> (serde_json::Value, u64) 
 
 #[test]
 fn an_authored_write_moves_the_epoch_once_and_lands_in_the_document() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let (_, before) = held(&engine, "osc", "frequency");
     let batch = r#"[{"module_id":"osc","key":"frequency","value":330},
                     {"module_id":"osc","key":"waveform","value":"saw","intent":"author"}]"#;
@@ -43,7 +38,7 @@ fn an_authored_write_moves_the_epoch_once_and_lands_in_the_document() {
 
 #[test]
 fn a_performed_or_event_write_records_nothing() {
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let (frequency, before) = held(&engine, "osc", "frequency");
     let batch = r#"[{"module_id":"osc","key":"frequency","value":330,"intent":"perform"},
                     {"module_id":"clock","key":"reset","value":true}]"#;
@@ -59,7 +54,7 @@ fn a_performed_or_event_write_records_nothing() {
 #[test]
 fn a_control_performed_is_not_recorded_and_one_set_is() {
     use crate::OrchestrationRuntime;
-    let engine = loaded();
+    let engine = loaded(DOCUMENT);
     let (frequency, before) = held(&engine, "osc", "frequency");
     let write = |hz| ControlValue::Number(hz);
     engine

@@ -6,8 +6,7 @@
 use serde_json::json;
 
 use super::batch_writes::CheckedBatch;
-use super::RenderEngine;
-use crate::rpc::StructuralEdit;
+use super::test_support::{edits, loaded};
 use crate::ControlValue;
 
 const DOCUMENT: &str = r#"{"version":"1.0.0","title":"Writes","modules":[
@@ -18,16 +17,6 @@ const DOCUMENT: &str = r#"{"version":"1.0.0","title":"Writes","modules":[
   "connections":[
     {"from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"},
     {"from":"mix","from_port":"audio_left","to":"dac","to_port":"audio"}]}"#;
-
-fn loaded(document: &str) -> RenderEngine {
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(document).unwrap();
-    engine
-}
-
-fn edits(json: &str) -> Vec<StructuralEdit> {
-    serde_json::from_str(json).unwrap()
-}
 
 #[test]
 fn a_writes_only_batch_leaves_the_document_the_whole_check_makes() {

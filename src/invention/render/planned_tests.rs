@@ -2,6 +2,7 @@
 //! document as the daemon's batch does, and the render edits a document it
 //! is handed as the daemon edits its own.
 
+use super::test_support::{edits, loaded};
 use super::RenderEngine;
 use crate::invention::builder::InventionBuilder;
 use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
@@ -80,22 +81,12 @@ const REFUSED: &[(&str, Blamed)] = &[
     ),
 ];
 
-fn edits(json: &str) -> Vec<StructuralEdit> {
-    serde_json::from_str(json).unwrap()
-}
-
 fn daemon() -> (RunningInvention, Pump) {
     let document = Invention::from_json(DOCUMENT).unwrap();
     let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, ModuleRegistry::default())
         .build(document)
         .unwrap();
     start_manual(runtime)
-}
-
-fn render() -> RenderEngine {
-    let mut engine = RenderEngine::new(SAMPLE_RATE);
-    engine.load_json(DOCUMENT).unwrap();
-    engine
 }
 
 fn json(document: Option<Invention>) -> serde_json::Value {
@@ -106,7 +97,7 @@ fn json(document: Option<Invention>) -> serde_json::Value {
 fn a_planned_batch_reports_and_keeps_its_document_as_the_daemon_does() {
     for batch in BATCHES {
         let (mut running, _pump) = daemon();
-        let engine = render();
+        let engine = loaded(DOCUMENT);
         let expected = running
             .apply_edits(&edits(batch))
             .unwrap_or_else(|e| panic!("{batch}: {e:?}"));
@@ -120,7 +111,7 @@ fn a_planned_batch_reports_and_keeps_its_document_as_the_daemon_does() {
 fn a_planned_batch_is_refused_as_the_daemon_refuses_it_with_nothing_changed() {
     for (batch, blamed) in REFUSED {
         let (mut running, _pump) = daemon();
-        let engine = render();
+        let engine = loaded(DOCUMENT);
         let expected = running.apply_edits(&edits(batch)).unwrap_err();
         let error = engine.apply_edits_planned(&edits(batch)).unwrap_err();
         assert_eq!(error, expected, "{batch}");
@@ -128,7 +119,7 @@ fn a_planned_batch_is_refused_as_the_daemon_refuses_it_with_nothing_changed() {
         assert_eq!(edit, *blamed, "{batch}");
         assert_eq!(
             json(engine.document()),
-            json(render().document()),
+            json(loaded(DOCUMENT).document()),
             "{batch}"
         );
         // The batch that only an engine with no development documents
@@ -139,7 +130,7 @@ fn a_planned_batch_is_refused_as_the_daemon_refuses_it_with_nothing_changed() {
 
 #[test]
 fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
-    let engine = render();
+    let engine = loaded(DOCUMENT);
     let before = Invention::from_json(DOCUMENT).unwrap();
     for batch in BATCHES {
         let (mut running, _pump) = daemon();
@@ -148,7 +139,7 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
         assert_eq!(json(Some(edited)), json(running.document()), "{batch}");
     }
     // Nothing changed in the render.
-    assert_eq!(json(engine.document()), json(render().document()));
+    assert_eq!(json(engine.document()), json(loaded(DOCUMENT).document()));
     for (batch, _) in REFUSED {
         let (mut running, _pump) = daemon();
         let expected = running.apply_edits(&edits(batch)).unwrap_err();
@@ -159,7 +150,7 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
 
 #[test]
 fn an_unbuilt_edit_is_the_checked_edit_where_every_module_builds() {
-    let engine = render();
+    let engine = loaded(DOCUMENT);
     let before = Invention::from_json(DOCUMENT).unwrap();
     for batch in BATCHES {
         let checked = json(engine.edited_document(&before, &edits(batch)).ok());
@@ -171,7 +162,7 @@ fn an_unbuilt_edit_is_the_checked_edit_where_every_module_builds() {
         let error = engine.edited_unbuilt(&before, &edits(batch)).unwrap_err();
         assert_eq!(error, expected, "{batch}");
     }
-    assert_eq!(json(engine.document()), json(render().document()));
+    assert_eq!(json(engine.document()), json(loaded(DOCUMENT).document()));
 }
 
 #[test]
@@ -204,7 +195,7 @@ fn an_unbuilt_edit_gives_the_document_of_a_batch_whose_modules_do_not_build_yet(
             {"op":"swap_module","id":"osc","module_type":"sample_player",
              "config":{"asset":"test.unbuilt.absent@^1:osc.wav"}}]"#,
     );
-    let engine = render();
+    let engine = loaded(DOCUMENT);
     let before = Invention::from_json(DOCUMENT).unwrap();
     let refused = engine.edited_document(&before, &batch).unwrap_err();
     let blamed = refused.edit.map(|edit| (edit.index, edit.reason));
@@ -242,7 +233,7 @@ fn an_unbuilt_edit_gives_the_document_of_a_batch_whose_modules_do_not_build_yet(
     );
     let edited = json(engine.edited_unbuilt(&before, &mixed).ok());
     assert_eq!(edited["connections"].as_array().unwrap().len(), 1);
-    assert_eq!(json(engine.document()), json(render().document()));
+    assert_eq!(json(engine.document()), json(loaded(DOCUMENT).document()));
 }
 
 #[test]
@@ -280,7 +271,7 @@ fn an_unbuilt_edit_keeps_a_schedule_that_targets_a_module_on_trust() {
 
 #[test]
 fn an_unplanned_batch_leaves_presentation_and_structure_unreported() {
-    let engine = render();
+    let engine = loaded(DOCUMENT);
     let batch = edits(BATCHES[1]);
     let report = engine.apply_edits(&batch).unwrap();
     assert_eq!(report.batch.edit_count, 1);

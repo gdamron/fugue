@@ -6,7 +6,8 @@
 //! author's value plays on. The render lands such a batch without
 //! allocating.
 
-use super::timed_edit_tests::{daemon, edits, next_bar, unnumbered, whens, ADD, SWAP};
+use super::test_support::{edits, recorded};
+use super::timed_edit_tests::{daemon, next_bar, unnumbered, whens, ADD, SWAP};
 use super::timed_write_tests::{daemon_render, engine, render, AFTER, BLOCK, LEAD_IN};
 use crate::alloc_counter::allocator_events;
 use crate::rpc::RequestState;
@@ -20,13 +21,6 @@ const WRITES: &str = r#"[
     {"op":"set_control","module_id":"low","key":"frequency","value":55.0},
     {"op":"set_control","module_id":"osc","key":"frequency","value":330.0}
 ]"#;
-
-/// The frequency the document records for `module_id`.
-fn recorded(document: Option<crate::Invention>, module_id: &str) -> Option<f64> {
-    let document = document.unwrap();
-    let module = document.modules.iter().find(|m| m.id == module_id)?;
-    module.config["frequency"].as_f64()
-}
 
 fn author(value: f32) -> ControlWrite {
     ControlWrite {

@@ -4,7 +4,8 @@
 //! ttl running out, a schedule write racing it, and many cancelled in a
 //! row.
 
-use super::timed_edit_tests::{daemon, edits, next_bar, unnumbered, ADD, SWAP};
+use super::test_support::{edits, recorded};
+use super::timed_edit_tests::{daemon, next_bar, unnumbered, ADD, SWAP};
 use super::timed_write_tests::{daemon_render, engine, render, AFTER, BLOCK, DOCUMENT, LEAD_IN};
 use super::RenderEngine;
 use crate::rpc::{ControlTiming, ControlWhen, EditWhen, RequestState};
@@ -16,13 +17,6 @@ fn frequency(intent: ControlWriteIntent, when: Option<ControlWhen>) -> ControlWr
         timing: ControlTiming { when, ttl_ms: None },
         ..ControlWrite::new("osc", "frequency", ControlValue::Number(330.0))
     }
-}
-
-/// The frequency the document records for `osc`.
-fn recorded(document: Option<crate::Invention>) -> Option<f64> {
-    let document = document.unwrap();
-    let osc = document.modules.iter().find(|m| m.id == "osc").unwrap();
-    osc.config["frequency"].as_f64()
 }
 
 /// A load right after a render landed the edit, with no call between,
@@ -78,7 +72,10 @@ fn a_write_due_on_its_sample_to_a_module_it_rebuilds_is_recorded_as_the_daemons(
     let status = engine.request_status(&queued.id).unwrap();
     let daemon_status = running.request_status(&daemon_queued.id).unwrap();
     assert_eq!(unnumbered(status), unnumbered(daemon_status));
-    assert_eq!(recorded(engine.document()), recorded(running.document()));
+    assert_eq!(
+        recorded(engine.document(), "osc"),
+        recorded(running.document(), "osc")
+    );
 }
 
 /// With one edit waiting, a batch naming a time that can never come is
