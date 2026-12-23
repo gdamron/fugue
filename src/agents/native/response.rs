@@ -82,7 +82,8 @@ fn validate_step_pattern(pattern: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Applies validated JSON response fields to configured target controls.
+/// Applies validated JSON response fields to configured target controls. A
+/// refusal is kept as `last_apply_error`.
 ///
 /// Writes are explicit and opt-in. The agent never infers graph mutations
 /// from model output; each write must name a source JSON path, destination
@@ -95,9 +96,16 @@ pub(super) fn apply_response(
     controller: &RuntimeController,
     response: &Value,
 ) -> Result<(), String> {
-    let Some(mappings) = config.get("apply").and_then(Value::as_array) else {
-        return Ok(());
-    };
+    let mappings = config.get("apply").and_then(Value::as_array);
+    write_mapped(mappings.map_or(&[], Vec::as_slice), controller, response)
+        .inspect_err(|refusal| set_string(controls, "last_apply_error", refusal))
+}
+
+fn write_mapped(
+    mappings: &[Value],
+    controller: &RuntimeController,
+    response: &Value,
+) -> Result<(), String> {
     let writes = (mappings.iter())
         .map(|mapping| planned_write(mapping, controller, response))
         .collect::<Result<Vec<_>, _>>()?;
@@ -111,11 +119,7 @@ pub(super) fn apply_response(
         controller
             .snapshot
             .submit_control(target, control, value, perform, options)
-            .map_err(|err| {
-                let message = err.to_string();
-                set_string(controls, "last_apply_error", &message);
-                message
-            })?;
+            .map_err(|err| err.to_string())?;
     }
     Ok(())
 }

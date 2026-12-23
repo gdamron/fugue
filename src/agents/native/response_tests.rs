@@ -2,7 +2,9 @@ use serde_json::{json, Value};
 
 use super::{apply_response, parse_json_response, validate_response};
 use crate::modules::AgentControls;
-use crate::{ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention};
+use crate::{
+    ControlSurface, ControlValue, Invention, InventionBuilder, NullBackend, RunningInvention,
+};
 
 #[test]
 fn json_is_read_alone_or_from_the_prose_around_it() {
@@ -81,10 +83,14 @@ fn piece() -> RunningInvention {
         .unwrap()
 }
 
+/// Applies `response`, checking that the agent shows why it was refused.
 fn apply(running: &RunningInvention, mappings: Value, response: Value) -> Result<(), String> {
     let config = json!({ "apply": mappings });
     let agent = AgentControls::new(true, "".into(), "".into(), "test:echo".into(), 0.0);
-    apply_response(&agent, &config, &running.controller(), &response)
+    let applied = apply_response(&agent, &config, &running.controller(), &response);
+    let shown = applied.clone().err().unwrap_or_default();
+    assert_eq!(agent.get_control("last_apply_error"), Ok(shown.into()));
+    applied
 }
 
 #[test]
