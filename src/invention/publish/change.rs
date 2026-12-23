@@ -16,11 +16,26 @@ use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, ModuleInstance};
 use crate::invention::state::RuntimeModuleInfo;
-use crate::invention::timelines::Flow;
 use crate::modules::control_scheduler::{
     attach_from_handle_resolving, SurfaceDirectory, CONTROL_SCHEDULER_TYPE_ID,
 };
-use crate::{GraphModule, ModuleRegistry};
+use crate::ModuleRegistry;
+
+mod compile;
+mod mirror;
+mod offline;
+mod order;
+mod ramp_room;
+mod rebind;
+#[cfg(test)]
+mod tests;
+mod timelines;
+
+use compile::{build_publication, MirrorFacts};
+pub(crate) use mirror::{kept_by_swap, MirrorModule, TopologyMirror};
+pub(super) use offline::{commit_mirrors, prepare_offline, OfflinePrepared};
+pub(crate) use offline::{edit_offline, edit_offline_adopting};
+pub(crate) use rebind::Rescheduling;
 
 /// Control-surface directory contents, keyed by module id.
 pub(crate) type SurfaceMap = IndexMap<String, ControlSurfaceInstance>;
@@ -150,13 +165,7 @@ impl GraphChange {
             }
         }
         Ok(BuiltModule {
-            module: MirrorModule {
-                ports: ports_of(&result.module),
-                is_sink: matches!(result.module, GraphModule::Sink(_)),
-                flow: Flow::of(result.module.module()),
-                cut: result.module.module().feedback_cut(),
-                instance: next_instance(),
-            },
+            module: MirrorModule::of(&result.module),
             instance: Some(result.module),
             info: RuntimeModuleInfo {
                 id: id.to_string(),
@@ -192,12 +201,6 @@ impl GraphChange {
         self.edits += 1;
     }
 
-    /// [`Self::upsert`] in place of running module `id`, for a change
-    /// planned as a count-only change of it (see
-    /// `crate::invention::reload::count_only`): `module` then takes over
-    /// that running instance as it installs, and its surface reads the
-    /// voices it takes over (see `crate::invention::development::carry`).
-    /// Rebuilt fresh, as by `upsert`, when it cannot.
     /// The modules it rebuilds taking over the instance they replace, so
     /// far (see [`Self::upsert_carried`]).
     pub(crate) fn carried(&self) -> impl Iterator<Item = &str> {
@@ -205,6 +208,12 @@ impl GraphChange {
         carried.map(|(id, _)| id.as_str())
     }
 
+    /// [`Self::upsert`] in place of running module `id`, for a change
+    /// planned as a count-only change of it (see
+    /// `crate::invention::reload::count_only`): `module` then takes over
+    /// that running instance as it installs, and its surface reads the
+    /// voices it takes over (see `crate::invention::development::carry`).
+    /// Rebuilt fresh, as by `upsert`, when it cannot.
     pub(crate) fn upsert_carried(&mut self, id: &str, mut module: BuiltModule) {
         let running = self
             .surfaces
@@ -474,10 +483,10 @@ pub(crate) struct PreparedChange {
     pub(crate) writes: Vec<(String, String)>,
     /// The retained document's authored epoch it was planned at, for a
     /// change that records a document planned from it (an edit batch's, a
-    /// reload's), which lacks the authored writes recorded since: an
-    /// untimed commit records them again on top of it, and a timed one is
-    /// refused `TopologyMoved`, as is an untimed one once they are no
-    /// longer all kept (see `RuntimeState::authored_log`).
+    /// reload's), which lacks the authored writes recorded since. An
+    /// untimed commit records them again on top of it, and a timed one
+    /// folds them into the edit waiting; either is refused `TopologyMoved`
+    /// once they are no longer all kept (see `RuntimeState::authored_log`).
     pub(crate) authored_at: Option<u64>,
 }
 
@@ -494,21 +503,3 @@ impl PreparedChange {
         self.publication.is_none()
     }
 }
-
-mod compile;
-mod mirror;
-// Used by `publish::watch`, which the request front doors submit to.
-#[cfg_attr(not(test), allow(dead_code))]
-mod offline;
-mod order;
-mod ramp_room;
-mod rebind;
-use compile::{build_publication, MirrorFacts};
-pub(crate) use mirror::{kept_by_swap, MirrorModule, TopologyMirror};
-use mirror::{next_instance, ports_of};
-pub(super) use offline::{commit_mirrors, prepare_offline, OfflinePrepared};
-pub(crate) use offline::{edit_offline, edit_offline_adopting};
-pub(crate) use rebind::Rescheduling;
-#[cfg(test)]
-mod tests;
-mod timelines;

@@ -28,6 +28,8 @@ pub(crate) struct MirrorModule {
 }
 
 impl MirrorModule {
+    /// The facts of `instance`, just built or about to go live, under a
+    /// fresh instance number.
     pub(crate) fn of(instance: &ModuleInstance) -> Self {
         MirrorModule {
             ports: ports_of(instance),
@@ -40,7 +42,7 @@ impl MirrorModule {
 }
 
 /// A module instance number no other instance has had in this process.
-pub(super) fn next_instance() -> u32 {
+fn next_instance() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -164,7 +166,7 @@ pub(crate) fn kept_by_swap(id: &str, ports: &ModulePorts, edge: &RoutingConnecti
 }
 
 /// Port names of a built instance.
-pub(crate) fn ports_of(instance: &ModuleInstance) -> ModulePorts {
+fn ports_of(instance: &ModuleInstance) -> ModulePorts {
     let module = instance.module();
     ModulePorts {
         inputs: module.inputs().iter().map(|p| (*p).to_string()).collect(),

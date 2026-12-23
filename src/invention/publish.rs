@@ -19,7 +19,8 @@
 //!    that does not load). The caller reports such a write; the published
 //!    topology stands.
 //!
-//! Offline render owns its graph outright and keeps applying edits directly.
+//! An offline render owns its graph outright: the same prepared change is
+//! installed in place, under the graph's lock (see `change::offline`).
 
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -60,7 +61,7 @@ mod timed;
 mod timed_chain;
 mod timed_status;
 pub(crate) mod timed_write;
-// Submitted to by timed control writes, still to come.
+// No front door submits a condition yet (see docs/control-model.md).
 #[cfg_attr(not(test), allow(dead_code))]
 mod watch;
 
@@ -404,7 +405,8 @@ impl LiveGraph {
 
     /// What became of each request since the last call, oldest first, and
     /// how many outcomes were lost meanwhile.
-    // Reported to clients once the front doors submit requests themselves.
+    // Only tests read outcomes in bulk; front doors ask for a request's
+    // (`Self::progress`) or for announcements.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_outcomes(&self) -> (Vec<(RequestId, Outcome)>, u64) {
         self.pending.lock().unwrap().take_outcomes()

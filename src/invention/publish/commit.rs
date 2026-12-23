@@ -59,19 +59,20 @@ impl Committed {
 }
 
 impl LiveGraph {
+    /// [`Self::commit_with`], retaining nothing.
+    #[cfg(test)]
+    pub(crate) fn commit(&self, prepared: PreparedChange) -> Result<Committed, GraphCommandError> {
+        self.commit_with(prepared, |_| {})
+    }
+
     /// Publishes a prepared change and commits the runtime mirrors together.
     /// Fails with nothing changed when another change published since
     /// [`Self::begin`] ([`GraphCommandError::TopologyMoved`]), an empty
     /// change included, or the audio thread is gone. An empty change that
     /// is still current publishes nothing.
-    // Live callers retain state with the change through `commit_with`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn commit(&self, prepared: PreparedChange) -> Result<Committed, GraphCommandError> {
-        self.commit_with(prepared, |_| {})
-    }
-
-    /// [`Self::commit`], then `retain` on the runtime state in the same step,
-    /// before the publisher is released: whatever `retain` records (a
+    ///
+    /// Then runs `retain` on the runtime state in the same step, before the
+    /// publisher is released: whatever `retain` records (a
     /// reload's document, say) lands with the change it describes, and no
     /// other edit can commit in between. `retain` runs only when the change
     /// commits, an empty change included.

@@ -298,8 +298,6 @@ impl Publisher {
     /// The caller submits the request before releasing the publisher, so it
     /// is in the queue before any later publication's edit (see
     /// `graph::requests`).
-    // Used by tests until a front door submits a request by target.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn control_target(
         &self,
         module_id: &str,

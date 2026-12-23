@@ -235,6 +235,8 @@ impl Ledger {
         }
     }
 
+    /// Edit `id`'s status. `None` for an id that names no timed edit, and
+    /// for one older than the [`LEDGER_CAPACITY`] remembered.
     pub(crate) fn status(&self, id: RequestId) -> Option<EditStatus> {
         self.entries
             .iter()
