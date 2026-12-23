@@ -20,22 +20,7 @@ pub(crate) type RequestHook =
 /// as live playback does. Allocates: control thread. A test fixture: a
 /// render's drain takes timed writes too (see `super::offline_timed`).
 pub(crate) fn offline_requests(graph: &mut SignalGraph) {
-    let (sender, requests) = request_channel(1, Arc::clone(&graph.transport));
-    let (slots, reserved) = (sender.watch_slots(), sender.reserved_queued());
-    let (outcomes, _) = outcome_channel(1);
-    let retirer = Retirer::new(RetireQueue::with_capacity(1), 1);
-    graph.requests = Some(RequestDrain::new(
-        requests,
-        1,
-        1,
-        1,
-        retirer,
-        outcomes,
-        Default::default(),
-        slots,
-        reserved,
-    ));
-    graph.tables_stale = true;
+    drop(link_requests(graph, 1));
 }
 
 /// Gives `graph` a request drain for `capacity` requests, as
