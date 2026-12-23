@@ -100,7 +100,7 @@ impl ModuleFactory for AgentFactory {
                 ENABLED_KEY,
                 PROMPT,
                 SYSTEM_PROMPT,
-                ConfigKey::text(definition::DEFINITION),
+                definition::DEFINITION_KEY,
                 BACKEND,
                 // Read by the agent host (src/agents) as it runs.
                 ConfigKey::json("response"),

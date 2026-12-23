@@ -10,9 +10,12 @@
 
 use serde_json::Value;
 
+use crate::module_config::{ConfigKey, ConfigReader};
+
 /// The config key naming the definition, and the read-only control that
 /// shows it.
 pub(super) const DEFINITION: &str = "definition";
+pub(super) const DEFINITION_KEY: ConfigKey = ConfigKey::text(DEFINITION);
 /// The read-only control showing what the definition resolved to.
 pub(super) const RESOLVED: &str = "resolved_definition";
 /// The config key the definition's prompt replaces.
@@ -43,16 +46,13 @@ impl AgentDefinition {
 /// key, or an empty one). Refuses a definition beside a non-empty inline
 /// `system_prompt`, and one that does not resolve.
 pub(super) fn from_config(config: &Value) -> Result<Option<AgentDefinition>, String> {
-    let reference = match config.get(DEFINITION) {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(reference)) if reference.trim().is_empty() => return Ok(None),
-        Some(Value::String(reference)) => reference.trim(),
-        Some(other) => {
-            return Err(format!(
-                "agent config '{DEFINITION}' must be an `id@requirement` string, got {other}"
-            ))
-        }
-    };
+    let reference = ConfigReader::new(super::TYPE_ID, config)
+        .text(&DEFINITION_KEY)
+        .map_err(|refusal| refusal.to_string())?
+        .map_or("", str::trim);
+    if reference.is_empty() {
+        return Ok(None);
+    }
     let inline = config.get(SYSTEM_PROMPT).and_then(Value::as_str);
     if inline.is_some_and(|prompt| !prompt.is_empty()) {
         return Err(format!(
