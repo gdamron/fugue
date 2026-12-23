@@ -14,12 +14,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::batch::built_ids;
+use super::control_writes::failure_reason;
 use super::RenderEngine;
 use crate::invention::edits::{check_offline, EditedCandidate, GraphFacts};
 use crate::invention::format::{Invention, ModuleSpec};
 use crate::invention::publish::Contested;
 use crate::invention::reload::LoadedDevelopments;
-use crate::invention::runtime::GraphCommandError;
 use crate::invention::{audio_assets, authored_document};
 use crate::rpc::{
     truncate_on_char_boundary, ApplyEditsReport, ControlWriteFailure, RpcError, RpcErrorCode,
@@ -111,12 +111,7 @@ impl RenderEngine {
             };
             (document, state.developments.loaded().clone())
         };
-        let document = document.ok_or_else(|| {
-            RpcError::new(
-                RpcErrorCode::Unsupported,
-                "the render keeps no authored document to edit; nothing was applied",
-            )
-        })?;
+        let document = document.ok_or_else(no_document)?;
         let candidate = check_offline(&document, edits, self.facts_with(developments))?;
         Ok(Some(match writes_only {
             true => CheckedBatch::Writes {
@@ -237,8 +232,7 @@ impl RenderEngine {
             let load = audio_assets::resolve_checked_asset_write(source_path, asset, value);
             match snapshot.set_control_committed(control, load, contested) {
                 Ok(_) => failures.remove(&control),
-                Err(GraphCommandError::ControlError(message)) => failures.insert(control, message),
-                Err(error) => failures.insert(control, error.to_string()),
+                Err(error) => failures.insert(control, failure_reason(error)),
             };
         }
         failures
@@ -307,6 +301,14 @@ impl RenderEngine {
             authored_document::write_control(document, id, key, &write.value, keys);
         }
     }
+}
+
+/// The refusal of a batch on a render that retains no document.
+pub(super) fn no_document() -> RpcError {
+    RpcError::new(
+        RpcErrorCode::Unsupported,
+        "the render keeps no authored document to edit; nothing was applied",
+    )
 }
 
 /// The view of `document` a batch of `set_control` edits alone, `edits`,

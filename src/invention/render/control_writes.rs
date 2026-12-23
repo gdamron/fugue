@@ -200,10 +200,15 @@ fn refused(
         state: Some(ControlRequestState::Refused),
         requested: Some(checked.value),
         clamped: checked.clamped,
-        reason: Some(match error {
-            GraphCommandError::ControlError(message) => message,
-            other => other.to_string(),
-        }),
+        reason: Some(failure_reason(error)),
         ..AppliedControl::read_back(&write.module_id, &write.key, None)
+    }
+}
+
+/// Why a write failed as it was made, as a report words it.
+pub(super) fn failure_reason(error: GraphCommandError) -> String {
+    match error {
+        GraphCommandError::ControlError(message) => message,
+        other => other.to_string(),
     }
 }
