@@ -5,9 +5,9 @@
 //! responsible for graph ports, module-specific config parsing, and any
 //! user-facing controls.
 //!
-//! Files: `queues` holds the audio ring and video queue, `worker` the session
-//! loop and the encoder session seam, `process` the ffmpeg process adapter,
-//! and `command` its command line.
+//! Files: `video_queue` holds the video frames waiting to be sent, `worker` the
+//! session loop and the encoder session seam, `process` the ffmpeg process
+//! adapter, and `command` its command line.
 
 use std::collections::VecDeque;
 use std::process::{Command, Stdio};
@@ -19,12 +19,13 @@ mod command;
 #[cfg(test)]
 pub(crate) mod fake;
 mod process;
-mod queues;
 #[cfg(test)]
 mod tests;
+mod video_queue;
 mod worker;
 
-use queues::{AudioFrameRing, VideoFrameQueue};
+use crate::stereo_frame_ring::StereoFrameRing;
+use video_queue::VideoFrameQueue;
 #[cfg(test)]
 pub(crate) use worker::{Pause, SessionStarter};
 
@@ -71,7 +72,7 @@ pub(crate) struct FfmpegStreamStats {
 
 pub(crate) struct FfmpegStreamBackend {
     config: FfmpegStreamConfig,
-    audio_ring: AudioFrameRing,
+    audio_ring: StereoFrameRing,
     video_queue: Mutex<VideoFrameQueue>,
     stopping: AtomicBool,
     audio_frames_sent: AtomicUsize,
@@ -128,7 +129,7 @@ impl FfmpegStreamBackend {
 
     fn new(config: FfmpegStreamConfig) -> FfmpegStreamHandle {
         Arc::new(Self {
-            audio_ring: AudioFrameRing::new(config.audio_buffer_frames),
+            audio_ring: StereoFrameRing::new(config.audio_buffer_frames),
             video_queue: Mutex::new(VideoFrameQueue::new(
                 config.video_queue_frames,
                 config.video_frame_bytes(),
@@ -208,7 +209,7 @@ impl FfmpegStreamBackend {
     pub(crate) fn stats(&self) -> FfmpegStreamStats {
         FfmpegStreamStats {
             audio_frames_sent: self.audio_frames_sent.load(Ordering::Acquire),
-            audio_frames_dropped: self.audio_ring.dropped.load(Ordering::Acquire),
+            audio_frames_dropped: self.audio_ring.dropped(),
             video_frames_sent: self.video_frames_sent.load(Ordering::Acquire),
             video_frames_dropped: self.video_queue.lock().unwrap().dropped,
             restarts: self.restarts.load(Ordering::Acquire),

@@ -9,7 +9,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -18,6 +18,7 @@ use hound::{SampleFormat, WavSpec, WavWriter};
 
 use super::{AudioFileSink, AudioFileSinkHandle, TYPE_ID};
 use crate::module_config::{ConfigKey, ConfigReader};
+use crate::stereo_frame_ring::StereoFrameRing;
 
 const DEFAULT_BUFFER_FRAMES: usize = 65_536;
 pub(super) const BUFFER_FRAMES: ConfigKey = ConfigKey::int::<usize>("buffer_frames");
@@ -113,7 +114,7 @@ impl AudioFileSink {
         destination.check()?;
 
         let shared = Arc::new(NativeAudioFileSinkShared {
-            ring: AudioFrameRing::new(buffer_frames),
+            ring: StereoFrameRing::new(buffer_frames),
             activated: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             error: Mutex::new(None),
@@ -198,7 +199,7 @@ impl Destination {
 /// Cross-platform state shared between the audio thread, the writer thread, and
 /// the host handle.
 pub(super) struct NativeAudioFileSinkShared {
-    ring: AudioFrameRing,
+    ring: StereoFrameRing,
     /// Set by the audio thread on the sink's first block.
     activated: AtomicBool,
     stopping: AtomicBool,
@@ -265,7 +266,7 @@ impl NativeAudioFileSinkShared {
     }
 
     pub(super) fn frames_dropped(&self) -> usize {
-        self.ring.dropped.load(Ordering::Acquire)
+        self.ring.dropped()
     }
 }
 
@@ -345,65 +346,6 @@ fn encode_flac(
     Ok(())
 }
 
-/// Lock-free single-producer single-consumer ring of packed stereo frames.
-struct AudioFrameRing {
-    slots: Box<[AtomicU64]>,
-    read_index: AtomicUsize,
-    write_index: AtomicUsize,
-    capacity: usize,
-    dropped: AtomicUsize,
-}
-
-impl AudioFrameRing {
-    fn new(capacity: usize) -> Self {
-        let slots = (0..capacity)
-            .map(|_| AtomicU64::new(0))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        Self {
-            slots,
-            read_index: AtomicUsize::new(0),
-            write_index: AtomicUsize::new(0),
-            capacity,
-            dropped: AtomicUsize::new(0),
-        }
-    }
-
-    #[inline]
-    fn push(&self, left: f32, right: f32) {
-        let write = self.write_index.load(Ordering::Relaxed);
-        let next = self.advance(write);
-        if next == self.read_index.load(Ordering::Acquire) {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-
-        self.slots[write].store(pack_frame(left, right), Ordering::Relaxed);
-        self.write_index.store(next, Ordering::Release);
-    }
-
-    fn pop(&self) -> Option<(f32, f32)> {
-        let read = self.read_index.load(Ordering::Relaxed);
-        if read == self.write_index.load(Ordering::Acquire) {
-            return None;
-        }
-
-        let frame = unpack_frame(self.slots[read].load(Ordering::Relaxed));
-        self.read_index.store(self.advance(read), Ordering::Release);
-        Some(frame)
-    }
-
-    #[inline]
-    fn advance(&self, index: usize) -> usize {
-        let next = index + 1;
-        if next == self.capacity {
-            0
-        } else {
-            next
-        }
-    }
-}
-
 fn write_worker(shared: Arc<NativeAudioFileSinkShared>, destination: Destination) {
     let mut writer = None;
     loop {
@@ -453,19 +395,6 @@ fn write_worker(shared: Arc<NativeAudioFileSinkShared>, destination: Destination
             shared.fail(error);
         }
     }
-}
-
-#[inline]
-fn pack_frame(left: f32, right: f32) -> u64 {
-    ((left.to_bits() as u64) << 32) | right.to_bits() as u64
-}
-
-#[inline]
-fn unpack_frame(frame: u64) -> (f32, f32) {
-    (
-        f32::from_bits((frame >> 32) as u32),
-        f32::from_bits(frame as u32),
-    )
 }
 
 #[cfg(test)]

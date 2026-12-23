@@ -1,69 +1,7 @@
-//! The audio ring the audio thread pushes into and the video frame queue.
+//! The video frames waiting for the encoder.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-
-pub(super) struct AudioFrameRing {
-    slots: Box<[AtomicU64]>,
-    read_index: AtomicUsize,
-    write_index: AtomicUsize,
-    capacity: usize,
-    pub(super) dropped: AtomicUsize,
-}
-
-impl AudioFrameRing {
-    pub(super) fn new(capacity: usize) -> Self {
-        let slots = (0..capacity)
-            .map(|_| AtomicU64::new(0))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        Self {
-            slots,
-            read_index: AtomicUsize::new(0),
-            write_index: AtomicUsize::new(0),
-            capacity,
-            dropped: AtomicUsize::new(0),
-        }
-    }
-
-    #[inline]
-    pub(super) fn push(&self, left: f32, right: f32) {
-        let write = self.write_index.load(Ordering::Relaxed);
-        let next = self.advance(write);
-        if next == self.read_index.load(Ordering::Acquire) {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-
-        self.slots[write].store(pack_frame(left, right), Ordering::Relaxed);
-        self.write_index.store(next, Ordering::Release);
-    }
-
-    pub(super) fn pop(&self) -> Option<(f32, f32)> {
-        let read = self.read_index.load(Ordering::Relaxed);
-        if read == self.write_index.load(Ordering::Acquire) {
-            return None;
-        }
-
-        let frame = unpack_frame(self.slots[read].load(Ordering::Relaxed));
-        self.read_index.store(self.advance(read), Ordering::Release);
-        Some(frame)
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.read_index.load(Ordering::Acquire) == self.write_index.load(Ordering::Acquire)
-    }
-
-    #[inline]
-    fn advance(&self, index: usize) -> usize {
-        let next = index + 1;
-        if next == self.capacity {
-            0
-        } else {
-            next
-        }
-    }
-}
-
+/// A bounded queue of equal-sized RGBA frames. A full queue drops its oldest
+/// frame, and slots are allocated once, on first use.
 pub(super) struct VideoFrameQueue {
     frames: Vec<Option<Box<[u8]>>>,
     capacity: usize,
@@ -136,19 +74,6 @@ impl VideoFrameQueue {
             next
         }
     }
-}
-
-#[inline]
-fn pack_frame(left: f32, right: f32) -> u64 {
-    ((left.to_bits() as u64) << 32) | right.to_bits() as u64
-}
-
-#[inline]
-fn unpack_frame(frame: u64) -> (f32, f32) {
-    (
-        f32::from_bits((frame >> 32) as u32),
-        f32::from_bits(frame as u32),
-    )
 }
 
 #[cfg(test)]
