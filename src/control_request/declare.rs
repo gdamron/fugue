@@ -28,6 +28,7 @@ mod values;
 
 pub(crate) use lookup::{choice, index_of, options};
 pub(crate) use part::WholePart;
+pub(super) use values::held_number;
 
 use validate::{invalid, position};
 

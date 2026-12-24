@@ -137,6 +137,12 @@ impl ControlCells {
         let cell = self.cells.get(usize::from(index.0))?;
         Some(decode(cell.load(Ordering::Acquire)))
     }
+
+    /// The write staged on `index`, else the value it holds.
+    #[inline]
+    pub(crate) fn current(&self, index: ControlIndex) -> Option<RtValue> {
+        self.staged.held(index).or_else(|| self.load(index))
+    }
 }
 
 /// Applies `value` to declared control `control` of `module` and publishes

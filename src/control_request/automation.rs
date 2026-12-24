@@ -35,11 +35,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::cells::{apply_declared, decode, encode, ControlCells};
-use super::declare::{integer_domain, DeclKind};
+use super::declare::{held_number, integer_domain, DeclKind};
 use super::event::EventCounter;
 use super::hold::frame_zero;
 use super::request::{ControlIndex, RtValue};
-use super::staged::held_number;
 use super::target_map::TargetMap;
 use crate::Module;
 

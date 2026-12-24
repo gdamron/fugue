@@ -4,7 +4,7 @@
 use super::*;
 use crate::control_request::outcome::OutcomeReceiver;
 use crate::control_request::pending::PendingStore;
-use crate::control_request::{Rank, Refusal};
+use crate::control_request::{DeclKind, Rank, Refusal, RequestId};
 use crate::test_support::dial::{DialFactory, LEVEL, SHAPE, STEPS};
 use crate::test_support::requests::{log, store_of};
 use crate::{GraphModule, ModuleFactory};

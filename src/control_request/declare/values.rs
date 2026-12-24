@@ -1,9 +1,10 @@
 //! Values between clients and a table: a write coerced to what its control's
-//! kind carries, and what the controls hold as clients read and list it.
+//! kind carries, that value as its module will hold it, and what the controls
+//! hold as clients read and list it.
 
 use serde_json::Value;
 
-use super::{integer_domain, ControlTable, DeclKind, Writer};
+use super::{integer_domain, ControlDecl, ControlTable, DeclKind, Writer};
 use crate::control_request::request::{ControlIndex, RtValue};
 use crate::module_config::whole_number_in;
 use crate::traits::check_finite;
@@ -158,5 +159,34 @@ impl ControlTable {
                 })
             })
             .collect()
+    }
+}
+
+/// `value` as a number control holds it: truncated when `whole`, then
+/// clamped to `clamp`.
+#[inline]
+pub(in crate::control_request) fn held_number(
+    value: f32,
+    whole: bool,
+    clamp: Option<(f32, f32)>,
+) -> f32 {
+    let value = if whole { value.trunc() } else { value };
+    clamp.map_or(value, |(min, max)| value.max(min).min(max))
+}
+
+impl ControlDecl {
+    /// `value` clamped (and truncated) as declared, which is how the module
+    /// keeps it.
+    #[inline]
+    pub(crate) fn held(&self, value: RtValue) -> RtValue {
+        match (self.kind, value) {
+            (DeclKind::Number { .. }, RtValue::F32(value)) => {
+                RtValue::F32(held_number(value, self.whole, self.clamp))
+            }
+            (DeclKind::Integer { min, max }, RtValue::I32(value)) if self.clamp.is_some() => {
+                RtValue::I32(value.clamp(min, max))
+            }
+            _ => value,
+        }
     }
 }
