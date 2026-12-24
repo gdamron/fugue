@@ -118,9 +118,15 @@ fn wait(
 ) -> Result<ExitStatus, String> {
     let deadline = Instant::now() + limit;
     let refusal = loop {
-        match watched.child.try_wait() {
-            Ok(Some(status)) if piped() => return Ok(status),
-            Ok(_) => {}
+        // Waited for last: until then its id, which `kill` uses, stays its own.
+        let exited = if piped() {
+            watched.child.try_wait()
+        } else {
+            Ok(None)
+        };
+        match exited {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
             Err(err) => break format!("failed to wait for '{command}': {err}"),
         }
         if stopped.is_set() {
