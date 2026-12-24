@@ -356,16 +356,8 @@ impl Voices {
                 self.modal[v].process(&settings, input, &mut self.out, &mut self.aux)
             }
             STRING => {
-                let s = patch.structure;
-                let dispersion = if s < 0.24 {
-                    (s - 0.24) * 4.166
-                } else if s > 0.26 {
-                    (s - 0.26) * 1.351_35
-                } else {
-                    0.0
-                };
                 let settings = StringSettings {
-                    dispersion,
+                    dispersion: StringSettings::dispersion_for(patch.structure),
                     brightness: patch.brightness,
                     damping: patch.damping,
                     position: patch.position,

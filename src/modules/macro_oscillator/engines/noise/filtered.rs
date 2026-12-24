@@ -7,8 +7,9 @@
 //! clock, from grainy to smooth; `morph` the resonance. `audio` is the
 //! swept filter, `aux` two band-passes.
 
-use super::super::filters::{tan_accurate, BlockGlide, ModeFilter, Rate};
+use super::super::filters::{tan_accurate, ModeFilter, Rate};
 use super::clocked::ClockedNoise;
+use crate::dsp::BlockGlide;
 use crate::modules::macro_oscillator::engine::{
     semitones_to_ratio, EngineParameters, ENGINE_BLOCK,
 };

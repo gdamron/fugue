@@ -238,27 +238,6 @@ impl Rate {
     }
 }
 
-/// A value that moves linearly from where it was to a new target across a
-/// block, as the reference's parameter interpolator does.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct BlockGlide {
-    value: f32,
-    step: f32,
-}
-
-impl BlockGlide {
-    #[inline]
-    pub fn start(&mut self, target: f32, frames: usize) {
-        self.step = (target - self.value) / frames.max(1) as f32;
-    }
-
-    #[inline]
-    pub fn next(&mut self) -> f32 {
-        self.value += self.step;
-        self.value
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,14 +302,5 @@ mod tests {
         let fast = Rate::new(96_000).lag(0.75);
         assert!((lag_seconds(fast, 96_000.0) / lag_seconds(0.75, 48_000.0) - 1.0).abs() < 1e-5);
         assert_eq!(Rate::new(48_000).lag(0.75), 0.75);
-    }
-
-    #[test]
-    fn a_block_glide_lands_on_its_target() {
-        let mut glide = BlockGlide::default();
-        glide.start(1.0, 12);
-        let values: Vec<f32> = (0..12).map(|_| glide.next()).collect();
-        assert!((values[11] - 1.0).abs() < 1e-6);
-        assert!(values.windows(2).all(|w| w[1] > w[0]));
     }
 }

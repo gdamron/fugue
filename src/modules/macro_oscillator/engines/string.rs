@@ -128,16 +128,8 @@ impl StringEngine {
         let density = brightness * brightness;
         let brightness = brightness + 0.25 * p.accent * (1.0 - brightness);
         let damping = p.morph + 0.25 * p.accent * (1.0 - p.morph);
-        let structure = p.harmonics;
-        let dispersion = if structure < 0.24 {
-            (structure - 0.24) * 4.166
-        } else if structure > 0.26 {
-            (structure - 0.26) * 1.351_35
-        } else {
-            0.0
-        };
         let settings = StringSettings {
-            dispersion,
+            dispersion: StringSettings::dispersion_for(p.harmonics),
             // The string squares its brightness itself.
             brightness: brightness.sqrt(),
             damping,
@@ -272,10 +264,6 @@ mod tests {
         let pitch = |note: f32| params(note, false, false).note_to_frequency(note);
         assert_eq!(engine.pitches[first], pitch(57.0));
         assert_eq!(engine.pitches[engine.active], pitch(64.0));
-        assert_eq!(
-            engine.pitches[engine.active],
-            params(64.0, false, false).note_to_frequency(64.0)
-        );
     }
 
     /// A string plucked once at `note`, with `harmonics` as its structure.

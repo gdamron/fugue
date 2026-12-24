@@ -6,8 +6,8 @@
 //! tuned shell modes, beside a burst of filtered noise for the snares.
 //! Un-triggered, sines stand in for the modes.
 
-use super::super::filters::{flush, soft_clip, tan_fast, BlockGlide, ModeFilter, Rate};
-use crate::dsp::{sine, Phase, PhaseStep, Rng};
+use super::super::filters::{flush, soft_clip, tan_fast, ModeFilter, Rate};
+use crate::dsp::{sine, BlockGlide, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 
 /// The shell's modes, as ratios of its pitch.

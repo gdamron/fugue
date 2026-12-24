@@ -5,8 +5,8 @@
 //! towards a soft triangle by `dirtiness`, swept down from a pitch blip
 //! through a transistor VCA, with a click and a breath of noise on top.
 
-use super::super::filters::{flush, one_pole, slope, tan_fast, BlockGlide, ModeFilter, Rate};
-use crate::dsp::{sine, Phase, PhaseStep, Rng};
+use super::super::filters::{flush, one_pole, slope, tan_fast, ModeFilter, Rate};
+use crate::dsp::{sine, BlockGlide, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
