@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use crate::invention::audio_assets::AudioControls;
 use crate::invention::builder::resolve_invention_assets;
 use crate::invention::declared::{DeclaredSurface, Route};
-use crate::invention::edits::{EditFacts, ModuleFacts};
+use crate::invention::edits::{control_kinds, EditFacts, ModuleFacts};
 use crate::invention::format::{Invention, ModuleSpec};
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::PendingWrite;
@@ -228,23 +228,11 @@ impl<'d> LiveFacts<'d> {
         Ok(surface)
     }
 
-    /// The directory as the batch has it at this point: each of `modules`
-    /// (the candidate's, at the edit being checked) as described, as its
-    /// throwaway copy, or as running.
-    fn directory_now(&self, modules: &[&str]) -> ControlSurfaceMap {
-        modules
-            .iter()
-            .filter_map(|id| {
-                let surface = match self.described.get(*id) {
-                    Some(surface) => surface.clone(),
-                    None => self
-                        .provisional
-                        .get(*id)
-                        .or_else(|| self.surfaces.get(*id))
-                        .cloned(),
-                };
-                Some((id.to_string(), surface?))
-            })
+    /// The control-surface directory of the modules `ids` as the batch has
+    /// them at this point: each as described, as its throwaway copy, or as
+    /// running.
+    fn directory<'a>(&self, ids: impl Iterator<Item = &'a str>) -> ControlSurfaceMap {
+        ids.filter_map(|id| Some((id.to_string(), self.found(id)?.clone())))
             .collect()
     }
 
@@ -253,21 +241,7 @@ impl<'d> LiveFacts<'d> {
     /// modules `describe` built for the ones it adds or replaces. A module
     /// a later edit rebuilds from a changed config is in it as described.
     pub(super) fn directory_after(&self, candidate: &Invention) -> ControlSurfaceMap {
-        candidate
-            .modules
-            .iter()
-            .filter_map(|spec| {
-                let surface = match self.described.get(&spec.id) {
-                    Some(surface) => surface.clone(),
-                    None => self
-                        .provisional
-                        .get(&spec.id)
-                        .or_else(|| self.surfaces.get(&spec.id))
-                        .cloned(),
-                };
-                Some((spec.id.clone(), surface?))
-            })
-            .collect()
+        self.directory(candidate.modules.iter().map(|spec| spec.id.as_str()))
     }
 
     /// `config` with its `$asset` and audio asset references resolved as the
@@ -316,13 +290,7 @@ impl EditFacts for LiveFacts<'_> {
                 .provisional
                 .get(id)
                 .or_else(|| self.surfaces.get(id))
-                .map(|surface| {
-                    surface
-                        .controls()
-                        .into_iter()
-                        .map(|meta| (meta.key, meta.kind))
-                        .collect()
-                })
+                .map(|surface| control_kinds(surface.as_ref()))
                 .unwrap_or_default(),
         })
     }
@@ -371,13 +339,7 @@ impl EditFacts for LiveFacts<'_> {
         if self.running_alike(id).is_some() {
             return None;
         }
-        let surface = self.writable(id).ok()?;
-        let controls = surface
-            .controls()
-            .into_iter()
-            .map(|meta| (meta.key, meta.kind))
-            .collect();
-        Some(controls)
+        Some(control_kinds(self.writable(id).ok()?.as_ref()))
     }
 
     fn is_event(&self, id: &str, key: &str) -> bool {
@@ -433,7 +395,7 @@ impl EditFacts for LiveFacts<'_> {
                     .get(id)
                     .cloned()
                     .ok_or("the module has no controls")?;
-                live.validate_control(key, value, &self.directory_now(modules))?;
+                live.validate_control(key, value, &self.directory(modules.iter().copied()))?;
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -441,7 +403,7 @@ impl EditFacts for LiveFacts<'_> {
         // The module's own rules, and what only the directory can tell (a
         // schedule's targets), checked at this write, not just for the
         // control's final value.
-        let mut directory = self.directory_now(modules);
+        let mut directory = self.directory(modules.iter().copied());
         directory.insert(id.to_string(), surface.clone());
         surface.validate_control(key, value, &directory)?;
         // Then made on the copy, so the edits after it see what it changed.
@@ -450,12 +412,7 @@ impl EditFacts for LiveFacts<'_> {
         // when the write is made at commit, and the copy keeps its state.
         let _ = surface.set_control(key, value.clone());
         self.apply_on_copy(id, &surface);
-        let controls = surface
-            .controls()
-            .into_iter()
-            .map(|meta| (meta.key, meta.kind))
-            .collect();
-        Ok(Some(controls))
+        Ok(Some(control_kinds(surface.as_ref())))
     }
 }
 
