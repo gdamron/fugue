@@ -142,7 +142,7 @@ THE SOFTWARE.
   - `dsp/polyblep.h` → `src/modules/macro_oscillator/engine.rs`
   - `dsp/dsp.h` (`InterpolateHermite`) → `src/modules/macro_oscillator/engines/tables.rs`
   - `dsp/hysteresis_quantizer.h` (`HysteresisQuantizer2`) → `src/modules/macro_oscillator/engines/chord_bank.rs`
-  - `dsp/limiter.h` → `src/modules/macro_oscillator/engines/speech.rs`, `src/modules/macro_oscillator/engines/limiter.rs`
+  - `dsp/limiter.h` → `src/modules/macro_oscillator/engines/limiter.rs`
   - `dsp/filter.h` (`Svf` band-pass) → `src/dsp/physical/modal.rs`
   - `dsp/filter.h` (`Svf`, `OnePole`, the `tan` approximations), `dsp/dsp.h` (`ONE_POLE`, `SLOPE`) → `src/modules/macro_oscillator/engines/filters.rs`
   - `dsp/dsp.h` (`SoftLimit`, `SoftClip`) → `src/dsp/soft_clip.rs`

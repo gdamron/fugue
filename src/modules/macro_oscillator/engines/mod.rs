@@ -43,60 +43,114 @@ use self::waveshaping::WaveshapingEngine;
 use self::wavetable::WavetableEngine;
 use super::engine::EngineParameters;
 
-/// The models' names, in `model` position order. New engines are only
-/// ever appended, so a saved position keeps meaning the same engine.
-pub(super) const MODELS: &[&str] = &[
-    "virtual_analog",
-    "waveshaping",
-    "fm",
-    "grain_formant",
-    "additive",
-    "chords",
-    "speech",
-    "wavetable",
-    "six_op_fm",
-    "string",
-    "modal",
-    "bass_drum",
-    "snare_drum",
-    "hi_hat",
-    "filtered_noise",
-    "particle_noise",
-];
+/// An engine, one for each model.
+#[derive(Clone, Copy)]
+enum Engine {
+    VirtualAnalog,
+    Waveshaping,
+    Fm,
+    GrainFormant,
+    Additive,
+    Chords,
+    Speech,
+    Wavetable,
+    SixOpFm,
+    String,
+    Modal,
+    BassDrum,
+    SnareDrum,
+    HiHat,
+    FilteredNoise,
+    ParticleNoise,
+}
 
-/// How many engines there are.
-pub(super) const MODEL_COUNT: usize = MODELS.len();
+/// What brings one output of an engine to about the other models' loudness.
+#[derive(Clone, Copy)]
+enum Level {
+    /// A gain.
+    Gain(f32),
+    /// A gain into a limiter, for an engine whose loudness swings widely
+    /// with its settings.
+    Limited(f32),
+}
 
-/// Each engine's output levels (`audio`, `aux`), so the models sit at
-/// about the same loudness. Speech limits its own `audio`; the wavetables
-/// are normalised, and peak below 1, when they are built; a negative level
-/// is a limiter's drive, for an engine whose loudness swings widely with
-/// its settings.
-const LEVELS: [(f32, f32); MODEL_COUNT] = [
-    (0.8, 0.8),
-    (0.7, 0.6),
-    (0.6, 0.6),
-    (0.7, 0.6),
-    (0.8, 0.8),
-    (0.8, 0.8),
-    (1.0, 0.8),
-    (1.0, 1.0),
-    (1.0, 1.0),
-    (-1.0, 0.8),
-    (-1.0, 0.8),
-    (0.8, 0.8),
-    (0.8, 0.8),
-    (0.8, 0.8),
-    (-1.0, -1.0),
-    (-2.0, 1.0),
-];
+/// One position of the `model` control.
+struct Model {
+    name: &'static str,
+    engine: Engine,
+    audio: Level,
+    aux: Level,
+    /// Whether the engine shapes its own sound over time when struck by a
+    /// trigger (a string, a body, a drum), so the low-pass gate leaves it be.
+    enveloped: bool,
+}
 
-/// Whether each engine shapes its own sound over time when struck by a
-/// trigger (a string, a body, a drum), so the low-pass gate leaves it be.
-pub(super) const ENVELOPED: [bool; MODEL_COUNT] = [
-    false, false, false, false, false, false, false, false, true, true, true, true, true, true,
-    false, false,
-];
+impl Model {
+    /// A model the low-pass gate shapes.
+    const fn gated(name: &'static str, engine: Engine, audio: Level, aux: Level) -> Self {
+        Self {
+            name,
+            engine,
+            audio,
+            aux,
+            enveloped: false,
+        }
+    }
+
+    /// A model that shapes its own sound when struck.
+    const fn enveloped(name: &'static str, engine: Engine, audio: Level, aux: Level) -> Self {
+        Self {
+            enveloped: true,
+            ..Self::gated(name, engine, audio, aux)
+        }
+    }
+}
+
+/// How many models there are.
+pub(super) const MODEL_COUNT: usize = 16;
+
+/// The models, in `model` position order. New ones are only ever appended,
+/// so a saved position keeps meaning the same engine. The wavetables are
+/// normalized, and peak below 1, when they are built.
+#[rustfmt::skip]
+const TABLE: &[Model; MODEL_COUNT] = {
+    use Level::{Gain, Limited};
+    &[
+        Model::gated("virtual_analog", Engine::VirtualAnalog, Gain(0.8), Gain(0.8)),
+        Model::gated("waveshaping", Engine::Waveshaping, Gain(0.7), Gain(0.6)),
+        Model::gated("fm", Engine::Fm, Gain(0.6), Gain(0.6)),
+        Model::gated("grain_formant", Engine::GrainFormant, Gain(0.7), Gain(0.6)),
+        Model::gated("additive", Engine::Additive, Gain(0.8), Gain(0.8)),
+        Model::gated("chords", Engine::Chords, Gain(0.8), Gain(0.8)),
+        Model::gated("speech", Engine::Speech, Limited(2.8), Gain(0.8)),
+        Model::gated("wavetable", Engine::Wavetable, Gain(1.0), Gain(1.0)),
+        Model::enveloped("six_op_fm", Engine::SixOpFm, Gain(1.0), Gain(1.0)),
+        Model::enveloped("string", Engine::String, Limited(1.0), Gain(0.8)),
+        Model::enveloped("modal", Engine::Modal, Limited(1.0), Gain(0.8)),
+        Model::enveloped("bass_drum", Engine::BassDrum, Gain(0.8), Gain(0.8)),
+        Model::enveloped("snare_drum", Engine::SnareDrum, Gain(0.8), Gain(0.8)),
+        Model::enveloped("hi_hat", Engine::HiHat, Gain(0.8), Gain(0.8)),
+        Model::gated("filtered_noise", Engine::FilteredNoise, Limited(1.0), Limited(1.0)),
+        Model::gated("particle_noise", Engine::ParticleNoise, Limited(2.0), Gain(1.0)),
+    ]
+};
+
+/// The models' names, in `model` position order.
+pub(super) const MODELS: &[&str] = &{
+    let mut names = [""; MODEL_COUNT];
+    let mut i = 0;
+    while i < MODEL_COUNT {
+        names[i] = TABLE[i].name;
+        i += 1;
+    }
+    names
+};
+
+/// Whether `model` (below [`MODEL_COUNT`]) shapes its own sound over time
+/// when struck, so the low-pass gate leaves it be.
+pub(super) fn is_enveloped(model: usize) -> bool {
+    TABLE[model].enveloped
+}
 
 /// Every engine, built up front so switching allocates nothing.
 pub(super) struct Engines {
@@ -116,7 +170,7 @@ pub(super) struct Engines {
     hi_hat: HiHatEngine,
     filtered_noise: FilteredNoiseEngine,
     particle_noise: ParticleNoiseEngine,
-    /// The `audio` and `aux` limiters of each engine with a negative level.
+    /// The `audio` and `aux` limiters of each model with a limited level.
     limiters: [[Limiter; 2]; MODEL_COUNT],
 }
 
@@ -151,33 +205,37 @@ impl Engines {
     /// Renders one block of engine `model` (below [`MODEL_COUNT`]) into
     /// `out` and `aux`, at its output levels.
     pub fn render(&mut self, model: usize, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
-        match model {
-            0 => self.virtual_analog.render(p, out, aux),
-            1 => self.waveshaping.render(p, out, aux),
-            2 => self.fm.render(p, out, aux),
-            3 => self.grain_formant.render(p, out, aux),
-            4 => self.additive.render(p, out, aux),
-            5 => self.chords.render(p, out, aux),
-            6 => self.speech.render(p, out, aux),
-            7 => self.wavetable.render(p, out, aux),
-            8 => self.six_op.render(p, out, aux),
-            9 => self.string.render(p, out, aux),
-            10 => self.modal.render(p, out, aux),
-            11 => self.bass_drum.render(p, out, aux),
-            12 => self.snare_drum.render(p, out, aux),
-            13 => self.hi_hat.render(p, out, aux),
-            14 => self.filtered_noise.render(p, out, aux),
-            _ => self.particle_noise.render(p, out, aux),
+        let Model {
+            engine,
+            audio: out_level,
+            aux: aux_level,
+            ..
+        } = TABLE[model];
+        match engine {
+            Engine::VirtualAnalog => self.virtual_analog.render(p, out, aux),
+            Engine::Waveshaping => self.waveshaping.render(p, out, aux),
+            Engine::Fm => self.fm.render(p, out, aux),
+            Engine::GrainFormant => self.grain_formant.render(p, out, aux),
+            Engine::Additive => self.additive.render(p, out, aux),
+            Engine::Chords => self.chords.render(p, out, aux),
+            Engine::Speech => self.speech.render(p, out, aux),
+            Engine::Wavetable => self.wavetable.render(p, out, aux),
+            Engine::SixOpFm => self.six_op.render(p, out, aux),
+            Engine::String => self.string.render(p, out, aux),
+            Engine::Modal => self.modal.render(p, out, aux),
+            Engine::BassDrum => self.bass_drum.render(p, out, aux),
+            Engine::SnareDrum => self.snare_drum.render(p, out, aux),
+            Engine::HiHat => self.hi_hat.render(p, out, aux),
+            Engine::FilteredNoise => self.filtered_noise.render(p, out, aux),
+            Engine::ParticleNoise => self.particle_noise.render(p, out, aux),
         }
-        let (out_level, aux_level) = LEVELS[model];
         let [out_limiter, aux_limiter] = &mut self.limiters[model];
         for (block, level, limiter) in
             [(out, out_level, out_limiter), (aux, aux_level, aux_limiter)]
         {
-            if level < 0.0 {
-                limiter.process(-level, block);
-            } else {
-                block.iter_mut().for_each(|s| *s *= level);
+            match level {
+                Level::Gain(gain) => block.iter_mut().for_each(|s| *s *= gain),
+                Level::Limited(drive) => limiter.process(drive, block),
             }
         }
     }
@@ -187,30 +245,13 @@ impl Engines {
 mod tests {
     use super::*;
 
-    /// The models that shape their own envelope, by name, so a model added
-    /// out of step with `ENVELOPED` is caught rather than gated by mistake.
-    const STRUCK: &[&str] = &[
-        "six_op_fm",
-        "string",
-        "modal",
-        "bass_drum",
-        "snare_drum",
-        "hi_hat",
-    ];
-
-    #[test]
-    fn exactly_the_struck_models_shape_their_own_envelope() {
-        for (model, name) in MODELS.iter().enumerate() {
-            assert_eq!(ENVELOPED[model], STRUCK.contains(name), "{name}");
-        }
-    }
-
     /// A struck model rings out to silence, never to subnormal numbers:
     /// a decay in `f32` sticks in them unless it is flushed.
     #[test]
-    fn every_model_rings_out_to_zero_not_subnormals() {
+    fn every_struck_model_rings_out_to_zero_not_subnormals() {
         use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
-        for (model, name) in MODELS.iter().enumerate() {
+        for model in (0..MODEL_COUNT).filter(|model| is_enveloped(*model)) {
+            let name = MODELS[model];
             for (note, shape) in [
                 (36.0, 0.2),
                 (60.0, 0.5),
