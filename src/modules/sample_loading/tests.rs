@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::elastic::ElasticReader;
 use super::{elastic_mode_from_config, SampleData};
+use crate::test_support::wav;
 
 const RATE: u32 = 44_100;
 
@@ -212,17 +213,7 @@ fn a_sample_decoded_by_a_losing_racer_is_not_the_one_returned() {
 }
 
 fn write_wav(path: &std::path::Path, value: f32) {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: RATE,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut writer = hound::WavWriter::create(path, spec).unwrap();
-    for _ in 0..8 {
-        writer.write_sample(value).unwrap();
-    }
-    writer.finalize().unwrap();
+    wav::write(path, wav::float(1, RATE), [value; 8]);
 }
 
 /// A packages dir holding one source checkout, `fugue.test.samples`.

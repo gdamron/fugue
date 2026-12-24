@@ -11,6 +11,7 @@ use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
 use crate::modules::sample_loading::{AssetLoader, SampleData, SAMPLE_ASSET};
 use crate::payload::{Payload, Retired, Shared};
+use crate::test_support::wav;
 use crate::{GraphModule, Module, ModuleBuildResult, ModuleFactory, MAX_BLOCK};
 
 pub(crate) const SAMPLER: &str = "sampler";
@@ -141,16 +142,7 @@ impl Module for Sampler {
 /// `dir` per test: the sample cache is keyed by path.
 pub(crate) fn wav(dir: &std::path::Path, name: &str, frames: usize) -> String {
     let path = dir.join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 44_100,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer.write_sample(i16::MAX / 2).unwrap();
-    }
-    writer.finalize().unwrap();
+    let samples = std::iter::repeat_n(i16::MAX / 2, frames);
+    wav::write(&path, wav::int16(1, 44_100), samples);
     path.to_string_lossy().into_owned()
 }
