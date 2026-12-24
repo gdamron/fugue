@@ -34,6 +34,12 @@ fn block(r: &mut Resonator, audio: bool, strike: bool) {
     r.process(HOST);
 }
 
+/// Repeats `done` until it says so, for a minute of host blocks at
+/// most.
+fn until(mut done: impl FnMut() -> bool) {
+    assert!((0..60 * 48_000 / HOST).any(|_| done()), "it never came");
+}
+
 #[test]
 fn a_struck_resonator_tells_how_far_under_its_peak_it_is() {
     let mut r = build(0.0, true);
@@ -141,11 +147,12 @@ fn a_strike_soon_after_a_retire_plays_as_on_a_voice_never_retired() {
             r.set_control("damping", damping).unwrap();
             block(r, true, true);
         }
-        while retired.tail().unwrap().level > 1.0e-4 {
+        until(|| {
             for r in [&mut retired, &mut kept, &mut tail] {
                 block(r, true, false);
             }
-        }
+            retired.tail().unwrap().level <= 1.0e-4
+        });
         retired.retire();
         for _ in 0..10 {
             for r in [&mut retired, &mut kept, &mut tail] {
@@ -164,9 +171,10 @@ fn a_strike_soon_after_a_retire_plays_as_on_a_voice_never_retired() {
 fn a_strike_after_falling_asleep_plays_as_on_a_voice_still_ringing() {
     let [mut slept, mut ringing, mut tail] = [0; 3].map(|_| build(0.0, true));
     block(&mut slept, true, true);
-    while slept.voices.awake() {
+    until(|| {
         block(&mut slept, true, false);
-    }
+        !slept.voices.awake()
+    });
     for r in [&mut ringing, &mut tail] {
         block(r, true, true);
         for _ in 0..200 {
@@ -301,10 +309,11 @@ fn a_level_raised_as_it_rings_raises_its_tail() {
     }
     block(&mut r, true, true);
     let mut before = r.tail().unwrap().level;
-    while before > 1.0e-3 {
+    until(|| {
         block(&mut r, true, false);
         before = r.tail().unwrap().level;
-    }
+        before <= 1.0e-3
+    });
     r.set_control("level", 1.0).unwrap();
     for _ in 0..20 {
         block(&mut r, true, false);
@@ -332,8 +341,8 @@ fn a_string_tail_holds_for_as_long_as_its_loop_takes_to_come_round() {
 
 /// Struck through `audio` at 220 Hz, retired, then struck at 440 Hz 27 ms
 /// later, sympathetic strings play exactly what they play struck at 440 Hz
-/// once they fell asleep by themselves (main's path, for 40 blocks: longer
-/// than the strings' loops take to come round). Against strings never retired, less
+/// once they fell asleep by themselves (for 40 blocks: longer than the
+/// strings' loops take to come round). Against strings never retired, less
 /// their own tail, the new note differs a little, as it does after a
 /// natural sleep: a still-ringing string glides from its old pitch across
 /// the strike's first engine block and rings what it took in then, where a
@@ -349,10 +358,12 @@ fn sympathetic_strings_struck_at_a_new_pitch_after_a_retire_play_as_after_sleep(
         block(r, true, true);
     }
     let mut blocks = 1;
-    while rs[soon].tail().unwrap().level > 1.0e-4 || rs[soon].tail().unwrap().cleared.is_none() {
+    until(|| {
         rs.iter_mut().for_each(|r| block(r, true, false));
         blocks += 1;
-    }
+        let tail = rs[soon].tail().unwrap();
+        tail.level <= 1.0e-4 && tail.cleared.is_some()
+    });
     rs[soon].retire();
     assert_eq!(rs[soon].tail(), None, "retired, it rings no more");
     for _ in 0..10 {
@@ -398,10 +409,11 @@ fn sympathetic_strings_struck_at_a_new_pitch_after_a_retire_play_as_after_sleep(
     assert!(rms(end) < rms(start), "the difference decays with the note");
     // The strings left to sleep by themselves, struck at 440 Hz on the
     // same place of the 24-frame grid: exactly what the retired ones played.
-    while rs[slept].voices.awake() || (blocks - struck_at) % 3 != 0 {
+    until(|| {
         block(&mut rs[slept], true, false);
         blocks += 1;
-    }
+        !rs[slept].voices.awake() && (blocks - struck_at) % 3 == 0
+    });
     rs[slept].set_control("frequency", 440.0).unwrap();
     let mut asleep = Vec::new();
     for n in 0..40 {

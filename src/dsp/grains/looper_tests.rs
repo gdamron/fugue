@@ -317,6 +317,7 @@ fn thawing_mid_crossfade_of_the_loop_glides_on_without_a_click() {
     while out.len() < 4_000 || looper.fade == 0 {
         out.extend(run(&mut looper, &mut buffer, &shape, false, from, 1, tone));
         from += 1;
+        assert!(out.len() < 10 * SR as usize, "the loop never came round");
     }
     out.extend(run(
         &mut looper,
