@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn test_lfo_sine_output_range() {
     let mut lfo = Lfo::new(1000);
-    lfo.set_rate(10.0);
+    lfo.set_control("rate", 10.0).unwrap();
 
     let mut min = f32::MAX;
     let mut max = f32::MIN;
@@ -29,7 +29,7 @@ fn test_lfo_sine_output_range() {
 fn rate_mod_adds_hz_scaled_by_its_depth() {
     let render = |depth: f32, rate_mod: f32| {
         let mut lfo = Lfo::new(1000);
-        lfo.set_rate(2.0);
+        lfo.set_control("rate", 2.0).unwrap();
         lfo.set_control("rate_mod_depth", depth).unwrap();
         lfo.set_input("rate_mod", rate_mod).unwrap();
         (0..100)
@@ -51,7 +51,7 @@ fn rate_mod_adds_hz_scaled_by_its_depth() {
 #[test]
 fn a_waveform_change_keeps_the_phase() {
     let mut lfo = Lfo::new(1000);
-    lfo.set_rate(10.0);
+    lfo.set_control("rate", 10.0).unwrap();
     lfo.process(25);
     let phase = lfo.phase;
     assert!(phase > 0.0);
@@ -110,7 +110,7 @@ fn controls_clamp_as_they_always_did() {
 #[test]
 fn a_quarter_note_at_120_bpm_is_two_hz_whatever_the_rate() {
     let mut lfo = Lfo::new(48_000);
-    lfo.set_rate(7.0);
+    lfo.set_control("rate", 7.0).unwrap();
     lfo.set_control("division", 3.0).unwrap(); // quarter_note
     lfo.set_control("waveform", 2.0).unwrap(); // sawtooth: phase is plain
     lfo.process(64);
@@ -139,7 +139,7 @@ fn a_patched_tempo_overrides_the_control() {
 #[test]
 fn a_phase_change_glides_instead_of_stepping() {
     let mut lfo = Lfo::new(48_000);
-    lfo.set_rate(1.0);
+    lfo.set_control("rate", 1.0).unwrap();
     let mut last = {
         lfo.process(1);
         lfo.get_output("bipolar").unwrap()
@@ -169,7 +169,7 @@ fn a_configured_phase_starts_there() {
 #[test]
 fn a_phase_change_takes_the_short_way_round() {
     let mut lfo = Lfo::new(48_000);
-    lfo.set_rate(0.001);
+    lfo.set_control("rate", 0.001).unwrap();
     lfo.set_control("phase", 0.9).unwrap();
     lfo.process(1);
     lfo.set_control("phase", 0.1).unwrap();
@@ -187,7 +187,7 @@ fn a_phase_change_takes_the_short_way_round() {
 #[test]
 fn a_phase_written_before_the_first_block_starts_there() {
     let mut lfo = Lfo::new(48_000);
-    lfo.set_rate(1.0);
+    lfo.set_control("rate", 1.0).unwrap();
     lfo.set_control("phase", 0.25).unwrap();
     lfo.process(1);
     assert!(lfo.get_output("bipolar").unwrap() > 0.999);
@@ -229,8 +229,7 @@ fn a_synced_lfo_holds_the_beat_for_five_minutes() {
 fn rendered_rate(sample_rate: u32, rate: f32, seconds: usize) -> f64 {
     const BLOCK: usize = 128;
     let mut lfo = Lfo::new(sample_rate);
-    lfo.set_rate(rate);
-    lfo.set_waveform(OscillatorType::Sine);
+    lfo.set_control("rate", rate).unwrap();
     let total = sample_rate as usize * seconds;
     let (mut first, mut last, mut cycles) = (None, 0.0f64, 0u32);
     let mut prev = 0.0f32;
@@ -278,7 +277,7 @@ fn a_free_running_lfo_keeps_its_rate_when_slow() {
 #[test]
 fn switching_between_free_and_synced_carries_the_phase() {
     let mut lfo = Lfo::new(48_000);
-    lfo.set_rate(1.7);
+    lfo.set_control("rate", 1.7).unwrap();
     for _ in 0..31 {
         lfo.process(128);
     }

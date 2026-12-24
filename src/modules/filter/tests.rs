@@ -1,7 +1,34 @@
 //! The filter's controls, config and classic responses.
 
 use super::*;
+use crate::control_request::apply_declared;
 use crate::factory::ModuleFactory;
+
+/// Controls set by value, for tests that take a [`FilterType`] or build a
+/// filter in one expression.
+impl Filter {
+    pub(super) fn with_filter_type(mut self, filter_type: FilterType) -> Self {
+        self.set_filter_type(filter_type);
+        self
+    }
+
+    pub(super) fn with_cutoff(mut self, cutoff: f32) -> Self {
+        self.set_control("cutoff", cutoff).unwrap();
+        self
+    }
+
+    pub(super) fn with_resonance(mut self, resonance: f32) -> Self {
+        self.set_control("resonance", resonance).unwrap();
+        self
+    }
+
+    pub(super) fn set_filter_type(&mut self, filter_type: FilterType) {
+        let position = (0..)
+            .find(|&at| FilterType::from_position(at) == Some(filter_type))
+            .unwrap();
+        apply_declared(self, FILTER_TYPE, RtValue::U32(position)).unwrap();
+    }
+}
 
 #[test]
 fn test_filter_lowpass_attenuates_highs() {
