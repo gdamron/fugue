@@ -66,6 +66,7 @@ mod rest;
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::indexed_names::IndexedNames;
+use crate::modules::ports::{rises, InputPorts};
 use crate::{Module, MAX_BLOCK};
 
 /// Upper bound on pool voices; bounds port count and per-block work.
@@ -76,6 +77,9 @@ static GATE_NAMES: IndexedNames = IndexedNames::new("gate", MAX_VOICES);
 static VELOCITY_NAMES: IndexedNames = IndexedNames::new("velocity", MAX_VOICES);
 
 const INPUTS: [&str; 3] = ["frequency", "gate", "velocity"];
+const FREQUENCY_IN: usize = 0;
+const GATE_IN: usize = 1;
+const VELOCITY_IN: usize = 2;
 
 /// Factory for constructing divisi modules from configuration.
 pub struct DivisiFactory;
@@ -128,9 +132,7 @@ impl ModuleFactory for DivisiFactory {
 pub struct Divisi {
     voices: usize,
     output_names: Vec<&'static str>,
-    frequency_in: [f32; MAX_BLOCK],
-    gate_in: [f32; MAX_BLOCK],
-    velocity_in: [f32; MAX_BLOCK],
+    inputs: InputPorts<{ INPUTS.len() }>,
     /// Per-voice output blocks: `frequency` at `v`, `gate` at `voices + v`,
     /// `velocity` at `2 * voices + v` — matching `output_names` order.
     outputs: Vec<[f32; MAX_BLOCK]>,
@@ -165,6 +167,7 @@ pub struct Divisi {
 }
 
 impl Divisi {
+    /// A pool of `voices` voices (held to 1 to [`MAX_VOICES`]), taken in turn.
     pub fn new(voices: usize) -> Self {
         let voices = voices.clamp(1, MAX_VOICES);
         let mut output_names = Vec::with_capacity(voices * 3);
@@ -174,9 +177,7 @@ impl Divisi {
         Self {
             voices,
             output_names,
-            frequency_in: [0.0; MAX_BLOCK],
-            gate_in: [0.0; MAX_BLOCK],
-            velocity_in: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
             outputs: vec![[0.0; MAX_BLOCK]; voices * 3],
             latched_frequency: vec![0.0; voices],
             latched_velocity: vec![1.0; voices],
@@ -229,16 +230,13 @@ impl Divisi {
         v
     }
 
-    #[inline]
-    fn frequency_index(&self, voice: usize) -> usize {
-        voice
-    }
-
+    /// The output port of `voice`'s gate. Its frequency port is `voice`.
     #[inline]
     fn gate_index(&self, voice: usize) -> usize {
         self.voices + voice
     }
 
+    /// The output port of `voice`'s velocity.
     #[inline]
     fn velocity_index(&self, voice: usize) -> usize {
         2 * self.voices + voice
@@ -257,12 +255,8 @@ impl Module for Divisi {
             let frequency = self.latched_frequency[v];
             let velocity = self.latched_velocity[v];
             let gate = self.gate_state[v];
-            let (fi, gi, vi) = (
-                self.frequency_index(v),
-                self.gate_index(v),
-                self.velocity_index(v),
-            );
-            self.outputs[fi][..frames].fill(frequency);
+            let (gi, vi) = (self.gate_index(v), self.velocity_index(v));
+            self.outputs[v][..frames].fill(frequency);
             self.outputs[gi][..frames].fill(gate);
             self.outputs[vi][..frames].fill(velocity);
         }
@@ -270,11 +264,11 @@ impl Module for Divisi {
         self.away_off = None;
         let mut last = self.last_gate_in;
         for i in 0..frames {
-            let gate_in = self.gate_in[i];
-            if gate_in > 0.5 && last <= 0.5 {
+            let gate_in = self.inputs.at(GATE_IN, i);
+            if rises(gate_in, last) {
                 // Note-on: claim the voice for this note.
                 let v = if self.reuse_pitch {
-                    self.claim_by_pitch(self.frequency_in[i])
+                    self.claim_by_pitch(self.inputs.at(FREQUENCY_IN, i))
                 } else {
                     // The least recently allocated voice.
                     let v = self.cursor;
@@ -287,13 +281,12 @@ impl Module for Divisi {
                 };
                 self.active = v;
 
-                let frequency = self.frequency_in[i];
-                let velocity = self.velocity_in[i];
+                let frequency = self.inputs.at(FREQUENCY_IN, i);
+                let velocity = self.inputs.at(VELOCITY_IN, i);
                 self.latched_frequency[v] = frequency;
                 self.latched_velocity[v] = velocity;
-                let fi = self.frequency_index(v);
                 let vi = self.velocity_index(v);
-                self.outputs[fi][i..frames].fill(frequency);
+                self.outputs[v][i..frames].fill(frequency);
                 self.outputs[vi][i..frames].fill(velocity);
 
                 let gi = self.gate_index(v);
@@ -361,11 +354,7 @@ impl Module for Divisi {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        match index {
-            0 => &mut self.frequency_in,
-            1 => &mut self.gate_in,
-            _ => &mut self.velocity_in,
-        }
+        self.inputs.block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
@@ -373,21 +362,7 @@ impl Module for Divisi {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        match port {
-            "frequency" => {
-                self.frequency_in.fill(value);
-                Ok(())
-            }
-            "gate" => {
-                self.gate_in.fill(value);
-                Ok(())
-            }
-            "velocity" => {
-                self.velocity_in.fill(value);
-                Ok(())
-            }
-            _ => Err(format!("Unknown input port: {}", port)),
-        }
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {

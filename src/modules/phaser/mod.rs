@@ -39,10 +39,11 @@ use crate::module_config::ConfigKey;
 use crate::modules::delay::soft_clip;
 use crate::modules::note_division;
 use crate::traits::ControlMeta;
-use crate::{Module, MAX_BLOCK};
+use crate::Module;
 
 use self::chain::Chain;
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod chain;
 mod controls;
@@ -146,11 +147,8 @@ pub struct Phaser {
     // Glided per sample.
     feedback: LinearRamp,
     mix: LinearRamp,
-    audio: [[f32; MAX_BLOCK]; 2],
-    bpm_input: [f32; MAX_BLOCK],
-    right_connected: bool,
-    bpm_connected: bool,
-    out: [[f32; MAX_BLOCK]; 2],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl Phaser {
@@ -186,11 +184,8 @@ impl Phaser {
             stereo_phase: LinearRamp::new(0.1, updates),
             feedback: LinearRamp::new(0.4, frames),
             mix: LinearRamp::new(0.5, frames),
-            audio: [[0.0; MAX_BLOCK]; 2],
-            bpm_input: [0.0; MAX_BLOCK],
-            right_connected: false,
-            bpm_connected: false,
-            out: [[0.0; MAX_BLOCK]; 2],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
         apply_held(&mut phaser, &[]);
         phaser.settle();
@@ -268,15 +263,18 @@ impl Module for Phaser {
             self.started = true;
             self.settle();
         }
-        let patched = self.bpm_connected.then_some(self.bpm_input[0]);
-        let tempo = note_division::tempo(patched, self.bpm);
+        let tempo = note_division::tempo(self.inputs.patched(BPM_INPUT, 0), self.bpm);
         self.speed = note_division::division_seconds(self.division, tempo)
             .map_or(f64::from(self.rate), |seconds| 1.0 / seconds);
         let mut weights = [0.0; MOST_STAGES];
         for (weight, ramp) in weights.iter_mut().zip(&self.weights) {
             *weight = ramp.value();
         }
-        let source = if self.right_connected { RIGHT } else { 0 };
+        let source = if self.inputs.connected(RIGHT) {
+            RIGHT
+        } else {
+            0
+        };
         for i in 0..frames {
             if self.countdown == 0 {
                 self.update(UPDATE);
@@ -288,11 +286,12 @@ impl Module for Phaser {
             let scale = (1.0 - feedback * feedback).sqrt();
             let mix = self.mix.next_value();
             let reach = self.reach;
-            let (dry_left, dry_right) = (self.audio[0][i], self.audio[source][i]);
+            let (dry_left, dry_right) = (self.inputs.at(0, i), self.inputs.at(source, i));
             let wet = self.left.tick(dry_left, scale, feedback, &weights, reach);
-            self.out[0][i] = dry_left + mix * (soft_clip(wet) - dry_left);
+            let left = dry_left + mix * (soft_clip(wet) - dry_left);
             let wet = self.right.tick(dry_right, scale, feedback, &weights, reach);
-            self.out[1][i] = dry_right + mix * (soft_clip(wet) - dry_right);
+            let right = dry_right + mix * (soft_clip(wet) - dry_right);
+            self.outputs.set(i, [left, right]);
         }
         true
     }
@@ -306,40 +305,23 @@ impl Module for Phaser {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        match index {
-            0 | RIGHT => &mut self.audio[index],
-            _ => &mut self.bpm_input,
-        }
+        self.inputs.block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        &self.out[index.min(1)]
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = INPUTS
-            .iter()
-            .position(|name| *name == port)
-            .ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.input_block_mut(index).fill(value);
-        self.set_input_connected(index, true);
-        Ok(())
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        let index = OUTPUTS
-            .iter()
-            .position(|name| *name == port)
-            .ok_or_else(|| format!("Unknown output port: {port}"))?;
-        Ok(self.out[index][0])
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
-        match index {
-            RIGHT => self.right_connected = connected,
-            BPM_INPUT => self.bpm_connected = connected,
-            _ => {}
-        }
+        self.inputs.set_connected(index, connected);
     }
 
     fn input_fades_in(&self, index: usize) -> bool {

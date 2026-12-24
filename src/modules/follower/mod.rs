@@ -26,6 +26,7 @@ use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 mod rest;
@@ -111,8 +112,8 @@ pub struct Follower {
     highpass_warp: LinearRamp,
     filters: [Svf; 3],
     envelope: f32,
-    inputs: [[f32; MAX_BLOCK]; 3],
-    output: [f32; MAX_BLOCK],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<1>,
 }
 
 impl Follower {
@@ -136,8 +137,8 @@ impl Follower {
             highpass_warp: LinearRamp::new(filter.prewarp(MAX_HIGHPASS), glide),
             filters: [filter, filter, filter],
             envelope: 0.0,
-            inputs: [[0.0; MAX_BLOCK]; 3],
-            output: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
         };
         apply_held(&mut follower, &[]);
         for ramp in [
@@ -187,7 +188,7 @@ impl Module for Follower {
         let frames = frames.min(MAX_BLOCK);
         let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
         for n in 0..frames {
-            let mut signals = [0, 1, 2].map(|port| clean(self.inputs[port][n]));
+            let mut signals = [0, 1, 2].map(|port| clean(self.inputs.at(port, n)));
             let filtering = self.highpass_wet.is_gliding() || self.highpass_wet.value() > 0.0;
             if filtering {
                 let moving = self.highpass_warp.is_gliding();
@@ -210,7 +211,7 @@ impl Module for Follower {
             if self.envelope < SUBNORMAL_FLUSH {
                 self.envelope = 0.0;
             }
-            self.output[n] = self.envelope;
+            self.outputs.set(n, [self.envelope]);
         }
         true
     }
@@ -232,25 +233,19 @@ impl Module for Follower {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        &mut self.inputs[index.min(2)]
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.output
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = INPUTS.iter().position(|p| *p == port);
-        let index = index.ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.inputs[index].fill(value);
-        Ok(())
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "level" => Ok(self.output[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

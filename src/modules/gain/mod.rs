@@ -24,6 +24,7 @@ use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 mod rest;
@@ -33,6 +34,8 @@ mod tests;
 const TYPE_ID: &str = "gain";
 const INPUTS: [&str; 2] = ["audio", "decibels_mod"];
 const OUTPUTS: [&str; 1] = ["audio"];
+const AUDIO_IN: usize = 0;
+const DECIBELS_MOD_IN: usize = 1;
 /// How long `invert` crossfades, in seconds.
 const INVERT_FADE: f32 = 0.02;
 /// How long a number control's change glides, in seconds: about one
@@ -101,9 +104,8 @@ pub struct Gain {
     decibels_ramp: LinearRamp,
     depth_ramp: LinearRamp,
     sign: LinearRamp,
-    audio: [f32; MAX_BLOCK],
-    modulation: [f32; MAX_BLOCK],
-    output: [f32; MAX_BLOCK],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<1>,
 }
 
 impl Gain {
@@ -120,9 +122,8 @@ impl Gain {
             decibels_ramp: LinearRamp::new(0.0, control_glide_frames(sample_rate)),
             depth_ramp: LinearRamp::new(1.0, control_glide_frames(sample_rate)),
             sign: LinearRamp::new(1.0, (INVERT_FADE * sample_rate as f32).round() as u32),
-            audio: [0.0; MAX_BLOCK],
-            modulation: [0.0; MAX_BLOCK],
-            output: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
         };
         apply_held(&mut gain, &[]);
         gain.decibels_ramp.settle();
@@ -139,8 +140,10 @@ impl Module for Gain {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        let signal = self.audio[..frames].iter().zip(&self.modulation[..frames]);
-        for (out, (&x, &m)) in self.output[..frames].iter_mut().zip(signal) {
+        let audio = &self.inputs.block(AUDIO_IN)[..frames];
+        let modulation = &self.inputs.block(DECIBELS_MOD_IN)[..frames];
+        let signal = audio.iter().zip(modulation);
+        for (out, (&x, &m)) in self.outputs.block_mut(0)[..frames].iter_mut().zip(signal) {
             let (db, depth) = (
                 self.decibels_ramp.next_value(),
                 self.depth_ramp.next_value(),
@@ -172,28 +175,19 @@ impl Module for Gain {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        match index {
-            0 => &mut self.audio,
-            _ => &mut self.modulation,
-        }
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.output
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = INPUTS.iter().position(|p| *p == port);
-        let index = index.ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.input_block_mut(index).fill(value);
-        Ok(())
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "audio" => Ok(self.output[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

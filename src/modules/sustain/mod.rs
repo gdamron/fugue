@@ -40,13 +40,17 @@
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::traits::rest::{Ports, Skip};
-use crate::{InputBounds, Module, MAX_BLOCK};
+use crate::{InputBounds, Module};
+
+use super::ports::{InputPorts, OutputPorts};
 
 const INPUTS: [&str; 2] = ["gate", "pedal"];
 const OUTPUTS: [&str; 1] = ["gate"];
+const GATE_IN: usize = 0;
+const PEDAL_IN: usize = 1;
 /// `gate` and `pedal`, by bit.
-const GATE: Ports = 0b1;
-const PEDAL: Ports = 0b10;
+const GATE: Ports = 1 << GATE_IN;
+const PEDAL: Ports = 1 << PEDAL_IN;
 
 /// Factory for constructing sustain modules. Takes no configuration.
 pub struct SustainFactory;
@@ -85,9 +89,8 @@ impl ModuleFactory for SustainFactory {
 
 /// Sustain-pedal gate transform. See the module docs.
 pub struct Sustain {
-    gate_in: [f32; MAX_BLOCK],
-    pedal_in: [f32; MAX_BLOCK],
-    gate_out: [f32; MAX_BLOCK],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<1>,
     /// The key has come up while the pedal was down: the note is being held
     /// by the pedal. Cleared by a re-strike or by the pedal coming up.
     held: bool,
@@ -100,9 +103,8 @@ pub struct Sustain {
 impl Sustain {
     pub fn new() -> Self {
         Self {
-            gate_in: [0.0; MAX_BLOCK],
-            pedal_in: [0.0; MAX_BLOCK],
-            gate_out: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
             held: false,
             last_gate_high: false,
             dipped: false,
@@ -122,36 +124,37 @@ impl Module for Sustain {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        for i in 0..frames {
-            let gate_high = self.gate_in[i] > 0.0;
-            let pedal_high = self.pedal_in[i] > 0.0;
-            let gate_triggered = gate_high && !self.last_gate_high;
-            let gate_released = !gate_high && self.last_gate_high;
+        let (mut held, mut last_high, mut dipped) = (self.held, self.last_gate_high, self.dipped);
+        let gates = &self.inputs.block(GATE_IN)[..frames];
+        let pedals = &self.inputs.block(PEDAL_IN)[..frames];
+        let outputs = &mut self.outputs.block_mut(0)[..frames];
+        for ((&gate, &pedal), output) in gates.iter().zip(pedals).zip(outputs) {
+            let (gate_high, pedal_high) = (gate > 0.0, pedal > 0.0);
+            let gate_triggered = gate_high && !last_high;
+            let gate_released = !gate_high && last_high;
 
             // A re-strike while the pedal is holding the note: force one
             // sample low so the downstream envelope retriggers.
-            let dip = gate_triggered && self.held;
+            let dip = gate_triggered && held;
             if gate_triggered {
-                self.held = false;
+                held = false;
             }
             if gate_released && pedal_high {
-                self.held = true;
+                held = true;
             }
             if !pedal_high {
                 // Pedal up (or never down): nothing is held. A note whose
                 // key is still down is unaffected; a pedal-held note falls
                 // to its release.
-                self.held = false;
+                held = false;
             }
 
-            self.gate_out[i] = if dip || !(gate_high || self.held) {
-                0.0
-            } else {
-                1.0
-            };
-            self.last_gate_high = gate_high;
-            self.dipped = dip;
+            let high = !dip && (gate_high || held);
+            *output = if high { 1.0 } else { 0.0 };
+            last_high = gate_high;
+            dipped = dip;
         }
+        (self.held, self.last_gate_high, self.dipped) = (held, last_high, dipped);
         true
     }
 
@@ -164,28 +167,19 @@ impl Module for Sustain {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        match index {
-            0 => &mut self.gate_in,
-            _ => &mut self.pedal_in,
-        }
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.gate_out
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        match port {
-            "gate" => {
-                self.gate_in.fill(value);
-                Ok(())
-            }
-            "pedal" => {
-                self.pedal_in.fill(value);
-                Ok(())
-            }
-            _ => Err(format!("Unknown input port: {}", port)),
-        }
+        self.inputs.set(&INPUTS, port, value)
+    }
+
+    fn get_output(&self, port: &str) -> Result<f32, String> {
+        self.outputs.get(&OUTPUTS, port)
     }
 
     /// Its output holds while its inputs do: with no key down and no note
@@ -206,13 +200,6 @@ impl Module for Sustain {
 
     fn silent_while(&self, _output: usize) -> Option<Ports> {
         (!self.held && !self.last_gate_high).then_some(GATE)
-    }
-
-    fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "gate" => Ok(self.gate_out[0]),
-            _ => Err(format!("Unknown output port: {}", port)),
-        }
     }
 }
 

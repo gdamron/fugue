@@ -25,6 +25,7 @@ use crate::module_config::{ConfigKey, ConfigReader, NumberRefusal};
 use crate::{Module, MAX_BLOCK};
 
 use self::line::{read_line, Line, POINTS_KEY};
+use super::ports::{InputPorts, OutputPorts};
 
 mod line;
 mod rest;
@@ -116,8 +117,8 @@ pub struct Curve {
     /// `69 - 12 * log2(440)`: a frequency's note number is this plus
     /// `12 * log2(frequency)`.
     note_offset: f32,
-    input: [f32; MAX_BLOCK],
-    output: [f32; MAX_BLOCK],
+    inputs: InputPorts<1>,
+    outputs: OutputPorts<1>,
 }
 
 impl Curve {
@@ -126,8 +127,8 @@ impl Curve {
             line,
             axis,
             note_offset: (A4_NOTE - 12.0 * A4_HZ.log2()) as f32,
-            input: [0.0; MAX_BLOCK],
-            output: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
         }
     }
 
@@ -152,14 +153,16 @@ impl Module for Curve {
         let frames = frames.min(MAX_BLOCK);
         match self.axis {
             Axis::Linear => {
-                for (out, &x) in self.output[..frames].iter_mut().zip(&self.input[..frames]) {
+                let input = &self.inputs.block(0)[..frames];
+                let output = &mut self.outputs.block_mut(0)[..frames];
+                for (out, &x) in output.iter_mut().zip(input) {
                     *out = self.line.at(x);
                 }
             }
             Axis::Pitch => {
-                for index in 0..frames {
-                    let x = self.note_number(self.input[index]);
-                    self.output[index] = self.line.at(x);
+                for i in 0..frames {
+                    let note = self.note_number(self.inputs.at(0, i));
+                    self.outputs.set(i, [self.line.at(note)]);
                 }
             }
         }
@@ -182,28 +185,19 @@ impl Module for Curve {
         &OUTPUTS
     }
 
-    fn input_block_mut(&mut self, _index: usize) -> &mut [f32] {
-        &mut self.input
+    fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.output
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        match port {
-            "value" => {
-                self.input.fill(value);
-                Ok(())
-            }
-            _ => Err(format!("Unknown input port: {port}")),
-        }
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "value" => Ok(self.output[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 }

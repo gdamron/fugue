@@ -34,12 +34,14 @@ use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 #[cfg(test)]
 mod tests;
 
 const TYPE_ID: &str = "drive";
+const PORTS: [&str; 1] = ["audio"];
 const OVERSAMPLING_KEY: ConfigKey = ConfigKey::integer("oversampling", 1, 4);
 /// Oversampling when the config does not say.
 const DEFAULT_OVERSAMPLING: u32 = 4;
@@ -133,8 +135,8 @@ fn oversampling_factor(oversampling: u32) -> Option<Factor> {
 pub struct Drive {
     processor: DriveProcessor,
     cells: Arc<ControlCells>,
-    input: [f32; MAX_BLOCK],
-    output: [f32; MAX_BLOCK],
+    inputs: InputPorts<1>,
+    outputs: OutputPorts<1>,
 }
 
 impl Drive {
@@ -151,8 +153,8 @@ impl Drive {
         let mut drive = Self {
             processor,
             cells,
-            input: [0.0; MAX_BLOCK],
-            output: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
         };
         apply_held(&mut drive, &[]);
         drive.processor.settle();
@@ -172,42 +174,34 @@ impl Module for Drive {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        self.processor
-            .process(&self.input[..frames], &mut self.output[..frames]);
+        let input = &self.inputs.block(0)[..frames];
+        let output = &mut self.outputs.block_mut(0)[..frames];
+        self.processor.process(input, output);
         true
     }
 
     fn inputs(&self) -> &[&str] {
-        &["audio"]
+        &PORTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &["audio"]
+        &PORTS
     }
 
-    fn input_block_mut(&mut self, _index: usize) -> &mut [f32] {
-        &mut self.input
+    fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.output
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        match port {
-            "audio" => {
-                self.input.fill(value);
-                Ok(())
-            }
-            _ => Err(format!("Unknown input port: {port}")),
-        }
+        self.inputs.set(&PORTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "audio" => Ok(self.output[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&PORTS, port)
     }
 
     #[allow(private_interfaces)]
