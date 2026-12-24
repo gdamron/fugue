@@ -69,6 +69,11 @@ fn start(json: &str) -> (RunningInvention, Pump) {
     start_with(ModuleRegistry::default(), json)
 }
 
+fn start_doc(document: Invention) -> (RunningInvention, Pump) {
+    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
+    start_manual(runtime)
+}
+
 fn add(id: &str, module_type: &str, config: serde_json::Value) -> StructuralEdit {
     StructuralEdit::AddModule {
         name: None,
@@ -101,6 +106,27 @@ fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
 
 fn number(value: f32) -> ControlValue {
     ControlValue::Number(value)
+}
+
+fn text(value: &str) -> ControlValue {
+    ControlValue::String(value.to_string())
+}
+
+/// Writes a short silent mono WAV named `name` in `dir`.
+fn silent_wav(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: SAMPLE_RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    for _ in 0..64 {
+        writer.write_sample(0i16).unwrap();
+    }
+    writer.finalize().unwrap();
+    path
 }
 
 fn written(pairs: &[(&str, &str)]) -> Vec<WrittenControl> {

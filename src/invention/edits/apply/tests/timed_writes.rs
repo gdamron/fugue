@@ -11,7 +11,7 @@
 //! at all when the write outranks it on its sample, a whole scale over a
 //! degree included.
 
-use super::real_modules::assert_document_rebuilds_the_live_melody;
+use super::melody::assert_document_rebuilds_the_live_melody;
 use super::scripted::Step;
 use super::*;
 use crate::control_request::Source;
