@@ -221,7 +221,7 @@ pub(crate) fn restore_control(
 
 /// The list and index of the sample entry an `asset.N` control names: an
 /// object at `N` of a `samples` or `zones` array, not a `$asset` reference.
-fn asset_entry(
+pub(crate) fn asset_entry(
     config: &serde_json::Map<String, serde_json::Value>,
     key: &str,
 ) -> Option<(&'static str, usize)> {
