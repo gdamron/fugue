@@ -1,9 +1,8 @@
 //! Wasmtime-backed Fugue module components.
 
-use std::any::Any;
 use std::error::Error;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use wasmtime::component::{ComponentExportIndex, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};
@@ -68,15 +67,7 @@ impl ModuleFactory for WasmModuleFactory {
             .text(&MANIFEST)?
             .ok_or("wasm_module config requires a `manifest` path")?;
         let (module, handle) = load_manifest_parts(Path::new(manifest), sample_rate)?;
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(module)),
-            handles: vec![(
-                "handle".to_string(),
-                Arc::new(handle) as Arc<dyn Any + Send + Sync>,
-            )],
-            control_surface: None,
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(module).with_handle("handle", handle))
     }
 }
 

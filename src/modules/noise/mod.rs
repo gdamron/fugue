@@ -11,7 +11,7 @@ use crate::control_request::{
     apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{LinearRamp, PinkFilter, Rng};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
@@ -53,12 +53,7 @@ impl ModuleFactory for NoiseFactory {
         let level = reader.float(&LEVEL_KEY)?.unwrap_or(1.0);
         let noise = Noise::new(sample_rate, seed, level);
         let surface = DeclaredSurface::new(TABLE.clone(), noise.cells.clone());
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(noise)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(noise).with_controls(surface))
     }
 }
 

@@ -1,6 +1,6 @@
 //! DAC module for audio output.
 
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::dac::output_stage::{finite_or_silence, soft_clip};
 use crate::modules::ports::{InputPorts, OutputPorts};
@@ -37,12 +37,7 @@ impl ModuleFactory for DacFactory {
             dac.soft_clip = soft_clip;
         }
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Sink(Box::new(dac)),
-            handles: vec![],
-            control_surface: None,
-            sink: Some(()),
-        })
+        Ok(ModuleBuildResult::sink(dac))
     }
 
     fn is_sink(&self) -> bool {

@@ -36,7 +36,7 @@ use crate::control_request::{
     apply_held, local_set, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{finite_or_zero, Damper, LinearRamp};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
@@ -452,12 +452,7 @@ impl ModuleFactory for ReverbFactory {
         let reverb = Reverb::with_cells(sample_rate, cells.clone());
         let surface = DeclaredSurface::new(TABLE.clone(), cells);
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(reverb)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(reverb).with_controls(surface))
     }
 }
 

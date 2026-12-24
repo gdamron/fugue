@@ -4,6 +4,7 @@
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
+use crate::factory::GraphModule;
 
 const RATE: u32 = 44_100;
 

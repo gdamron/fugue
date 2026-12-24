@@ -1,10 +1,8 @@
 //! Builds a sample instrument from its config.
 
-use std::sync::Arc;
-
 use super::config::{self, parse_config};
 use super::{controls, SampleInstrument, GROUPS, RELEASE, TYPE_ID, VOICE_COUNT};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
 
 /// The `sample_instrument` type. Building reads and decodes the recording of
@@ -66,10 +64,5 @@ fn build(
         sample_rate,
     );
 
-    Ok(ModuleBuildResult {
-        module: GraphModule::Module(Box::new(instrument)),
-        handles: Vec::new(),
-        control_surface: Some(Arc::new(built.surface)),
-        sink: None,
-    })
+    Ok(ModuleBuildResult::module(instrument).with_controls(built.surface))
 }
