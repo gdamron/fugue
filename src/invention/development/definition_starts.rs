@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::entries::{entry_map, Entries};
 use super::ranges::Ranges;
 use super::{DevelopmentFactory, InventionBuilder};
+use crate::invention::load_warnings;
 
 /// What [`definition_starts`] finds (see the module docs).
 #[derive(Default)]
@@ -111,7 +112,9 @@ fn find(factory: &DevelopmentFactory, sample_rate: u32) -> Option<DefinitionStar
         factory.registered.clone(),
         factory.loaded.clone(),
     );
-    let (runtime, _handles) = builder.build(definition.clone()).ok()?;
+    // The instance's own build reports what this one sets aside.
+    let (built, _) = load_warnings::collected(|| builder.build(definition.clone()));
+    let (runtime, _handles) = built.ok()?;
     let surfaces = runtime.control_surfaces.lock().unwrap().clone();
     let mut found = DefinitionStarts::default();
     for (name, (min, max)) in ranged {

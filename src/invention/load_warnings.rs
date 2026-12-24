@@ -62,8 +62,21 @@ pub(crate) fn warn(message: Warning) {
         None => Some(message),
     });
     if let Some(message) = unheard {
-        eprintln!("Warning: {message}");
+        say(&message);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many warnings this thread has printed.
+    pub(super) static SAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Prints `warning` to stderr.
+pub(super) fn say(warning: &Warning) {
+    #[cfg(test)]
+    SAID.with(|count| count.set(count.get() + 1));
+    eprintln!("Warning: {warning}");
 }
 
 /// Runs `build`, returning what it reported apart from what it returns.
