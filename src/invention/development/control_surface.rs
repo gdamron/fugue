@@ -1,17 +1,29 @@
-use super::*;
-use crate::control_request::{Automation, RtValue, TargetMap};
-use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
-use crate::modules::control_scheduler::SurfaceDirectory;
+//! The control surface a development shows the document around it: each
+//! exposed name read, checked and written through the inner controls its
+//! entries reach. Its declared part, written as requests the audio thread
+//! applies, is in `declared_controls`.
+
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use indexmap::IndexMap;
 
 use super::entries::{entry_map, Entries};
 use super::listing::{check_display, listing, Started};
 use super::ranges::Ranges;
 use super::retarget::InnerOrder;
+use crate::control_request::{Automation, RtValue, TargetMap};
+use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
+use crate::invention::runtime::ControlSurfaceInstance;
+use crate::modules::control_scheduler::SurfaceDirectory;
+use crate::payload::Payload;
+use crate::{ControlMeta, ControlSurface, ControlValue, Invention, Module};
 
+/// One entry of an exposed name: the inner control it reaches.
 pub(super) struct AliasedControl {
+    /// What the name would list by this entry; only its first entry's is
+    /// shown.
     pub(super) meta: ControlMeta,
     pub(super) module_id: String,
     pub(super) key: String,
@@ -38,7 +50,7 @@ impl AliasedControl {
 
     /// Whether this entry maps the value it is handed.
     pub(super) fn maps(&self) -> bool {
-        self.map.is_some() || self.mapped.is_some()
+        self.map.is_some()
     }
 }
 
@@ -51,18 +63,16 @@ impl AliasedControl {
 ///
 /// `surfaces` is a copy of that directory's contents, used for every lookup,
 /// so reads and writes never lock the directory (an outer scheduler may
-/// write an exposed control from the audio thread). The copy cannot drift:
-/// the internal runtime that could add or remove inner modules is gone, and
-/// nothing here mutates the directory, so its contents are fixed from build
-/// on. Validation and the inner setters therefore resolve against the same
-/// directory.
+/// write an exposed control from the audio thread). The two change only
+/// together, on a control thread while no one else holds the surface, as an
+/// instance is prepared to take another over (see `carry`), and are fixed
+/// from then on. Validation and the inner setters therefore resolve against
+/// the same directory.
 pub(super) struct DevelopmentControlSurface {
     pub(super) controls: Vec<AliasedControl>,
     pub(super) surfaces: IndexMap<String, ControlSurfaceInstance>,
-    /// Keeps the internal directory alive for inner schedulers. Locked only
-    /// once, at build; held after that only for its ownership, so never
-    /// touched on the audio thread.
-    #[allow(dead_code)]
+    /// Kept alive here for inner schedulers, and never locked once the
+    /// surface is shared.
     pub(super) directory: SurfaceDirectory,
     /// The exposed controls reaching declared inner controls (see
     /// `declared_controls`): written as the development's own requests.
@@ -72,15 +82,15 @@ pub(super) struct DevelopmentControlSurface {
     /// Whether its declared part and every inner control it aliases are
     /// checked alike on any instance built alike (see
     /// [`ControlSurface::rules_fixed_at_build`]): its own listing is fixed
-    /// at build, so then its whole surface is. Its inner surfaces are fixed
-    /// from build on (see the type docs), so this is read once.
+    /// at build, so then its whole surface is.
     rules_fixed: bool,
     /// The names whose entries reach inner modules built alike, when its
     /// rules are fixed at build: the first entry checks a write for all
     /// (see `alike`).
     pub(super) alike: HashSet<String>,
-    /// Each name's first entry in `controls`, in order: what it lists.
-    listed: Vec<usize>,
+    /// The entries of each name, as indexes in `controls`, in the order the
+    /// names first appear: the order it lists them in.
+    names: IndexMap<String, Vec<usize>>,
     /// Whether any name it lists is a payload of its declared part: only
     /// then can a write show through another name (see `set_undeclared`).
     payloads: bool,
@@ -114,7 +124,8 @@ impl DevelopmentControlSurface {
         started: &Started,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let surfaces = directory.lock().unwrap().clone();
-        let mut controls = Vec::with_capacity(definition.controls.len());
+        let mut controls: Vec<AliasedControl> = Vec::with_capacity(definition.controls.len());
+        let mut names: IndexMap<String, Vec<usize>> = IndexMap::new();
         let ranges = Ranges::of(name, definition);
         let named = Entries::of(name, definition);
         named.check()?;
@@ -138,6 +149,7 @@ impl DevelopmentControlSurface {
             let map = entry_map(name, control, range)?;
             let payload = (declared.as_ref()).is_some_and(|d| d.is_payload(&control.name));
             let meta = listing(control, source, (range, map), &named, payload, started);
+            (names.entry(control.name.clone()).or_default()).push(controls.len());
             controls.push(AliasedControl {
                 meta,
                 module_id: control.module.clone(),
@@ -148,12 +160,7 @@ impl DevelopmentControlSurface {
         }
         // Each entry with what its name lists: its first entry's listing.
         let listed: Vec<_> = (definition.controls.iter())
-            .filter_map(|control| {
-                let first = controls
-                    .iter()
-                    .find(|aliased| aliased.meta.key == control.name)?;
-                Some((control, &first.meta))
-            })
+            .map(|control| (control, &controls[names[&control.name][0]].meta))
             .collect();
         check_display(name, &listed)?;
         let aliased_fixed = (controls.iter()).all(|control| {
@@ -166,12 +173,8 @@ impl DevelopmentControlSurface {
             true => super::alike::alike_names(definition, &controls),
             false => HashSet::new(),
         };
-        let mut seen = HashSet::new();
-        let listed = (0..controls.len())
-            .filter(|&at| seen.insert(controls[at].meta.key.as_str()))
-            .collect();
         let payloads = (declared.as_ref())
-            .is_some_and(|d| (controls.iter()).any(|control| d.is_payload(&control.meta.key)));
+            .is_some_and(|declared| names.keys().any(|name| declared.is_payload(name)));
 
         Ok(Self {
             controls,
@@ -181,7 +184,7 @@ impl DevelopmentControlSurface {
             order,
             rules_fixed,
             alike,
-            listed,
+            names,
             payloads,
             writing: Mutex::new(()),
             voiced: None,
@@ -190,10 +193,27 @@ impl DevelopmentControlSurface {
         })
     }
 
+    /// The entries of `key`, in the definition's order.
+    fn entries(&self, key: &str) -> impl Iterator<Item = &AliasedControl> {
+        let entries = self.names.get(key).into_iter().flatten();
+        entries.map(|&at| &self.controls[at])
+    }
+
+    /// The first entry of `key`, which its listing and its value are read
+    /// from.
+    fn first(&self, key: &str) -> Result<&AliasedControl, String> {
+        (self.entries(key).next()).ok_or_else(|| format!("Unknown control: {key}"))
+    }
+
+    /// The surface of the inner module `entry` reaches.
+    fn inner(&self, entry: &AliasedControl) -> Result<&ControlSurfaceInstance, String> {
+        (self.surfaces.get(&entry.module_id))
+            .ok_or_else(|| format!("Unknown control module: {}", entry.module_id))
+    }
+
     /// The range of `key`, when an entry of it maps it (see `entries`).
     fn mapped(&self, key: &str) -> Option<(f32, f32)> {
-        let entry = self.controls.iter().find(|entry| entry.meta.key == key)?;
-        entry.mapped
+        self.entries(key).next()?.mapped
     }
 
     /// The declared part, when `key` is one of its controls.
@@ -202,37 +222,21 @@ impl DevelopmentControlSurface {
         declared.declares(key).then_some(declared)
     }
 
-    fn lookup(&self, key: &str) -> Result<(&AliasedControl, &ControlSurfaceInstance), String> {
-        let control = self
-            .controls
-            .iter()
-            .find(|entry| entry.meta.key == key)
-            .ok_or_else(|| format!("Unknown control: {}", key))?;
-        let surface = self
-            .surfaces
-            .get(&control.module_id)
-            .ok_or_else(|| format!("Unknown control module: {}", control.module_id))?;
-        Ok((control, surface))
-    }
-
     /// The entries of `key` a write's check reads: the first alone when
     /// they reach modules built alike, every one otherwise.
-    fn checked<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a AliasedControl> {
-        let entries = (self.controls.iter()).filter(move |entry| entry.meta.key == key);
-        entries.take(match self.alike.contains(key) {
+    fn checked(&self, key: &str) -> impl Iterator<Item = &AliasedControl> {
+        self.entries(key).take(match self.alike.contains(key) {
             true => 1,
             false => usize::MAX,
         })
     }
 
     /// Each control `key` aliases, with its module's surface.
-    pub(super) fn aliases<'a>(
-        &'a self,
-        key: &'a str,
-    ) -> impl Iterator<Item = (&'a AliasedControl, &'a ControlSurfaceInstance)> {
-        (self.controls.iter())
-            .filter(move |entry| entry.meta.key == key)
-            .filter_map(|control| Some((control, self.surfaces.get(&control.module_id)?)))
+    pub(super) fn aliases(
+        &self,
+        key: &str,
+    ) -> impl Iterator<Item = (&AliasedControl, &ControlSurfaceInstance)> {
+        (self.entries(key)).filter_map(|control| Some((control, self.inner(control).ok()?)))
     }
 }
 
@@ -240,9 +244,9 @@ impl ControlSurface for DevelopmentControlSurface {
     fn controls(&self) -> Vec<ControlMeta> {
         // A key may alias several internal controls (an explicit fan-out);
         // list it once.
-        (self.listed.iter())
-            .map(|&at| {
-                let mut meta = self.controls[at].meta.clone();
+        (self.names.values())
+            .map(|entries| {
+                let mut meta = self.controls[entries[0]].meta.clone();
                 // Each key lists the value it holds now, as a module's own
                 // surface does, a payload key what it was last written as;
                 // an event holds none.
@@ -263,9 +267,9 @@ impl ControlSurface for DevelopmentControlSurface {
         if crate::traits::exact_number::keeps_text(&value) && self.is_whole(key) {
             return value;
         }
-        match self.controls.iter().find(|entry| entry.meta.key == key) {
-            Some(entry) => value.coerced_to(&entry.meta.kind),
-            None => value,
+        match self.first(key) {
+            Ok(entry) => value.coerced_to(&entry.meta.kind),
+            Err(_) => value,
         }
     }
 
@@ -284,8 +288,8 @@ impl ControlSurface for DevelopmentControlSurface {
                 return declared.get_control(key);
             }
         }
-        let (control, surface) = self.lookup(key)?;
-        surface.get_control(&control.key)
+        let control = self.first(key)?;
+        self.inner(control)?.get_control(&control.key)
     }
 
     fn set_control(&self, key: &str, value: ControlValue) -> Result<(), String> {
@@ -317,8 +321,9 @@ impl ControlSurface for DevelopmentControlSurface {
         // first: its delivery can still fail (a full request queue, a
         // module being installed) or lose so, and a write not applied must
         // leave the undeclared aliases as they were. Once it applies the
-        // undeclared aliases, already checked, take the value. A payload's one alias
-        // records it before delivery, and `write_payload` undoes that.
+        // undeclared aliases, already checked, take the value. A payload's
+        // aliases record it before delivery, and `write_payload` undoes
+        // that.
         if let Some(declared) = self.declared(key) {
             self.validate_control(key, &value, &self.surfaces)?;
             let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
@@ -359,17 +364,13 @@ impl ControlSurface for DevelopmentControlSurface {
         self.prepared_payload(key, value)
     }
 
-    /// Writes `key`'s undeclared aliases, and theirs in a
-    /// nested development, on this (control) thread.
+    /// Writes `key`'s undeclared aliases, and theirs in a nested
+    /// development, on this (control) thread.
     fn set_undeclared(&self, key: &str, value: ControlValue) -> Result<(), String> {
-        let mut found = false;
-        for control in self.controls.iter().filter(|entry| entry.meta.key == key) {
-            let surface = self
-                .surfaces
-                .get(&control.module_id)
-                .ok_or_else(|| format!("Unknown control module: {}", control.module_id))?;
-            surface.set_undeclared(&control.key, control.handed(value.clone()))?;
-            found = true;
+        self.first(key)?;
+        for control in self.entries(key) {
+            let handed = control.handed(value.clone());
+            (self.inner(control)?).set_undeclared(&control.key, handed)?;
         }
         // A payload written through an outer development reads back as
         // written through every key on the same inner control, as its
@@ -379,11 +380,7 @@ impl ControlSurface for DevelopmentControlSurface {
                 declared.show_payload(shared, value.clone());
             }
         }
-        if found {
-            Ok(())
-        } else {
-            Err(format!("Unknown control: {}", key))
-        }
+        Ok(())
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -417,14 +414,8 @@ impl ControlSurface for DevelopmentControlSurface {
     }
 
     fn writes_undeclared(&self, key: &str) -> bool {
-        let reaches = |control: &&AliasedControl| {
-            (self.surfaces.get(&control.module_id))
-                .is_some_and(|inner| inner.writes_undeclared(&control.key))
-        };
-        self.controls
-            .iter()
-            .filter(|entry| entry.meta.key == key)
-            .any(|control| reaches(&control))
+        self.aliases(key)
+            .any(|(control, surface)| surface.writes_undeclared(&control.key))
     }
 
     fn follow_declared(&self, key: &str, value: RtValue) -> Result<(), String> {
@@ -446,13 +437,9 @@ impl ControlSurface for DevelopmentControlSurface {
     /// scheduler) moved it.
     fn automation(&self, key: &str) -> Option<Automation> {
         let mut automation = self.declared(key)?.automation(key)?;
-        let aliases = self
-            .controls
-            .iter()
-            .filter(|entry| entry.meta.key == key)
+        let aliases = (self.entries(key))
             .map(|control| {
-                let alias = self.surfaces.get(&control.module_id)?;
-                let alias = alias.automation(&control.key)?;
+                let alias = self.inner(control).ok()?.automation(&control.key)?;
                 Some(Automation {
                     map: control.map,
                     ..alias
@@ -478,10 +465,8 @@ impl ControlSurface for DevelopmentControlSurface {
         if let Some(range) = self.mapped(key) {
             return Some(range);
         }
-        let mut ranges = self.checked(key).map(|entry| {
-            let surface = self.surfaces.get(&entry.module_id)?;
-            surface.held_range(&entry.key)
-        });
+        let mut ranges =
+            (self.checked(key)).map(|entry| self.inner(entry).ok()?.held_range(&entry.key));
         let first = ranges.next()??;
         ranges.all(|range| range == Some(first)).then_some(first)
     }
@@ -491,7 +476,10 @@ impl ControlSurface for DevelopmentControlSurface {
     }
 
     fn refuses_writes(&self, key: &str) -> bool {
-        (self.lookup(key)).is_ok_and(|(control, surface)| surface.refuses_writes(&control.key))
+        let first = self.first(key);
+        first.is_ok_and(|control| {
+            (self.inner(control)).is_ok_and(|surface| surface.refuses_writes(&control.key))
+        })
     }
 
     /// Validates the write against every internal control `key` aliases.
@@ -503,21 +491,12 @@ impl ControlSurface for DevelopmentControlSurface {
         value: &ControlValue,
         _surfaces: &crate::traits::ControlSurfaceMap,
     ) -> Result<(), String> {
-        let mut found = false;
+        self.first(key)?;
         for control in self.checked(key) {
-            let surface = self
-                .surfaces
-                .get(&control.module_id)
-                .ok_or_else(|| format!("Unknown control module: {}", control.module_id))?;
             // A mapped entry is asked about the value it would be handed.
             let handed = control.handed(value.clone());
-            surface.validate_control(&control.key, &handed, &self.surfaces)?;
-            found = true;
+            (self.inner(control)?).validate_control(&control.key, &handed, &self.surfaces)?;
         }
-        if found {
-            Ok(())
-        } else {
-            Err(format!("Unknown control: {}", key))
-        }
+        Ok(())
     }
 }
