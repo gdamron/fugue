@@ -167,15 +167,11 @@ pub(super) fn check_display(
     development: &str,
     listed: &[(&DevelopmentControl, &ControlMeta)],
 ) -> Result<(), String> {
-    for (control, _) in listed {
+    for (control, meta) in listed {
         let display = control.scale.is_some() && control.target_range.is_none();
         if !(display || control.unit.is_some()) {
             continue;
         }
-        let shown = listed.iter().find(|(_, meta)| meta.key == control.name);
-        let Some((_, meta)) = shown else {
-            continue;
-        };
         let entry = format!(
             "Development '{development}' control '{}' entry '{}.{}'",
             control.name, control.module, control.control

@@ -14,16 +14,21 @@ use crate::factory::GraphModule;
 use crate::invention::graph::RoutingConnection;
 use crate::invention::runtime::{ControlSurfaceInstance, InventionRuntime};
 use crate::payload::{Payload, Retired};
-use crate::{ControlMeta, ControlSurface, ControlValue, Invention, Module, MAX_BLOCK};
+use crate::{ControlSurface, Invention, Module, MAX_BLOCK};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::builder::InventionBuilder;
 use super::timelines::Enclosure;
 // What the tests here reach through `use super::*`.
 #[cfg(test)]
-use {super::reload::LoadedDevelopments, crate::factory::ModuleFactory, crate::ModuleRegistry};
+use {
+    super::reload::LoadedDevelopments,
+    crate::factory::ModuleFactory,
+    crate::{ControlValue, ModuleRegistry},
+    std::sync::Mutex,
+};
 
 mod alias_values;
 mod alike;
