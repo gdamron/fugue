@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::voices::{as_the_instance, requested};
 use super::*;
+use crate::modules::divisi::MAX_VOICES;
 
 fn voice(controls: serde_json::Value) -> Invention {
     serde_json::from_value(json!({
@@ -35,6 +36,30 @@ fn only_a_count_or_a_lone_reuse_pitch_asks_for_voices() {
         .unwrap()
         .is_none());
     assert!(requested("v", &plain, &json!({ "reuse_pitch": true })).is_err());
+}
+
+#[test]
+fn a_request_the_voices_cannot_play_is_refused_saying_why() {
+    let plain = voice(json!([]));
+    let refused = |definition: &Invention, config: serde_json::Value| {
+        let asked = requested("v", definition, &config);
+        asked.err().unwrap_or_else(|| panic!("{config} was taken"))
+    };
+    for count in [json!(0), json!(2.5), json!(MAX_VOICES + 1), json!("4")] {
+        let why = refused(&plain, json!({ "voice_count": count }));
+        assert!(why.contains("a whole number from 1 to"), "{why}");
+    }
+    let why = refused(&plain, json!({ "voice_count": 2, "reuse_pitch": "yes" }));
+    assert!(why.contains("must be true or false"), "{why}");
+    for key in ["voice_count", "reuse_pitch"] {
+        let own = voice(json!([{ "name": key, "module": "osc", "control": "frequency" }]));
+        let why = refused(&own, json!({ "voice_count": 2, key: 2 }));
+        assert!(why.contains("exposes a control named"), "{why}");
+    }
+    let mut silent = plain.clone();
+    silent.inputs.clear();
+    let why = refused(&silent, json!({ "voice_count": 2 }));
+    assert!(why.contains("takes none of them"), "{why}");
 }
 
 #[test]

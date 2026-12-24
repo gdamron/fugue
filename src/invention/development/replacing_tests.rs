@@ -1,10 +1,8 @@
-//! What a development's exposed controls replace, found once per type:
-//! a wide development behind a voiced wrapper builds in time.
-
-use std::time::{Duration, Instant};
+//! What a development's exposed controls replace, found once per type.
 
 use serde_json::json;
 
+use super::replacing::{config_keys, DERIVED};
 use super::*;
 use crate::module_config::ConfigKind;
 
@@ -30,72 +28,18 @@ fn wide(width: usize, voices: usize) -> Invention {
     .unwrap()
 }
 
-/// Found once per type and by grouping the names, the keys of 300 names
-/// behind two voices take about a quarter of a second a voice in a debug
-/// build; found again for each name of the voices' wrapper, each time by
-/// scanning every name against every other, they took about 20 s a voice.
-/// The bound leaves room for a loaded machine.
+/// Finding them again for each name of the voices' wrapper made a wide
+/// development take seconds to build.
 #[test]
-fn a_wide_development_behind_voices_builds_in_well_under_its_old_time() {
-    let voices = 2;
-    let started = Instant::now();
-    InventionBuilder::new(48_000)
-        .build(wide(300, voices))
-        .unwrap();
-    let took = started.elapsed();
-    eprintln!("300 names, {voices} voices: {took:?}");
-    assert!(
-        took < Duration::from_secs(4 * voices as u64),
-        "took {took:?} for {voices} voices"
-    );
-}
-
-/// The keys as they were found before names were grouped: each control
-/// scanning every other, and every other's entries again.
-fn scanned(
-    definition: &Invention,
-    registry: &ModuleRegistry,
-) -> Vec<(String, ConfigKind, Vec<String>)> {
-    use crate::module_config::{names, replaced_by};
-    let type_of = |module: &str| {
-        let spec = definition.modules.iter().find(|spec| spec.id == module);
-        spec.map(|spec| spec.module_type.as_str())
+fn a_development_behind_voices_finds_its_keys_once_however_many_names_it_exposes() {
+    let finds = |width: usize| {
+        let before = DERIVED.with(|count| count.get());
+        InventionBuilder::new(48_000).build(wide(width, 2)).unwrap();
+        DERIVED.with(|count| count.get()) - before
     };
-    let mut derived: Vec<(String, ConfigKind, Vec<String>)> = Vec::new();
-    for control in &definition.controls {
-        let Some(inner) = type_of(&control.module).map(|t| registry.config_keys(t)) else {
-            continue;
-        };
-        let Some(declared) = inner.iter().find(|key| key.key == control.control) else {
-            continue;
-        };
-        let replaces = replaced_by(inner, &control.control);
-        let within = |name: &str| {
-            let mut targets = (definition.controls.iter()).filter(|other| other.name == name);
-            targets.all(|other| {
-                other.module == control.module
-                    && replaces.iter().any(|key| names(key, &other.control))
-            })
-        };
-        let reached: Vec<String> = (definition.controls.iter())
-            .filter(|other| other.name != control.name && within(&other.name))
-            .map(|other| other.name.clone())
-            .collect();
-        let at = match derived.iter().position(|(name, ..)| *name == control.name) {
-            Some(at) => at,
-            None => {
-                derived.push((control.name.clone(), declared.kind, Vec::new()));
-                derived.len() - 1
-            }
-        };
-        for name in reached {
-            if !derived[at].2.contains(&name) {
-                derived[at].2.push(name);
-            }
-        }
-    }
-    derived.retain(|(_, _, replaces)| !replaces.is_empty());
-    derived
+    let one = finds(1);
+    assert!(one > 0);
+    assert_eq!(finds(40), one);
 }
 
 /// A melody's scale and weights and a mixer's levels and pans, exposed in
@@ -133,28 +77,21 @@ fn scattered() -> Invention {
 }
 
 #[test]
-fn grouping_the_names_finds_the_keys_scanning_found() {
-    let registry = ModuleRegistry::default();
-    for definition in [
-        scattered(),
-        wide(40, 1).developments[0]
-            .definition
-            .clone()
-            .map(|d| *d)
-            .unwrap(),
-    ] {
-        let found: Vec<(String, ConfigKind, Vec<String>)> =
-            super::replacing::config_keys(&definition, &registry)
-                .iter()
-                .map(|key| {
-                    let replaces = key.replaces.iter().map(|name| name.to_string());
-                    (key.key.to_string(), key.kind, replaces.collect())
-                })
-                .collect();
-        assert_eq!(found, scanned(&definition, &registry));
-    }
-    // The scattered definition replaces something under every whole value.
-    let found = super::replacing::config_keys(&scattered(), &registry);
-    let keys: Vec<&str> = found.iter().map(|key| key.key).collect();
-    assert_eq!(keys, ["scale", "weights", "levels", "tones"]);
+fn a_name_replaces_those_reaching_only_what_its_whole_value_does() {
+    let found: Vec<(&str, ConfigKind, &[&str])> =
+        config_keys(&scattered(), &ModuleRegistry::default())
+            .iter()
+            .map(|key| (key.key, key.kind, key.replaces))
+            .collect();
+    // Not `spread`, which also reaches another mixer.
+    let scale: &[&str] = &["second", "count", "first"];
+    assert_eq!(
+        found,
+        [
+            ("scale", ConfigKind::Json, scale),
+            ("weights", ConfigKind::Json, &["weight"]),
+            ("levels", ConfigKind::Json, &["lead", "bass"]),
+            ("tones", ConfigKind::Json, scale),
+        ]
+    );
 }

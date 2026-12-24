@@ -132,10 +132,15 @@ pub(super) fn engine(piece: &Invention, resting: bool) -> RenderEngine {
     engine
 }
 
+/// The biggest difference between two renders of one length, infinite where
+/// either is not a number.
 pub(super) fn biggest_difference(a: &[f32], b: &[f32]) -> f32 {
-    a.iter()
-        .zip(b)
-        .fold(0.0, |most, (a, b)| most.max((a - b).abs()))
+    assert_eq!(a.len(), b.len(), "renders of different lengths");
+    let differences = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+    differences.fold(0.0, |most, difference| match difference.is_nan() {
+        true => f32::INFINITY,
+        false => most.max(difference),
+    })
 }
 
 #[test]
