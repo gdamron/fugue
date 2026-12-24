@@ -1,7 +1,7 @@
 //! A zone's `velocity_range` picks the recording a strike plays: zones on
 //! the same keys at different ranges are the dynamics of one note.
 
-use super::{build_instrument, freq, TOL};
+use super::{build_instrument, freq, one_zone, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::modules::sample_instrument::config::parse_config;
@@ -48,9 +48,7 @@ fn a_strike_plays_the_zone_whose_velocity_range_holds_it() {
 #[test]
 fn a_velocity_connected_but_not_yet_written_is_a_full_strike() {
     let path = write_level_wav(0.5, 8);
-    let (mut instrument, _surface) = build_instrument(serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    }));
+    let (mut instrument, _surface) = build_instrument(one_zone(&path));
     instrument.set_input_connected(VELOCITY_IN, true);
     instrument.set_input("frequency", freq(60)).unwrap();
     instrument.set_input("gate", 1.0).unwrap();

@@ -4,17 +4,15 @@
 //! different samples inside one block are split there by the audio
 //! thread; the publish tests cover that path.)
 
-use super::{build_instrument, run, TOL};
+use super::{build_instrument, one_zone, run, TOL};
 use crate::test_support::wav::write_level_wav;
 
 /// A held note at 0.4, on an instrument whose release (1 ms) has run out
 /// within 64 frames.
 fn held_note() -> Box<dyn crate::Module + Send> {
     let path = write_level_wav(0.4, 44_100);
-    let config = serde_json::json!({
-        "release": 0.001,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 0.001.into();
     let (mut instrument, _surface) = build_instrument(config);
     instrument.set_control("note_on", 60.0).unwrap();
     run(&mut instrument, 1);
