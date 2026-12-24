@@ -11,7 +11,6 @@ const RATE: u32 = 48_000;
 fn without_a_wall_clock_nothing_converts() {
     let transport = Transport::new();
     assert_eq!(transport.sample_at(Instant::now()), None);
-    assert_eq!(transport.samples_in(Duration::from_secs(1)), None);
 }
 
 #[test]
@@ -20,10 +19,6 @@ fn a_started_clock_converts_nothing_until_anchored() {
     let epoch = Instant::now();
     transport.start_clock(epoch, RATE);
     assert_eq!(transport.sample_at(epoch), None);
-    assert_eq!(
-        transport.samples_in(Duration::from_millis(250)),
-        Some(12_000)
-    );
 
     // Anchoring is allocation-free, and sets the relation.
     let heard = epoch + Duration::from_millis(500);

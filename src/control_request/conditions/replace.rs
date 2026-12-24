@@ -34,19 +34,13 @@ use super::{Conditions, Entry};
 use crate::control_request::condition::{Condition, Predicate};
 use crate::control_request::hold::Rank;
 use crate::control_request::outcome::{Outcome, Outcomes};
-use crate::control_request::pending::expired;
-use crate::control_request::pending::PendingStore;
-use crate::control_request::request::{ControlTarget, Request, RequestValue};
-
-/// Whether `request` may replace a waiting request, or be replaced.
-fn plain(request: &Request) -> bool {
-    !request.event && matches!(request.value, RequestValue::Value(_))
-}
+use crate::control_request::pending::{expired, PendingStore};
+use crate::control_request::request::{ControlTarget, Request};
 
 /// Whether `entry` may be replaced by a request to `target` as it arrives.
 fn replaceable(entry: &Entry, target: &ControlTarget) -> bool {
     let request = &entry.request;
-    !entry.broken && plain(request) && request.expires.is_none() && request.target == *target
+    !entry.broken && request.is_plain() && request.expires.is_none() && request.target == *target
 }
 
 fn only_applied(condition: &Condition) -> bool {
@@ -67,7 +61,7 @@ impl Conditions {
         condition: Condition,
         outcomes: &mut Outcomes,
     ) -> Option<Request> {
-        if !plain(&request) || request.expires.is_some() || !only_applied(&condition) {
+        if !request.is_plain() || request.expires.is_some() || !only_applied(&condition) {
             return Some(request);
         }
         if let Some(edit) = condition.kept_over() {
@@ -192,7 +186,7 @@ impl Conditions {
     /// plain write: not broken, due, and its ttl not run out.
     fn contends(&self, i: usize, at: u64) -> Option<u64> {
         let entry = &self.entries[i];
-        let live = !entry.broken && plain(&entry.request) && !expired(&entry.request, at);
+        let live = !entry.broken && entry.request.is_plain() && !expired(&entry.request, at);
         entry.due().filter(|&due| live && due <= at)
     }
 

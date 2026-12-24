@@ -26,7 +26,7 @@ impl RampRoom {
     /// Room for `tables` tables' ramps, kept between [`RAMP_CAPACITY`] and
     /// [`TABLE_RAMP_LIMIT`]. Allocates: control thread.
     pub(crate) fn new(tables: usize) -> Self {
-        let tables = tables.clamp(RAMP_CAPACITY, TABLE_RAMP_LIMIT);
+        let tables = Self::fitting(tables);
         Self {
             ramps: Ramps::with_tables(RAMP_CAPACITY, tables),
             edges: EdgeRamps::with_room(tables),
