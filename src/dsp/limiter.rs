@@ -1,6 +1,6 @@
 //! A lookahead brickwall limiter's gain computer and delay.
 
-use super::LinearRamp;
+use super::{finite_or_zero, LinearRamp};
 
 /// Below this distance from where it is heading, the recovering gain lands
 /// there exactly, so a signal back under the ceiling passes bit for bit.
@@ -111,8 +111,7 @@ impl LookaheadLimiter {
     /// limited, and the gain applied to it.
     #[inline]
     pub fn process(&mut self, left: f32, right: f32) -> (f32, f32, f32) {
-        let left = if left.is_finite() { left } else { 0.0 };
-        let right = if right.is_finite() { right } else { 0.0 };
+        let (left, right) = (finite_or_zero(left), finite_or_zero(right));
         let ceiling = self.ceiling.next_value();
         let peak = left.abs().max(right.abs());
         let needed = if peak > ceiling {

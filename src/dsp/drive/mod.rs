@@ -6,8 +6,8 @@
 //! processor can be played live, or sit in a feedback loop, without a
 //! click.
 
+use crate::dsp::{finite_or_zero, Curve, Tilt, Waveshaper};
 use crate::dsp::{quantize, DcBlocker, DelayLine, Factor, LinearRamp, Oversampler, SampleHold};
-use crate::dsp::{Curve, Tilt, Waveshaper};
 use crate::MAX_BLOCK;
 
 use self::calibration::Calibration;
@@ -283,7 +283,7 @@ impl DriveProcessor {
     fn read_settings(&mut self, input: &[f32]) {
         let mut active = [false; DriveShape::COUNT];
         for (i, &x) in input.iter().enumerate() {
-            let x = if x.is_finite() { x } else { 0.0 };
+            let x = finite_or_zero(x);
             let toned = self.pre.process(x);
             self.dry_line.write_and_advance(x);
             self.crush_line.write_and_advance(toned);

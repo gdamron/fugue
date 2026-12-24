@@ -16,7 +16,7 @@ use crate::control_request::{
     apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::{decibels_to_level, LinearRamp, FLOOR_DECIBELS};
+use crate::dsp::{decibels_to_level, finite_or_zero, LinearRamp, FLOOR_DECIBELS};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
@@ -150,10 +150,8 @@ impl Module for Gain {
             );
             // Modulation that is not a number adds nothing: a `gain_curve`
             // never sends one, and silencing the signal would be worse.
-            let m = if m.is_finite() { m } else { 0.0 };
-            let db = (db + m * depth).clamp(FLOOR_DECIBELS, MAX_DECIBELS);
-            let x = if x.is_finite() { x } else { 0.0 };
-            *out = x * decibels_to_level(db) * self.sign.next_value();
+            let db = (db + finite_or_zero(m) * depth).clamp(FLOOR_DECIBELS, MAX_DECIBELS);
+            *out = finite_or_zero(x) * decibels_to_level(db) * self.sign.next_value();
         }
         true
     }

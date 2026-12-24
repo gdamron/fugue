@@ -36,7 +36,7 @@ use crate::control_request::{
     apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::{Damper, LinearRamp};
+use crate::dsp::{finite_or_zero, Damper, LinearRamp};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
@@ -275,8 +275,8 @@ impl Reverb {
         let cross = wet * 0.5 * (1.0 - width);
         let out_left = dry * left + same * wet_left + cross * wet_right;
         let out_right = dry * right + same * wet_right + cross * wet_left;
-        let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
-        self.outputs.set(i, [out_left, out_right].map(finite));
+        self.outputs
+            .set(i, [out_left, out_right].map(finite_or_zero));
         (feed_left.abs().max(feed_right.abs()), wrote)
     }
 }

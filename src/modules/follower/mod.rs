@@ -17,7 +17,7 @@ use crate::control_request::{
     apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::{LinearRamp, Svf};
+use crate::dsp::{finite_or_zero, LinearRamp, Svf};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
@@ -186,9 +186,8 @@ impl Module for Follower {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
         for n in 0..frames {
-            let mut signals = [0, 1, 2].map(|port| clean(self.inputs.at(port, n)));
+            let mut signals = [0, 1, 2].map(|port| finite_or_zero(self.inputs.at(port, n)));
             let filtering = self.highpass_wet.is_gliding() || self.highpass_wet.value() > 0.0;
             if filtering {
                 let moving = self.highpass_warp.is_gliding();

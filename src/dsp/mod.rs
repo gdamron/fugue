@@ -45,6 +45,7 @@ mod delay_line;
 pub(crate) mod drive;
 #[cfg(feature = "spectrogram")]
 mod fft;
+mod finite;
 mod first_order_allpass;
 mod flush;
 mod grains;
@@ -81,6 +82,7 @@ pub use delay_line::DelayLine;
 pub use drive::{DriveProcessor, DriveShape, REFERENCE_PEAK};
 #[cfg(feature = "spectrogram")]
 pub(crate) use fft::RealFft;
+pub(crate) use finite::finite_or_zero;
 pub use first_order_allpass::FirstOrderAllpass;
 pub(crate) use flush::{flush, flush_finite};
 pub use grains::{

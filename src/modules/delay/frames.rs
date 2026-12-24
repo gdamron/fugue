@@ -14,6 +14,8 @@
 //! while a line emptied by a retire refills, the `EMPTIED` one (see
 //! [`crate::dsp::DelayLine`]).
 
+use crate::dsp::finite_or_zero;
+
 use super::{soft_clip, Delay, AUDIO_IN, TIME_MOD_IN};
 
 /// A frame's write to the line: the input is added to `fed` (the feedback
@@ -28,8 +30,7 @@ impl Write {
     /// What the line records for `input`.
     #[inline]
     fn of(self, input: f32) -> f32 {
-        let input = if input.is_finite() { input } else { 0.0 };
-        soft_clip(input + self.fed) * self.level
+        soft_clip(finite_or_zero(input) + self.fed) * self.level
     }
 }
 
@@ -60,8 +61,7 @@ impl Delay {
         behind: usize,
     ) -> (f32, Option<Write>) {
         let reads = self.heads.next();
-        let shift = self.inputs.at(TIME_MOD_IN, i) * modulation;
-        let shift = if shift.is_finite() { shift } else { 0.0 };
+        let shift = finite_or_zero(self.inputs.at(TIME_MOD_IN, i) * modulation);
         let mut live = self.read::<EMPTIED>(reads.from, shift, behind);
         if reads.weight > 0.0 {
             let incoming = self.read::<EMPTIED>(reads.to, shift, behind);
