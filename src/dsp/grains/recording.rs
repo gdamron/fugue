@@ -113,8 +113,9 @@ impl Recording {
     }
 
     /// Both channels at `index + fraction`, by 4-point Hermite
-    /// interpolation, reading across the buffer's end seamlessly.
-    #[inline]
+    /// interpolation, reading across the buffer's end seamlessly. Always
+    /// inlined: a cloud makes one read a grain a frame.
+    #[inline(always)]
     pub fn read(&self, index: usize, fraction: f32) -> (f32, f32) {
         let i = index as isize;
         let at = [self.wrap(i - 1), index, self.wrap(i + 1), self.wrap(i + 2)];

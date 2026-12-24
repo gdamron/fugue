@@ -76,7 +76,7 @@ impl<T: Held> Channels<T> {
 
     /// Both channels at fractional frame `pos`: the 4-point cubic kernel over
     /// the frames around it, with edge-clamped neighbors.
-    #[inline]
+    #[inline(always)]
     fn cubic(&self, pos: f64) -> (f32, f32) {
         let n = self.left.len();
         if n == 0 {
@@ -87,12 +87,8 @@ impl<T: Held> Channels<T> {
         let last = n as isize - 1;
         let at = |i: isize| i.clamp(0, last) as usize;
         let taps = taps(base).map(at);
-        let read = |channel: &[T]| {
-            let [y0, y1, y2, y3] = taps.map(|i| channel[i].value());
-            cubic_hermite(y0, y1, y2, y3, frac)
-        };
-        let left = read(&self.left);
-        let right = self.right.as_deref().map_or(left, read);
+        let left = cubic_read(&self.left, taps, frac);
+        let right = (self.right.as_deref()).map_or(left, |right| cubic_read(right, taps, frac));
         (left, right)
     }
 }
@@ -103,7 +99,10 @@ impl<T: Held> Channels<T> {
     /// frames long: the kernel over the four engine-rate frames around `pos`,
     /// each itself a kernel read of the file. The values a conversion of the
     /// whole file at load, then a read of it, gave.
-    #[inline]
+    ///
+    /// Never inlined: beside the read at the file's own rate, it would make
+    /// that one save registers only this one needs.
+    #[inline(never)]
     fn cubic_converted(&self, pos: f64, len: usize, ratio: f64) -> (f32, f32) {
         if len == 0 {
             return (0.0, 0.0);
@@ -163,6 +162,15 @@ impl Frames {
             Self::I16(channels) => channels.cubic_converted(pos, len, ratio),
         }
     }
+}
+
+/// One channel `frac` of the way between its middle two `taps`. Always
+/// inlined: a read at another rate makes eight a frame, and a call to each
+/// costs it about a fifth.
+#[inline(always)]
+fn cubic_read<T: Held>(channel: &[T], taps: [usize; 4], frac: f32) -> f32 {
+    let [y0, y1, y2, y3] = taps.map(|i| channel[i].value());
+    cubic_hermite(y0, y1, y2, y3, frac)
 }
 
 /// The four frames a cubic read at `base` uses. The offsets saturate, so a

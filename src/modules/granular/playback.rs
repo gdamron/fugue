@@ -162,6 +162,9 @@ impl Playback {
         self.stretcher.thaw(recording);
     }
 
+    /// Plays one frame. Always inlined: it is the module's per-sample loop, and
+    /// a call costs it about a tenth.
+    #[inline(always)]
     pub(super) fn tick(&mut self, frame: &Frame) -> (f32, f32) {
         if self.countdown == 0 {
             self.countdown = TONE_EVERY;
