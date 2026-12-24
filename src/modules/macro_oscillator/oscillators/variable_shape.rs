@@ -9,7 +9,7 @@
 use crate::dsp::{BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::{
     next_blep_sample, next_integrated_blep_sample, this_blep_sample, this_integrated_blep_sample,
-    MAX_FREQUENCY,
+    EngineBlock, MAX_FREQUENCY,
 };
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
@@ -60,7 +60,7 @@ impl VariableShapeOscillator {
         frequency: f64,
         pw: f32,
         waveshape: f32,
-        out: &mut [f32],
+        out: &mut EngineBlock,
     ) {
         let size = out.len();
         let master_frequency = master_frequency.min(f64::from(MAX_FREQUENCY));

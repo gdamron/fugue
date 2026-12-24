@@ -4,9 +4,13 @@
 //! `stmlib/dsp/polyblep.h` (MIT, Copyright 2017 Emilie Gillet). See
 //! THIRD_PARTY_NOTICES.md.
 
-/// The most frames an engine renders at once. Engines read their
+/// The frames an engine renders at once. Engines read their
 /// parameters once per block of this size and interpolate across it.
 pub(super) const ENGINE_BLOCK: usize = 12;
+
+/// One block of an engine's sound. The length is in the type, so everything
+/// that renders one is compiled for it, wherever the compiler puts it.
+pub(super) type EngineBlock = [f32; ENGINE_BLOCK];
 
 /// The highest oscillator frequency, as a fraction of the sample rate.
 pub(super) const MAX_FREQUENCY: f32 = 0.25;

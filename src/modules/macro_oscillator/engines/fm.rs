@@ -12,7 +12,7 @@
 
 use super::tables::{tables, Tables, RATIO_STEPS};
 use crate::dsp::{sine, BlockRamp, Factor, Oversampler, Phase, PhaseStep};
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// The oversampling factor.
@@ -58,7 +58,8 @@ impl FmEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         // Frequencies at the oversampled rate.
         let note = p.note - OVERSAMPLING_SEMITONES;

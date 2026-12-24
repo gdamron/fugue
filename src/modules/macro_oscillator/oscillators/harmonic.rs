@@ -2,7 +2,8 @@
 //! (MIT, Copyright 2016 Emilie Gillet), adapted to Fugue's block
 //! processing. See THIRD_PARTY_NOTICES.md.
 
-use crate::dsp::{sine, BlockRamp, BlockSteps, Phase};
+use crate::dsp::{sine, BlockRamp, Phase};
+use crate::modules::macro_oscillator::engine::{EngineBlock, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// How many harmonics one oscillator renders.
@@ -35,18 +36,21 @@ impl HarmonicOscillator {
     /// Renders the harmonics of `frequency` (cycles per sample) at
     /// `amplitudes`, writing into `out` if this is the first batch and
     /// adding to it otherwise.
-    pub fn render(&mut self, frequency: f64, amplitudes: &[f32], out: &mut [f32]) {
-        let size = out.len();
+    #[inline(never)]
+    pub fn render(&mut self, frequency: f64, amplitudes: &[f32], out: &mut EngineBlock) {
         let cycles = frequency.min(0.5);
         let frequency = cycles as f32;
         let first = self.first as f32;
-        let mut ams: [BlockSteps; HARMONIC_BATCH] = std::array::from_fn(|i| {
+        // Each harmonic's levels are worked out for the whole block first,
+        // several frames at a time; the sum below cannot be.
+        let mut levels = [[0.0; ENGINE_BLOCK]; HARMONIC_BATCH];
+        for (i, level) in levels.iter_mut().enumerate() {
             let f = (frequency * (first + i as f32)).min(0.5);
-            self.amplitudes[i].steps(amplitudes[i] * (1.0 - f * 2.0), size)
-        });
-        let frequencies = self.frequency.steps(cycles, size);
+            self.amplitudes[i].fill(amplitudes[i] * (1.0 - f * 2.0), level);
+        }
+        let frequencies = self.frequency.steps(cycles, ENGINE_BLOCK);
 
-        for (o, f) in out.iter_mut().zip(frequencies) {
+        for (frame, (o, f)) in out.iter_mut().zip(frequencies).enumerate() {
             self.phase.advance(f.step);
             let phase = self.phase.to_f32();
             let two_x = 2.0 * sine(phase);
@@ -58,8 +62,8 @@ impl HarmonicOscillator {
                 (sine(phase * (first - 1.0) + 0.25), sine(phase * first))
             };
             let mut sum = 0.0;
-            for am in ams.iter_mut() {
-                sum += am.next().unwrap_or(0.0) * current;
+            for level in &levels {
+                sum += level[frame] * current;
                 let next = two_x * current - previous;
                 previous = current;
                 current = next;
@@ -90,7 +94,7 @@ mod tests {
         let mut amplitudes = [0.0; HARMONIC_BATCH];
         amplitudes[n - first] = 1.0;
         let mut out = vec![0.0; 4800];
-        for block in out.chunks_mut(12) {
+        for block in out.as_chunks_mut().0 {
             block.fill(0.0);
             oscillator.render(0.01, &amplitudes, block);
         }

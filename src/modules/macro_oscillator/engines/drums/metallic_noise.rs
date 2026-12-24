@@ -8,7 +8,9 @@
 
 use super::super::filters::Rate;
 use crate::dsp::{Phase, PhaseStep};
-use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::engine::{
+    next_blep_sample, this_blep_sample, EngineBlock, MAX_FREQUENCY,
+};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// Six square waves at inharmonic ratios of the pitch, summed: the six
@@ -23,7 +25,7 @@ impl SquareNoise {
     const RATIOS: [f32; 6] = [1.0, 1.304, 1.466, 1.787, 1.932, 2.536];
 
     /// Renders `out` at pitch `f0`, in cycles per sample.
-    pub fn render(&mut self, f0: f64, out: &mut [f32]) {
+    pub fn render(&mut self, f0: f64, out: &mut EngineBlock) {
         let increments =
             Self::RATIOS.map(|r| PhaseStep::from_cycles((f0 * f64::from(r)).min(0.499)));
         for o in out.iter_mut() {
@@ -66,7 +68,7 @@ impl BlepOscillator {
         }
     }
 
-    fn render(&mut self, frequency: f64, out: &mut [f32]) {
+    fn render(&mut self, frequency: f64, out: &mut EngineBlock) {
         const PW: f32 = 0.5;
         let frequency = frequency.clamp(0.000_001, f64::from(MAX_FREQUENCY));
         let frequencies = self.frequency.steps(frequency, out.len());
@@ -137,7 +139,13 @@ impl RingModNoise {
 
     /// Renders `out` at pitch `f0`, in cycles per sample; `square` and
     /// `saw` are scratch of the same length.
-    pub fn render(&mut self, f0: f64, square: &mut [f32], saw: &mut [f32], out: &mut [f32]) {
+    pub fn render(
+        &mut self,
+        f0: f64,
+        square: &mut EngineBlock,
+        saw: &mut EngineBlock,
+        out: &mut EngineBlock,
+    ) {
         // Pitches well under 480 Hz pull the pairs down with them.
         let ratio = f0 / (0.01 / f64::from(self.rate.at_48k(1.0)) + f0);
         out.fill(0.0);
@@ -160,7 +168,9 @@ mod tests {
     fn the_squares_sum_to_seven_levels_in_range() {
         let mut noise = SquareNoise::default();
         let mut out = [0.0; 4_800];
-        noise.render(414.0 / 48_000.0, &mut out);
+        for block in out.as_chunks_mut().0 {
+            noise.render(414.0 / 48_000.0, block);
+        }
         let mut levels: Vec<i32> = out
             .iter()
             .map(|s| ((s + 1.0) / 0.33).round() as i32)
@@ -177,8 +187,10 @@ mod tests {
             let mut osc = BlepOscillator::new(shape);
             let mut out = [0.0; 48_000];
             // The first block glides up from rest.
-            osc.render(100.0 / 48_000.0, &mut out[..12]);
-            osc.render(100.0 / 48_000.0, &mut out);
+            osc.render(100.0 / 48_000.0, &mut [0.0; 12]);
+            for block in out.as_chunks_mut().0 {
+                osc.render(100.0 / 48_000.0, block);
+            }
             let rises = out.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
             assert!((99..=101).contains(&rises), "{rises}");
             assert!(out.iter().all(|s| s.abs() <= 1.01));
@@ -188,8 +200,10 @@ mod tests {
     #[test]
     fn the_ring_modulated_noise_is_dense_and_bounded() {
         let mut noise = RingModNoise::new(48_000);
-        let (mut a, mut b, mut out) = ([0.0; 480], [0.0; 480], [0.0; 480]);
-        noise.render(2.0 * 414.0 / 48_000.0, &mut a, &mut b, &mut out);
+        let (mut a, mut b, mut out) = ([0.0; 12], [0.0; 12], [0.0; 480]);
+        for block in out.as_chunks_mut().0 {
+            noise.render(2.0 * 414.0 / 48_000.0, &mut a, &mut b, block);
+        }
         let rms = (out.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt();
         assert!(rms > 0.5, "{rms}");
         assert!(out.iter().all(|s| s.abs() <= 3.1));

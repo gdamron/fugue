@@ -8,7 +8,7 @@
 use super::super::filters::{tan_accurate, ModeFilter, Rate};
 use super::metallic_noise::{RingModNoise, SquareNoise};
 use crate::dsp::{flush, BlockGlide, Rng};
-use crate::modules::macro_oscillator::engine::{semitones_to_ratio, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock, ENGINE_BLOCK};
 
 /// One block's settings, each 0 to 1 unless noted.
 pub(super) struct HiHatSettings {
@@ -78,8 +78,9 @@ impl HiHat {
         }
     }
 
-    /// Renders one block (at most [`ENGINE_BLOCK`] frames) into `out`.
-    pub fn render(&mut self, s: &HiHatSettings, out: &mut [f32]) {
+    /// Renders one block into `out`.
+    #[inline(never)]
+    pub fn render(&mut self, s: &HiHatSettings, out: &mut EngineBlock) {
         let decay = s.decay;
         let envelope_decay = 1.0
             - self
@@ -97,13 +98,7 @@ impl HiHat {
         match &mut self.metal {
             Metal::Squares(noise) => noise.render(2.0 * s.cycles, out),
             Metal::Rings(noise) => {
-                let n = out.len();
-                noise.render(
-                    2.0 * s.cycles,
-                    &mut self.square[..n],
-                    &mut self.saw[..n],
-                    out,
-                );
+                noise.render(2.0 * s.cycles, &mut self.square, &mut self.saw, out);
             }
         }
 

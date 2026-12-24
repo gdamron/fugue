@@ -7,7 +7,7 @@
 
 use super::super::filters::{one_pole, slope, tan_fast, ModeFilter, Rate};
 use crate::dsp::{flush, sine, BlockGlide, Phase, PhaseStep, Rng};
-use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// One block's settings, each 0 to 1 unless noted.
@@ -148,7 +148,8 @@ impl SyntheticBassDrum {
         }
     }
 
-    pub fn render(&mut self, s: &SyntheticBassSettings, out: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, s: &SyntheticBassSettings, out: &mut EngineBlock) {
         let size = out.len();
         let decay = s.decay * s.decay;
         let fm_envelope_decay = s.fm_decay * s.fm_decay;

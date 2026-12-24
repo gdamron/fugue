@@ -41,7 +41,7 @@ use self::string::StringEngine;
 use self::virtual_analog::VirtualAnalogEngine;
 use self::waveshaping::WaveshapingEngine;
 use self::wavetable::WavetableEngine;
-use super::engine::EngineParameters;
+use super::engine::{EngineBlock, EngineParameters};
 
 /// An engine, one for each model.
 #[derive(Clone, Copy)]
@@ -203,10 +203,17 @@ impl Engines {
     }
 
     /// Renders one block of engine `model` (below [`MODEL_COUNT`]) into
-    /// `out` and `aux`, at its output levels. Out of line, so no engine's
-    /// size changes how the voice around it compiles.
+    /// `out` and `aux`, at its output levels. Never inlined, nor are the
+    /// engines and the drums, chord voices and harmonic banks in them: each
+    /// is one call a block, and compiles the same whatever is around it.
     #[inline(never)]
-    pub fn render(&mut self, model: usize, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    pub fn render(
+        &mut self,
+        model: usize,
+        p: &EngineParameters,
+        out: &mut EngineBlock,
+        aux: &mut EngineBlock,
+    ) {
         let Model {
             engine,
             audio: out_level,

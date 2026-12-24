@@ -11,7 +11,7 @@ use super::super::filters::{tan_accurate, ModeFilter, Rate};
 use super::clocked::ClockedNoise;
 use crate::dsp::BlockGlide;
 use crate::modules::macro_oscillator::engine::{
-    semitones_to_ratio, EngineParameters, ENGINE_BLOCK,
+    semitones_to_ratio, EngineBlock, EngineParameters, ENGINE_BLOCK,
 };
 
 /// The highest band, in cycles per sample, short of where the cutoff's
@@ -48,7 +48,8 @@ impl FilteredNoiseEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         let f0 = p.note_to_frequency(p.note);
         let f1 = p.note_to_frequency(p.note + p.harmonics * 48.0 - 24.0);
@@ -58,7 +59,7 @@ impl FilteredNoiseEngine {
         let clock_f = p.note_to_cycles(p.timbre * (128.0 - lowest) + lowest);
         let ratio = p.note_to_cycles(p.note + p.harmonics * 48.0 - 24.0) / p.note_to_cycles(p.note);
         let q = 0.5 * semitones_to_ratio(p.morph * 120.0);
-        let second = &mut self.second[..size];
+        let second = &mut self.second;
         self.clocked[0].render(p.trigger, clock_f, aux);
         self.clocked[1].render(p.trigger, clock_f * ratio, second);
 

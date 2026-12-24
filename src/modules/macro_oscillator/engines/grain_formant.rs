@@ -11,7 +11,7 @@
 
 use crate::dsp::OnePole;
 use crate::modules::macro_oscillator::engine::{
-    semitones_to_ratio, EngineParameters, ENGINE_BLOCK,
+    semitones_to_ratio, EngineBlock, EngineParameters, ENGINE_BLOCK,
 };
 use crate::modules::macro_oscillator::oscillators::{GrainletOscillator, ZOscillator};
 
@@ -38,8 +38,8 @@ impl GrainFormantEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
-        let size = out.len();
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let f0 = p.note_to_frequency(p.note);
         let cycles = p.note_to_cycles(p.note);
         let f1 = p.note_to_frequency(24.0 + 84.0 * p.timbre);
@@ -52,7 +52,7 @@ impl GrainFormantEngine {
         let bleed = bleed * (2.0 - bleed);
         let shape = 0.33 + (p.morph - 0.33) * (1.0 - f0 * 24.0).max(0.0);
 
-        let second = &mut self.second[..size];
+        let second = &mut self.second;
         self.grainlets[0].render(cycles, f1, shape, bleed, out);
         self.grainlets[1].render(cycles, f1 * ratio, shape, bleed, second);
         let dc_cutoff = DC_CUTOFF * f0 / p.sample_period;

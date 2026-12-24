@@ -8,7 +8,7 @@
 //! triangle. `aux` is a pair of hard-synced variable waveforms.
 
 use crate::dsp::{smoothstep, BlockRamp};
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::oscillators::{
     VariableSawOscillator, VariableShapeOscillator,
 };
@@ -40,7 +40,8 @@ impl VirtualAnalogEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         let sync_amount = p.timbre * p.timbre;
         let auxiliary_detune = detuning(p.harmonics);
@@ -81,7 +82,7 @@ impl VirtualAnalogEngine {
         let saw_level = (8.0 * (1.0 - p.morph)).clamp(0.02, 1.0);
 
         let square_sync_f = p.note_to_cycles(p.note + square_sync_ratio);
-        let temp = &mut self.temp[..size];
+        let temp = &mut self.temp;
         self.sync
             .render(true, primary_f, square_sync_f, square_pw, 1.0, temp);
         self.variable_saw

@@ -3,7 +3,7 @@
 
 use super::super::filters::Rate;
 use crate::dsp::{Phase, Rng};
-use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample};
+use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, EngineBlock};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// Random values held for a clock period, each step band-limited, fading
@@ -39,7 +39,7 @@ impl ClockedNoise {
 
     /// Renders `out` at clock `frequency`, in cycles per sample; `sync`
     /// starts a new value at once.
-    pub fn render(&mut self, sync: bool, frequency: f64, out: &mut [f32]) {
+    pub fn render(&mut self, sync: bool, frequency: f64, out: &mut EngineBlock) {
         let frequencies = self.frequency.steps(frequency.clamp(0.0, 1.0), out.len());
         if sync {
             // The period ends with the next step, from the top.
@@ -81,8 +81,10 @@ mod tests {
     fn a_slow_clock_holds_its_values() {
         let mut noise = ClockedNoise::new(48_000, 1);
         let mut out = [0.0; 4_800];
-        noise.render(false, 100.0 / 48_000.0, &mut out[..12]);
-        noise.render(false, 100.0 / 48_000.0, &mut out);
+        noise.render(false, 100.0 / 48_000.0, &mut [0.0; 12]);
+        for block in out.as_chunks_mut().0 {
+            noise.render(false, 100.0 / 48_000.0, block);
+        }
         // About 100 new values a second: most samples repeat the last.
         let held = out.windows(2).filter(|w| w[0] == w[1]).count();
         assert!(held > 4_600, "{held}");
@@ -116,11 +118,8 @@ mod tests {
     fn a_full_rate_clock_takes_every_value() {
         let mut noise = ClockedNoise::new(48_000, 4);
         noise.render(false, 1.0, &mut [0.0; 12]);
-        let mut held = noise.sample;
-        for _ in 0..12 {
-            noise.render(false, 1.0, &mut [0.0; 1]);
-            assert_ne!(noise.sample, held);
-            held = noise.sample;
-        }
+        let mut out = [0.0; 12];
+        noise.render(false, 1.0, &mut out);
+        assert!(out.windows(2).all(|w| w[0] != w[1]), "{out:?}");
     }
 }

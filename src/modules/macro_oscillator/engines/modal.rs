@@ -13,7 +13,7 @@
 use super::dust::dust;
 use crate::dsp::physical::{ModalSettings, ModalVoice};
 use crate::dsp::{exp2, Rng, Svf};
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 
 /// How many modes the body rings, as in the reference.
 const MODES: usize = 24;
@@ -47,8 +47,8 @@ impl ModalEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
-        let size = out.len();
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let f0 = p.note_to_frequency(p.note).min(0.49);
         let smoothing = (STRUCTURE_SMOOTHING * 48_000.0 * p.sample_period).min(1.0);
         let structure = self.structure.get_or_insert(p.harmonics);
@@ -66,7 +66,7 @@ impl ModalEngine {
         let cutoff = (f * exp2((brightness * (2.0 - brightness) - 0.5) * range / 12.0)).min(0.499);
         self.mallet.set(cutoff * self.sample_rate, q);
 
-        let excitation = &mut self.excitation[..size];
+        let excitation = &mut self.excitation;
         if sustain {
             let dust_f = 0.000_05 + 0.999_95 * density * density;
             for x in excitation.iter_mut() {
@@ -86,7 +86,7 @@ impl ModalEngine {
         }
 
         out.fill(0.0);
-        let even = &mut self.even[..size];
+        let even = &mut self.even;
         even.fill(0.0);
         let settings = ModalSettings {
             frequency: f0,

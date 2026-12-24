@@ -5,6 +5,7 @@
 //! turning it up changes the colour more than the loudness.
 
 use crate::dsp::{soft_clip, BlockGlide};
+use crate::modules::macro_oscillator::engine::EngineBlock;
 
 #[derive(Default)]
 pub(super) struct Overdrive {
@@ -14,7 +15,7 @@ pub(super) struct Overdrive {
 
 impl Overdrive {
     /// Drives `block` in place, by `drive` from 0 (clean) to 1 (hard).
-    pub fn process(&mut self, drive: f32, block: &mut [f32]) {
+    pub fn process(&mut self, drive: f32, block: &mut EngineBlock) {
         let drive_2 = drive * drive;
         let pre_gain_a = drive * 0.5;
         let pre_gain_b = drive_2 * drive_2 * drive * 24.0;
@@ -41,9 +42,7 @@ mod tests {
             let mut peak = 0.0f32;
             let mut energy = 0.0f32;
             for block in 0..400 {
-                let mut x: Vec<f32> = (0..12)
-                    .map(|i| (((block * 12 + i) as f32) * 0.01).sin() * 0.5)
-                    .collect();
+                let mut x = std::array::from_fn(|i| (((block * 12 + i) as f32) * 0.01).sin() * 0.5);
                 overdrive.process(drive, &mut x);
                 if block >= 200 {
                     for s in &x {

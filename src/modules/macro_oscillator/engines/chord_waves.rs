@@ -9,7 +9,7 @@
 //! levels.
 
 use crate::dsp::{BlockRamp, Phase};
-use crate::modules::macro_oscillator::engine::MAX_FREQUENCY;
+use crate::modules::macro_oscillator::engine::{EngineBlock, MAX_FREQUENCY};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 use super::wave_shapes::wave_index;
@@ -78,7 +78,8 @@ impl ChordWaveVoice {
 
     /// Adds a block at `frequency` (cycles per sample) and `amplitude` to
     /// `out`, `waveform` (0 to 1) along the waves.
-    pub fn render(&mut self, frequency: f64, amplitude: f32, waveform: f32, out: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, frequency: f64, amplitude: f32, waveform: f32, out: &mut EngineBlock) {
         let size = out.len();
         let cycles = frequency.clamp(1e-7, f64::from(MAX_FREQUENCY));
         let frequency = cycles as f32;

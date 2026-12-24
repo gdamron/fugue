@@ -11,7 +11,7 @@ use super::super::filters::{tan_dirty, ModeFilter, Rate};
 use super::diffuser::Diffuser;
 use super::particle::{Burst, Particle};
 use crate::dsp::flush;
-use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineParameters};
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock, EngineParameters};
 
 const PARTICLES: usize = 6;
 
@@ -32,7 +32,8 @@ impl ParticleNoiseEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let to_48k = self.rate.at_48k(1.0);
         let f0 = p.note_to_frequency(p.note);
         // The density is set at 48 kHz, as particles a second.

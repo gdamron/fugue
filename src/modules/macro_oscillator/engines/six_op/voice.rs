@@ -13,7 +13,7 @@ use super::lfo::Lfo;
 use super::operators::Operators;
 use super::patch::{Patch, Tune};
 use crate::dsp::smoothstep;
-use crate::modules::macro_oscillator::engine::sample_rate;
+use crate::modules::macro_oscillator::engine::{sample_rate, EngineBlock};
 use std::f32::consts::{LOG2_10, TAU};
 
 /// How far `timbre` moves the modulators' levels at its ends, in dB.
@@ -228,7 +228,7 @@ impl FmVoice {
     }
 
     /// Adds one block to `out`.
-    pub fn render(&mut self, patches: &[Patch], play: &Play, out: &mut [f32]) {
+    pub fn render(&mut self, patches: &[Patch], play: &Play, out: &mut EngineBlock) {
         let size = out.len();
         let seconds = size as f32 * play.sample_period;
         // A voice that was already silent stays so; one that falls silent

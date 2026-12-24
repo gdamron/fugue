@@ -3,7 +3,9 @@
 //! processing. See THIRD_PARTY_NOTICES.md.
 
 use crate::dsp::{sine, BlockRamp, Phase};
-use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::engine::{
+    next_blep_sample, this_blep_sample, EngineBlock, MAX_FREQUENCY,
+};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// A train of grains: each cycle of the carrier windows a sine at the
@@ -46,7 +48,7 @@ impl GrainletOscillator {
         formant_frequency: f32,
         carrier_shape: f32,
         carrier_bleed: f32,
-        out: &mut [f32],
+        out: &mut EngineBlock,
     ) {
         let size = out.len();
         let carrier_frequency = carrier_frequency.min(f64::from(MAX_FREQUENCY * 0.5));

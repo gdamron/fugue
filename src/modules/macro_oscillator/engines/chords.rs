@@ -12,7 +12,7 @@
 
 use super::chord_bank::{ChordBank, VOICES};
 use super::chord_waves::ChordWaveVoice;
-use crate::modules::macro_oscillator::engine::EngineParameters;
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters};
 use crate::modules::macro_oscillator::oscillators::{StringSynthOscillator, STOPS};
 
 /// The organ registrations the lower half of `morph` sweeps (saw and
@@ -67,7 +67,8 @@ impl ChordsEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let smoothing = if self.started {
             (SMOOTHING * TUNED_RATE * p.sample_period).min(1.0)
         } else {

@@ -6,7 +6,7 @@
 //! adapted to Fugue's block processing. The crossfade between engines is
 //! Fugue's own. See THIRD_PARTY_NOTICES.md.
 
-use super::engine::{semitones_to_ratio, EngineParameters, ENGINE_BLOCK};
+use super::engine::{semitones_to_ratio, EngineBlock, EngineParameters, ENGINE_BLOCK};
 use super::engines::{is_enveloped, Engines, MODEL_COUNT};
 use super::lpg::{LowPassGate, LpgEnvelope, TUNED_RATE};
 use crate::dsp::{smoothstep, BlockRamp};
@@ -82,10 +82,10 @@ pub(super) struct Voice {
     decay: f32,
     short_decay: f32,
     decay_tail: f32,
-    out: [f32; ENGINE_BLOCK],
-    aux: [f32; ENGINE_BLOCK],
-    dry: [f32; ENGINE_BLOCK],
-    dry_aux: [f32; ENGINE_BLOCK],
+    out: EngineBlock,
+    aux: EngineBlock,
+    dry: EngineBlock,
+    dry_aux: EngineBlock,
 }
 
 impl Voice {
@@ -123,11 +123,8 @@ impl Voice {
         self.shares[model] = 1.0;
     }
 
-    /// Renders up to [`ENGINE_BLOCK`] frames into `audio` and `aux`.
-    pub fn render(&mut self, block: &Block, audio: &mut [f32], aux: &mut [f32]) {
-        let size = audio.len().min(ENGINE_BLOCK);
-        let audio = &mut audio[..size];
-        let aux = &mut aux[..size];
+    /// Renders one block into `audio` and `aux`.
+    pub fn render(&mut self, block: &Block, audio: &mut EngineBlock, aux: &mut EngineBlock) {
         audio.fill(0.0);
         aux.fill(0.0);
 
@@ -160,11 +157,10 @@ impl Voice {
         &mut self,
         model: usize,
         p: &EngineParameters,
-        audio: &mut [f32],
-        aux: &mut [f32],
+        audio: &mut EngineBlock,
+        aux: &mut EngineBlock,
     ) {
-        let size = audio.len();
-        let travel = self.fade_step * size as f32;
+        let travel = self.fade_step * ENGINE_BLOCK as f32;
         for engine in 0..MODEL_COUNT {
             let from = self.shares[engine];
             let to = if engine == model {
@@ -176,12 +172,11 @@ impl Voice {
             if from == 0.0 && to == 0.0 {
                 continue;
             }
-            let out = &mut self.out[..size];
-            let side = &mut self.aux[..size];
+            let (out, side) = (&mut self.out, &mut self.aux);
             self.engines.render(engine, p, out, side);
-            let step = (to - from) / size as f32;
+            let step = (to - from) / ENGINE_BLOCK as f32;
             let mut share = from;
-            for i in 0..size {
+            for i in 0..ENGINE_BLOCK {
                 share += step;
                 let weight = smoothstep(share);
                 audio[i] += out[i] * weight;
@@ -198,10 +193,9 @@ impl Voice {
         gate: Gate,
         decay: f32,
         p: &EngineParameters,
-        audio: &mut [f32],
-        aux: &mut [f32],
+        audio: &mut EngineBlock,
+        aux: &mut EngineBlock,
     ) {
-        let size = audio.len();
         if decay.to_bits() != self.decay.to_bits() {
             self.decay = decay;
             self.short_decay = 0.05 * semitones_to_ratio(-96.0 * decay);
@@ -209,7 +203,7 @@ impl Voice {
                 0.005 * semitones_to_ratio(-72.0 * decay + 12.0 * LPG_COLOUR) - self.short_decay;
         }
         // The gate's coefficients are per 12 frames at 48 kHz.
-        let scale = size as f32 / ENGINE_BLOCK as f32 * self.rate_scale;
+        let scale = self.rate_scale;
         let (short_decay, decay_tail) = (self.short_decay * scale, self.decay_tail * scale);
         let rise = (0.6 * scale).min(1.0);
         let bypass_target = if gate == Gate::Open { 1.0 } else { 0.0 };
@@ -218,7 +212,7 @@ impl Voice {
             self.bypass.snap(bypass_target);
         }
         let from = self.bypass.value();
-        let travel = self.bypass_step * size as f32;
+        let travel = self.bypass_step * ENGINE_BLOCK as f32;
         // Toward the target, never past it: a resting bypass stays put.
         let to = if bypass_target > from {
             (from + travel).min(bypass_target)
@@ -254,7 +248,7 @@ impl Voice {
             self.envelope.cutoff(),
             self.envelope.hf_bleed(),
         );
-        let (dry, dry_aux) = (&mut self.dry[..size], &mut self.dry_aux[..size]);
+        let (dry, dry_aux) = (&mut self.dry, &mut self.dry_aux);
         dry.copy_from_slice(audio);
         dry_aux.copy_from_slice(aux);
         if from == 1.0 && to == 1.0 {
@@ -267,7 +261,7 @@ impl Voice {
         if from == to {
             return;
         }
-        for (i, b) in self.bypass.steps(to, size).enumerate() {
+        for (i, b) in self.bypass.steps(to, ENGINE_BLOCK).enumerate() {
             audio[i] += (dry[i] - audio[i]) * b;
             aux[i] += (dry_aux[i] - aux[i]) * b;
         }

@@ -7,7 +7,7 @@
 //! ring-modulated one that chokes as it fades.
 
 use super::hats::{HiHat, HiHatKind, HiHatSettings};
-use crate::modules::macro_oscillator::engine::EngineParameters;
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters};
 
 pub(in crate::modules::macro_oscillator) struct HiHatEngine {
     analog: HiHat,
@@ -22,7 +22,8 @@ impl HiHatEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let settings = HiHatSettings {
             sustain: p.untriggered,
             trigger: p.trigger,

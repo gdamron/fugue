@@ -18,7 +18,7 @@
 use super::dust::dust;
 use crate::dsp::physical::{KarplusString, StringSettings};
 use crate::dsp::{exp2, DcBlocker, Rng, Svf};
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 
 /// How many strings take turns.
 const STRINGS: usize = 3;
@@ -98,7 +98,8 @@ impl StringEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         out.fill(0.0);
         aux.fill(0.0);
@@ -140,7 +141,7 @@ impl StringEngine {
             let active = i == self.active;
             let sustain = active && p.untriggered;
             let struck = active && p.trigger;
-            let excitation = &mut self.excitation[..size];
+            let excitation = &mut self.excitation;
             if struck || sustain {
                 let f = 4.0 * f0;
                 let cutoff = (f * exp2((brightness * (2.0 - brightness) - 0.5) * 6.0)).min(0.499);
@@ -182,7 +183,7 @@ impl StringEngine {
                 *x = self.dc_blockers[i].process(self.filters[i].process(*x).lowpass);
                 *a += *x;
             }
-            let pickup = &mut self.pickup[..size];
+            let pickup = &mut self.pickup;
             let level = self.strings[i].process(&settings, excitation, out, pickup);
             self.ringing[i] = level > SILENT || excited;
             if !self.ringing[i] {

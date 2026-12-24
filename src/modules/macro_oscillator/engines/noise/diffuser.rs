@@ -9,6 +9,7 @@
 
 use super::super::filters::Rate;
 use crate::dsp::{cosine, flush, BlockGlide, Phase, PhaseStep};
+use crate::modules::macro_oscillator::engine::EngineBlock;
 
 /// The allpasses' coefficient.
 const ALLPASS: f32 = 0.625;
@@ -145,7 +146,7 @@ impl Diffuser {
 
     /// Diffuses `amount` (0 to 1) of `in_out`, with the loop feeding back
     /// `feedback` of itself.
-    pub fn process(&mut self, amount: f32, feedback: f32, in_out: &mut [f32]) {
+    pub fn process(&mut self, amount: f32, feedback: f32, in_out: &mut EngineBlock) {
         self.amount.start(amount, in_out.len());
         self.feedback.start(feedback, in_out.len());
         for x in in_out.iter_mut() {
@@ -191,7 +192,7 @@ mod tests {
         let mut diffuser = Diffuser::new(48_000);
         let mut x = vec![0.0; 48_000];
         x[0] = 1.0;
-        for block in x.chunks_mut(12) {
+        for block in x.as_chunks_mut().0 {
             diffuser.process(1.0, 0.5, block);
         }
         let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
@@ -209,7 +210,7 @@ mod tests {
         let mut diffuser = Diffuser::new(44_100);
         let mut x: Vec<f32> = (0..480).map(|i| (i as f32 * 0.1).sin()).collect();
         let want = x.clone();
-        for block in x.chunks_mut(12) {
+        for block in x.as_chunks_mut().0 {
             diffuser.process(0.0, 0.5, block);
         }
         assert_eq!(x, want);

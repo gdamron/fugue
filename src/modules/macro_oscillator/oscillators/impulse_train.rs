@@ -3,7 +3,9 @@
 //! to Fugue's block processing. See THIRD_PARTY_NOTICES.md.
 
 use crate::dsp::Phase;
-use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::engine::{
+    next_blep_sample, this_blep_sample, EngineBlock, MAX_FREQUENCY,
+};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// The lowest frequency, in cycles per sample.
@@ -32,7 +34,7 @@ impl ImpulseTrainOscillator {
     }
 
     /// Writes a block at `frequency` (cycles per sample) into `out`.
-    pub fn render(&mut self, frequency: f64, out: &mut [f32]) {
+    pub fn render(&mut self, frequency: f64, out: &mut EngineBlock) {
         let frequency = frequency.clamp(f64::from(MIN_FREQUENCY), f64::from(MAX_FREQUENCY));
         let steps = self.frequency.steps(frequency, out.len());
         let mut next_sample = self.next_sample;
@@ -62,7 +64,7 @@ mod tests {
     fn one_pulse_per_cycle_and_no_offset() {
         let mut osc = ImpulseTrainOscillator::new();
         let mut x = vec![0.0; 48_000];
-        for block in x.chunks_mut(12) {
+        for block in x.as_chunks_mut().0 {
             osc.render(100.0 / 48_000.0, block);
         }
         let x = &x[4_800..];

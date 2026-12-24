@@ -11,7 +11,7 @@
 //! waves change in steps. `aux` is the same signal at 5-bit resolution.
 
 use crate::dsp::{BlockRamp, Phase};
-use crate::modules::macro_oscillator::engine::{EngineParameters, MAX_FREQUENCY};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, MAX_FREQUENCY};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 use super::wave_shapes::{wave_index, BANKS, SIDE};
@@ -54,7 +54,8 @@ impl WavetableEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         let f0 = p.note_to_frequency(p.note).min(MAX_FREQUENCY);
         let cycles = p.note_to_cycles(p.note).min(f64::from(MAX_FREQUENCY));

@@ -7,7 +7,7 @@
 //! 1e-6 cycles or a five-thousandth of a sample at 220 Hz, after ten
 //! minutes. `dsp::Phase`'s own tests run the ten minutes.
 
-use super::engine::ENGINE_BLOCK;
+use super::engine::{EngineBlock, ENGINE_BLOCK};
 use super::engines::testing::params;
 use crate::dsp::Phase;
 
@@ -24,7 +24,7 @@ pub fn note_57() -> f64 {
 }
 
 /// Runs `render` over `frames` frames, an engine block at a time.
-pub fn run(frames: usize, mut render: impl FnMut(&mut [f32])) {
+pub fn run(frames: usize, mut render: impl FnMut(&mut EngineBlock)) {
     let mut block = [0.0; ENGINE_BLOCK];
     for _ in 0..frames / ENGINE_BLOCK {
         block.fill(0.0);
