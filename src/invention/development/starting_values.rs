@@ -291,75 +291,34 @@ fn with_starting_values(
     skip: &[&str],
     fold: Fold,
 ) -> Option<Starting> {
-    let (development, definition) = (&factory.name, &factory.definition);
     let empty = serde_json::Map::new();
     let values = config.as_object().unwrap_or(&empty);
-    let declared = Ranges::of(development, definition);
-    let named = Entries::of(development, definition);
-    let mut built = definition.clone();
-    let mut folded = Vec::new();
-    let mut exposed = Vec::new();
-    let keys_of = |module_type: &str| factory.registry.config_keys(module_type);
-    let mut write = |alias: &DevelopmentControl, value: ControlValue| {
-        // A control reads a switch written as text; a config key does not.
-        let reached = (definition.modules.iter()).find(|spec| spec.id == alias.module);
-        let is_switch = reached.is_some_and(|spec| {
-            (keys_of(&spec.module_type).iter())
-                .any(|key| key.key == alias.control && key.kind == ConfigKind::Bool)
-        });
-        let value = match is_switch {
-            true => value.coerced_to(&ControlKind::Bool),
-            false => value,
-        };
-        let (module, control) = (&alias.module, &alias.control);
-        authored_document::write_control(&mut built, module, control, &value, keys_of);
+    let named = Entries::of(&factory.name, &factory.definition);
+    let folding = Folding {
+        factory,
+        ranges: Ranges::of(&factory.name, &factory.definition),
+        values,
+        fold,
     };
-    // Each entry's value: mapped when its entry maps the control.
-    let handed = |alias: &DevelopmentControl, range, value: ControlValue| match value {
-        ControlValue::Number(number) => match entry_map(development, alias, range) {
-            Ok(Some(map)) => ControlValue::Number(map.forward(number)),
-            _ => ControlValue::Number(number),
-        },
-        value => value,
-    };
-    for (name, value) in values
-        .iter()
-        .filter(|(name, _)| !skip.contains(&name.as_str()))
-    {
+    let mut starting = Starting::as_written(factory.definition.clone());
+    for (name, value) in values {
+        if skip.contains(&name.as_str()) {
+            continue;
+        }
         let Some(value) = json_scalar(value) else {
             continue;
         };
-        // Held within the range its control declares, as a write to it is;
-        // a range the build refuses is reported by the build.
-        let range = declared.get(name).ok().flatten();
-        let value = ranges::held(value, range);
-        let aliases = (definition.controls.iter()).filter(|alias| alias.name == *name);
-        let folds: Option<Vec<_>> = aliases
-            .map(|alias| {
-                let folded = fold(
-                    &alias.module,
-                    &alias.control,
-                    handed(alias, range, value.clone()),
-                )?;
-                Some((alias, folded))
-            })
-            .collect();
-        for (alias, value) in folds.into_iter().flatten() {
-            write(alias, value);
-            if folded.last() != Some(name) {
-                folded.push(name.clone());
-            }
+        // Held within the range its control declares, as a write to it is.
+        let value = ranges::held(value, folding.range(name));
+        let entries = folding.entries(name);
+        if !matches!(folding.write(&mut starting, entries, &value), Some(1..)) {
+            continue;
         }
-        if let (true, Ok(number)) = (folded.last() == Some(name), value.as_number()) {
-            if named.mapped(name) {
-                exposed.push((name.clone(), number));
-            }
+        starting.folded.push(name.clone());
+        if let (true, Ok(number)) = (named.mapped(name), value.as_number()) {
+            starting.exposed.push((name.clone(), number));
         }
     }
-    let reaches = |name: &str, module: &str, control: &str| {
-        (definition.controls.iter())
-            .any(|alias| alias.name == name && alias.module == module && alias.control == control)
-    };
     // A mapped control left out starts its mapped entries where its
     // definition starts it, and its unmapped entries too where one starts
     // outside its range (see `MappedStart`); the rest start as their
@@ -374,43 +333,103 @@ fn with_starting_values(
         unmapped_outside,
     } in starts
     {
-        let range = declared.get(name).ok().flatten();
-        let configured = |alias: &DevelopmentControl| {
-            (values.keys())
-                .any(|other| other != name && reaches(other, &alias.module, &alias.control))
-        };
-        let mapped = (definition.controls.iter()).filter(|alias| {
-            alias.name == *name
-                && (alias.target_range.is_some() || *unmapped_outside)
-                && !configured(alias)
-        });
-        let folds: Option<Vec<_>> = mapped
-            .map(|alias| {
-                let value = handed(alias, range, ControlValue::Number(*start));
-                Some((alias, fold(&alias.module, &alias.control, value)?))
-            })
-            .collect();
-        if let Some(folds) = folds {
-            for (alias, value) in folds {
-                write(alias, value);
-            }
-            exposed.push((name.clone(), *start));
+        let entries = (folding.entries(name))
+            .filter(|alias| alias.target_range.is_some() || *unmapped_outside)
+            .filter(|alias| !folding.shared(alias));
+        let value = ControlValue::Number(*start);
+        if (folding.write(&mut starting, entries, &value)).is_some() {
+            starting.exposed.push((name.clone(), *start));
         }
     }
-    if folded.is_empty() && exposed.is_empty() {
+    if starting.folded.is_empty() && starting.exposed.is_empty() {
         return None;
     }
-    folded.retain(|name| {
-        let shared = |alias: &&DevelopmentControl| {
-            values
-                .keys()
-                .any(|other| other != name && reaches(other, &alias.module, &alias.control))
-        };
-        !(definition.controls.iter()).any(|alias| alias.name == *name && shared(&alias))
-    });
-    Some(Starting {
-        definition: built,
-        folded,
-        exposed,
-    })
+    (starting.folded).retain(|name| !folding.entries(name).any(|alias| folding.shared(alias)));
+    Some(starting)
+}
+
+/// What an instance's starting values are folded into its definition with.
+struct Folding<'a> {
+    factory: &'a DevelopmentFactory,
+    ranges: Ranges<'a>,
+    /// The instance's config.
+    values: &'a serde_json::Map<String, Value>,
+    fold: Fold<'a>,
+}
+
+impl<'a> Folding<'a> {
+    /// The entries of exposed control `name`, in the definition's order.
+    fn entries<'n>(
+        &self,
+        name: &'n str,
+    ) -> impl Iterator<Item = &'a DevelopmentControl> + use<'a, 'n> {
+        let controls = &self.factory.definition.controls;
+        controls.iter().filter(move |alias| alias.name == name)
+    }
+
+    /// The range `name` declares; one the build refuses is reported by the
+    /// build.
+    fn range(&self, name: &str) -> Option<(f32, f32)> {
+        self.ranges.get(name).ok().flatten()
+    }
+
+    /// Whether a configured key other than `alias`'s own reaches its inner
+    /// control too.
+    fn shared(&self, alias: &DevelopmentControl) -> bool {
+        (self.factory.definition.controls.iter())
+            .filter(|other| other.module == alias.module && other.control == alias.control)
+            .any(|other| other.name != alias.name && self.values.contains_key(&other.name))
+    }
+
+    /// Folds `value`, a value of the control `entries` expose, into
+    /// `starting` for each of them, mapped when the entry maps the control:
+    /// how many, or `None`, with nothing written, when a module refuses its
+    /// own.
+    fn write(
+        &self,
+        starting: &mut Starting,
+        entries: impl Iterator<Item = &'a DevelopmentControl>,
+        value: &ControlValue,
+    ) -> Option<usize> {
+        let folds: Vec<_> = entries
+            .map(|alias| {
+                let value = self.handed(alias, value);
+                Some((alias, (self.fold)(&alias.module, &alias.control, value)?))
+            })
+            .collect::<Option<_>>()?;
+        let count = folds.len();
+        for (alias, value) in folds {
+            let value = match self.is_switch(alias) {
+                true => value.coerced_to(&ControlKind::Bool),
+                false => value,
+            };
+            let (module, control) = (&alias.module, &alias.control);
+            let keys_of = |module_type: &str| self.factory.registry.config_keys(module_type);
+            let definition = &mut starting.definition;
+            authored_document::write_control(definition, module, control, &value, keys_of);
+        }
+        Some(count)
+    }
+
+    /// `value` of its control as entry `alias` is handed it.
+    fn handed(&self, alias: &DevelopmentControl, value: &ControlValue) -> ControlValue {
+        let map = entry_map(&self.factory.name, alias, self.range(&alias.name));
+        match (value, map) {
+            (ControlValue::Number(number), Ok(Some(map))) => {
+                ControlValue::Number(map.forward(*number))
+            }
+            _ => value.clone(),
+        }
+    }
+
+    /// Whether `alias` reaches a config key that is a switch: a control
+    /// reads one written as text, a config key does not.
+    fn is_switch(&self, alias: &DevelopmentControl) -> bool {
+        let modules = &self.factory.definition.modules;
+        let reached = modules.iter().find(|spec| spec.id == alias.module);
+        reached.is_some_and(|spec| {
+            (self.factory.registry.config_keys(&spec.module_type).iter())
+                .any(|key| key.key == alias.control && key.kind == ConfigKind::Bool)
+        })
+    }
 }
