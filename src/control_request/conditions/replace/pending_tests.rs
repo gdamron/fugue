@@ -6,7 +6,7 @@ use super::super::tests::{apply_all, insert, log, request, store, table, Host, I
 use super::super::ConditionHost;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::condition::Predicate;
-use crate::control_request::pending::Outcome;
+use crate::control_request::outcome::Outcome;
 use crate::control_request::request::When;
 use crate::control_request::RequestId;
 

@@ -3,7 +3,7 @@
 
 use super::{BeatHost, Watches};
 use crate::control_request::hold::Standing;
-use crate::control_request::pending::{Outcome, Outcomes, Refusal};
+use crate::control_request::outcome::{Outcome, Outcomes, Refusal};
 use crate::control_request::ramps::BeatRamp;
 use crate::control_request::request::{RequestValue, RtValue, When};
 

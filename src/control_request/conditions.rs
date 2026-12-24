@@ -46,7 +46,8 @@ use self::parts::{arm, latch, read_controls, waits_on};
 use super::chains::Chains;
 use super::condition::{Condition, Predicate, MAX_PARTS};
 use super::hold::Standing;
-use super::pending::{expired, Outcome, Outcomes, Refusal};
+use super::outcome::{Outcome, Outcomes, Refusal};
+use super::pending::expired;
 use super::request::{ControlIndex, ControlTarget, Request, RequestId, RequestValue, When};
 
 /// The most requests timed by a condition one graph keeps waiting, but

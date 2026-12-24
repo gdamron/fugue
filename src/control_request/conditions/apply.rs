@@ -13,7 +13,8 @@
 use super::replace::Survivor;
 use super::{ConditionHost, Conditions, Entry};
 use crate::control_request::hold::Standing;
-use crate::control_request::pending::{expired, Outcome, Outcomes, PendingStore, Refusal, Until};
+use crate::control_request::outcome::{Outcome, Outcomes, Refusal};
+use crate::control_request::pending::{expired, PendingStore, Until};
 use crate::control_request::request::{Request, When};
 use crate::control_request::staged::Applying;
 

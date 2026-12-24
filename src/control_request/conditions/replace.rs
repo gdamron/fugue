@@ -33,8 +33,9 @@
 use super::{Conditions, Entry};
 use crate::control_request::condition::{Condition, Predicate};
 use crate::control_request::hold::Rank;
+use crate::control_request::outcome::{Outcome, Outcomes};
 use crate::control_request::pending::expired;
-use crate::control_request::pending::{Outcome, Outcomes, PendingStore};
+use crate::control_request::pending::PendingStore;
 use crate::control_request::request::{Request, RequestValue};
 
 /// Whether `request` may replace a waiting request, or be replaced.

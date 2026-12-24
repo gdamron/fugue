@@ -8,7 +8,7 @@ use super::super::CONDITION_CAPACITY;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::condition::{Condition, Predicate};
 use crate::control_request::hold::{Holds, Standing};
-use crate::control_request::pending::{Outcome, Refusal};
+use crate::control_request::outcome::{Outcome, Refusal};
 use crate::control_request::request::{Request, When};
 use crate::control_request::{ControlIndex, RequestId};
 

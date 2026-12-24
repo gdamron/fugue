@@ -91,8 +91,10 @@ pub(crate) use hold::{admits_hold, kept_hold, take_hold, FrameScope, Rank, Stand
 pub(crate) use local::{local_controls, local_get, local_set};
 #[cfg(test)]
 pub(crate) use outcome::outcome_channel;
-pub(crate) use outcome::{outcome_channel_reserving, OutcomeReceiver, OutcomeSender};
-pub(crate) use pending::{expired, Outcome, Outcomes, PendingStore, Refusal};
+pub(crate) use outcome::{
+    outcome_channel_reserving, Outcome, OutcomeReceiver, OutcomeSender, Outcomes, Refusal,
+};
+pub(crate) use pending::{expired, PendingStore};
 pub(crate) use queue::QueueConsumer;
 pub(crate) use ramps::{ramp_value, Ramps};
 #[cfg(test)]

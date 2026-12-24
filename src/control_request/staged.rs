@@ -21,7 +21,7 @@ use super::cells::{apply_declared, decode, encode, ControlCells};
 use super::chains::Chains;
 use super::declare::{ControlDecl, DeclKind};
 use super::hold::{admits_hold, rank_of, Rank, Standing};
-use super::pending::{Outcome, Outcomes};
+use super::outcome::{Outcome, Outcomes};
 use super::request::{ControlIndex, RequestId, RtValue};
 use crate::control_request::declare::ControlTable;
 use crate::Module;

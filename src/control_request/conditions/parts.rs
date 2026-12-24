@@ -4,7 +4,7 @@
 use super::{ConditionHost, Entry, Seen};
 use crate::control_request::chains::Chains;
 use crate::control_request::condition::Predicate;
-use crate::control_request::pending::Outcome;
+use crate::control_request::outcome::Outcome;
 
 /// Starts `entry`'s parts reading from `now`: each signal part from its
 /// output's last value, each control part from its control's value, and

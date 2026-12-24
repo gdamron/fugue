@@ -6,7 +6,8 @@ use super::super::tests::{insert, log, request, store, table, Host, INSTALLED};
 use super::super::{ConditionHost, Conditions};
 use crate::alloc_counter::allocator_events;
 use crate::control_request::condition::Predicate;
-use crate::control_request::pending::{Outcome, PendingStore};
+use crate::control_request::outcome::Outcome;
+use crate::control_request::pending::PendingStore;
 use crate::control_request::request::When;
 use crate::control_request::RequestId;
 

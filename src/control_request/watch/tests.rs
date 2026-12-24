@@ -2,6 +2,7 @@
 //! long the segment before it may run, a beat passed inside a segment
 //! (applied late), resets, refusals, and remapping across an install.
 
+use super::goal::grid_after;
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::pending::PendingStore;

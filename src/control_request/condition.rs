@@ -13,7 +13,7 @@
 //!
 //! [`When::Condition`]: super::When::Condition
 
-use super::pending::Refusal;
+use super::outcome::Refusal;
 use super::request::{ControlIndex, RequestId};
 
 /// The most parts one [`Condition`] joins.

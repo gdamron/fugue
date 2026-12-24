@@ -21,7 +21,8 @@
 //! [`crate::control_request::TableTarget`]): it writes, or starts a ramp
 //! in [`Ramps`] replacing the table's ramp there; with no room, it writes.
 
-use super::{grid_after, missed_at, BeatHost};
+use super::goal::{grid_after, missed_at};
+use super::BeatHost;
 use crate::control_request::hold::FrameScope;
 use crate::control_request::ramps::{BeatRamp, EntryKey, Ramps};
 use crate::control_request::table::{BeatTable, TableValue};

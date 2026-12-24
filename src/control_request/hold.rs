@@ -70,7 +70,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::cells::ControlCells;
 use super::declare::ControlTable;
-use super::pending::Outcome;
+use super::outcome::Outcome;
 use super::request::{ControlIndex, Request, Source};
 use crate::Module;
 

@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{same_bytes, ControlDecl, DeclKind};
+use super::validate::same_bytes;
+use super::{ControlDecl, DeclKind};
 use crate::traits::labels::{listed_label, listed_labels};
 use crate::ControlWidget;
 
