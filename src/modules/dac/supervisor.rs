@@ -95,7 +95,7 @@ impl Supervisor {
         let thread_shared = shared.clone();
         let handle = thread::Builder::new()
             .name("fugue-audio-output".into())
-            .spawn(move || supervise(thread_shared, ready_tx, open_stream))?;
+            .spawn(move || supervise(thread_shared, ready_tx, open_stream, park_for))?;
 
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -130,8 +130,9 @@ impl Drop for Supervisor {
 }
 
 /// The supervisor thread: opens the first stream, then rebuilds it whenever
-/// a callback asks, until shutdown. `open` opens a stream; it is a parameter
-/// so tests can stand in for cpal.
+/// a callback asks, until shutdown. `open` opens a stream and `wait` sleeps
+/// until a wake, or for a retry's delay; they are parameters so tests can
+/// stand in for cpal and the clock.
 ///
 /// Wakes are unpark tokens, and calls into cpal (opening or dropping a
 /// stream) may park this thread internally and consume one, e.g. while
@@ -142,6 +143,7 @@ fn supervise<S>(
     shared: Arc<Shared>,
     ready: SyncSender<Result<(), String>>,
     mut open: impl FnMut(&Arc<Shared>) -> Result<S, Box<dyn std::error::Error>>,
+    mut wait: impl FnMut(Option<Duration>),
 ) {
     let _ = shared.supervisor.set(thread::current());
     let mut stream = match open(&shared) {
@@ -189,12 +191,17 @@ fn supervise<S>(
                 continue;
             }
         }
-        match retry_delay.take() {
-            Some(delay) => thread::park_timeout(delay),
-            None => thread::park(),
-        }
+        wait(retry_delay.take());
     }
     drop(stream);
+}
+
+/// Parks this thread until it is woken, or for `delay` at most when given.
+fn park_for(delay: Option<Duration>) {
+    match delay {
+        Some(delay) => thread::park_timeout(delay),
+        None => thread::park(),
+    }
 }
 
 /// Retry delays for a stream that cannot be opened: doubling from
