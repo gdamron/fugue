@@ -10,7 +10,7 @@
 //! instance holds the running one's token. As it installs, on the audio
 //! thread, it takes over only the instance holding that token ([`Module::take_over`]);
 //! nothing else is checked there, so the surface and the sound never
-//! disagree. Any other rebuild starts fresh, as before.
+//! disagree. Any other rebuild starts fresh.
 //!
 //! The take-over swaps the voices `0..min(old, new)` with the running
 //! instance's: the boxes change hands, so the voices sounding go on exactly
@@ -140,11 +140,7 @@ pub(super) fn mark_voiced(
     let Some(module) = development_mut(module.as_mut()) else {
         return;
     };
-    let surface = (built.control_surface.as_mut())
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    let Some(surface) = surface else {
+    let Some(surface) = built.control_surface.as_mut().and_then(surface_mut) else {
         return;
     };
     if module.carry.token == 0 || !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
@@ -174,11 +170,8 @@ pub(crate) fn carry_over(
     surface: &mut Option<ControlSurfaceInstance>,
     running: &ControlSurfaceInstance,
 ) -> bool {
-    let running = running
-        .as_any()
-        .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
     let Some((running, voiced, token)) =
-        running.and_then(|r| Some((r, r.voiced?, r.shape.as_ref()?.token)))
+        surface_of(running).and_then(|r| Some((r, r.voiced?, r.shape.as_ref()?.token)))
     else {
         return false;
     };
@@ -193,11 +186,7 @@ pub(crate) fn carry_over(
     let Some(mine) = module.carry.voiced.as_mut().filter(alike) else {
         return false;
     };
-    let built = (surface.as_mut())
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    let Some(built) = built else {
+    let Some(built) = surface.as_mut().and_then(surface_mut) else {
         return false;
     };
     mine.from = Some(token);
@@ -239,6 +228,20 @@ fn development(module: &dyn Module) -> Option<&DevelopmentModule> {
     module.as_any()?.downcast_ref::<DevelopmentModule>()
 }
 
+/// `surface` as a development's, to read.
+fn surface_of(surface: &ControlSurfaceInstance) -> Option<&DevelopmentControlSurface> {
+    surface
+        .as_any()?
+        .downcast_ref::<DevelopmentControlSurface>()
+}
+
+/// `surface` as a development's, to change: only while no one else holds
+/// it.
+fn surface_mut(surface: &mut ControlSurfaceInstance) -> Option<&mut DevelopmentControlSurface> {
+    let surface = Arc::get_mut(surface)?.as_any_mut()?;
+    surface.downcast_mut::<DevelopmentControlSurface>()
+}
+
 impl DevelopmentModule {
     /// After a block it processed: a voice added by a count change that
     /// could not join resting has just rested, and owes what it missed.
@@ -271,10 +274,7 @@ impl DevelopmentModule {
         }
         let (graph, old) = (&mut self.graph, &mut previous.graph);
         for v in 0..kept {
-            let at = voice(v);
-            std::mem::swap(&mut graph.modules[at], &mut old.modules[at]);
-            std::mem::swap(&mut graph.out_bufs[at], &mut old.out_bufs[at]);
-            std::mem::swap(&mut graph.out_prev[at], &mut old.out_prev[at]);
+            graph.swap_module(voice(v), old, voice(v));
         }
         let old_divisi = old.modules[DIVISI].module().as_any();
         let new_divisi = graph.modules[DIVISI].module_mut().as_any_mut();

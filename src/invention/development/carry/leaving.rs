@@ -12,18 +12,18 @@
 //! reach it too (an event, a payload such as a sample to play, and
 //! automation, which lands in the voices' own slots, do not). It gets no
 //! new notes, so once it rests it is taken not to wake: from then on it
-//! costs one check a block, and the instance may rest again. (An instance input that would have woken it, one that silenced it
-//! mid-release and then let it sound, no longer reaches it: every bundled
-//! instrument's only such input is its pedal, which cannot sound a note
-//! that has ended.) It is freed with the instance, on a control thread.
+//! costs one check a block, and the instance may rest again. (An instance
+//! input that would have woken it, one that silenced it mid-release and
+//! then let it sound, no longer reaches it: every bundled instrument's only
+//! such input is its pedal, which cannot sound a note that has ended.) It
+//! is freed with the instance, on a control thread.
 //!
 //! A later change carries the voices still ringing on to the instance that
 //! takes over, and leaves those that rest in the old one, freed with it. No
 //! more than [`BUDGET`] voices leave at once: past it, the oldest leaving
 //! voice fades out as a mixer channel an edit removes does. A voice that
 //! never rests (see `rest`), or holds a development that never does, and
-//! any voice of a change that rebuilds fresh, fades at the change as
-//! before.
+//! any voice of a change that rebuilds fresh, fades at the change.
 //!
 //! The slots, the placeholders they hold and what they record are sized to
 //! the budget on the control thread as the change is prepared (it knows
