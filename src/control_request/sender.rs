@@ -2,7 +2,6 @@
 
 use super::backlog::{hold, Backlog, Held};
 use super::conditions::WatchSlots;
-use super::event::EventCounter;
 use super::queue::{bounded, QueueConsumer, QueueProducer};
 use super::request::{Request, RequestId, When};
 use super::sync::{debug_assert_control_thread, Arc, AtomicU64, Ordering};
@@ -22,7 +21,6 @@ pub(crate) fn request_channel(
     let backlog = Backlog::default();
     let shared = Arc::new(SenderShared {
         next_id: AtomicU64::new(1),
-        overflows: EventCounter::new(),
         transport,
         watches: Arc::new(WatchSlots::default()),
         reserved: Arc::new(ReservedQueued::holding(backlog.flag())),
@@ -58,7 +56,6 @@ struct SenderShared {
     /// The next request id. `Relaxed` is enough: the counter only has to
     /// hand out distinct values, which RMW atomicity guarantees.
     next_id: AtomicU64,
-    overflows: EventCounter,
     transport: Arc<Transport>,
     /// Requests timed by a condition in flight, released by the drain as
     /// each settles.
@@ -145,8 +142,7 @@ impl RequestSender {
     ///
     /// [`QueueFull`] with the request (id assigned) when the queue has no
     /// room and it cannot be held, or the queue is
-    /// [`closed`](Self::closed); the overflow is also counted
-    /// in `overflows`.
+    /// [`closed`](Self::closed).
     // The request comes back by value, as large as it is (a condition makes
     // it 176 bytes), so a full queue never allocates.
     #[allow(clippy::result_large_err)]
@@ -214,7 +210,6 @@ impl RequestSender {
         if watching {
             self.shared.watches.release();
         }
-        self.shared.overflows.record();
         Err(QueueFull(refused))
     }
 
@@ -338,11 +333,5 @@ impl RequestSender {
     /// The count of reserved requests queued, for the channel's drain.
     pub(crate) fn reserved_queued(&self) -> Arc<ReservedQueued> {
         Arc::clone(&self.shared.reserved)
-    }
-
-    /// Submissions refused for want of room, for telemetry.
-    #[cfg(test)]
-    pub(crate) fn overflows(&self) -> &EventCounter {
-        &self.shared.overflows
     }
 }
