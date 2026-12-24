@@ -8,10 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::control_request::{
-    local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
-    RtValue,
-};
+use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::modules::sample_loading::elastic::{ElasticReader, MIN_RATIO};
@@ -19,7 +16,6 @@ use crate::modules::sample_loading::{
     asset_from_config, elastic_mode_from_config, AssetLoader, SampleData,
 };
 use crate::payload::{Payload, Retired, Shared};
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::table::{ASSET, LOOP, PITCH_RATIO, PLAY, PLAYING, TIME_RATIO};
@@ -396,18 +392,6 @@ impl Module for SamplePlayer {
         }
         self.publish_playing();
         Ok(replaced.into())
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

@@ -14,8 +14,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::physical::{Losses, Stringing, Unison, MAX_STRINGS};
 use crate::dsp::{DcBlocker, LinearRamp};
@@ -23,7 +22,6 @@ use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleF
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
 use crate::modules::mixer::gain_ramp_frames;
-use crate::traits::ControlMeta;
 use crate::{FeedbackCut, Module, MAX_BLOCK};
 
 use self::controls::{HIGHEST_HZ, LOWEST_HZ, TABLE};
@@ -393,17 +391,5 @@ impl Module for StruckString {
     #[allow(private_interfaces)]
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
         self.apply_control(control, value)
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }

@@ -28,8 +28,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{DelayLine, LinearRamp};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -37,7 +36,6 @@ use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::modules::note_division;
-use crate::traits::ControlMeta;
 use crate::{FeedbackCut, Module, MAX_BLOCK};
 
 use self::controls::{
@@ -457,17 +455,5 @@ impl Module for Delay {
         };
         self.heads.retarget(self.time_samples());
         Ok(applied)
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
