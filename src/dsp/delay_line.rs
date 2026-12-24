@@ -110,7 +110,9 @@ impl DelayLine {
     ///
     /// `offset` is clamped to `[1, len - 2]`, the span every neighbour
     /// read stays inside.
-    #[inline]
+    // Up to three times a sample for each string: one copy, for the nearest
+    // offset it fixes.
+    #[inline(never)]
     pub fn read_fractional(&self, offset: f32) -> f32 {
         self.read_fractional_within(offset, 1, 0)
     }
@@ -124,14 +126,15 @@ impl DelayLine {
     /// `nearest` read the same samples, bit for bit, whatever `behind` is,
     /// so long as `behind < nearest`. `read_fractional` is `nearest` 1 and
     /// `behind` 0.
-    #[inline]
+    #[inline(always)]
     pub fn read_fractional_within(&self, offset: f32, nearest: usize, behind: usize) -> f32 {
         self.read_fractional_within_as::<false>(offset, nearest, behind)
     }
 
     /// [`DelayLine::read_fractional_within`] of a line that may be lazily
     /// emptied when `EMPTIED` (see [`DelayLine::read_as`]).
-    #[inline]
+    // Once or twice a sample in a delay, as part of the read that calls it.
+    #[inline(always)]
     pub fn read_fractional_within_as<const EMPTIED: bool>(
         &self,
         offset: f32,

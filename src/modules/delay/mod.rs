@@ -310,7 +310,8 @@ impl Delay {
     /// The line `offset + modulation` samples back, held to the shortest
     /// and longest times, with `behind` writes the line has yet to make
     /// (see [`frames`]).
-    #[inline]
+    // Once a sample, twice as its time moves.
+    #[inline(never)]
     fn read<const EMPTIED: bool>(&self, offset: f32, modulation: f32, behind: usize) -> f32 {
         let offset = (offset + modulation).clamp(self.shortest as f32, self.longest as f32);
         // Between samples a cubic can overshoot the samples either side of
