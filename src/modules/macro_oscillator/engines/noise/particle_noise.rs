@@ -78,9 +78,9 @@ impl ParticleNoiseEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::filters::testing::{params, peak, play};
     use super::*;
     use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
+    use crate::modules::macro_oscillator::engines::testing::{params, peak, play};
 
     fn render(rate: u32, p: EngineParameters, seconds: f32) -> (Vec<f32>, Vec<f32>) {
         let mut engine = ParticleNoiseEngine::new(rate);

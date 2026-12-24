@@ -93,8 +93,8 @@ impl FilteredNoiseEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::filters::testing::{params, peak, play};
     use super::*;
+    use crate::modules::macro_oscillator::engines::testing::{params, peak, play};
 
     fn loudness(rate: u32, timbre: f32) -> (f32, f32) {
         let mut noise = FilteredNoiseEngine::new(rate);

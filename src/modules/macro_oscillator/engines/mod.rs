@@ -16,6 +16,8 @@ mod six_op;
 mod speech;
 mod string;
 mod tables;
+#[cfg(test)]
+mod testing;
 mod virtual_analog;
 mod wave_shapes;
 mod waveshaping;
