@@ -2,21 +2,18 @@
 //! modules it leaves as they were, the way a reload keeps the top-level
 //! modules it leaves as they were.
 //!
-//! The same one decision as a count change, made on a control thread as the
-//! change is planned (see `crate::invention::reload::plan_reload`): the
-//! instance is rebuilt in place, of the same type, by a reload, and the
-//! change is not to the voice count alone. [`keep_over`] then pairs the
-//! inner modules of the instance just built with those of the running one
-//! by id, and keeps each with the same fingerprint (see [`print()`]) that
-//! holds the payload the document gives it (see [`payload_differs`]). The
-//! instance just built holds the running one's token and the pairs; as it
-//! installs, on the audio thread, it takes over only the instance holding
-//! that token (`Module::take_over`), swapping each kept module, its buffers
-//! and its feedback carry in for the one it built. An inner module the
-//! change did change is rebuilt as a top-level module is: one of the same
-//! type takes over the one it replaces as it can (`Module::take_over`: a
-//! mixer glides from the levels it was heard at), with its feedback carry
-//! and its inputs connected again, and any other starts fresh.
+//! Decided and installed as a count change is (see [`super`]), for a reload
+//! that rebuilds the instance in place, of the same type, and changes more
+//! than its voice count. [`keep_over`] pairs the inner modules of the
+//! instance just built with those of the running one by id, and keeps each
+//! with the same fingerprint (see [`print()`]) that holds the payload the
+//! document gives it (see [`payload_differs`]). Installing swaps each kept
+//! module, its buffers and its feedback carry in for the one built in its
+//! place. An inner module the change did change is rebuilt as a top-level
+//! module is: one of the same type takes over the one it replaces as it can
+//! (`Module::take_over`: a mixer glides from the levels it was heard at),
+//! with its feedback carry and its inputs connected again, and any other
+//! starts fresh.
 //!
 //! Values follow the document: a kept module is given the values the one
 //! built in its place holds, those of the new config, and its holds are

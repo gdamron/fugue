@@ -303,30 +303,20 @@ impl ControlSurface for DevelopmentControlSurface {
         value: ControlValue,
         options: &WriteOptions,
     ) -> Result<Queued, String> {
-        // A development may list the same key several times to fan a control
-        // out across internal modules (e.g. one `decay` reaching every voice
-        // of a bank); apply the write to every aliased target. Undeclared
-        // aliases are written here; declared ones take it as one request
-        // for the development. Every alias of a declared key is checked
-        // first, so a value one of them cannot hold changes none of them.
-        // A key reaching undeclared aliases alone is written through their
-        // setters, which check what they take.
-        //
-        // Ranked first: offline, a write that loses to a higher-ranked one
-        // at this sample loses before it records or writes anything. The
-        // writing lock keeps the ranking standing against every other
-        // front door until the write is delivered; only a request log's
-        // replay can still take the control in between, and a write it
-        // overtakes loses as it is applied. The declared part then goes
-        // first: its delivery can still fail (a full request queue, a
-        // module being installed) or lose so, and a write not applied must
-        // leave the undeclared aliases as they were. Once it applies the
-        // undeclared aliases, already checked, take the value. A payload's
-        // aliases record it before delivery, and `write_payload` undoes
-        // that.
+        // A key may fan out to several inner controls. One reaching
+        // undeclared aliases alone is written through their setters, which
+        // check what they take. Any other is one request for the
+        // development, checked against every alias first, so a value one of
+        // them cannot hold changes none of them.
         if let Some(declared) = self.declared(key) {
             self.validate_control(key, &value, &self.surfaces)?;
+            // Held until the write is delivered, so its ranking stands
+            // against every other front door. Only a request log's replay
+            // can still take the control in between, and a write it
+            // overtakes loses as it is applied.
             let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            // Offline, a write that loses to a higher-ranked one at this
+            // sample loses before it records or writes anything.
             if !declared.admits(key, options) {
                 return Ok(Queued {
                     lost: true,
@@ -338,6 +328,10 @@ impl ControlSurface for DevelopmentControlSurface {
             if declared.is_payload(key) {
                 return self.write_payload(declared, (key, value), options);
             }
+            // The declared part goes first: its delivery can still fail (a
+            // full request queue, a module being installed) or lose, and a
+            // write not applied must leave the undeclared aliases as they
+            // were.
             let queued = declared.submit(key, value.clone(), options)?;
             // The undeclared aliases (host state such as an agent's prompt)
             // take the value as the write is made, not as its declared
