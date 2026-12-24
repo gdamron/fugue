@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
 use crate::control_request::{
-    Automation, BeatTable, ControlCells, ControlIndex, DeclKind, Player, RtValue, TableEntry,
-    TableTarget, TableValue,
+    Automation, BeatTable, ControlCells, ControlIndex, Counted, DeclKind, Player, RtValue,
+    TableEntry, TableTarget, TableValue,
 };
 
 pub(crate) struct TestTable {
@@ -17,6 +17,10 @@ pub(crate) struct TestTable {
     /// The step the drain last told it, and whether it began there.
     pub(crate) step: AtomicI64,
     pub(crate) began: AtomicBool,
+    /// How far its module says it counted its clock's edges.
+    pub(crate) counted: Counted,
+    /// The module each entry names, when it names one.
+    pub(crate) modules: Vec<String>,
 }
 
 impl TestTable {
@@ -28,6 +32,8 @@ impl TestTable {
             played: AtomicBool::new(false),
             step: AtomicI64::new(-1),
             began: AtomicBool::new(false),
+            counted: Counted::default(),
+            modules: Vec::new(),
         }
     }
 }
@@ -56,6 +62,14 @@ impl BeatTable for TestTable {
     fn set_played(&self, player: Player) {
         self.played
             .store(player == Player::Clock, Ordering::Relaxed);
+    }
+
+    fn counted(&self) -> Counted {
+        self.counted
+    }
+
+    fn target_module(&self, index: usize) -> Option<&str> {
+        self.modules.get(index).map(String::as_str)
     }
 
     fn set_step(&self, step: i64, began: bool) {
