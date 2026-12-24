@@ -53,6 +53,9 @@ impl VariableShapeOscillator {
     /// Renders `out.len()` samples at `frequency` (cycles per sample).
     /// `waveshape` runs triangle (0), saw (0.5) to square (1). With
     /// `sync`, a master oscillator at `master_frequency` resets the phase.
+    /// Runs once a block; inlined, so a constant `sync` drops its tests
+    /// from the sample loop.
+    #[inline]
     pub fn render(
         &mut self,
         sync: bool,

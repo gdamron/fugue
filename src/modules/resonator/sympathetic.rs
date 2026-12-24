@@ -29,7 +29,9 @@ fn squash(x: f32) -> f32 {
 
 /// The notes (MIDI note numbers) of `count` strings for a voice playing
 /// `note`, with `structure` choosing the intervals. String 0 is the
-/// played note.
+/// played note. Runs once a block for each voice; never inlined, so the
+/// voices' render loop keeps its registers.
+#[inline(never)]
 pub(super) fn string_notes(note: f32, structure: f32, count: usize, notes: &mut [f32]) {
     let count = count.min(MAX_STRINGS).min(notes.len());
     // The ladder's lowest rung stands for the reference's fixed tonic.

@@ -127,8 +127,9 @@ impl Generator {
     }
 
     /// Output `j`'s slope, unshaped, then shaped and folded: from the ramp
-    /// of channel `source`, `phase_shift` cycles along.
-    #[inline]
+    /// of channel `source`, `phase_shift` cycles along. Runs one to four
+    /// times a sample; never inlined, so every caller shares one copy.
+    #[inline(never)]
     fn contour(
         &mut self,
         look: &Look,

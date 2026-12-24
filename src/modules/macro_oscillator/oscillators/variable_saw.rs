@@ -45,7 +45,9 @@ impl VariableSawOscillator {
     }
 
     /// Renders `out.len()` samples at `frequency` (cycles per sample).
-    /// `waveshape` runs from the notched saw (0) to a triangle (1).
+    /// `waveshape` runs from the notched saw (0) to a triangle (1). Runs
+    /// once a block; inlined, so it is compiled beside its one caller.
+    #[inline]
     pub fn render(&mut self, frequency: f64, pw: f32, waveshape: f32, out: &mut EngineBlock) {
         let size = out.len();
         let cycles = frequency.min(f64::from(MAX_FREQUENCY));
