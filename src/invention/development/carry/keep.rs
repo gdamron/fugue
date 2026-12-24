@@ -43,6 +43,7 @@ use super::{development, development_mut, next_token, surface_mut, surface_of, v
 use crate::control_request::{ControlIndex, DeclKind};
 use crate::factory::{GraphModule, ModuleBuildResult};
 use crate::invention::runtime::ControlSurfaceInstance;
+use crate::module_config::spelled_whole;
 use crate::{ControlSurface, Invention, Module};
 
 mod install;
@@ -98,8 +99,7 @@ pub(in crate::invention::development) fn mark_inner(
     let prints: Box<[u64]> = (surface.order.ids.iter().enumerate())
         .map(|(at, id)| print(factory, surface, module.graph.modules.get(at), id))
         .collect();
-    let definition = serde_json::to_string(&factory.definition).unwrap_or_default();
-    let plays = hash(&(definition, &prints));
+    let plays = hash(&(fingerprint(&factory.definition), &prints));
     let types = (surface.order.ids.iter())
         .map(|id| {
             let spec = factory
@@ -125,7 +125,8 @@ pub(in crate::invention::development) fn mark_inner(
 /// The fingerprint of inner module `id` in `factory`'s definition, built
 /// as `module` with a surface among `surface`'s: its type, its config in
 /// the definition, what feeds it inside the instance and, for a nested
-/// development, every definition it plays, as its own [`Shape`] says.
+/// development, every definition it plays, as its own [`Shape`] says. A
+/// config's whole numbers count alike however spelled.
 fn print(
     factory: &DevelopmentFactory,
     surface: &DevelopmentControlSurface,
@@ -161,13 +162,22 @@ fn print(
         },
         None => None,
     };
-    let config = serde_json::to_string(&spec.config).unwrap_or_default();
+    let config = spelled_whole(spec.config.clone()).to_string();
     hash(&(&spec.module_type, config, fed, inputs, plays))
 }
 
 /// The [`Shape`] of a nested development's `surface`, if it was marked.
 fn shape_of(surface: Option<&ControlSurfaceInstance>) -> Option<&Shape> {
     surface_of(surface?)?.shape.as_ref()
+}
+
+/// A fingerprint of `definition`, for telling whether two instances play
+/// the same one: of what it builds alone, however its whole numbers are
+/// spelled (`1.0` or `1`), as a reload calls two such definitions the same
+/// and builds later instances from the one last sent.
+pub(super) fn fingerprint(definition: &Invention) -> u64 {
+    let built = serde_json::to_value(definition.as_built()).unwrap_or_default();
+    hash(&spelled_whole(built).to_string())
 }
 
 fn hash(value: &impl Hash) -> u64 {

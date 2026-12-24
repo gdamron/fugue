@@ -161,8 +161,7 @@ pub(super) fn build(
     said.into_iter().for_each(load_warnings::warn);
     let mut built = built.map_err(|error| as_the_instance(&error.to_string()))?;
     let outputs = names(factory.definition.outputs.iter().map(|o| &o.name)).len();
-    let definition = fingerprint(&factory.definition);
-    super::carry::mark_voiced(&mut built, (voices.count, outputs), definition);
+    super::carry::mark_voiced(&mut built, (voices.count, outputs), &factory.definition);
     Ok(built)
 }
 
@@ -279,18 +278,4 @@ fn generated(id: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
     id == "div" || numbered("voice") || numbered("sum")
-}
-
-/// A fingerprint of `definition`, for telling whether two instances' voices
-/// play the same one: of what it builds alone, however its whole numbers are
-/// spelled (`1.0` or `1`), as a reload calls two such definitions the same
-/// and builds later instances from the one last sent.
-pub(super) fn fingerprint(definition: &crate::Invention) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_value(definition.as_built())
-        .map(|value| crate::module_config::spelled_whole(value).to_string())
-        .unwrap_or_default()
-        .hash(&mut hasher);
-    hasher.finish()
 }

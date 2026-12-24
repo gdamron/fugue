@@ -39,7 +39,7 @@ use crate::factory::{GraphModule, ModuleBuildResult};
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::modules::divisi::Divisi;
 use crate::modules::mixer::Mixer;
-use crate::{Module, MAX_BLOCK};
+use crate::{Invention, Module, MAX_BLOCK};
 
 mod keep;
 mod leaving;
@@ -125,14 +125,14 @@ fn next_token() -> u64 {
 }
 
 /// Marks `built`, the instance `voices::build` made playing `count`
-/// voices with `outputs` outputs, so a count change can take it over.
-/// Control thread. Leaves it unmarked, to be rebuilt fresh by every
-/// change, if its inner modules are not laid out as expected, its surface
-/// is shared or it holds no token.
+/// voices of `definition` with `outputs` outputs, so a count change can
+/// take it over. Control thread. Leaves it unmarked, to be rebuilt fresh by
+/// every change, if its inner modules are not laid out as expected, its
+/// surface is shared or it holds no token.
 pub(super) fn mark_voiced(
     built: &mut ModuleBuildResult,
     (count, outputs): (usize, usize),
-    definition: u64,
+    definition: &Invention,
 ) {
     let GraphModule::Module(module) = &mut built.module else {
         return;
@@ -146,6 +146,7 @@ pub(super) fn mark_voiced(
     if module.carry.token == 0 || !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
         return;
     }
+    let definition = keep::fingerprint(definition);
     surface.voiced = Some(VoicedSurface {
         count,
         outputs,
