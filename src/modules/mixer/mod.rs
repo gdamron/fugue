@@ -51,11 +51,9 @@ use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::controls::{
@@ -536,18 +534,6 @@ impl Module for Mixer {
             _ => return Err(Refusal::Unsupported),
         };
         Ok(RtValue::F32(held))
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

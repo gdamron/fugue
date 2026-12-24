@@ -120,16 +120,13 @@
 
 use std::sync::Arc;
 
-use crate::control_request::{
-    local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
-    RtValue,
-};
+use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::dsp::{declick_step, LinearRamp};
 use crate::module_config::ConfigKey;
 use crate::modules::mixer::gain_ramp_frames;
 use crate::music::Note;
 use crate::payload::{Payload, Retired, Shared};
-use crate::{ControlMeta, Module};
+use crate::Module;
 
 pub use self::controls::{LoopSpec, ZoneSpec};
 pub use self::factory::SampleInstrumentFactory;
@@ -477,18 +474,6 @@ impl Module for SampleInstrument {
             }
         }
         Ok(replaced.into())
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 
