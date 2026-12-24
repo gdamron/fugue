@@ -2,7 +2,7 @@
 //! a request the audio thread applies.
 
 use super::declare::integer_domain;
-use super::{apply_declared, ControlIndex, DeclKind, RtValue, Writer};
+use super::{apply_declared, ControlDecl, ControlIndex, DeclKind, RtValue, Writer};
 use crate::factory::ModuleBuildResult;
 use crate::module_config::tests::registry::{base_config, UNBUILDABLE};
 use crate::{ControlValue, Module};
@@ -84,14 +84,47 @@ fn an_undeclared_write_leaves_every_declared_control_as_it_was() {
     assert!(checked > 0, "no declared control was checked");
 }
 
-/// A control that declares a clamp holds its nearest limit when written past
-/// it, before its module has played and while it does, and reads back so.
+/// Values to write to a numeric control: at each end of its range, between
+/// them, and past both when it declares a clamp (without one, a control
+/// thread refuses those). A clamp can reach far past the range a control
+/// lists, so a number is written between the listed ends too. `None` for a
+/// control that holds no number.
+fn numbers_to_write(decl: &ControlDecl) -> Option<Vec<RtValue>> {
+    let clamps = decl.clamp.is_some();
+    match decl.kind {
+        DeclKind::Number { min, max } => {
+            let between =
+                |(min, max): (f32, f32)| [0.25, 0.63].map(|at| min * (1.0 - at) + max * at);
+            let listed = between((min, max));
+            let (min, max) = decl.clamp.unwrap_or((min, max));
+            let past = [min - 1.0, (max * 2.0 + 1.0).min(f32::MAX)];
+            let past = past.into_iter().filter(|_| clamps);
+            let inside = between((min, max)).into_iter().chain(listed);
+            let all = [min, max].into_iter().chain(inside).chain(past);
+            Some(all.map(RtValue::F32).collect())
+        }
+        DeclKind::Integer { min, max } => {
+            let (low, high) = integer_domain(min, max, decl.clamp);
+            let past = [min.saturating_sub(1), max.saturating_add(1)];
+            let past = past.map(|value| value.clamp(low, high));
+            let middle = min + (max - min) / 2;
+            let all = [min, max, middle].into_iter().chain(past);
+            Some(all.map(RtValue::I32).collect())
+        }
+        _ => None,
+    }
+}
+
+/// A numeric control holds what its declaration says it holds of each value
+/// written, before its module has played and while it does: a module states
+/// its ranges again where it applies a write, and the two agree. An event
+/// holds nothing, so none is checked.
 #[test]
-fn a_control_that_declares_a_clamp_holds_its_limits() {
+fn a_numeric_control_holds_what_it_declares() {
     let (mut checked, mut misses) = (0, Vec::new());
     // The longest line: a shorter one narrows the times a delay takes.
     let long_delay = ("delay", "max_time", serde_json::json!(60.0));
-    for (type_id, mut built) in built_modules(&[long_delay]) {
+    for (type_id, mut built) in built_modules(&[elastic_slicer(), long_delay]) {
         let module = built.module.module_mut();
         let Some((table, _)) = module.declared() else {
             continue;
@@ -100,32 +133,27 @@ fn a_control_that_declares_a_clamp_holds_its_limits() {
         for played in [false, true] {
             for index in (0..table.len() as u16).map(ControlIndex) {
                 let (decl, _) = table.decl(index).unwrap();
-                let Some((min, max)) = decl.clamp.filter(|_| decl.writer != Writer::Telemetry)
-                else {
-                    continue;
-                };
-                let past = match decl.kind {
-                    DeclKind::Integer { min, max } => {
-                        let (low, high) = integer_domain(min, max, decl.clamp);
-                        [
-                            (min.saturating_sub(1).max(low), min),
-                            (max.saturating_add(1).min(high), max),
-                        ]
-                        .map(|(past, limit)| (RtValue::I32(past), RtValue::I32(limit)))
-                    }
-                    _ => [(min - 1.0, min), ((max * 2.0 + 1.0).min(f32::MAX), max)]
-                        .map(|(past, limit)| (RtValue::F32(past), RtValue::F32(limit))),
-                };
-                if apply_declared(module, index, past[0].1).is_err() {
-                    // An index past the module's size (a mixer's channels).
+                if decl.writer == Writer::Telemetry || decl.event {
                     continue;
                 }
-                for (written, limit) in past {
+                let key = table.key(index).unwrap();
+                let Some(values) = numbers_to_write(decl) else {
+                    continue;
+                };
+                if type_id == "mixer" && apply_declared(module, index, values[0]).is_err() {
+                    // A channel this mixer does not have.
+                    continue;
+                }
+                for written in values {
                     let applied = apply_declared(module, index, written);
                     let held = module.declared().and_then(|(_, cells)| cells.load(index));
+                    let expected = match (type_id.as_str(), key.as_str(), decl.held(written)) {
+                        // Its two values are its limits.
+                        ("drum_map", "resolution", RtValue::I32(17..=24)) => RtValue::I32(16),
+                        (_, _, expected) => expected,
+                    };
                     checked += 1;
-                    if applied.is_err() || held != Some(limit) {
-                        let key = table.key(index).unwrap();
+                    if applied.is_err() || held != Some(expected) {
                         misses.push(format!(
                             "{type_id}.{key} (played: {played}): {written:?} gave {applied:?}, {held:?}"
                         ));
