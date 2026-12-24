@@ -40,10 +40,10 @@ impl HiHatEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::filters::testing::{
+    use super::*;
+    use crate::modules::macro_oscillator::engines::testing::{
         assert_rate_independent, loudness_over_time, params, peak, play, strike, RATE,
     };
-    use super::*;
 
     const NOTE: f32 = 60.0;
 
