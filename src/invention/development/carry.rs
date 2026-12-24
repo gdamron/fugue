@@ -228,6 +228,16 @@ fn development(module: &dyn Module) -> Option<&DevelopmentModule> {
     module.as_any()?.downcast_ref::<DevelopmentModule>()
 }
 
+/// `new` and `old`, each as the `T` it holds, for `new` to carry on from
+/// `old`.
+fn both<'a, T: 'static>(
+    new: &'a mut GraphModule,
+    old: &'a GraphModule,
+) -> Option<(&'a mut T, &'a T)> {
+    let new = new.module_mut().as_any_mut()?.downcast_mut()?;
+    Some((new, old.module().as_any()?.downcast_ref()?))
+}
+
 /// `surface` as a development's, to read.
 fn surface_of(surface: &ControlSurfaceInstance) -> Option<&DevelopmentControlSurface> {
     surface
@@ -267,32 +277,18 @@ impl DevelopmentModule {
         }
         let (count, outputs, old_count) = (mine.count, mine.outputs, theirs.count);
         let kept = count.min(old_count);
-        // A resting instance's voices have not moved on through its rest:
-        // they catch up first, as for a write to it.
-        if previous.rest.resting {
-            previous.catch_up(MAX_BLOCK);
-        }
+        previous.catch_up_to_leave();
         let (graph, old) = (&mut self.graph, &mut previous.graph);
         for v in 0..kept {
             graph.swap_module(voice(v), old, voice(v));
         }
-        let old_divisi = old.modules[DIVISI].module().as_any();
-        let new_divisi = graph.modules[DIVISI].module_mut().as_any_mut();
-        let old_divisi = old_divisi.and_then(|any| any.downcast_ref::<Divisi>());
-        if let (Some(new), Some(old)) = (
-            new_divisi.and_then(|a| a.downcast_mut::<Divisi>()),
-            old_divisi,
-        ) {
+        if let Some((new, old)) = both::<Divisi>(&mut graph.modules[DIVISI], &old.modules[DIVISI]) {
             new.carry_voices_from(old);
         }
         for o in 0..outputs {
             let at = sum(count, o);
-            let old_sum = old.modules[sum(old_count, o)].module().as_any();
-            let old_sum = old_sum.and_then(|any| any.downcast_ref::<Mixer>());
-            let new_sum = graph.modules[at].module_mut().as_any_mut();
-            if let (Some(new), Some(old)) =
-                (new_sum.and_then(|a| a.downcast_mut::<Mixer>()), old_sum)
-            {
+            let old_sum = &old.modules[sum(old_count, o)];
+            if let Some((new, old)) = both::<Mixer>(&mut graph.modules[at], old_sum) {
                 new.carry_voices_from(old);
             }
             // The channels whose voices moved across play on rather than
@@ -308,18 +304,32 @@ impl DevelopmentModule {
             }
         }
         self.take_leaving(previous, count, old_count);
-        let age = previous.graph.current_sample;
-        self.graph.current_sample = age;
+        self.go_on_from(previous);
+        self.seed_values(previous, kept);
+        self.join_resting(kept, self.graph.current_sample);
+        true
+    }
+
+    /// Before its modules are handed over: those of a resting instance have
+    /// not moved on through its rest, so they catch up first, as for a
+    /// write to it. Audio thread.
+    fn catch_up_to_leave(&mut self) {
+        if self.rest.resting {
+            self.catch_up(MAX_BLOCK);
+        }
+    }
+
+    /// Goes on from where `previous` stopped: at its frame, from the
+    /// outputs it last gave. A value written to an input that stays
+    /// unpatched holds across, a held gate included (the install keeps it,
+    /// as for a survivor). Audio thread.
+    fn go_on_from(&mut self, previous: &DevelopmentModule) {
+        self.graph.current_sample = previous.graph.current_sample;
         self.output_buffers
             .copy_from_slice(&previous.output_buffers);
-        // A value written to an input that stays unpatched holds across, a
-        // held gate included (the install keeps it, as for a survivor).
         if self.input_buffers.len() == previous.input_buffers.len() {
             self.input_buffers.copy_from_slice(&previous.input_buffers);
         }
-        self.seed_values(previous, kept);
-        self.join_resting(kept, age);
-        true
     }
 
     /// Gives this instance `previous`'s values: copied into its cells, and
