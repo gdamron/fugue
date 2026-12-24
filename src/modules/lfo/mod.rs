@@ -33,8 +33,8 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
-    ControlTable, Refusal, RtValue,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    Refusal, RtValue,
 };
 use crate::dsp::{LinearRamp, Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -155,28 +155,6 @@ impl Lfo {
         // Built, the LFO starts at its offset rather than gliding there.
         lfo.offset.settle();
         lfo
-    }
-
-    /// Sets the waveform type (legacy API).
-    pub fn with_waveform(mut self, waveform: OscillatorType) -> Self {
-        self.set_waveform(waveform);
-        self
-    }
-
-    /// Sets the rate in Hz (legacy API).
-    pub fn with_rate(mut self, rate: f32) -> Self {
-        self.set_rate(rate);
-        self
-    }
-
-    /// Sets the waveform type (legacy API).
-    pub fn set_waveform(&mut self, waveform: OscillatorType) {
-        let _ = apply_declared(self, WAVEFORM, RtValue::U32(waveform.position()));
-    }
-
-    /// Sets the rate in Hz (legacy API).
-    pub fn set_rate(&mut self, rate: f32) {
-        let _ = apply_declared(self, RATE, RtValue::F32(rate));
     }
 
     /// Resets the phase to zero.

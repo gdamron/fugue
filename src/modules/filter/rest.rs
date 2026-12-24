@@ -177,7 +177,8 @@ mod tests {
                 })
             }
         }
-        let mut filter = Filter::new(48_000).with_cutoff_mod_depth(19_980.0);
+        let mut filter = Filter::new(48_000);
+        crate::Module::set_control(&mut filter, "cutoff_mod_depth", 19_980.0).unwrap();
         crate::Module::set_input_connected(&mut filter, CUTOFF, true);
         let (lowest, highest, _) = filter.extremes(&Held).unwrap();
         assert_eq!((lowest, highest), (20.0, 20.0));

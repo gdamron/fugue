@@ -31,11 +31,6 @@ impl FilterType {
         FilterType::Notch,
     ];
 
-    /// Its position among the `filter_type` options.
-    pub(super) fn position(self) -> u32 {
-        Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as u32
-    }
-
     /// The type at `position` among the `filter_type` options.
     pub(super) fn from_position(position: u32) -> Option<Self> {
         Self::ALL.get(position as usize).copied()

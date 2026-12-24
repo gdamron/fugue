@@ -45,8 +45,8 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
-    ControlTable, Refusal, RtValue,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    Refusal, RtValue,
 };
 use crate::traits::ControlMeta;
 use crate::Module;
@@ -176,45 +176,6 @@ impl Filter {
         };
         apply_held(&mut filter, &[]);
         filter
-    }
-
-    /// Sets the filter type (legacy API).
-    pub fn with_filter_type(mut self, filter_type: FilterType) -> Self {
-        self.set_filter_type(filter_type);
-        self
-    }
-
-    /// Sets the cutoff frequency in Hz (legacy API).
-    pub fn with_cutoff(mut self, cutoff: f32) -> Self {
-        self.set_cutoff(cutoff);
-        self
-    }
-
-    /// Sets the resonance (legacy API).
-    pub fn with_resonance(mut self, resonance: f32) -> Self {
-        self.set_resonance(resonance);
-        self
-    }
-
-    /// Sets the CV modulation amount in Hz (legacy API).
-    pub fn with_cutoff_mod_depth(mut self, amount: f32) -> Self {
-        let _ = apply_declared(&mut self, CUTOFF_MOD_DEPTH, RtValue::F32(amount));
-        self
-    }
-
-    /// Sets the filter type (legacy API).
-    pub fn set_filter_type(&mut self, filter_type: FilterType) {
-        let _ = apply_declared(self, FILTER_TYPE, RtValue::U32(filter_type.position()));
-    }
-
-    /// Sets the cutoff frequency in Hz (legacy API).
-    pub fn set_cutoff(&mut self, cutoff: f32) {
-        let _ = apply_declared(self, CUTOFF, RtValue::F32(cutoff));
-    }
-
-    /// Sets the resonance (legacy API).
-    pub fn set_resonance(&mut self, resonance: f32) {
-        let _ = apply_declared(self, RESONANCE, RtValue::F32(resonance));
     }
 
     /// The effective cutoff for frame `i`: the control or input, plus the
