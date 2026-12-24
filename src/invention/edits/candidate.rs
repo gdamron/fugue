@@ -1,6 +1,6 @@
 //! Applying one edit at a time to the candidate document.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::refusals::{
     already_connected, duplicate_module, invalid_value, no_input_port, no_output_port,
@@ -147,13 +147,9 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
     /// Names each module as `names` says, in the document only. Like a
     /// move, it touches no running module.
     fn name_modules(&mut self, names: &BTreeMap<String, Option<String>>) -> Applied {
-        if let Some(id) = names.keys().find(|id| !self.exists(id)) {
-            return Err(unknown_module(id));
-        }
-        for (id, name) in names {
-            authored_document::name_module(&mut self.document, id, name.clone());
-            self.presentation.names.push((id.clone(), name.clone()));
-        }
+        name_modules(&mut self.document, names)?;
+        let named = names.iter().map(|(id, name)| (id.clone(), name.clone()));
+        self.presentation.names.extend(named);
         Ok(())
     }
 
@@ -161,13 +157,9 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
     /// The ids are not named modules: a move touches no running module, so
     /// the commit's guard keeps refusing any graph change they would make.
     fn move_modules(&mut self, positions: &BTreeMap<String, Option<Position>>) -> Applied {
-        if let Some(id) = positions.keys().find(|id| !self.exists(id)) {
-            return Err(unknown_module(id));
-        }
-        for (id, position) in positions {
-            authored_document::place_module(&mut self.document, id, *position);
-            self.presentation.layout.push((id.clone(), *position));
-        }
+        move_modules(&mut self.document, positions)?;
+        let placed = positions.iter().map(|(id, at)| (id.clone(), *at));
+        self.presentation.layout.extend(placed);
         Ok(())
     }
 
@@ -445,6 +437,43 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             facts.controls = controls.clone();
         }
         Ok(facts)
+    }
+}
+
+/// Names each module of `document` as `names` says, or refuses the first it
+/// lacks with nothing named.
+pub(super) fn name_modules(
+    document: &mut Invention,
+    names: &BTreeMap<String, Option<String>>,
+) -> Applied {
+    refuse_unknown(document, names.keys())?;
+    for (id, name) in names {
+        authored_document::name_module(document, id, name.clone());
+    }
+    Ok(())
+}
+
+/// Places each module of `document` where `positions` says, or refuses the
+/// first it lacks with nothing placed.
+pub(super) fn move_modules(
+    document: &mut Invention,
+    positions: &BTreeMap<String, Option<Position>>,
+) -> Applied {
+    refuse_unknown(document, positions.keys())?;
+    for (id, position) in positions {
+        authored_document::place_module(document, id, *position);
+    }
+    Ok(())
+}
+
+/// Refuses the first of `ids` that names no module of `document`.
+fn refuse_unknown<'a>(document: &Invention, mut ids: impl Iterator<Item = &'a String>) -> Applied {
+    let known: HashSet<&str> = (document.modules.iter())
+        .map(|spec| spec.id.as_str())
+        .collect();
+    match ids.find(|id| !known.contains(id.as_str())) {
+        Some(id) => Err(unknown_module(id)),
+        None => Ok(()),
     }
 }
 
