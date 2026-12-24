@@ -115,6 +115,7 @@ pub struct Stretcher {
 }
 
 impl Stretcher {
+    /// A stretcher at `sample_rate`, playing nothing yet.
     pub fn new(sample_rate: u32) -> Self {
         let rate = sample_rate.max(1) as f32;
         let shortest = SHORTEST_WINDOW * rate;
@@ -250,6 +251,12 @@ impl Stretcher {
             & !1
     }
 
+    /// How many points a match compares for windows a `hop` apart: a quarter
+    /// hop of them.
+    fn points(&self, hop: usize) -> usize {
+        (hop / 2 / COMPARE_STRIDE).clamp(1, self.from.len())
+    }
+
     /// Starts the next window where the search found the best match.
     fn switch(&mut self, buffer: &Recording, recording: bool) {
         let hop = self.window(buffer, self.shape.size) / 2;
@@ -276,7 +283,7 @@ impl Stretcher {
         if recording {
             // What the search will compare against this window, a hop on,
             // must already be recorded.
-            let points = (hop / 2 / COMPARE_STRIDE).clamp(1, self.from.len()) as f64;
+            let points = self.points(hop) as f64;
             let compared = hop as f64 * ratio + points * COMPARE_STRIDE as f64 * ratio;
             nearest = nearest.max(MARGIN + compared + 2.0);
         }
@@ -328,7 +335,7 @@ impl Stretcher {
         let ratio = f64::from(self.shape.ratio.max(0.0));
         let hop = self.hop;
         let span = (hop / 2) as i32;
-        let points = (hop / 2 / COMPARE_STRIDE).clamp(1, self.from.len());
+        let points = self.points(hop);
         let stride = COMPARE_STRIDE as f64 * ratio;
         let from = start + hop as f64 * ratio;
         for (k, sample) in self.from[..points].iter_mut().enumerate() {
@@ -366,7 +373,7 @@ impl Stretcher {
     fn delay(&self, length: f64, hop: usize, reach: f64, ratio: f64, position: f32) -> f64 {
         let (nearest, farthest) = self.bounds(length, reach, ratio);
         let span = (hop / 2) as f64;
-        let compared = (hop / 2 / COMPARE_STRIDE).max(1) as f64 * COMPARE_STRIDE as f64 * ratio;
+        let compared = self.points(hop) as f64 * COMPARE_STRIDE as f64 * ratio;
         let nearest = nearest + hop as f64 + span + compared;
         let farthest = farthest - span;
         nearest + f64::from(position.clamp(0.0, 1.0)) * (farthest - nearest).max(0.0)
