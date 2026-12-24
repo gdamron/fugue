@@ -28,7 +28,7 @@ use crate::invention::reload::timed::{Unchained, TIMED_DEFINITIONS};
 use crate::invention::runtime::control_timing::ttl_samples;
 use crate::invention::runtime::timed::edit_time;
 use crate::invention::state::RuntimeState;
-use crate::invention::{audio_assets, Invention};
+use crate::invention::Invention;
 use crate::rpc::{EditWhen, RequestStatus};
 use crate::{ModuleRegistry, ReloadChange, ReloadError};
 
@@ -214,10 +214,7 @@ impl Landing {
             if replaced(&module_id, &key) {
                 continue;
             }
-            let (from, to) = (origin.as_deref(), state.source_path());
-            let asset = state.names_audio(&module_id, &key);
-            let value = audio_assets::rebase_asset_write(from, to, asset, &value);
-            state.record_authored_control(&module_id, &key, &value);
+            state.record_rebased(origin.as_deref(), (&module_id, &key), &value);
         }
     }
 }

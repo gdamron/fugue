@@ -29,9 +29,9 @@ use super::timed_chain::{lists, touches};
 use super::timed_status::{CancelCause, Touched};
 use super::{Authoring, DocumentStep, LiveGraph, Mirrors, PendingLog, PreparedChange, Publisher};
 use crate::control_request::RequestId;
+use crate::invention::authored_document;
 use crate::invention::reload::scalar_control_value;
 use crate::invention::state::RuntimeState;
-use crate::invention::{audio_assets, authored_document};
 use crate::module_config::{names, replaced_by};
 use crate::ControlValue;
 
@@ -343,10 +343,7 @@ impl Since {
             .collect();
         let overtaken = overtaken(&state, &made, writes);
         for (module_id, key, value) in earlier {
-            let (from, to) = (self.origin.as_deref(), state.source_path());
-            let asset = state.names_audio(&module_id, &key);
-            let value = audio_assets::rebase_asset_write(from, to, asset, &value);
-            state.record_authored_control(&module_id, &key, &value);
+            state.record_rebased(self.origin.as_deref(), (&module_id, &key), &value);
         }
         // Then those of the commit's own they would hide, made after.
         for (module_id, key, value) in &overtaken {
@@ -413,7 +410,7 @@ fn held(state: &RuntimeState, (module_id, key): &(String, String)) -> Option<ser
 /// Records an authored write that applied, under the publisher, in the
 /// retained document and the module's stored config. A relative asset path
 /// is recorded relative to the retained document's directory (see
-/// `audio_assets::rebase_asset_write`).
+/// `RuntimeState::rebased`).
 ///
 /// It is recorded in the document of a timed edit waiting too, which would
 /// otherwise lose it as it is adopted, unless what plays loses it then:
@@ -436,9 +433,7 @@ fn record(
         return;
     }
     let origin = authoring.origin.as_deref();
-    let asset = state.names_audio(module_id, key);
-    let value =
-        audio_assets::rebase_asset_write(origin, state.source_path(), asset, &authoring.value);
+    let value = state.rebased(origin, (module_id, key), &authoring.value);
     let mut record = |key: &str, value: &ControlValue| {
         let chained = !authoring.timed && publisher.timed_chains(module_id, key);
         if publisher.timed_replaces(module_id, key).is_none() && !chained {

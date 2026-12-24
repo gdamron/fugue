@@ -12,7 +12,6 @@ use indexmap::IndexMap;
 use super::publisher::Adopted;
 use super::{authored, DocumentStep, LiveGraph, Mirrors, PendingLog, Publisher};
 use crate::control_request::{Outcome, Refusal};
-use crate::invention::audio_assets;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::state::RuntimeState;
@@ -48,13 +47,7 @@ pub(super) fn adopt_into(
         // kept, after its document was prepared; a relative asset path
         // named from the document that was playing.
         for (module_id, key, value) in &folded {
-            let value = audio_assets::rebase_asset_write(
-                origin.as_deref(),
-                state.source_path(),
-                state.names_audio(module_id, key),
-                value,
-            );
-            state.record_authored_control(module_id, key, &value);
+            state.record_rebased(origin.as_deref(), (module_id, key), value);
         }
         // The edit's own writes are recorded as each applies, after
         // these: one a write here outranked on its sample never applies.
