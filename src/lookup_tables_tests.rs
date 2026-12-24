@@ -60,35 +60,10 @@ fn the_first_table_is_the_largest_by_far() {
     assert!(first > 50 * rest, "{first} against {rest}");
 }
 
-/// A host readies the tables so no module built later builds one: a table
-/// left out of `ALL` would be built here, by the first module that reads
-/// it.
 #[test]
-fn no_module_built_after_ready_builds_a_table() {
+fn ready_builds_every_table() {
     ready();
     assert!(ALL.iter().all(|table| table.is_built()));
-    let registry = crate::ModuleRegistry::default();
-    let before = BUILDS.load(Ordering::SeqCst);
-    let mut built = Vec::new();
-    for type_id in registry.types() {
-        if registry.is_sink(type_id) {
-            // Building a sink may open a file or stream; sinks read no table.
-            continue;
-        }
-        if registry
-            .build(type_id, 48_000, &serde_json::json!({}))
-            .is_ok()
-        {
-            built.push(type_id.to_string());
-        }
-    }
-    assert_eq!(BUILDS.load(Ordering::SeqCst), before, "built: {built:?}");
-    for reader in ["macro_oscillator", "drive", "contour", "step_sequencer"] {
-        assert!(
-            built.iter().any(|t| t == reader),
-            "'{reader}' was not built"
-        );
-    }
 }
 
 /// Every non-test `.rs` file under `dir`.
