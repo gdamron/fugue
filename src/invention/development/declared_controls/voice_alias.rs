@@ -22,24 +22,22 @@ impl DevelopmentControls {
         if self.table.decl(control).is_none_or(|(decl, _)| decl.event) {
             return;
         }
-        let index = usize::from(control.0);
-        let Some(aliases) = self.aliases.get(index) else {
+        let Some(exposed) = self.exposed.get(usize::from(control.0)) else {
             return;
         };
         let first = voices.start;
-        let on = |v: usize| aliases.iter().filter(move |alias| alias.module == v);
+        let on = |v: usize| {
+            exposed
+                .aliases
+                .iter()
+                .filter(move |alias| alias.module == v)
+        };
         if voices.clone().any(|v| on(v).count() != on(first).count()) || on(first).count() == 0 {
             return;
         }
-        let value = match (self.ranges.get(index).copied().flatten(), value) {
-            (Some((min, max)), RtValue::F32(number)) => RtValue::F32(number.max(min).min(max)),
-            _ => value,
-        };
+        let value = held(value, exposed.range);
         for alias in on(first) {
-            let kind = alias.kind;
-            let converted = kind
-                .and_then(|kind| convert(alias.handed(value), kind, alias.clamp, &alias.choices));
-            if let Some(value) = converted {
+            if let Some(value) = alias.converted(value) {
                 f(alias.index, value);
             }
         }

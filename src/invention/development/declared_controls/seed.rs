@@ -19,7 +19,7 @@ impl DevelopmentControls {
         first: usize,
     ) {
         self.cells.holds.copy_from(&previous.cells.holds);
-        for index in 0..self.aliases.len().min(previous.aliases.len()) {
+        for (index, exposed) in (self.exposed.iter().take(previous.exposed.len())).enumerate() {
             let control = ControlIndex(index as u16);
             if !holds_state(&self.table, control) {
                 continue;
@@ -28,19 +28,12 @@ impl DevelopmentControls {
                 continue;
             };
             self.cells.publish(control, value);
-            let value = match (self.ranges[index], value) {
-                (Some((min, max)), RtValue::F32(number)) => RtValue::F32(number.max(min).min(max)),
-                _ => value,
-            };
-            for alias in self.aliases[index].iter().filter(|a| a.module >= first) {
+            let value = held(value, exposed.range);
+            for alias in exposed.aliases.iter().filter(|a| a.module >= first) {
                 let Some(module) = modules.get_mut(alias.module) else {
                     continue;
                 };
-                let kind = alias.kind;
-                let converted = kind.and_then(|kind| {
-                    convert(alias.handed(value), kind, alias.clamp, &alias.choices)
-                });
-                if let Some(value) = converted {
+                if let Some(value) = alias.converted(value) {
                     let _ = apply_declared(module.module_mut(), alias.index, value);
                 }
             }

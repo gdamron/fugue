@@ -52,7 +52,7 @@ impl Started<'_> {
 
     /// The value mapped control `key` started at, where its mapped entries
     /// were started there.
-    fn exposed(&self, key: &str) -> Option<f32> {
+    pub(super) fn exposed(&self, key: &str) -> Option<f32> {
         let mut exposed = self.exposed.iter();
         exposed
             .find(|(name, _)| name == key)
