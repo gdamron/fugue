@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::{doc, number, set, silent_wav, start_doc, text, BASE};
+use super::{doc, number, set, silent_wav, start_pumped, text, BASE};
 use crate::invention::manual_backend::Pump;
 use crate::invention::runtime::RunningInvention;
 use crate::rpc::{EditWhen, RpcErrorCode};
@@ -20,7 +20,7 @@ fn with_a_sample_gone(dir: &tempfile::TempDir) -> (RunningInvention, Pump) {
         name: None,
         config: json!({ "asset": silent_wav(dir, "old.wav") }),
     });
-    let (running, pump) = start_doc(document);
+    let (running, pump) = start_pumped(document);
     running.state.lock().unwrap().document_write_control(
         "smp",
         "asset",
@@ -39,7 +39,7 @@ fn a_write_naming_a_sample_that_does_not_load_is_refused() {
         name: None,
         config: json!({ "asset": silent_wav(&dir, "kick.wav") }),
     });
-    let (mut running, _pump) = start_doc(document);
+    let (mut running, _pump) = start_pumped(document);
     let error = running
         .apply_edits(&[set("smp", "asset", text("/no/such/sample.wav"))])
         .expect_err("only a build loads the sample");

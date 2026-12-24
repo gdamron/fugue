@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
-use crate::invention::builder::InventionBuilder;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
+use crate::invention::manual_backend::{start_pumped, start_pumped_with, Pump, SAMPLE_RATE};
 use crate::invention::runtime::RunningInvention;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
 use crate::rpc::{StructuralEdit, WrittenControl};
@@ -59,19 +58,11 @@ fn base_with(module: &str) -> String {
 }
 
 fn start_with(registry: ModuleRegistry, json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
-        .build(doc(json))
-        .unwrap();
-    start_manual(runtime)
+    start_pumped_with(registry, doc(json))
 }
 
 fn start(json: &str) -> (RunningInvention, Pump) {
-    start_with(ModuleRegistry::default(), json)
-}
-
-fn start_doc(document: Invention) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
-    start_manual(runtime)
+    start_pumped(doc(json))
 }
 
 fn add(id: &str, module_type: &str, config: serde_json::Value) -> StructuralEdit {

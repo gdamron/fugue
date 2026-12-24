@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::control_request::Timeline;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestState, RequestStatus};
 use crate::LoggedBeat;
@@ -32,9 +32,7 @@ const DOCUMENT: &str = r#"{
 }"#;
 
 fn start() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
 /// The sample the clock reaches beat `beat` on.

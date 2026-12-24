@@ -1,7 +1,7 @@
 //! The master spectrum tap, end to end through a running invention.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::rpc::{SpectrogramEncoding, SpectrogramMagnitudes};
 use crate::spectrum::{SpectrumAnalyzer, SpectrumConfig};
 
@@ -19,8 +19,7 @@ fn running_sine() -> (RunningInvention, Pump) {
         }"#,
     )
     .unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(invention)
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! A running invention's notes and playhead: a step sequencer on a clock,
 //! rendered block by block in place of the audio thread.
 
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::rpc::EditWhen;
-use crate::{Invention, InventionBuilder, NoteChange, RunningInvention};
+use crate::{Invention, NoteChange, RunningInvention};
 
 /// 120 BPM at the manual backend's 48 kHz: a beat is 375 blocks of 64.
 const BEAT_BLOCKS: usize = 375;
@@ -24,9 +24,7 @@ const DOCUMENT: &str = r#"{
 }"#;
 
 fn start() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
 /// Renders `beats` beats, a block at a time.

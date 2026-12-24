@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::control_request::Timeline;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, start_pumped_with, Pump};
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestState, RpcErrorCode, StructuralEdit};
 use crate::test_support::host_dial::HostDialFactory;
@@ -30,9 +30,7 @@ const PAST_TWO_BARS: usize = 2 * 24_000 / 64 + 4;
 const INTO_THE_BAR: usize = 100;
 
 fn start() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
 /// The sample the clock reaches beat 4 on: the second bar's downbeat.
@@ -162,11 +160,8 @@ fn what_cannot_land_whole_is_refused_with_nothing_queued() {
         r#"{ "id": "dac""#,
         r#"{ "id": "ld", "type": "host_dial" }, { "id": "dac""#,
     );
-    let invention = Invention::from_json(&document).unwrap();
-    let (runtime, _) = InventionBuilder::with_registry(48_000, registry)
-        .build(invention)
-        .unwrap();
-    let (mut running, audio) = start_manual(runtime);
+    let (mut running, audio) =
+        start_pumped_with(registry, Invention::from_json(&document).unwrap());
     // An undeclared control of a module it keeps, which cannot be timed.
     let host = vec![
         add("lfo", "lfo", serde_json::json!({})),
@@ -262,11 +257,7 @@ fn removal_rebuilds_on_the_downbeat(
     from: &str,
     (id, key): (&str, &str),
 ) {
-    let invention = Invention::from_json(from).unwrap();
-    let (runtime, _) = InventionBuilder::with_registry(48_000, registry)
-        .build(invention)
-        .unwrap();
-    let (mut running, audio) = start_manual(runtime);
+    let (mut running, audio) = start_pumped_with(registry, Invention::from_json(from).unwrap());
     audio.render(INTO_THE_BAR);
     let mut removed = Invention::from_json(from).unwrap();
     let spec = removed.modules.iter_mut().find(|spec| spec.id == id);

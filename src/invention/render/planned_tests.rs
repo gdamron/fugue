@@ -2,13 +2,11 @@
 //! document as the daemon's batch does, and the render edits a document it
 //! is handed as the daemon edits its own.
 
-use super::test_support::{edits, loaded};
+use super::test_support::{daemon_of, edits, loaded};
 use super::RenderEngine;
-use crate::invention::builder::InventionBuilder;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
-use crate::invention::runtime::RunningInvention;
+use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::rpc::{EditFailureReason, EditOp, StructuralEdit};
-use crate::{Invention, ModuleRegistry};
+use crate::Invention;
 
 /// Two voices into a mixer to the dac, one of them unwired, and a clock.
 const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
@@ -81,14 +79,6 @@ const REFUSED: &[(&str, Blamed)] = &[
     ),
 ];
 
-fn daemon() -> (RunningInvention, Pump) {
-    let document = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, ModuleRegistry::default())
-        .build(document)
-        .unwrap();
-    start_manual(runtime)
-}
-
 fn json(document: Option<Invention>) -> serde_json::Value {
     serde_json::to_value(document.expect("a retained document")).unwrap()
 }
@@ -96,7 +86,7 @@ fn json(document: Option<Invention>) -> serde_json::Value {
 #[test]
 fn a_planned_batch_reports_and_keeps_its_document_as_the_daemon_does() {
     for batch in BATCHES {
-        let (mut running, _pump) = daemon();
+        let (mut running, _pump) = daemon_of(DOCUMENT);
         let engine = loaded(DOCUMENT);
         let expected = running
             .apply_edits(&edits(batch))
@@ -110,7 +100,7 @@ fn a_planned_batch_reports_and_keeps_its_document_as_the_daemon_does() {
 #[test]
 fn a_planned_batch_is_refused_as_the_daemon_refuses_it_with_nothing_changed() {
     for (batch, blamed) in REFUSED {
-        let (mut running, _pump) = daemon();
+        let (mut running, _pump) = daemon_of(DOCUMENT);
         let engine = loaded(DOCUMENT);
         let expected = running.apply_edits(&edits(batch)).unwrap_err();
         let error = engine.apply_edits_planned(&edits(batch)).unwrap_err();
@@ -133,7 +123,7 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
     let engine = loaded(DOCUMENT);
     let before = Invention::from_json(DOCUMENT).unwrap();
     for batch in BATCHES {
-        let (mut running, _pump) = daemon();
+        let (mut running, _pump) = daemon_of(DOCUMENT);
         running.apply_edits(&edits(batch)).unwrap();
         let edited = engine.edited_document(&before, &edits(batch)).unwrap();
         assert_eq!(json(Some(edited)), json(running.document()), "{batch}");
@@ -141,7 +131,7 @@ fn a_handed_document_is_edited_as_the_daemon_edits_its_own() {
     // Nothing changed in the render.
     assert_eq!(json(engine.document()), json(loaded(DOCUMENT).document()));
     for (batch, _) in REFUSED {
-        let (mut running, _pump) = daemon();
+        let (mut running, _pump) = daemon_of(DOCUMENT);
         let expected = running.apply_edits(&edits(batch)).unwrap_err();
         let error = engine.edited_document(&before, &edits(batch)).unwrap_err();
         assert_eq!(error, expected, "{batch}");

@@ -2,11 +2,11 @@
 
 use super::RenderEngine;
 use crate::control_request::Timeline;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
+use crate::invention::manual_backend::{start_pumped, Pump, SAMPLE_RATE};
 use crate::modules::dac::device_sample;
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestStatus, StructuralEdit};
-use crate::{Invention, InventionBuilder, RunningInvention};
+use crate::{Invention, RunningInvention};
 
 /// The device's callback size, which is also the graph's block size.
 pub(super) const BLOCK: usize = 64;
@@ -37,9 +37,7 @@ pub(super) fn render(engine: &mut RenderEngine, blocks: usize) -> Vec<f32> {
 
 /// The live engine playing `document` on a backend driven by hand.
 pub(super) fn daemon_of(document: &str) -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(document).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(document).unwrap())
 }
 
 /// `blocks` blocks of the live engine's mix, interleaved, before the device

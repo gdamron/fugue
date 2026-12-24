@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::control_request::Timeline;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
 
@@ -48,9 +48,7 @@ fn swaps() -> [(&'static str, serde_json::Value); 3] {
 }
 
 fn start() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
 fn swap_edit(module_type: &str, config: &serde_json::Value) -> StructuralEdit {
@@ -186,9 +184,7 @@ fn a_timed_batch_cannot_swap_to_or_from_a_code_or_agent_module() {
         r#"{ "id": "script", "type": "code", "config": { "script": "function init() {}" } },
         { "id": "dac""#,
     );
-    let invention = Invention::from_json(&scripted).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (mut running, _audio) = start_manual(runtime);
+    let (mut running, _audio) = start_pumped(Invention::from_json(&scripted).unwrap());
     let edits = [StructuralEdit::SwapModule {
         id: "script".into(),
         module_type: "vca".into(),

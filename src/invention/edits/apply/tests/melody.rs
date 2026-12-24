@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::{add, config_of, doc, number, set, start, start_doc, text, BASE};
+use super::{add, config_of, doc, number, set, start, start_pumped, text, BASE};
 use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::runtime::RunningInvention;
 use crate::rpc::RpcErrorCode;
@@ -93,7 +93,7 @@ fn a_saved_melody_rebuilds_what_shrinking_and_growing_left_playing() {
         name: None,
         config: json!({ "degrees": [0, 2, 4, 5, 7, 9, 11], "note_weights": [4, 1, 2] }),
     });
-    let (mut running, pump) = start_doc(document);
+    let (mut running, pump) = start_pumped(document);
     running
         .set_control("tune", "degree.6", number(1.0))
         .unwrap();
@@ -126,7 +126,7 @@ fn a_saved_melody_forgets_what_a_whole_list_replaced() {
         name: None,
         config: json!({ "degrees": [0, 2, 4, 5, 7, 9, 11], "note_weights": [4, 1, 2] }),
     });
-    let (mut running, pump) = start_doc(document);
+    let (mut running, pump) = start_pumped(document);
     running
         .set_control("tune", "degree_count", number(9.0))
         .unwrap();
@@ -166,7 +166,7 @@ fn a_saved_melody_forgets_what_a_whole_list_replaced() {
 
 #[test]
 fn a_write_to_a_control_an_earlier_edit_removed_is_refused_at_its_index() {
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
     let before = running.document().unwrap();
     let error = running
         .apply_edits(&[
@@ -187,7 +187,7 @@ fn a_write_to_a_control_an_earlier_edit_removed_is_refused_at_its_index() {
 
 #[test]
 fn a_write_to_a_control_an_earlier_edit_added_commits() {
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2])));
     let report = running
         .apply_edits(&[
             set("tune", "degree_count", number(7.0)),
@@ -207,7 +207,7 @@ fn writes_land_in_batch_order() {
     // Valid in order: the degree is written while it exists, then hidden or
     // removed by the count. Applying the final values in another order would
     // fail the degree's write.
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
     let report = running
         .apply_edits(&[
             set("tune", "degree_count", number(9.0)),
@@ -242,7 +242,7 @@ fn a_batch_sees_controls_an_earlier_authored_write_added() {
     // The melody's factory does not read a recorded `degree_count`; the
     // copy a batch checks against still has the degrees the authored write
     // added.
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2])));
     running
         .set_control("tune", "degree_count", number(7.0))
         .unwrap();
@@ -261,7 +261,7 @@ fn a_control_is_settled_by_its_last_write() {
     // A live gesture shrank the melody below its authored count, so the
     // batch's first write to degree 6 fails when made; the count it then
     // restores lets the last write land. The control is written, not failed.
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
     running
         .snapshot()
         .set_control_with_intent(
@@ -320,7 +320,7 @@ fn a_development_alias_hidden_by_a_later_count_is_not_refused() {
         "connections": []
     }))
     .unwrap();
-    let (mut running, pump) = start_doc(document);
+    let (mut running, pump) = start_pumped(document);
     running
         .apply_edits(&[
             set("t", "deg6", number(12.0)),
@@ -336,7 +336,7 @@ fn the_document_and_events_carry_what_a_write_left_after_later_writes() {
     // A shrinking count hides a degree written before it and the regrowing
     // count shows it as written, so the document and the event, which carry
     // the written value, match what the module plays.
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
     let events = super::Events::listen(&running);
     running
         .apply_edits(&[
@@ -370,7 +370,7 @@ fn the_document_and_events_carry_what_a_write_left_after_later_writes() {
 
 #[test]
 fn a_batch_writes_a_position_a_whole_scale_before_it_added() {
-    let (mut running, pump) = start_doc(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
+    let (mut running, pump) = start_pumped(with_melody(json!([0, 1, 2, 3, 4, 5, 6])));
     let scale = ControlValue::String("[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]".into());
     let report = running
         .apply_edits(&[

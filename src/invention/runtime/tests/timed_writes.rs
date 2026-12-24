@@ -11,7 +11,7 @@
 
 use super::timed::{downbeat, BAR};
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::invention::publish::timed_write::{SAMPLE_TIMED_CAPACITY, TIMED_WRITE_CAPACITY};
 use crate::rpc::{
     ControlRequestSettled, ControlRequestState, ControlTiming, ControlWhen, EditWhen,
@@ -33,9 +33,7 @@ const DOCUMENT: &str = r#"{
 }"#;
 
 fn start() -> (RunningInvention, Pump, Arc<RecordingSink>) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(Invention::from_json(DOCUMENT).unwrap());
     let sink = Arc::new(RecordingSink::default());
     running.set_event_sink(sink.clone());
     (running, pump, sink)

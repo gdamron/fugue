@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::alloc_counter::allocator_events;
-use crate::invention::manual_backend::start_manual;
+use crate::invention::manual_backend::start_pumped;
 
 fn running_sine() -> (RunningInvention, crate::invention::manual_backend::Pump) {
     let invention = Invention::from_json(
@@ -20,8 +20,7 @@ fn running_sine() -> (RunningInvention, crate::invention::manual_backend::Pump) 
         }"#,
     )
     .unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(invention)
 }
 
 #[test]
@@ -116,8 +115,7 @@ fn a_metered_clock_holds_its_bar_and_a_next_bar_write_lands_on_its_line_after_a_
         }"#,
     )
     .unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(invention);
     let number = |module: &str, key: &str| match running.get_control(module, key) {
         Ok(ControlValue::Number(n)) => n,
         other => panic!("{module}.{key}: {other:?}"),

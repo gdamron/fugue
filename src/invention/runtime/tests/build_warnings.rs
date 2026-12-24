@@ -4,7 +4,7 @@
 //! keeps playing, which it does not build.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::rpc::{EditWhen, StructuralEdit};
 use crate::RenderEngine;
 
@@ -26,9 +26,7 @@ const DOCUMENT: &str = r#"{
 }"#;
 
 fn start() -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    start_manual(runtime)
+    start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
 /// A config whose note is not a whole number, which the control refuses.
@@ -106,8 +104,7 @@ fn a_reload_reports_once_what_it_set_aside_of_a_module_it_keeps() {
     };
     assert!(warning.starts_with("module 'script':"), "{warning}");
 
-    let (runtime, _) = InventionBuilder::new(48_000).build(playing()).unwrap();
-    let (mut running, _pump) = start_manual(runtime);
+    let (mut running, _pump) = start_pumped(playing());
     let report = running.reload(edited(60.0)).unwrap();
     assert_eq!(report.controls_updated, ["script.enabled"]);
     assert_eq!(report.warnings, said);

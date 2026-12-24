@@ -8,7 +8,8 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{
-    add, base_with, doc, number, remove, set, silent_wav, start, start_doc, start_with, text, BASE,
+    add, base_with, doc, number, remove, set, silent_wav, start, start_pumped, start_with, text,
+    BASE,
 };
 use crate::alloc_counter::allocator_events;
 use crate::invention::runtime::RunningInvention;
@@ -178,7 +179,7 @@ fn a_schedule_written_to_a_running_scheduler_commits() {
         name: None,
         config: json!({ "schedule": [] }),
     });
-    let (mut running, _pump) = start_doc(document);
+    let (mut running, _pump) = start_pumped(document);
 
     for schedule in [TARGETS_OSC1, "[]"] {
         let report = running
@@ -203,7 +204,7 @@ fn an_added_module_resolves_its_assets_against_the_running_document() {
     );
     let root = dir.path().join("root.json");
     std::fs::write(&root, document.to_json().unwrap()).unwrap();
-    let (mut running, _pump) = start_doc(Invention::from_file(&root.to_string_lossy()).unwrap());
+    let (mut running, _pump) = start_pumped(Invention::from_file(&root.to_string_lossy()).unwrap());
 
     running
         .apply_edits(&[add(
@@ -261,7 +262,7 @@ fn a_batch_checks_nested_developments_as_loaded_not_as_on_disk() {
         "connections": [{ "from": "pad", "from_port": "audio", "to": "dac", "to_port": "audio" }]
     }))
     .unwrap();
-    let (mut running, _pump) = start_doc(document);
+    let (mut running, _pump) = start_pumped(document);
     std::fs::remove_file(&inner).unwrap();
 
     running
@@ -303,7 +304,7 @@ fn a_sample_that_does_not_load_is_reported_when_written_and_the_batch_commits() 
         name: None,
         config: json!({ "samples": [{ "key": "kick", "asset": sample }] }),
     });
-    let (mut running, pump) = start_doc(document);
+    let (mut running, pump) = start_pumped(document);
     let report = running
         .apply_edits(&[
             set("osc1", "frequency", number(220.0)),
@@ -349,7 +350,7 @@ fn a_sample_can_be_replaced_when_the_one_it_loaded_no_longer_builds() {
         name: None,
         config: json!({ "asset": old }),
     });
-    let (mut running, _pump) = start_doc(document);
+    let (mut running, _pump) = start_pumped(document);
     running.state.lock().unwrap().document_write_control(
         "smp",
         "asset",
@@ -394,7 +395,7 @@ fn a_batch_clamps_a_step_sequencers_whole_numbers_and_refuses_fractions() {
         name: None,
         config: json!({}),
     });
-    let (mut running, pump) = start_doc(document);
+    let (mut running, pump) = start_pumped(document);
     running
         .apply_edits(&[
             set("seq", "root_note", number(200.0)),
