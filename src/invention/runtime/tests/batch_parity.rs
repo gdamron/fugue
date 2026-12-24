@@ -4,7 +4,11 @@
 
 use super::*;
 use crate::invention::render::RenderEngine;
-use crate::rpc::{RpcError, StructuralEdit};
+use crate::rpc::{EditFailure, EditFailureReason, RpcError, StructuralEdit, MODULE_ERROR_BYTES};
+
+mod refused;
+
+use refused::REFUSED;
 
 /// A sine through a mixer to the dac.
 const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
@@ -15,64 +19,97 @@ const DOCUMENT: &str = r#"{"version":"1.0.0","modules":[
     {"from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"},
     {"from":"mix","from_port":"audio_left","to":"dac","to_port":"audio"}]}"#;
 
-/// Batches each refused at one edit, by both engines.
-const REFUSED: &[&str] = &[
-    r#"[{"op":"add_module","id":"osc","module_type":"oscillator"}]"#,
-    r#"[{"op":"add_module","id":"osc","module_type":"no_such_type"}]"#,
-    r#"[{"op":"add_module","id":"x","module_type":"no_such_type"}]"#,
-    r#"[{"op":"add_module","id":"x","module_type":"oscillator","config":{"waveform":"bogus"}}]"#,
-    r#"[{"op":"remove_module","id":"nobody"}]"#,
-    r#"[{"op":"remove_module","id":"nobody"},
-        {"op":"add_module","id":"x","module_type":"no_such_type"}]"#,
-    r#"[{"op":"connect","from":"nobody","from_port":"audio","to":"mix","to_port":"audio.1"}]"#,
-    r#"[{"op":"connect","from":"osc","from_port":"nowhere","to":"mix","to_port":"audio.1"}]"#,
-    r#"[{"op":"connect","from":"osc","from_port":"audio","to":"nobody","to_port":"audio"}]"#,
-    r#"[{"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"nowhere"}]"#,
-    r#"[{"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#,
-    r#"[{"op":"remove_module","id":"osc"},
-        {"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#,
-    r#"[{"op":"disconnect","from":"nobody","from_port":"audio","to":"mix","to_port":"audio.1"}]"#,
-    r#"[{"op":"disconnect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.1"}]"#,
-    r#"[{"op":"add_module","id":"","module_type":"oscillator"}]"#,
-    r#"[{"op":"swap_module","id":"nobody","module_type":"vca"}]"#,
-    r#"[{"op":"swap_module","id":"osc","module_type":"no_such_type"}]"#,
-    r#"[{"op":"swap_module","id":"osc","module_type":"oscillator","config":{"waveform":"bogus"}}]"#,
-    r#"[{"op":"swap_module","id":"","module_type":"vca"}]"#,
-    r#"[{"op":"remove_module","id":"osc"},{"op":"swap_module","id":"osc","module_type":"lfo"}]"#,
-    r#"[{"op":"swap_module","id":"osc","module_type":"lfo"},
-        {"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.1"}]"#,
-    r#"[{"op":"swap_module","id":"nobody","module_type":"no_such_type"}]"#,
-];
+/// `document` playing live, and loaded in an offline render.
+fn both(document: &str) -> (RunningInvention, RenderEngine) {
+    let invention = Invention::from_json(document).unwrap();
+    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
+    let running = runtime
+        .start_with_backend(TickBackend::new(48_000))
+        .unwrap();
+    let mut engine = RenderEngine::new(48_000);
+    engine.load_json(document).unwrap();
+    (running, engine)
+}
 
-/// What a refusal tells an agent about the edit to blame.
-fn blamed(error: &RpcError) -> (usize, String, String, String) {
-    let edit = error
-        .edit
-        .as_deref()
-        .unwrap_or_else(|| panic!("no edit named: {error:?}"));
-    (
-        edit.index,
-        edit.op.to_string(),
-        format!("{:?}", edit.reason),
-        error.message.clone(),
-    )
+/// Refuses `batch` live, offline and offline planned, each alike and with
+/// nothing changed, and returns the refusal.
+fn refused_alike(
+    (running, engine): (&mut RunningInvention, &RenderEngine),
+    batch: &str,
+) -> RpcError {
+    let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
+    let (live_before, offline_before) = (running.document(), engine.document());
+    let live = running.apply_edits(&edits).unwrap_err();
+    // Unplanned, a batch without writes is checked as its change is made;
+    // planned, on the document first.
+    assert_eq!(engine.apply_edits(&edits).unwrap_err(), live, "{batch}");
+    let planned = engine.apply_edits_planned(&edits).unwrap_err();
+    assert_eq!(planned, live, "{batch}");
+    assert_eq!(running.document(), live_before, "{batch}");
+    assert_eq!(engine.document(), offline_before, "{batch}");
+    live
 }
 
 #[test]
 fn both_engines_refuse_a_bad_edit_alike() {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let mut running = runtime
-        .start_with_backend(TickBackend::new(48_000))
-        .unwrap();
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(DOCUMENT).unwrap();
-    for batch in REFUSED {
+    let (mut running, engine) = both(DOCUMENT);
+    for (batch, index, reason, words) in REFUSED {
+        let error = refused_alike((&mut running, &engine), batch);
         let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
-        let live = running.apply_edits(&edits).unwrap_err();
-        let offline = engine.apply_edits(&edits).unwrap_err();
-        assert_eq!(blamed(&offline), blamed(&live), "{batch}");
-        assert_eq!(offline.code, live.code, "{batch}");
+        let blamed = EditFailure::new(*index, edits[*index].op(), *reason, *words);
+        assert_eq!(error, RpcError::invalid_edit(blamed), "{batch}");
+    }
+}
+
+#[test]
+fn both_engines_cut_a_long_reason_alike() {
+    let waveform = "é".repeat(MODULE_ERROR_BYTES);
+    let batch = format!(
+        r#"[{{"op":"add_module","id":"x","module_type":"oscillator",
+            "config":{{"waveform":"{waveform}"}}}}]"#
+    );
+    let (mut running, engine) = both(DOCUMENT);
+    let error = refused_alike((&mut running, &engine), &batch);
+    let edit = error.edit.expect("the edit to blame");
+    assert_eq!(
+        (edit.index, edit.reason),
+        (0, EditFailureReason::InvalidConfig)
+    );
+    let words = edit
+        .message
+        .strip_prefix("module 'x' of type 'oscillator' refused the config: ");
+    let cut = words.and_then(|words| words.strip_suffix('…')).unwrap();
+    assert!((MODULE_ERROR_BYTES - 1..=MODULE_ERROR_BYTES).contains(&cut.len()));
+}
+
+/// Batches both engines take, one for each structural edit and one of all.
+const ACCEPTED: &[&str] = &[
+    r#"[{"op":"add_module","id":"x","module_type":"lfo","config":{"rate":2.0}}]"#,
+    r#"[{"op":"remove_module","id":"osc"}]"#,
+    r#"[{"op":"connect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.1"}]"#,
+    r#"[{"op":"disconnect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"}]"#,
+    r#"[{"op":"swap_module","id":"osc","module_type":"noise"}]"#,
+    r#"[{"op":"add_module","id":"x","module_type":"oscillator"},
+        {"op":"connect","from":"x","from_port":"audio","to":"mix","to_port":"audio.1"},
+        {"op":"disconnect","from":"osc","from_port":"audio","to":"mix","to_port":"audio.0"},
+        {"op":"swap_module","id":"x","module_type":"noise"},
+        {"op":"remove_module","id":"osc"}]"#,
+];
+
+#[test]
+fn both_engines_leave_the_same_document_after_a_batch() {
+    for batch in ACCEPTED {
+        let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
+        let (mut running, engine) = both(DOCUMENT);
+        let before = running.document();
+        running.apply_edits(&edits).unwrap();
+        engine.apply_edits(&edits).unwrap();
+        let (_, planned) = both(DOCUMENT);
+        planned.apply_edits_planned(&edits).unwrap();
+        let live = running.document();
+        assert_ne!(live, before, "{batch}");
+        assert_eq!(engine.document(), live, "{batch}");
+        assert_eq!(planned.document(), live, "{batch}");
     }
 }
 
@@ -93,13 +130,7 @@ const TARGET_SWAPPED: &str = r#"[{"op":"add_module","id":"sched","module_type":"
 
 #[test]
 fn both_engines_refuse_a_batch_leaving_a_schedule_unresolved_alike() {
-    let invention = Invention::from_json(DOCUMENT).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let mut running = runtime
-        .start_with_backend(TickBackend::new(48_000))
-        .unwrap();
-    let mut engine = RenderEngine::new(48_000);
-    engine.load_json(DOCUMENT).unwrap();
+    let (mut running, mut engine) = both(DOCUMENT);
     let refuse = |batch: &str, running: &mut RunningInvention, engine: &mut RenderEngine| {
         let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
         let live = running.apply_edits(&edits).unwrap_err();
@@ -160,13 +191,7 @@ fn both_engines_report_a_swap_alike_and_leave_the_same_document() {
     let main_clock = r#"[{"op":"swap_module","id":"clock","module_type":"lfo"}]"#;
     let batches = (SWAPS.iter()).map(|batch| (*batch, false));
     for (batch, swaps_clock) in batches.chain([(main_clock, true)]) {
-        let invention = Invention::from_json(&presented).unwrap();
-        let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-        let mut running = runtime
-            .start_with_backend(TickBackend::new(48_000))
-            .unwrap();
-        let mut engine = RenderEngine::new(48_000);
-        engine.load_json(&presented).unwrap();
+        let (mut running, engine) = both(&presented);
         let edits: Vec<StructuralEdit> = serde_json::from_str(batch).unwrap();
         let live = running.apply_edits(&edits).unwrap();
         let offline = engine.apply_edits(&edits).unwrap();
