@@ -146,6 +146,7 @@ pub struct AudioDiagnostics {
 }
 
 impl AudioDiagnostics {
+    /// Diagnostics of a backend that has made no callback yet.
     pub fn new() -> Self {
         Self {
             callback_count: AtomicU64::new(0),
@@ -165,6 +166,8 @@ impl AudioDiagnostics {
         }
     }
 
+    /// Records a callback that took `callback_ns` to fill a buffer lasting
+    /// `buffer_period_ns`, returning whether it missed its deadline.
     #[inline]
     pub fn record_callback(&self, callback_ns: u64, buffer_period_ns: u64) -> bool {
         self.callback_count.fetch_add(1, Ordering::Relaxed);
@@ -182,6 +185,7 @@ impl AudioDiagnostics {
         missed_deadline
     }
 
+    /// Records an underrun or overrun the host reported.
     #[inline]
     pub fn record_xrun(&self) {
         self.xrun_count.fetch_add(1, Ordering::Relaxed);
@@ -246,6 +250,7 @@ impl AudioDiagnostics {
         Some(now_ns.saturating_sub(stored))
     }
 
+    /// The counts and timings so far.
     pub fn snapshot(&self) -> AudioDiagnosticsSnapshot {
         let callback_count = self.callback_count.load(Ordering::Relaxed);
         let total_callback_ns = self.total_callback_ns.load(Ordering::Relaxed);

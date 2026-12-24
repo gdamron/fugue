@@ -90,26 +90,51 @@ fn test_shared() -> Arc<Shared> {
     })
 }
 
-/// Runs `supervise` on its own thread with a fake opener and reports
-/// whether it exited within `timeout`.
-fn exits_within(
+/// `supervise` on its own thread with a fake opener, past its first open.
+/// Dropped, it stops, so a failed assertion cannot leave it running.
+struct Running {
     shared: Arc<Shared>,
-    open: impl FnMut(&Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
-    timeout: Duration,
-) -> bool {
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-    let (done_tx, done_rx) = mpsc::channel();
-    let handle = thread::spawn(move || {
-        supervise(shared, ready_tx, open);
-        let _ = done_tx.send(());
-    });
-    ready_rx.recv().unwrap().unwrap();
-    let exited = done_rx.recv_timeout(timeout).is_ok();
-    if exited {
-        handle.join().unwrap();
-    }
-    exited
+    exited: mpsc::Receiver<()>,
 }
+
+impl Running {
+    fn start(
+        shared: &Arc<Shared>,
+        open: impl FnMut(&Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
+    ) -> Self {
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (exited_tx, exited) = mpsc::channel();
+        let thread_shared = shared.clone();
+        thread::spawn(move || {
+            supervise(thread_shared, ready_tx, open);
+            let _ = exited_tx.send(());
+        });
+        ready_rx.recv().unwrap().unwrap();
+        Self {
+            shared: shared.clone(),
+            exited,
+        }
+    }
+
+    fn stop(&self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+        self.shared.wake();
+    }
+
+    fn exits_within(&self, limit: Duration) -> bool {
+        self.exited.recv_timeout(limit).is_ok()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Longer than any retry waits: something that has not happened by then
+/// never will.
+const LIMIT: Duration = Duration::from_secs(10);
 
 /// `stop()` lands while a rebuild is inside cpal, whose own parking eats
 /// the wake. The supervisor must still exit instead of sleeping forever.
@@ -117,87 +142,70 @@ fn exits_within(
 fn stop_during_a_rebuild_is_not_lost() {
     let shared = test_shared();
     let mut opens = 0;
-    let open = move |shared: &Arc<Shared>| {
+    let running = Running::start(&shared, move |shared| {
         opens += 1;
         if opens == 2 {
             // Like `Supervisor::stop` arriving mid-rebuild...
             shared.shutdown.store(true, Ordering::Release);
             shared.wake();
             // ...and cpal parking internally, consuming that wake.
-            thread::park_timeout(Duration::from_millis(50));
+            thread::park();
         }
         Ok(())
-    };
-    let requester = shared.clone();
-    let trigger = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
-        requester.request_rebuild();
     });
-    assert!(
-        exits_within(shared, open, Duration::from_secs(2)),
-        "supervisor hung after a stop during a rebuild"
-    );
-    trigger.join().unwrap();
+    shared.request_rebuild();
+    assert!(running.exits_within(LIMIT), "hung after a stop mid-rebuild");
 }
 
 /// A rebuild requested while another rebuild is inside cpal still runs.
 #[test]
 fn a_rebuild_requested_mid_rebuild_is_not_lost() {
     let shared = test_shared();
-    let opened = Arc::new(AtomicU64::new(0));
-    let count = opened.clone();
-    let open = move |shared: &Arc<Shared>| {
-        let n = count.fetch_add(1, Ordering::SeqCst) + 1;
-        if n == 2 {
+    let (opened_tx, opened) = mpsc::channel();
+    let mut opens = 0;
+    let running = Running::start(&shared, move |shared| {
+        opens += 1;
+        if opens == 2 {
             shared.request_rebuild();
-            thread::park_timeout(Duration::from_millis(50));
+            thread::park();
         }
+        let _ = opened_tx.send(());
         Ok(())
-    };
-    let requester = shared.clone();
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-    let handle = thread::spawn(move || supervise(shared.clone(), ready_tx, open));
-    ready_rx.recv().unwrap().unwrap();
-    requester.request_rebuild();
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while opened.load(Ordering::SeqCst) < 3 && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
+    });
+    shared.request_rebuild();
+    for open in 1..=3 {
+        assert!(opened.recv_timeout(LIMIT).is_ok(), "open {open} never ran");
     }
-    assert_eq!(opened.load(Ordering::SeqCst), 3, "second rebuild never ran");
-    assert_eq!(requester.diagnostics.snapshot().stream_restart_count, 2);
-
-    requester.shutdown.store(true, Ordering::Release);
-    requester.wake();
-    handle.join().unwrap();
+    running.stop();
+    assert!(running.exits_within(LIMIT));
+    assert_eq!(shared.diagnostics.snapshot().stream_restart_count, 2);
 }
 
 /// Stopping while retrying for a device does not wait out the backoff.
 #[test]
 fn stop_while_waiting_for_a_device_exits_promptly() {
     let shared = test_shared();
-    let mut opens = 0;
-    let open = move |_: &Arc<Shared>| {
-        opens += 1;
-        if opens == 1 {
-            Ok(())
-        } else {
-            Err("no output device".into())
+    let (failed_tx, failed) = mpsc::channel();
+    let mut first = true;
+    let running = Running::start(&shared, move |_| {
+        if std::mem::take(&mut first) {
+            return Ok(());
         }
-    };
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-    let thread_shared = shared.clone();
-    let handle = thread::spawn(move || supervise(thread_shared, ready_tx, open));
-    ready_rx.recv().unwrap().unwrap();
+        let _ = failed_tx.send(());
+        Err("no output device".into())
+    });
     shared.request_rebuild();
-    // Let a few failed retries accumulate a long backoff.
-    thread::sleep(Duration::from_millis(400));
-
-    let stopping = Instant::now();
-    shared.shutdown.store(true, Ordering::Release);
-    shared.wake();
-    handle.join().unwrap();
-    assert!(stopping.elapsed() < Duration::from_millis(500));
+    let mut backoff = Backoff::default();
+    let mut wait = Duration::ZERO;
+    for _ in 0..5 {
+        failed.recv_timeout(LIMIT).expect("a retry");
+        wait = backoff.failed();
+    }
+    // Lets it start waiting, so the stop has to wake it. A machine that stalls
+    // for longer than these limits could still fail this, or pass it untested.
+    let _ = failed.recv_timeout(wait / 4);
+    running.stop();
+    assert!(running.exits_within(wait / 2), "waited out the backoff");
 }
 
 /// Exercises a real rebuild on the machine's default output, or on the device
@@ -245,23 +253,6 @@ fn a_requested_rebuild_keeps_the_same_render_function_playing() {
     );
 }
 
-/// Stops the supervisor thread on drop, so a failed assertion cannot leave it
-/// running.
-struct StopOnDrop {
-    shared: Arc<Shared>,
-    handle: Option<JoinHandle<()>>,
-}
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.shared.shutdown.store(true, Ordering::Release);
-        self.shared.wake();
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
 /// A named device that goes away is waited for, never replaced by the
 /// default output that is still there, and is used again once it returns.
 /// Every open goes through `stream_device`, the routing `open_stream` uses.
@@ -272,49 +263,24 @@ fn a_missing_named_device_is_retried_never_replaced_by_the_default() {
     let mut shared = test_shared();
     Arc::get_mut(&mut shared).unwrap().device_name = Some(NAMED.into());
     let host = Arc::new(FakeHost::new(DEFAULT, &[DEFAULT, NAMED]));
-    // Every device each open chose, or `None` for an open that was refused.
-    let chosen: Arc<Mutex<Vec<Option<&'static str>>>> = Arc::default();
-    let (open_host, log) = (host.clone(), chosen.clone());
-    let open = move |shared: &Arc<Shared>| {
+    // The device each open chose, or `None` for an open that was refused.
+    let (chosen_tx, chosen) = mpsc::channel();
+    let open_host = host.clone();
+    let _running = Running::start(&shared, move |shared| {
         let choice = stream_device(&*open_host, shared);
-        log.lock().unwrap().push(choice.as_ref().ok().copied());
+        let _ = chosen_tx.send(choice.as_ref().ok().copied());
         choice.map(|_| ())
-    };
-    let count = |device: Option<&str>| {
-        chosen
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|choice| **choice == device)
-            .count()
-    };
-    let wait_for = |device: Option<&str>, opens: usize| {
-        let deadline = Instant::now() + MAX_RETRY * 2;
-        while count(device) < opens && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        count(device) >= opens
-    };
-
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-    let thread_shared = shared.clone();
-    let _running = StopOnDrop {
-        shared: shared.clone(),
-        handle: Some(thread::spawn(move || {
-            supervise(thread_shared, ready_tx, open)
-        })),
-    };
-    ready_rx.recv().unwrap().unwrap();
+    });
+    let next = || chosen.recv_timeout(LIMIT).expect("another open");
+    assert_eq!(next(), Some(NAMED));
 
     host.set_devices(&[DEFAULT]);
     shared.request_rebuild();
-    assert!(wait_for(None, 2), "the missing device was not retried");
-    host.set_devices(&[DEFAULT, NAMED]);
-    assert!(
-        wait_for(Some(NAMED), 2),
-        "the returned device was not reopened"
-    );
+    assert_eq!((next(), next()), (None, None), "retried, not replaced");
 
-    assert_eq!(count(Some(DEFAULT)), 0, "fell back to the default output");
+    host.set_devices(&[DEFAULT, NAMED]);
+    // Opens may have been refused before the device came back.
+    let reopened = std::iter::repeat_with(next).take(20).flatten().next();
+    assert_eq!(reopened, Some(NAMED), "reopened once it returned");
     assert_eq!(host.default_lookups(), 0, "consulted the default output");
 }
