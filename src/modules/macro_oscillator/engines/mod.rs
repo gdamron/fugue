@@ -17,7 +17,7 @@ mod speech;
 mod string;
 mod tables;
 #[cfg(test)]
-mod testing;
+pub(super) mod testing;
 mod virtual_analog;
 mod wave_shapes;
 mod waveshaping;
@@ -220,18 +220,10 @@ mod tests {
             ] {
                 let mut engines = Engines::new(48_000);
                 let mut p = EngineParameters {
-                    note,
-                    sample_period: 1.0 / 48_000.0,
                     harmonics: 1.0 - shape,
                     harmonics_target: 1.0 - shape,
-                    timbre: 0.5,
                     morph: shape,
-                    accent: 0.8,
-                    trigger: true,
-                    untriggered: false,
-                    trigger_held: false,
-                    key: 0,
-                    scale: 0,
+                    ..testing::params(note, true, false)
                 };
                 let (mut out, mut aux) = ([0.0; ENGINE_BLOCK], [0.0; ENGINE_BLOCK]);
                 // Twenty seconds: long enough for all but the most open

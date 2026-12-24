@@ -204,7 +204,7 @@ fn naive_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -212,20 +212,20 @@ mod tests {
         let mut free = VariableShapeOscillator::new();
         free.render(false, 0.0, cycles, 0.5, 0.5, &mut [0.0; 12]);
         let start = free.slave_phase.cycles();
-        run(TEN_MINUTES, |out| {
+        run(TEN_SECONDS, |out| {
             free.render(false, 0.0, cycles, 0.5, 0.5, out)
         });
-        assert_on_time("free", free.slave_phase, start, cycles, TEN_MINUTES);
+        assert_on_time("free", free.slave_phase, start, cycles, TEN_SECONDS);
 
         // Synced, the master keeps the time and resets the slave to it
         // every cycle.
         let mut synced = VariableShapeOscillator::new().with_master_phase(0.25);
         synced.render(true, cycles, cycles, 0.5, 0.5, &mut [0.0; 12]);
         let start = synced.master_phase.cycles();
-        run(TEN_MINUTES, |out| {
+        run(TEN_SECONDS, |out| {
             synced.render(true, cycles, cycles, 0.5, 0.5, out)
         });
-        assert_on_time("master", synced.master_phase, start, cycles, TEN_MINUTES);
-        assert_on_time("slave", synced.slave_phase, start, cycles, TEN_MINUTES);
+        assert_on_time("master", synced.master_phase, start, cycles, TEN_SECONDS);
+        assert_on_time("slave", synced.slave_phase, start, cycles, TEN_SECONDS);
     }
 }

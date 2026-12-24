@@ -135,7 +135,7 @@ fn z(c: f32, d: f32, f: f32, shape: f32, mode: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -143,15 +143,15 @@ mod tests {
         let mut osc = ZOscillator::new();
         osc.render(cycles, 0.05, 0.5, 0.5, &mut [0.0; 12]);
         let start = osc.carrier_phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
-        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
+        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_SECONDS);
         // The restarts run at exactly twice the carrier's rate.
         assert_on_time(
             "restarts",
             osc.discontinuity_phase,
             2.0 * start,
             2.0 * cycles,
-            TEN_MINUTES,
+            TEN_SECONDS,
         );
     }
 }

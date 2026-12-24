@@ -119,7 +119,7 @@ impl Operators {
 mod tests {
     use super::super::algorithms::ALGORITHMS;
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// A block of `n` frames of `algorithm` with the given levels.
     fn play(algorithm: usize, level: [f32; 6], feedback: f32, n: usize) -> Vec<f32> {
@@ -194,11 +194,11 @@ mod tests {
         let step = [1.0, 2.0, 0.5, 3.0, 1.41, 7.0].map(|ratio| cycles * ratio);
         let level = [0.5, 0.3, 0.2, 0.1, 0.1, 0.1];
         let mut ops = Operators::new();
-        run(TEN_MINUTES, |out| {
+        run(TEN_SECONDS, |out| {
             ops.render(&ALGORITHMS[0], &step, &level, 0.5, out)
         });
         for (k, phase) in ops.phase.iter().enumerate() {
-            assert_on_time(&format!("operator {k}"), *phase, 0.0, step[k], TEN_MINUTES);
+            assert_on_time(&format!("operator {k}"), *phase, 0.0, step[k], TEN_SECONDS);
         }
     }
 }

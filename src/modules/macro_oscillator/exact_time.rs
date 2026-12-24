@@ -1,44 +1,26 @@
-//! What the tests that pin exact time share: ten minutes at 48 kHz, the
+//! What the tests that pin exact time share: ten seconds at 48 kHz, the
 //! step note 57 (A 220) takes, and the check on a phase.
 //!
 //! A phase stepped by a whole-number step is off from its rate times the
 //! time only by the step's own rounding, which grows in a straight line:
-//! so a phase within the bound after ten minutes was within it at every
-//! edge before, and 1e-6 cycles at 220 Hz is a five-thousandth of a
-//! sample.
+//! so a phase within the bound after ten seconds is within sixty times it,
+//! 1e-6 cycles or a five-thousandth of a sample at 220 Hz, after ten
+//! minutes. `dsp::Phase`'s own tests run the ten minutes.
 
-use super::engine::{EngineParameters, ENGINE_BLOCK};
+use super::engine::ENGINE_BLOCK;
+use super::engines::testing::params;
 use crate::dsp::Phase;
 
 /// The sample rate the tests run at.
 pub const RATE: f64 = 48_000.0;
-/// Ten minutes at [`RATE`], in frames: a whole number of engine blocks.
-pub const TEN_MINUTES: usize = 28_800_000;
+/// Ten seconds at [`RATE`], in frames: a whole number of engine blocks.
+pub const TEN_SECONDS: usize = 480_000;
 /// The furthest a phase may be from its rate times the time, in cycles.
-pub const BOUND: f64 = 1e-6;
+pub const BOUND: f64 = 1e-6 / 60.0;
 
 /// Note 57 (A 220) as engines work it out, in cycles per sample.
 pub fn note_57() -> f64 {
-    params(57.0).note_to_cycles(57.0)
-}
-
-/// An engine's parameters at `note` and 48 kHz, its macros at the middle
-/// and its trigger unpatched, so drums sustain.
-pub fn params(note: f32) -> EngineParameters {
-    EngineParameters {
-        note,
-        sample_period: 1.0 / RATE as f32,
-        harmonics: 0.5,
-        harmonics_target: 0.5,
-        timbre: 0.5,
-        morph: 0.5,
-        accent: 0.8,
-        trigger: false,
-        untriggered: true,
-        trigger_held: false,
-        key: 0,
-        scale: 0,
-    }
+    params(57.0, false, true).note_to_cycles(57.0)
 }
 
 /// Runs `render` over `frames` frames, an engine block at a time.

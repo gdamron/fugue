@@ -144,23 +144,15 @@ fn registration(morph: f32) -> [f32; STOPS] {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
+    use crate::modules::macro_oscillator::engines::testing::params;
 
     #[test]
     fn a_harmonics_write_changes_the_chord_once() {
         let mut engine = ChordsEngine::new();
         let mut p = EngineParameters {
-            note: 48.0,
-            sample_period: 1.0 / 48_000.0,
             harmonics: 0.1,
             harmonics_target: 0.1,
-            timbre: 0.5,
-            morph: 0.5,
-            accent: 0.8,
-            trigger: false,
-            untriggered: true,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
+            ..params(48.0, false, true)
         };
         let (mut out, mut aux) = ([0.0; ENGINE_BLOCK], [0.0; ENGINE_BLOCK]);
         engine.render(&p, &mut out, &mut aux);
@@ -192,18 +184,8 @@ mod tests {
     fn the_upper_half_turns_every_voice_to_its_wavetable() {
         let mut engine = ChordsEngine::new();
         let mut p = EngineParameters {
-            note: 57.0,
-            sample_period: 1.0 / 48_000.0,
-            harmonics: 0.5,
-            harmonics_target: 0.5,
-            timbre: 0.5,
             morph: 0.4,
-            accent: 0.8,
-            trigger: false,
-            untriggered: true,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
+            ..params(57.0, false, true)
         };
         let (mut out, mut aux) = ([0.0; ENGINE_BLOCK], [0.0; ENGINE_BLOCK]);
         engine.render(&p, &mut out, &mut aux);

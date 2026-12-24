@@ -225,21 +225,13 @@ impl SpeechEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::engines::testing;
 
     fn params(morph: f32) -> EngineParameters {
         EngineParameters {
-            note: 45.0,
-            sample_period: 1.0 / 48_000.0,
-            harmonics: 0.5,
-            harmonics_target: 0.5,
             timbre: 0.3,
             morph,
-            accent: 0.8,
-            trigger: false,
-            untriggered: true,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
+            ..testing::params(45.0, false, true)
         }
     }
 

@@ -137,7 +137,8 @@ fn ratio_interval(table: &[f32; RATIO_STEPS + 2], harmonics: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, params, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::engines::testing::params;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, run, TEN_SECONDS};
 
     #[test]
     fn harmonics_reaches_unison_and_the_extremes() {
@@ -154,7 +155,7 @@ mod tests {
     /// octave above that; `morph` at the middle feeds nothing back.
     #[test]
     fn a_held_note_keeps_exact_time() {
-        let p = params(57.0);
+        let p = params(57.0, false, true);
         let carrier = p.note_to_cycles(33.0);
         let modulator = p.note_to_cycles(45.0);
         let mut engine = FmEngine::new(48_000);
@@ -165,8 +166,8 @@ mod tests {
             engine.modulator_phase.cycles(),
             engine.sub_phase.cycles(),
         ];
-        run(TEN_MINUTES, |out| engine.render(&p, out, &mut aux));
-        let frames = OVERSAMPLING * TEN_MINUTES;
+        run(TEN_SECONDS, |out| engine.render(&p, out, &mut aux));
+        let frames = OVERSAMPLING * TEN_SECONDS;
         assert_on_time("carrier", engine.carrier_phase, starts[0], carrier, frames);
         assert_on_time(
             "modulator",

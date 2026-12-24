@@ -165,9 +165,8 @@ fn trilinear(x: f32, y: f32, z: f32, read: impl Fn(usize, usize, usize) -> f32) 
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
-    use crate::modules::macro_oscillator::exact_time::{
-        assert_on_time, note_57, params, run, TEN_MINUTES,
-    };
+    use crate::modules::macro_oscillator::engines::testing::params;
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn harmonics_climbs_then_descends_the_banks() {
@@ -214,18 +213,11 @@ mod tests {
         for key in 0..3 {
             for other in [0.0, 0.5, 1.0] {
                 let mut p = EngineParameters {
-                    note: -60.0,
-                    sample_period: 1.0 / 48_000.0,
                     harmonics: other,
                     harmonics_target: other,
                     timbre: other,
                     morph: other,
-                    accent: 0.8,
-                    trigger: false,
-                    untriggered: true,
-                    trigger_held: false,
-                    key: 0,
-                    scale: 0,
+                    ..params(-60.0, false, true)
                 };
                 let mut engine = WavetableEngine::new();
                 engine.phase = Phase::from_cycles(0.3);
@@ -253,13 +245,13 @@ mod tests {
 
     #[test]
     fn a_held_note_keeps_exact_time() {
-        let p = params(57.0);
+        let p = params(57.0, false, true);
         let cycles = note_57();
         let mut engine = WavetableEngine::new();
         let mut aux = [0.0; ENGINE_BLOCK];
         engine.render(&p, &mut [0.0; ENGINE_BLOCK], &mut aux);
         let start = engine.phase.cycles();
-        run(TEN_MINUTES, |out| engine.render(&p, out, &mut aux));
-        assert_on_time("wavetable", engine.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| engine.render(&p, out, &mut aux));
+        assert_on_time("wavetable", engine.phase, start, cycles, TEN_SECONDS);
     }
 }

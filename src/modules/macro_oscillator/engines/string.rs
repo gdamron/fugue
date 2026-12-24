@@ -205,26 +205,8 @@ impl StringEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::engines::testing::{params, RATE};
     use crate::test_support::tone::{cents_from, offset};
-
-    const RATE: u32 = 48_000;
-
-    fn params(note: f32, trigger: bool, untriggered: bool) -> EngineParameters {
-        EngineParameters {
-            note,
-            sample_period: 1.0 / RATE as f32,
-            harmonics: 0.5,
-            harmonics_target: 0.5,
-            timbre: 0.5,
-            morph: 0.5,
-            accent: 0.8,
-            trigger,
-            untriggered,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
-        }
-    }
 
     fn play(engine: &mut StringEngine, p: &EngineParameters, blocks: usize) -> Vec<f32> {
         let (mut out, mut aux) = ([0.0; ENGINE_BLOCK], [0.0; ENGINE_BLOCK]);

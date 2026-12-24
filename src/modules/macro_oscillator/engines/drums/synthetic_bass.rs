@@ -236,7 +236,7 @@ impl SyntheticBassDrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_sustained_drum_keeps_exact_time() {
@@ -257,7 +257,7 @@ mod tests {
         // The first block glides the pitch up from rest.
         drum.render(&settings, &mut [0.0; 12]);
         let start = drum.phase.cycles();
-        run(TEN_MINUTES, |out| drum.render(&settings, out));
-        assert_on_time("body", drum.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| drum.render(&settings, out));
+        assert_on_time("body", drum.phase, start, cycles, TEN_SECONDS);
     }
 }
