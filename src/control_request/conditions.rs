@@ -160,7 +160,7 @@ pub(crate) trait ConditionHost {
 
     /// Applies `value` as the pending store's `apply` does, of `standing`
     /// (none for an event): `Err` is what it reports instead. A plain write
-    /// may stage, to report at its flush (see `Outcomes::applying`).
+    /// may stage, to report at its flush (see `Outcomes::take_applying`).
     fn apply(
         &mut self,
         target: &ControlTarget,

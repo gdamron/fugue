@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use super::chains::{Chains, RECENT};
 use super::event::EventCounter;
-use super::request::{Request, RequestId, RequestValue, When};
+use super::hold::Standing;
+use super::request::{ControlTarget, Request, RequestId, RequestValue, When};
 use super::staged::{Applying, Staging};
 use crate::payload::{Retirer, MAX_RETIRES_PER_REQUEST};
 use crate::spsc::{Producer, Ring};
@@ -52,22 +53,18 @@ pub(crate) enum Refusal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// Applied exactly at its due sample.
-    Applied {
-        at: u64,
-    },
+    Applied { at: u64 },
     /// Applied at `at`, the first segment start after its due sample `due`,
     /// which had already passed when it arrived (or when its generation
     /// installed).
-    AppliedLate {
-        at: u64,
-        due: u64,
-    },
+    AppliedLate { at: u64, due: u64 },
     /// Lost to another request of its tier for the same control and
     /// sample: a later one, or one of higher priority.
     Superseded,
     /// Lost to a request of a higher tier for the same control and sample
     /// (see `control_request::hold`).
     Overridden,
+    /// Not applied, for the reason given.
     Refused(Refusal),
 }
 
@@ -90,6 +87,14 @@ impl Outcome {
             Self::Applied { at } | Self::AppliedLate { at, .. } => Some(at),
             _ => None,
         }
+    }
+
+    /// Whether a request that `fires` (see [`Request::fires`]) applied past
+    /// its sample: it then finishes ([`crate::Module::finish_events`])
+    /// before anything else applies, so nothing after it reaches back to it.
+    #[inline]
+    pub(super) fn finishes(self, fires: bool) -> bool {
+        fires && matches!(self, Self::AppliedLate { .. })
     }
 }
 
@@ -215,6 +220,49 @@ impl OutcomeReceiver {
     }
 }
 
+/// Applies one request's value to its target at a [`Standing`] (none for an
+/// event), as [`PendingStore::apply_due`](super::pending::PendingStore::apply_due)
+/// describes: `Err` is what the request reports instead.
+pub(crate) trait Apply:
+    FnMut(&ControlTarget, Option<Standing>, RequestValue, &mut Outcomes) -> Result<(), Outcome>
+{
+}
+
+impl<F> Apply for F where
+    F: FnMut(&ControlTarget, Option<Standing>, RequestValue, &mut Outcomes) -> Result<(), Outcome>
+{
+}
+
+/// What became of a request handed to its host ([`Outcomes::apply`]), which
+/// [`Outcomes::record`] needs to say so.
+#[must_use]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Report {
+    applying: Applying,
+    pub(super) outcome: Outcome,
+    /// Its write was staged: it reports as it flushes.
+    staged: bool,
+}
+
+impl Report {
+    /// The sample a request timed in beats latched its clock on and did not
+    /// apply: refused or overridden on its beat, the latch holds there all
+    /// the same.
+    pub(super) fn latched(&self) -> Option<u64> {
+        let Applying { at, due, .. } = self.applying;
+        (due == at && self.outcome.applied_at().is_none()).then_some(at)
+    }
+}
+
+/// What a request applied whole left to its caller
+/// ([`Outcomes::apply_request`]).
+pub(super) struct Done {
+    pub(super) target: ControlTarget,
+    pub(super) outcome: Outcome,
+    /// See [`Outcome::finishes`].
+    pub(super) finishes: bool,
+}
+
 /// Where requests go once settled, and the retirer that takes every
 /// payload the audio side does not keep.
 ///
@@ -267,17 +315,58 @@ impl Outcomes {
     }
 
     /// Applies the request `applying` names with `apply`, which may stage
-    /// its write, and returns what it reports.
+    /// its write. Nothing is sent: [`Self::record`] does, given the report.
     #[inline]
     pub(super) fn apply(
         &mut self,
         applying: Applying,
         apply: impl FnOnce(&mut Self) -> Result<(), Outcome>,
-    ) -> Outcome {
-        self.applying(applying);
-        match apply(self) {
+    ) -> Report {
+        let (applied, staged) = self.staging(applying, apply);
+        let outcome = match applied {
             Ok(()) => Outcome::applied(applying.at, applying.due),
             Err(outcome) => outcome,
+        };
+        Report {
+            applying,
+            outcome,
+            staged,
+        }
+    }
+
+    /// Applies `request`, due at `due`, at `at` with `apply`, and records
+    /// what became of it. The caller finishes a late event.
+    #[inline]
+    pub(super) fn apply_request(
+        &mut self,
+        request: Request,
+        due: u64,
+        at: u64,
+        mut apply: impl Apply,
+    ) -> Done {
+        let standing = Standing::of(&request, due);
+        let fires = request.fires();
+        let Request {
+            target,
+            value,
+            id,
+            when,
+            ..
+        } = request;
+        let payload = value.is_payload();
+        let timed = when != When::Now;
+        let report = self.apply(Applying { id, timed, at, due }, |outcomes| {
+            apply(&target, standing, value, outcomes)
+        });
+        let latched = match when {
+            When::Beat(_) => report.latched(),
+            _ => None,
+        };
+        self.record(report, payload, latched);
+        Done {
+            target,
+            outcome: report.outcome,
+            finishes: report.outcome.finishes(fires),
         }
     }
 
@@ -309,35 +398,23 @@ impl Outcomes {
         if let RequestValue::Payload(payload) | RequestValue::Edit(payload) = value {
             self.retirer.retire(payload);
         }
-        self.record_on_beat(id, payload, outcome, latched, when != When::Now);
+        self.send(id, payload, outcome, latched, when != When::Now);
     }
 
-    /// Records the outcome of a request whose value is already disposed of,
-    /// releases its reservation and sends the outcome to the control side,
-    /// in the room kept for timed requests' when `timed`.
-    pub(super) fn record(&mut self, id: RequestId, payload: bool, outcome: Outcome, timed: bool) {
-        self.record_on_beat(id, payload, outcome, None, timed);
-    }
-
-    /// [`Self::record`] for a request timed in beats, with the sample it
-    /// latched its clock on, if it did and then did not apply.
-    pub(super) fn record_on_beat(
-        &mut self,
-        id: RequestId,
-        payload: bool,
-        outcome: Outcome,
-        latched: Option<u64>,
-        timed: bool,
-    ) {
-        // A write just staged reports as it flushes.
-        if self.staging.settled() {
+    /// Records the outcome of a request [`Self::apply`] reported on, whose
+    /// value is disposed of, with the sample it latched its clock on, if it
+    /// did and then did not apply. A staged write's waits for its flush.
+    pub(super) fn record(&mut self, report: Report, payload: bool, latched: Option<u64>) {
+        if report.staged {
             debug_assert!(!payload, "a payload is never staged");
             return;
         }
-        self.send(id, payload, outcome, latched, timed);
+        let Applying { id, timed, .. } = report.applying;
+        self.send(id, payload, report.outcome, latched, timed);
     }
 
-    /// Sends a settle, as [`Self::record_on_beat`] does.
+    /// Releases a settled request's reservation and sends its outcome to
+    /// the control side, in the room kept for timed requests' when `timed`.
     pub(super) fn send(
         &mut self,
         id: RequestId,

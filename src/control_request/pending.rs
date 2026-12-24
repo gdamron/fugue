@@ -1,10 +1,9 @@
 //! The audio thread's store of requests waiting for their sample.
 
 use super::chains::Chains;
-use super::hold::{Rank, Standing};
-use super::outcome::{Outcome, OutcomeSender, Outcomes, Refusal};
-use super::request::{ControlTarget, Request, RequestValue, When};
-use super::staged::Applying;
+use super::hold::Rank;
+use super::outcome::{Apply, Outcome, OutcomeSender, Outcomes, Refusal};
+use super::request::{ControlTarget, Request};
 use crate::payload::Retirer;
 
 /// Whether `request`, applied at sample `at`, would apply after its
@@ -163,7 +162,7 @@ impl PendingStore {
     /// again, so nothing applied after it, by this drain or the next,
     /// reaches back to it, as on every other path.
     ///
-    /// `apply` is handed each entry's target, [`Standing`] (none for an
+    /// `apply` is handed each entry's target, `Standing` (none for an
     /// event) and value. The entry settles applied, or as the `Err` it
     /// returns says. One past its `expires` sample is refused
     /// ([`Refusal::Expired`]) without a call. Held entries stay. Compacts
@@ -174,17 +173,7 @@ impl PendingStore {
     /// [`MAX_RETIRES_PER_REQUEST`](crate::payload::MAX_RETIRES_PER_REQUEST)
     /// values in all (the payload or the value it replaces); a plain value
     /// retires nothing.
-    pub(crate) fn apply_due(
-        &mut self,
-        now: u64,
-        installed: u64,
-        apply: impl FnMut(
-            &ControlTarget,
-            Option<Standing>,
-            RequestValue,
-            &mut Outcomes,
-        ) -> Result<(), Outcome>,
-    ) -> bool {
+    pub(crate) fn apply_due(&mut self, now: u64, installed: u64, apply: impl Apply) -> bool {
         self.apply_until(now, installed, Until::Through(now), apply)
     }
 
@@ -194,12 +183,7 @@ impl PendingStore {
         now: u64,
         installed: u64,
         until: Until,
-        mut apply: impl FnMut(
-            &ControlTarget,
-            Option<Standing>,
-            RequestValue,
-            &mut Outcomes,
-        ) -> Result<(), Outcome>,
+        mut apply: impl Apply,
     ) -> bool {
         let mut from = 0;
         loop {
@@ -211,7 +195,7 @@ impl PendingStore {
                 return false;
             };
             let at = self.entries[first].at;
-            let mut fired = false;
+            let mut finish = false;
             for events in [false, true] {
                 if events && !until.events(at) {
                     break;
@@ -220,65 +204,35 @@ impl PendingStore {
                 let applied = self.entries.extract_if(first..end, |e| {
                     e.request.target.generation == installed && e.request.fires() == events
                 });
-                let one = events && at < now;
-                fired |=
-                    Self::apply_each(applied, &mut self.outcomes, now, one, &mut apply) && events;
+                finish |= Self::apply_each(applied, &mut self.outcomes, now, &mut apply);
             }
             // What is left at `at` is held.
             from = first + self.entries[first..].partition_point(|e| e.at == at);
-            if fired && at < now {
+            if finish {
                 return true;
             }
         }
     }
 
     /// Applies each of `applied`, as [`Self::apply_due`] describes, and
-    /// says whether any applied; with `one`, stops after the first that
-    /// does, leaving the rest in place.
+    /// stops after the first late event that applies, leaving the rest in
+    /// place. Returns whether one did.
     fn apply_each(
         applied: impl Iterator<Item = Pending>,
         outcomes: &mut Outcomes,
         now: u64,
-        one: bool,
-        apply: &mut impl FnMut(
-            &ControlTarget,
-            Option<Standing>,
-            RequestValue,
-            &mut Outcomes,
-        ) -> Result<(), Outcome>,
+        apply: &mut impl Apply,
     ) -> bool {
-        let mut applied_any = false;
         for Pending { request, at: due } in applied {
             if expired(&request, now) {
                 outcomes.settle(request, Outcome::Refused(Refusal::Expired));
                 continue;
             }
-            let standing = Standing::of(&request, due);
-            let Request {
-                target,
-                value,
-                id,
-                when,
-                ..
-            } = request;
-            let payload = value.is_payload();
-            let timed = when != When::Now;
-            let applying = Applying {
-                id,
-                timed,
-                at: now,
-                due,
-            };
-            let outcome = outcomes.apply(applying, |outcomes| {
-                apply(&target, standing, value, outcomes)
-            });
-            applied_any |= outcome.applied_at().is_some();
-            outcomes.record(id, payload, outcome, timed);
-            if one && applied_any {
-                break;
+            if (outcomes.apply_request(request, due, now, &mut *apply)).finishes {
+                return true;
             }
         }
-        applied_any
+        false
     }
 
     /// The earliest `at` among entries in the `installed` generation.

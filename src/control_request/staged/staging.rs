@@ -4,7 +4,7 @@
 use super::super::outcome::{Outcome, Outcomes};
 use super::super::request::RequestId;
 
-/// The request about to apply (see [`Outcomes::applying`]).
+/// The request about to apply (see [`Outcomes::apply`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Applying {
     pub(crate) id: RequestId,
@@ -19,28 +19,33 @@ pub(crate) struct Applying {
 /// See the module docs.
 #[derive(Debug, Default)]
 pub(crate) struct Staging {
+    /// Set only while [`Outcomes::apply`] runs, until the host takes it.
     applying: Option<Applying>,
+    /// Whether the write applying was staged: set and cleared within
+    /// [`Outcomes::apply`].
     parked: bool,
     staged: usize,
     held: Option<u64>,
     since: Option<u64>,
 }
 
-impl Staging {
-    /// Whether the settle being recorded is a staged write's, sent at its flush.
-    pub(in crate::control_request) fn settled(&mut self) -> bool {
-        self.applying = None;
-        std::mem::take(&mut self.parked)
-    }
-}
-
 impl Outcomes {
-    /// Names the request applying next, so the graph may stage its write.
-    pub(crate) fn applying(&mut self, applying: Applying) {
+    /// Runs `apply` for the request `applying` names, so the graph may
+    /// stage its write. Returns what `apply` does, and whether it staged.
+    #[inline]
+    pub(in crate::control_request) fn staging<R>(
+        &mut self,
+        applying: Applying,
+        apply: impl FnOnce(&mut Self) -> R,
+    ) -> (R, bool) {
         self.staging.applying = Some(applying);
+        let applied = apply(self);
+        self.staging.applying = None;
+        (applied, std::mem::take(&mut self.staging.parked))
     }
 
-    /// The request [`Self::applying`] named, once.
+    /// The request applying, once: none for a write that is no request's
+    /// own (a running ramp's).
     pub(crate) fn take_applying(&mut self) -> Option<Applying> {
         self.staging.applying.take()
     }

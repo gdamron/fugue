@@ -12,11 +12,9 @@
 
 use super::replace::Survivor;
 use super::{ConditionHost, Conditions, Entry};
-use crate::control_request::hold::Standing;
-use crate::control_request::outcome::{Outcome, Outcomes, Refusal};
+use crate::control_request::outcome::{Outcomes, Refusal};
 use crate::control_request::pending::{expired, PendingStore, Until};
-use crate::control_request::request::{Request, When};
-use crate::control_request::staged::Applying;
+use crate::control_request::request::Request;
 
 impl Conditions {
     /// Applies, in time order, every request in the `installed` generation
@@ -141,8 +139,7 @@ fn catch_up(
     }
 }
 
-/// Applies `request`, due at `due`, at `at`, and settles it as the pending
-/// store would.
+/// Applies `request`, due at `due`, at `at`, finishing a late event.
 fn apply(
     request: Request,
     due: u64,
@@ -150,20 +147,13 @@ fn apply(
     host: &mut impl ConditionHost,
     outcomes: &mut Outcomes,
 ) {
-    let standing = Standing::of(&request, due);
-    let (fires, timed) = (request.fires(), request.when != When::Now);
-    let Request {
-        target, value, id, ..
-    } = request;
-    let payload = value.is_payload();
-    let outcome = outcomes.apply(Applying { id, timed, at, due }, |outcomes| {
-        host.apply(&target, standing, value, outcomes)
-    });
-    // A late event finishes as it applies, as the pending store's.
-    if fires && matches!(outcome, Outcome::AppliedLate { .. }) {
+    let apply = |target: &_, standing, value, outcomes: &mut _| {
+        host.apply(target, standing, value, outcomes)
+    };
+    let done = outcomes.apply_request(request, due, at, apply);
+    if done.finishes {
         host.finish_events();
     }
-    outcomes.record(id, payload, outcome, timed);
 }
 
 #[cfg(test)]
