@@ -203,7 +203,9 @@ impl Engines {
     }
 
     /// Renders one block of engine `model` (below [`MODEL_COUNT`]) into
-    /// `out` and `aux`, at its output levels.
+    /// `out` and `aux`, at its output levels. Out of line, so no engine's
+    /// size changes how the voice around it compiles.
+    #[inline(never)]
     pub fn render(&mut self, model: usize, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
         let Model {
             engine,
