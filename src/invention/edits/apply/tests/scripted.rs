@@ -1,7 +1,8 @@
 //! A test module whose builds follow a script: pass, fail, hide its control,
-//! or run a hook (another edit landing mid-batch, say). It also logs every
-//! control write it receives, and refuses them all when its config carries
-//! an `error`.
+//! or run a hook (another edit landing mid-batch, say). The builds that play
+//! and the throwaway ones a batch is checked with each follow their own. It
+//! also logs every control write it receives, and refuses them all when its
+//! config carries an `error`.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,8 @@ use crate::{ControlMeta, ControlSurface, ControlValue, ModuleRegistry};
 /// The scripted module's type name.
 pub(crate) const SCRIPTED: &str = "scripted";
 
-/// What one build does. Builds without a step pass.
+/// What one build does. Builds without a step pass, so the steps queued are
+/// taken by the first builds of their kind.
 pub(crate) enum Step {
     /// Fails to build.
     Fail,
@@ -29,17 +31,22 @@ pub(crate) enum Step {
 /// The factory, shared with the test that scripts it.
 #[derive(Clone, Default)]
 pub(crate) struct Scripted {
-    steps: Arc<Mutex<VecDeque<Option<Step>>>>,
+    real: Arc<Mutex<VecDeque<Step>>>,
+    checking: Arc<Mutex<VecDeque<Step>>>,
     writes: Arc<Mutex<Vec<(String, ControlValue)>>>,
     builds: Arc<Mutex<usize>>,
     refusing: Arc<Mutex<Option<String>>>,
 }
 
 impl Scripted {
-    /// Queues what the next unscripted build does; `None` passes.
-    pub(crate) fn then(&self, step: Option<Step>) -> &Self {
-        self.steps.lock().unwrap().push_back(step);
-        self
+    /// Queues what the next unscripted build of a module to play does.
+    pub(crate) fn when_built(&self, step: Step) {
+        self.real.lock().unwrap().push_back(step);
+    }
+
+    /// Queues what the next unscripted build only checking a batch does.
+    pub(crate) fn when_checked(&self, step: Step) {
+        self.checking.lock().unwrap().push_back(step);
     }
 
     /// Makes every instance, built or to be built, refuse writes with this
@@ -53,7 +60,7 @@ impl Scripted {
         self.writes.lock().unwrap().clone()
     }
 
-    /// Builds made so far.
+    /// Modules built to play so far, not the throwaway ones.
     pub(crate) fn builds(&self) -> usize {
         *self.builds.lock().unwrap()
     }
@@ -63,6 +70,49 @@ impl Scripted {
         let mut registry = ModuleRegistry::default();
         registry.register(self.clone());
         registry
+    }
+
+    /// Builds as `step` says.
+    fn build_as(
+        &self,
+        step: Option<Step>,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<crate::ModuleBuildResult, Box<dyn std::error::Error>> {
+        let mut refusal = config
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let hidden = match step {
+            Some(Step::Fail) => return Err("scripted build failure".into()),
+            Some(Step::Hide) => true,
+            Some(Step::Run(hook)) => {
+                hook();
+                false
+            }
+            Some(Step::Refuse(reason)) => {
+                refusal = Some(reason);
+                false
+            }
+            None => false,
+        };
+        // Any port-less module will do; only the surface matters here.
+        let module = ModuleRegistry::default()
+            .build("code", sample_rate, &serde_json::json!({}))?
+            .module;
+        let level = config.get("level").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        Ok(crate::ModuleBuildResult {
+            module,
+            handles: Vec::new(),
+            control_surface: Some(Arc::new(Controls {
+                level: Mutex::new(level as f32),
+                hidden,
+                refusal,
+                refusing: self.refusing.clone(),
+                writes: self.writes.clone(),
+            })),
+            sink: None,
+        })
     }
 }
 
@@ -143,40 +193,16 @@ impl crate::ModuleFactory for Scripted {
         config: &serde_json::Value,
     ) -> Result<crate::ModuleBuildResult, Box<dyn std::error::Error>> {
         *self.builds.lock().unwrap() += 1;
-        let step = self.steps.lock().unwrap().pop_front().flatten();
-        let mut refusal = config
-            .get("error")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let hidden = match step {
-            Some(Step::Fail) => return Err("scripted build failure".into()),
-            Some(Step::Hide) => true,
-            Some(Step::Run(hook)) => {
-                hook();
-                false
-            }
-            Some(Step::Refuse(reason)) => {
-                refusal = Some(reason);
-                false
-            }
-            None => false,
-        };
-        // Any port-less module will do; only the surface matters here.
-        let module = ModuleRegistry::default()
-            .build("code", sample_rate, &serde_json::json!({}))?
-            .module;
-        let level = config.get("level").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        Ok(crate::ModuleBuildResult {
-            module,
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(Controls {
-                level: Mutex::new(level as f32),
-                hidden,
-                refusal,
-                refusing: self.refusing.clone(),
-                writes: self.writes.clone(),
-            })),
-            sink: None,
-        })
+        let step = self.real.lock().unwrap().pop_front();
+        self.build_as(step, sample_rate, config)
+    }
+
+    fn build_for_inspection(
+        &self,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<crate::ModuleBuildResult, Box<dyn std::error::Error>> {
+        let step = self.checking.lock().unwrap().pop_front();
+        self.build_as(step, sample_rate, config)
     }
 }

@@ -105,9 +105,8 @@ fn an_edited_invention_that_does_not_build_is_refused_with_no_edit_to_blame() {
 #[test]
 fn a_module_that_fails_to_build_while_the_change_is_prepared_changes_nothing() {
     let scripted = Scripted::default();
-    // Checked, validated, then failing when the commit builds it from its
-    // final config.
-    scripted.then(None).then(None).then(Some(Step::Fail));
+    // It passes every check, then fails as the commit builds it.
+    scripted.when_built(Step::Fail);
     let (mut running, pump) = start_with(scripted.registry(), BASE);
     let error = refused(
         &mut running,
@@ -118,16 +117,16 @@ fn a_module_that_fails_to_build_while_the_change_is_prepared_changes_nothing() {
     );
     assert_eq!(error.code, RpcErrorCode::ModuleBuildFailed);
     assert!(error.edit.is_none());
-    assert_eq!(scripted.builds(), 3);
+    assert_eq!(scripted.builds(), 1);
     pump.render(1);
 }
 
 #[test]
 fn a_schedule_that_fails_to_attach_while_the_change_is_prepared_changes_nothing() {
     let scripted = Scripted::default();
-    // The target resolves when checked and validated, then not when the
-    // commit builds it, so the new scheduler cannot attach.
-    scripted.then(None).then(None).then(Some(Step::Hide));
+    // The target resolves when checked, then not when the commit builds it,
+    // so the new scheduler cannot attach.
+    scripted.when_built(Step::Hide);
     let (mut running, pump) = start_with(scripted.registry(), BASE);
     let schedule = json!({
         "schedule": [{ "at_step": 0, "module": "t", "control": "level", "value": 1.0 }]
@@ -154,10 +153,10 @@ fn a_plan_that_reaches_past_the_batch_is_refused() {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), BASE);
     let live = running.live.clone();
-    scripted.then(None).then(Some(Step::Run(Box::new(move || {
+    scripted.when_checked(Step::Run(Box::new(move || {
         live.add_module(SAMPLE_RATE, "late", "oscillator", &json!({}))
             .unwrap();
-    }))));
+    })));
     let events = Events::listen(&running);
 
     let error = running
@@ -200,9 +199,9 @@ fn refused_for_a_wire_made_since(edits: &[StructuralEdit]) {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), THROUGH);
     let live = running.live.clone();
-    scripted.then(None).then(Some(Step::Run(Box::new(move || {
+    scripted.when_checked(Step::Run(Box::new(move || {
         live.connect(edge("osc1", "audio", "dac", "audio")).unwrap();
-    }))));
+    })));
 
     let error = running
         .apply_edits(edits)
