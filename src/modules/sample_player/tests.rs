@@ -234,6 +234,18 @@ fn test_sample_player_pitch_ratio_advances_faster() {
 }
 
 #[test]
+fn a_pitch_ratio_connected_but_not_yet_written_plays_at_unity() {
+    let path = write_test_wav(44_100, 1, &[[0.0; 2], [0.25; 2], [0.5; 2], [0.75; 2]]);
+    let config = serde_json::json!({ "asset": path.to_str().unwrap(), "autoplay": true });
+    let (mut player, _) = built(config);
+    player.set_input_connected(PITCH_RATIO_IN, true);
+    player.process(3);
+    assert!((player.output_block(0)[2] - 0.5).abs() < 1e-3);
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn test_sample_player_pitch_input_overrides_control() {
     let frames: Vec<[f32; 2]> = (0..64).map(|i| [i as f32 / 128.0, 0.0]).collect();
     let path = write_test_wav(44_100, 1, &frames);

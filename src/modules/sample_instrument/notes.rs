@@ -15,7 +15,7 @@
 //! unpatched, nothing is ever held by it.
 
 use super::voice::{note_from_freq, resolve_zone, Voice};
-use super::SampleInstrument;
+use super::{SampleInstrument, PEDAL_IN};
 
 /// How far a stand-in note is scaled at most, either way: 24 dB, past the
 /// ten times between a recorded piano's softest and loudest takes of a key.
@@ -180,7 +180,10 @@ impl SampleInstrument {
     /// comes up, every note it held releases over `release`.
     #[inline]
     pub(super) fn follow_pedal(&mut self, i: usize, (step, curved): (f32, bool)) -> bool {
-        let down = self.inputs.pedal(i) > 0.0;
+        let down = self
+            .inputs
+            .patched(PEDAL_IN, i)
+            .is_some_and(|down| down > 0.0);
         self.pedal_down = down;
         if self.pedal_holds && !down {
             self.pedal_holds = false;

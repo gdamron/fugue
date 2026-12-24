@@ -17,7 +17,7 @@ const PLAY: Ports = 0b1;
 impl SamplePlayer {
     /// Neither playing nor about to mark a start.
     fn stopped(&self) -> bool {
-        !self.playing && !self.pending_start_gate && self.outputs.ended_silent()
+        !self.playing && !self.pending_start_gate && self.outputs.silent_at(self.last_frame)
     }
 
     /// Still while stopped and `play` holds; never while it plays.

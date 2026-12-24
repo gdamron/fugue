@@ -56,10 +56,9 @@ use super::sample_loading::{elastic_mode_from_config, load_sample_source, Sample
 use super::sample_player::asset_from_config;
 
 use self::controls::{MIN_RATIO, PITCH_RATIO, TABLE, TIME_RATIO};
+use super::ports::{rises, InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
-mod outputs;
 mod rest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +71,10 @@ struct SliceRange {
 pub struct SampleSlicerFactory;
 
 const TYPE_ID: &str = "sample_slicer";
+const INPUTS: [&str; 2] = ["play", "slice"];
+const PLAY_IN: usize = 0;
+const SLICE_IN: usize = 1;
+const OUTPUTS: [&str; 4] = ["audio_left", "audio_right", "start", "end"];
 const SLICE: ConfigKey = ConfigKey::int::<usize>("slice");
 
 impl ModuleFactory for SampleSlicerFactory {
@@ -153,11 +156,11 @@ impl ModuleFactory for SampleSlicerFactory {
     }
 
     fn input_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&inputs::INPUTS)
+        Some(&INPUTS)
     }
 
     fn output_ports(&self) -> Option<&'static [&'static str]> {
-        Some(&outputs::OUTPUTS)
+        Some(&OUTPUTS)
     }
 }
 
@@ -177,14 +180,16 @@ struct ElasticVoice {
 pub struct SampleSlicer {
     sample: Arc<SampleData>,
     slices: Vec<SliceRange>,
-    inputs: inputs::SampleSlicerInputs,
-    outputs: outputs::SampleSlicerOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
     position: usize,
     active_end: usize,
     /// Present iff the module was built in elastic mode.
     elastic: Option<ElasticVoice>,
     playing: bool,
     last_play: f32,
+    /// The last frame of the last block, which a rest holds.
+    last_frame: usize,
 }
 
 impl SampleSlicer {
@@ -194,21 +199,27 @@ impl SampleSlicer {
         initial_slice: usize,
         elastic: Option<ElasticVoice>,
     ) -> Self {
+        // Unpatched, the slice input keeps selecting the configured slice.
+        let mut inputs = InputPorts::new();
+        inputs.block_mut(SLICE_IN).fill(initial_slice as f32);
         Self {
             sample,
             slices,
-            inputs: inputs::SampleSlicerInputs::new(initial_slice),
-            outputs: outputs::SampleSlicerOutputs::new(),
+            inputs,
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             position: 0,
             active_end: 0,
             elastic,
             playing: false,
             last_play: 0.0,
+            last_frame: 0,
         }
     }
 
+    /// Starts the slice nearest `slice`, returning whether there is one.
     #[inline]
-    fn trigger_slice(&mut self, index: usize) -> bool {
+    fn trigger_slice(&mut self, slice: f32) -> bool {
+        let index = slice.max(0.0).round() as usize;
         let Some(range) = self.slices.get(index).copied() else {
             self.playing = false;
             return false;
@@ -238,12 +249,12 @@ impl Module for SampleSlicer {
 
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
-            let play = self.inputs.play(i);
-            let rising = play > 0.5 && self.last_play <= 0.5;
+            let play = self.inputs.at(PLAY_IN, i);
+            let rising = rises(play, self.last_play);
             let mut start_gate = 0.0;
             let mut end_gate = 0.0;
 
-            if rising && self.trigger_slice(self.inputs.slice(i)) {
+            if rising && self.trigger_slice(self.inputs.at(SLICE_IN, i)) {
                 start_gate = 1.0;
             }
 
@@ -285,8 +296,11 @@ impl Module for SampleSlicer {
                 (0.0, 0.0)
             };
 
-            self.outputs.set(i, left, right, start_gate, end_gate);
+            self.outputs.set(i, [left, right, start_gate, end_gate]);
             self.last_play = play;
+        }
+        if frames > 0 {
+            self.last_frame = frames - 1;
         }
         true
     }
@@ -300,16 +314,16 @@ impl Module for SampleSlicer {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // `slice` selects a slice rather than sets a value.
-        (index != 1).then_some(0.0)
+        (index != SLICE_IN).then_some(0.0)
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -321,11 +335,11 @@ impl Module for SampleSlicer {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     /// The ratios exist only in elastic mode.

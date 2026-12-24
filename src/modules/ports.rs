@@ -136,6 +136,11 @@ impl<const N: usize> OutputPorts<N> {
         &mut self.blocks[index.min(N - 1)]
     }
 
+    /// Whether every port carries exactly zero on frame `i`.
+    pub fn silent_at(&self, i: usize) -> bool {
+        self.blocks.iter().all(|block| block[i] == 0.0)
+    }
+
     /// The first frame of `port`, one of `names`.
     pub fn get(&self, names: &[&str; N], port: &str) -> Result<f32, String> {
         position(names, port)
@@ -187,6 +192,9 @@ mod tests {
             (Ok(1.0), 0.25)
         );
         assert_eq!(outputs.block(9), outputs.block(1));
+        outputs.block_mut(0)[1] = -0.0;
+        outputs.block_mut(1)[1] = 0.0;
+        assert!(outputs.silent_at(1) && !outputs.silent_at(0));
         let error = outputs.get(&OUT, "step").unwrap_err();
         assert_eq!(error, "Unknown output port: step");
     }

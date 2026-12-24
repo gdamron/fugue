@@ -21,11 +21,16 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::table::{ASSET, LOOP, MIN_RATIO, PITCH_RATIO, PLAY, PLAYING, TIME_RATIO};
+use super::ports::{rises, InputPorts, OutputPorts};
 
-mod inputs;
-mod outputs;
 mod rest;
 mod table;
+
+const INPUTS: [&str; 3] = ["play", "loop", "pitch_ratio"];
+const PLAY_IN: usize = 0;
+const LOOP_IN: usize = 1;
+const PITCH_RATIO_IN: usize = 2;
+const OUTPUTS: [&str; 4] = ["audio_left", "audio_right", "start", "end"];
 
 pub struct SamplePlayerFactory;
 
@@ -137,8 +142,8 @@ pub(crate) fn asset_from_config(config: &serde_json::Value) -> Result<Option<Str
 pub struct SamplePlayer {
     table: &'static ControlTable,
     cells: Arc<ControlCells>,
-    inputs: inputs::SamplePlayerInputs,
-    outputs: outputs::SamplePlayerOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
     sample: Shared<SampleData>,
     position: f64,
     /// Present iff the module was built in elastic mode.
@@ -151,6 +156,8 @@ pub struct SamplePlayer {
     pitch_ratio: f32,
     time_ratio: f32,
     last_play_input: f32,
+    /// The last frame of the last block, which a rest holds.
+    last_frame: usize,
     pending_start_gate: bool,
     /// What `playing` was last published as.
     shown_playing: bool,
@@ -171,10 +178,13 @@ impl SamplePlayer {
             _ => 1.0,
         };
         let elastic = table.decl(TIME_RATIO).is_some();
+        // Connected but not yet written, the pitch ratio changes nothing.
+        let mut inputs = InputPorts::new();
+        inputs.block_mut(PITCH_RATIO_IN).fill(1.0);
         let mut player = Self {
             table,
-            inputs: inputs::SamplePlayerInputs::new(),
-            outputs: outputs::SamplePlayerOutputs::new(),
+            inputs,
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             sample,
             position: 0.0,
             reader: elastic.then(|| ElasticReader::new(sample_rate)),
@@ -184,6 +194,7 @@ impl SamplePlayer {
             pitch_ratio: number(PITCH_RATIO),
             time_ratio: number(TIME_RATIO),
             last_play_input: 0.0,
+            last_frame: 0,
             pending_start_gate: false,
             shown_playing: false,
             cells,
@@ -236,11 +247,14 @@ impl Module for SamplePlayer {
 
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
-            if self.inputs.play(i) > 0.5 && self.last_play_input <= 0.5 {
+            let play = self.inputs.at(PLAY_IN, i);
+            if rises(play, self.last_play_input) {
                 self.restart();
             }
+            self.last_play_input = play;
 
-            let loop_enabled = self.inputs.loop_enabled(i, self.loop_enabled);
+            let loop_enabled =
+                (self.inputs.patched(LOOP_IN, i)).map_or(self.loop_enabled, |on| on > 0.5);
             let mut start_gate = 0.0;
             let mut end_gate = 0.0;
             let mut left = 0.0;
@@ -254,7 +268,11 @@ impl Module for SamplePlayer {
             let sample = &*self.sample;
             let len = sample.len();
             if self.playing && len > 0 {
-                let pitch = self.inputs.pitch_ratio(i, self.pitch_ratio).max(MIN_RATIO);
+                let pitch = self
+                    .inputs
+                    .patched(PITCH_RATIO_IN, i)
+                    .unwrap_or(self.pitch_ratio)
+                    .max(MIN_RATIO);
 
                 if let Some(reader) = self.reader.as_mut() {
                     // Elastic: the reader decouples time (nominal head
@@ -303,8 +321,10 @@ impl Module for SamplePlayer {
                 }
             }
 
-            self.outputs.set(i, left, right, start_gate, end_gate);
-            self.last_play_input = self.inputs.play(i);
+            self.outputs.set(i, [left, right, start_gate, end_gate]);
+        }
+        if frames > 0 {
+            self.last_frame = frames - 1;
         }
         if self.playing != self.shown_playing {
             self.publish_playing();
@@ -321,11 +341,11 @@ impl Module for SamplePlayer {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -337,11 +357,11 @@ impl Module for SamplePlayer {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -351,9 +371,9 @@ impl Module for SamplePlayer {
     fn input_rest(&self, index: usize) -> Option<f32> {
         match index {
             // `loop` switches rather than sets.
-            1 => None,
+            LOOP_IN => None,
             // An unpatched `pitch_ratio` gives way to the control.
-            2 => Some(self.pitch_ratio),
+            PITCH_RATIO_IN => Some(self.pitch_ratio),
             _ => Some(0.0),
         }
     }

@@ -28,7 +28,7 @@ impl SampleInstrument {
             && !self.fresh_notes
             && !self.releasing
             && !self.voices.iter().any(|voice| voice.audible())
-            && self.outputs.ended_silent()
+            && self.outputs.silent_at(self.last_frame)
     }
 
     /// Still while quiet and `gate` and `pedal` hold; never while a note sounds.
