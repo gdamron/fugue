@@ -6,10 +6,11 @@ use super::chunks::Chunks;
 use super::conditions::Segment;
 use super::SignalGraph;
 use crate::audio_thread::AudioThreadScope;
-use crate::control_request::{take_automation, FrameScope};
+use crate::control_request::{flush_staged, take_automation, FrameScope};
 use crate::flush_to_zero::FlushToZeroScope;
 use crate::invention::development::rest::budget::WarmBudgetScope;
 use crate::payload::RenderScope;
+use crate::Module;
 
 impl SignalGraph {
     /// Processes a block of `frames` frames (`frames == left.len() == right.len()`,
@@ -226,16 +227,9 @@ impl SignalGraph {
     pub(super) fn process_span(&mut self, module_idx: usize, from: usize, to: usize) {
         let frames = to - from;
         self.gather_inputs(module_idx, from, frames);
-
-        // Its requests' writes, then the automation written after them.
-        self.flush_staged_on(module_idx);
-        if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-            // A span after the first starts at its own frame 0.
-            let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
-            take_automation(inst.module_mut());
-            inst.module_mut().process(frames);
-        }
-        self.store_outputs(module_idx, from, frames);
+        self.run_span(module_idx, from, frames, |module| {
+            module.process(frames);
+        });
     }
 
     /// Runs a feedback group in chunks (see [`super::chunks`]): for each,
@@ -255,13 +249,7 @@ impl SignalGraph {
                 if cut.emit_reads {
                     self.gather_inputs(cut.module, from, n);
                 }
-                self.flush_staged_on(cut.module);
-                if let Some((_, inst)) = self.modules.get_index_mut(cut.module) {
-                    let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
-                    take_automation(inst.module_mut());
-                    inst.module_mut().emit(n);
-                }
-                self.store_outputs(cut.module, from, n);
+                self.run_span(cut.module, from, n, |module| module.emit(n));
             }
             for r in 0..rest {
                 self.process_span(self.chunks(group).rest[r], from, to);
@@ -285,22 +273,24 @@ impl SignalGraph {
 
     /// Fills module `module_idx`'s connected inputs with frames
     /// `from..from + frames` of the routes feeding them, at its frame 0.
+    #[inline]
     fn gather_inputs(&mut self, module_idx: usize, from: usize, frames: usize) {
-        let route_count = self.topology.compiled_routes[module_idx].len();
-        for r in 0..route_count {
-            let route = self.topology.compiled_routes[module_idx][r];
-            let base = route.from_port * self.topology.block_capacity + from;
-            if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                let dst = &mut inst.module_mut().input_block_mut(route.to_port)[..frames];
-                let src = &self.topology.out_bufs[route.from_module][base..base + frames];
-                if route.first {
-                    for k in 0..frames {
-                        dst[k] = 0.0 + src[k];
-                    }
-                } else {
-                    for k in 0..frames {
-                        dst[k] += src[k];
-                    }
+        let topology = &self.topology;
+        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
+            return;
+        };
+        let module = inst.module_mut();
+        for route in &topology.compiled_routes[module_idx] {
+            let base = route.from_port * topology.block_capacity + from;
+            let src = &topology.out_bufs[route.from_module][base..base + frames];
+            let dst = &mut module.input_block_mut(route.to_port)[..frames];
+            if route.first {
+                for k in 0..frames {
+                    dst[k] = 0.0 + src[k];
+                }
+            } else {
+                for k in 0..frames {
+                    dst[k] += src[k];
                 }
             }
         }
@@ -312,17 +302,36 @@ impl SignalGraph {
         }
     }
 
-    /// Stores `frames` of module `module_idx`'s outputs at frame `from` of
-    /// its output buffers.
-    fn store_outputs(&mut self, module_idx: usize, from: usize, frames: usize) {
-        let n_out = self.topology.out_counts[module_idx];
-        for p in 0..n_out {
-            let base = p * self.topology.block_capacity + from;
-            if let Some((_, inst)) = self.modules.get_index(module_idx) {
-                let src = inst.module().output_block(p);
-                self.topology.out_bufs[module_idx][base..base + frames]
-                    .copy_from_slice(&src[..frames]);
-            }
+    /// Has module `module_idx` `play` the `frames` frames its inputs hold,
+    /// and stores its outputs at frame `from` of its output buffers.
+    #[inline]
+    fn run_span(
+        &mut self,
+        module_idx: usize,
+        from: usize,
+        frames: usize,
+        play: impl FnOnce(&mut dyn Module),
+    ) {
+        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
+            return;
+        };
+        let module = inst.module_mut();
+        // Its requests' writes, then the automation written after them.
+        if let Some(drain) = &mut self.requests {
+            flush_staged(module, &mut drain.pending.outcomes);
+        }
+        {
+            // A span after the first starts at its own frame 0.
+            let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
+            take_automation(module);
+            play(module);
+        }
+
+        let topology = &mut self.topology;
+        let out = &mut topology.out_bufs[module_idx];
+        for p in 0..topology.out_counts[module_idx] {
+            let base = p * topology.block_capacity + from;
+            out[base..base + frames].copy_from_slice(&module.output_block(p)[..frames]);
         }
     }
 
