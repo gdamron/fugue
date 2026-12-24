@@ -337,62 +337,20 @@ fn report_step(
 mod last_step {
     use super::*;
     use crate::control_request::timeline::BEFORE_START;
+    use crate::control_request::watch::tests::Scripted;
     use crate::test_support::table::TestTable;
     use std::sync::atomic::Ordering;
 
-    /// A clock far along and fast: from beat 3e17, 1e10 beats a sample.
-    struct Far;
-
-    impl Timeline for Far {
-        fn position(&self) -> f64 {
-            3e17
-        }
-
-        fn position_after(&self, samples: u64) -> f64 {
-            3e17 + samples as f64 * 1e10
-        }
-
-        fn samples_until(&self, beat: f64) -> Option<u64> {
-            let samples = ((beat - 3e17) / 1e10).ceil().max(1.0);
-            samples.is_finite().then_some(samples as u64)
-        }
-
-        fn beats_before(&self) -> u64 {
-            0
-        }
-
-        fn latch(&mut self) {}
-    }
-
-    /// A clock whose latest sample was at the given position, a beat every
-    /// 4 samples.
-    struct At(f64);
-
-    impl Timeline for At {
-        fn position(&self) -> f64 {
-            self.0
-        }
-
-        fn position_after(&self, samples: u64) -> f64 {
-            self.0 + samples as f64 * 0.25
-        }
-
-        fn samples_until(&self, beat: f64) -> Option<u64> {
-            (1..).find(|&samples| self.position_after(samples) >= beat)
-        }
-
-        fn beats_before(&self) -> u64 {
-            0
-        }
-
-        fn latch(&mut self) {}
+    /// A clock whose latest sample was at `position`, a beat every 4 samples.
+    fn at(position: f64) -> Scripted {
+        Scripted::at(position, 0.25, 0)
     }
 
     #[test]
     fn a_table_is_told_whether_its_step_begins_on_the_next_sample() {
         let table = TestTable::new(1, Vec::new());
-        let told = |at: f64| {
-            report_step(&table, &At(at), 0.0, 1.0);
+        let told = |position: f64| {
+            report_step(&table, &at(position), 0.0, 1.0);
             (
                 table.step.load(Ordering::Relaxed),
                 table.began.load(Ordering::Relaxed),
@@ -407,11 +365,13 @@ mod last_step {
     #[test]
     fn a_table_at_the_last_step_it_can_count_waits_on_no_step() {
         let table = TestTable::new(1, Vec::new());
+        // Far along and fast: from beat 3e17, 1e10 beats a sample.
+        let far = Scripted::at(3e17, 1e10, 0);
         // A beat a step from beat 0: past 2^53 steps, so it holds the last.
-        assert_eq!(report_step(&table, &Far, 0.0, 1.0), None);
+        assert_eq!(report_step(&table, &far, 0.0, 1.0), None);
         assert_eq!(table.step.load(Ordering::Relaxed), LAST_STEP);
         // Short of it, the next step's beat.
-        let next = report_step(&table, &Far, 0.0, 1e9);
+        let next = report_step(&table, &far, 0.0, 1e9);
         assert_eq!(table.step.load(Ordering::Relaxed), 300_000_010);
         assert_eq!(next, Some(300_000_011.0 * 1e9));
     }

@@ -281,6 +281,27 @@ mod tests {
     }
 
     #[test]
+    fn a_late_value_leaves_the_reserved_places_to_a_release() {
+        const LEVEL: ControlIndex = ControlIndex(9);
+        let reserve = EventReserve {
+            control: OFF,
+            places: 1,
+        };
+        let queue = EventQueue::new(3, Some(reserve));
+        assert!(queue.push(ON, RtValue::F32(1.0), 10));
+        assert_eq!(queue.insert_value(LEVEL, RtValue::F32(0.5), 11), Some(true));
+        let refused = queue.insert_value(LEVEL, RtValue::F32(0.7), 12);
+        assert_eq!(refused, Some(false), "only a reserved place left");
+        assert!(queue.push(OFF, RtValue::F32(1.0), 12));
+        let expected = [
+            (ON.0, RtValue::F32(1.0)),
+            (LEVEL.0, RtValue::F32(0.5)),
+            (OFF.0, RtValue::F32(1.0)),
+        ];
+        assert_eq!(queued(&queue), expected);
+    }
+
+    #[test]
     fn no_queue_queues_nothing() {
         let queue = EventQueue::none();
         assert!(!queue.queues());

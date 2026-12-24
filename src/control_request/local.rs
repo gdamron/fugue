@@ -67,3 +67,6 @@ pub(crate) fn local_set<M: Module + ?Sized>(
     };
     apply_declared(module, index, value).map_err(|refusal| format!("Control '{key}': {refusal:?}"))
 }
+
+#[cfg(test)]
+mod tests;

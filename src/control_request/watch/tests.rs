@@ -15,7 +15,7 @@ use crate::test_support::requests::{log, store_of};
 const INSTALLED: u64 = 1;
 
 /// A timeline moving `rate` beats a sample from `position`.
-struct Scripted {
+pub(super) struct Scripted {
     position: f64,
     rate: f64,
     beats_before: u64,
@@ -27,7 +27,7 @@ struct Scripted {
 
 impl Scripted {
     /// One without a meter, `beats_before` beats begun before its beat 0.
-    fn at(position: f64, rate: f64, beats_before: u64) -> Self {
+    pub(super) fn at(position: f64, rate: f64, beats_before: u64) -> Self {
         Self {
             position,
             rate,

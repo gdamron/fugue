@@ -34,7 +34,8 @@ fn timed(store: &mut PendingStore, id: u64, at: u64, event: bool) {
     store.insert(timed, at);
 }
 
-/// Plays a segment start at `at` as the graph does: the condition table,
+/// Plays a segment start at `at` as the graph does
+/// (`SignalGraph::apply_due`, which must keep this order): the condition table,
 /// its chains, then the pending store, finishing each late event.
 /// Applying allocates nothing.
 fn segment_start(conditions: &mut Conditions, host: &mut Host, store: &mut PendingStore, at: u64) {
