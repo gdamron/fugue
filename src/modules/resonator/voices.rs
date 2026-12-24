@@ -9,13 +9,13 @@
 //! on. A voice's mode count, string count and stereo placement are set
 //! when it is struck.
 
-use crate::dsp::{cosine, exp2, log2, DcBlocker, LinearRamp, Phase, PhaseStep, Svf};
+use crate::dsp::{cosine, exp2, log2, LinearRamp, Phase, PhaseStep, Svf};
 
 use super::plucker::Plucker;
 use super::sympathetic::{string_notes, MAX_STRINGS};
 use super::tuning::SYMPATHETIC_DAMPING;
 use super::ENGINE_BLOCK;
-use crate::dsp::physical::{KarplusString, StringSettings};
+use crate::dsp::physical::{ExcitationBlocker, KarplusString, StringSettings};
 use crate::dsp::physical::{ModalSettings, ModalVoice, MAX_MODES};
 
 /// The most voices the resonator plays at once.
@@ -40,16 +40,8 @@ const QUIET: f32 = 1.0e-6;
 const SLEEP_SECONDS: f32 = 0.1;
 /// How long a voice takes to move between stereo placements.
 const SPLIT_SECONDS: f32 = 0.02;
-/// The corner of the DC blocker ahead of the strings, in hertz. A string
-/// holds whatever average its excitation has, as an offset that rings as
-/// long as the note.
+/// The lowest corner of the DC blocker ahead of the strings, in hertz.
 const INPUT_DC_HZ: f32 = 10.0;
-/// The corner as a fraction of the pitch, for the internal exciter: its
-/// burst is shorter than a period, and on a high note a 10 Hz blocker
-/// takes dozens of periods to take the burst's average back out, heard as
-/// a thump. Two octaves under the pitch it is gone in a few periods, and
-/// the fundamental loses a quarter of a decibel.
-const PLUCK_DC_PER_PITCH: f32 = 0.25;
 
 /// One engine block's control values.
 #[derive(Clone, Copy, Debug)]
@@ -91,9 +83,7 @@ pub(super) struct Voices {
     frequency: [f32; VOICES],
     excitation_filter: [Svf; VOICES],
     plucker: [Plucker; VOICES],
-    input_blocker: [DcBlocker; VOICES],
-    /// Each input blocker's corner, in hertz.
-    input_blocker_hz: [f32; VOICES],
+    input_blocker: [ExcitationBlocker; VOICES],
     modal: [ModalVoice; VOICES],
     string: [KarplusString; VOICES],
     sympathetic: Box<[[KarplusString; MAX_STRINGS]; VOICES]>,
@@ -129,8 +119,7 @@ impl Voices {
             frequency: [220.0 / rate; VOICES],
             excitation_filter: [Svf::new(sample_rate, 10.0, 0.8); VOICES],
             plucker: std::array::from_fn(|v| Plucker::new(sample_rate, seed(v, 15))),
-            input_blocker: [DcBlocker::with_cutoff(sample_rate, INPUT_DC_HZ); VOICES],
-            input_blocker_hz: [INPUT_DC_HZ; VOICES],
+            input_blocker: [ExcitationBlocker::new(sample_rate, INPUT_DC_HZ); VOICES],
             modal: std::array::from_fn(|_| ModalVoice::new(sample_rate)),
             string: std::array::from_fn(|v| KarplusString::new(sample_rate, true, seed(v, 14))),
             sympathetic: Box::new(std::array::from_fn(|v| {
@@ -318,16 +307,9 @@ impl Voices {
                 }
                 self.plucker[v].process(&mut self.excitation);
             }
-            let corner = if performance.internal {
-                (PLUCK_DC_PER_PITCH * frequency * self.sample_rate).max(INPUT_DC_HZ)
-            } else {
-                INPUT_DC_HZ
-            };
+            // Only a pluck needs the corner to follow the pitch.
             let blocker = &mut self.input_blocker[v];
-            if corner != self.input_blocker_hz[v] {
-                self.input_blocker_hz[v] = corner;
-                blocker.set_cutoff(self.sample_rate as u32, corner);
-            }
+            blocker.follow(if performance.internal { frequency } else { 0.0 });
             for x in self.excitation.iter_mut() {
                 *x = blocker.process(*x);
             }
