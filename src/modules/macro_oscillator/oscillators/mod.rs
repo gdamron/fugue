@@ -21,9 +21,10 @@ pub(super) use z::ZOscillator;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::engine::EngineBlock;
 
     /// Rising zero crossings over `blocks` blocks of 12 from `render`.
-    fn crossings(blocks: usize, mut render: impl FnMut(&mut [f32])) -> (usize, f32) {
+    fn crossings(blocks: usize, mut render: impl FnMut(&mut EngineBlock)) -> (usize, f32) {
         let (mut count, mut peak, mut last) = (0, 0.0f32, 0.0f32);
         let mut block = [0.0; 12];
         for _ in 0..blocks {
@@ -67,7 +68,7 @@ mod tests {
         // A slave a fifth up, reset by a 240 Hz master: one waveform
         // period per master cycle, so its strongest repeat is 240 Hz.
         let mut out = vec![0.0; 48_000];
-        for block in out.chunks_mut(12) {
+        for block in out.as_chunks_mut().0 {
             osc.render(true, 240.0 / 48_000.0, 360.0 / 48_000.0, 0.5, 1.0, block);
         }
         let lag = 200;

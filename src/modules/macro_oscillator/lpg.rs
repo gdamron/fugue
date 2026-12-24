@@ -8,6 +8,7 @@
 //! plucked or struck one does.
 
 use crate::dsp::{BlockRamp, Svf};
+use crate::modules::macro_oscillator::engine::EngineBlock;
 
 /// The gate filter's resonance: gentle, with no peak.
 const GATE_Q: f32 = 0.4;
@@ -134,7 +135,7 @@ impl LowPassGate {
     }
 
     /// Gates `block` in place, gliding from the last block's gain to `gain`.
-    pub fn process(&mut self, gain: f32, cutoff: f32, hf_bleed: f32, block: &mut [f32]) {
+    pub fn process(&mut self, gain: f32, cutoff: f32, hf_bleed: f32, block: &mut EngineBlock) {
         let gain_ramp = self.gain.steps(gain, block.len());
         self.filter.set(cutoff, GATE_Q);
         for (sample, gain) in block.iter_mut().zip(gain_ramp) {

@@ -3,7 +3,7 @@
 //! processing. See THIRD_PARTY_NOTICES.md.
 
 use crate::dsp::{BlockRamp, Phase};
-use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample};
+use crate::modules::macro_oscillator::engine::{next_blep_sample, this_blep_sample, EngineBlock};
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
 /// Stops in a registration: saw and square at 8', 4' and 2', then saw 1'.
@@ -43,12 +43,13 @@ impl StringSynthOscillator {
 
     /// Adds a block at `frequency` (cycles per sample of the 8' pitch) to
     /// `out`, with `registration` at `gain`.
+    #[inline(never)]
     pub fn render(
         &mut self,
         frequency: f64,
         registration: &[f32; STOPS],
         gain: f32,
-        out: &mut [f32],
+        out: &mut EngineBlock,
     ) {
         let mut frequency = frequency * 8.0;
         // Very high notes shift down an octave at a time and play from
@@ -141,7 +142,7 @@ mod tests {
         let registration = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let frequency = 100.0 / 48_000.0;
         let mut x = vec![0.0; 48_000];
-        for block in x.chunks_mut(12) {
+        for block in x.as_chunks_mut().0 {
             osc.render(frequency, &registration, 1.0, block);
         }
         let x = &x[4_800..];

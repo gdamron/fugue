@@ -3,7 +3,7 @@
 
 use super::super::filters::{tan_dirty, ModeFilter, Rate};
 use crate::dsp::Rng;
-use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
 /// One block's settings for every particle.
 pub(super) struct Burst {
@@ -45,7 +45,7 @@ impl Particle {
     /// Adds this particle's ringing to `out` and its bare impulses to
     /// `aux`.
     #[inline]
-    pub fn render(&mut self, b: &Burst, out: &mut [f32], aux: &mut [f32]) {
+    pub fn render(&mut self, b: &Burst, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let gain = 1.0 / b.density;
         let mut u = if b.sync { b.density } else { self.rng.unit() };
         let mut retune = true;

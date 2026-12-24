@@ -10,7 +10,7 @@
 
 use super::tables::{hermite, tables, Tables, SHAPER_SIZE};
 use crate::dsp::{sine, BlockRamp};
-use crate::modules::macro_oscillator::engine::EngineParameters;
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters};
 use crate::modules::macro_oscillator::oscillators::SlopeOscillator;
 
 pub(in crate::modules::macro_oscillator) struct WaveshapingEngine {
@@ -34,7 +34,8 @@ impl WaveshapingEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let size = out.len();
         let f0 = p.note_to_frequency(p.note);
         let pw = p.morph * 0.45 + 0.5;

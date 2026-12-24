@@ -8,7 +8,7 @@
 
 use super::analog_snare::{AnalogSnareDrum, AnalogSnareSettings};
 use super::synthetic_snare::{SyntheticSnareDrum, SyntheticSnareSettings};
-use crate::modules::macro_oscillator::engine::EngineParameters;
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters};
 
 pub(in crate::modules::macro_oscillator) struct SnareDrumEngine {
     analog: AnalogSnareDrum,
@@ -23,7 +23,8 @@ impl SnareDrumEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let f0 = p.note_to_frequency(p.note);
         let cycles = p.note_to_cycles(p.note);
         self.analog.render(

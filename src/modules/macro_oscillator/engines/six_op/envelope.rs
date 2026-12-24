@@ -111,7 +111,9 @@ impl Envelope {
     }
 
     /// Moves `seconds` on, with every time in `shape` multiplied by
-    /// `stretch`, and returns the new gain.
+    /// `stretch`, and returns the new gain. Always inlined: it runs
+    /// once a block for each of a voice's six operators.
+    #[inline(always)]
     pub fn advance(&mut self, shape: &Shape, seconds: f32, stretch: f32) -> f32 {
         // The shortest times hold after stretching, not before.
         let stretch = stretch.max(1e-3);

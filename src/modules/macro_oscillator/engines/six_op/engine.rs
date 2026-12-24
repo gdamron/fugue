@@ -10,7 +10,7 @@
 use super::patches::{PATCHES, PATCH_COUNT};
 use super::voice::{scrub_length, FmVoice, Play};
 use crate::dsp::soft_clip;
-use crate::modules::macro_oscillator::engine::EngineParameters;
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters};
 
 /// How far past a patch's band `harmonics` must move before the next patch
 /// is chosen, as a fraction of a band.
@@ -61,7 +61,8 @@ impl SixOpEngine {
         self.patch
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         let patch = self.choose_patch(p.harmonics_target);
         let mut play = Play {
             note: p.note,

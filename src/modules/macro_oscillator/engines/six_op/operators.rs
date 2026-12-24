@@ -10,6 +10,7 @@
 
 use super::algorithms::{Algorithm, OPERATORS};
 use crate::dsp::{sine, Phase, PhaseStep};
+use crate::modules::macro_oscillator::engine::EngineBlock;
 
 /// The highest phase step, in cycles per sample (the Nyquist frequency).
 const MAX_STEP: f64 = 0.5;
@@ -50,20 +51,18 @@ impl Operators {
     /// Adds one block of `algorithm` to `out`. `step` is each operator's
     /// phase step in cycles per sample (in `f64`, so a held pitch keeps
     /// exact time), `level` the level each reaches by
-    /// the block's end, and `feedback` the loop's depth, 0 to 1.
+    /// the block's end, and `feedback` the loop's depth, 0 to 1. Always
+    /// part of the voice that renders it, its one caller.
+    #[inline(always)]
     pub fn render(
         &mut self,
         algorithm: &Algorithm,
         step: &[f64; OPERATORS],
         level: &[f32; OPERATORS],
         feedback: f32,
-        out: &mut [f32],
+        out: &mut EngineBlock,
     ) {
-        let size = out.len();
-        if size == 0 {
-            return;
-        }
-        let scale = 1.0 / size as f32;
+        let scale = 1.0 / out.len() as f32;
         let mut amplitude = self.level;
         let mut increment = [0.0; OPERATORS];
         let mut steps = [PhaseStep::ZERO; OPERATORS];
@@ -126,7 +125,7 @@ mod tests {
         let mut ops = Operators::new();
         let step = [440.0 / 48_000.0; 6];
         let mut out = vec![0.0; n];
-        for block in out.chunks_mut(12) {
+        for block in out.as_chunks_mut().0 {
             ops.render(&ALGORITHMS[algorithm], &step, &level, feedback, block);
         }
         out

@@ -10,7 +10,7 @@
 //! a consonant-like click. `aux` is the bare glottal pulse.
 
 use crate::dsp::Svf;
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::oscillators::ImpulseTrainOscillator;
 
 const FORMANTS: usize = 5;
@@ -102,7 +102,8 @@ impl SpeechEngine {
         }
     }
 
-    pub fn render(&mut self, p: &EngineParameters, out: &mut [f32], aux: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, p: &EngineParameters, out: &mut EngineBlock, aux: &mut EngineBlock) {
         if p.trigger {
             self.click_frames = self.click_length;
         }
@@ -115,8 +116,7 @@ impl SpeechEngine {
 
         // The glottal pulse, coloured.
         let mut pulse = [0.0; ENGINE_BLOCK];
-        let pulse = &mut pulse[..out.len()];
-        self.pulse.render(f0, pulse);
+        self.pulse.render(f0, &mut pulse);
         for x in pulse.iter_mut() {
             *x = 4.0 * self.coloration.process(*x).bandpass;
         }
@@ -149,7 +149,7 @@ impl SpeechEngine {
             }
             *previous = level;
         }
-        aux.copy_from_slice(pulse);
+        *aux = pulse;
     }
 
     /// Tunes the formants for a vowel and register (0 to 1 each) and a

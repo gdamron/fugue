@@ -8,7 +8,7 @@
 use crate::dsp::{BlockRamp, Phase};
 use crate::modules::macro_oscillator::engine::{
     next_blep_sample, next_integrated_blep_sample, this_blep_sample, this_integrated_blep_sample,
-    MAX_FREQUENCY,
+    EngineBlock, MAX_FREQUENCY,
 };
 use crate::modules::macro_oscillator::frequency_ramp::FrequencyRamp;
 
@@ -46,7 +46,7 @@ impl VariableSawOscillator {
 
     /// Renders `out.len()` samples at `frequency` (cycles per sample).
     /// `waveshape` runs from the notched saw (0) to a triangle (1).
-    pub fn render(&mut self, frequency: f64, pw: f32, waveshape: f32, out: &mut [f32]) {
+    pub fn render(&mut self, frequency: f64, pw: f32, waveshape: f32, out: &mut EngineBlock) {
         let size = out.len();
         let cycles = frequency.min(f64::from(MAX_FREQUENCY));
         let frequency = cycles as f32;

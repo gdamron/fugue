@@ -8,7 +8,7 @@
 
 use super::super::filters::{tan_fast, ModeFilter, Rate};
 use crate::dsp::{flush, sine, soft_clip, BlockGlide, Phase, PhaseStep, Rng};
-use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
 /// The shell's modes, as ratios of its pitch.
 const MODE_RATIOS: [f32; MODES] = [1.00, 2.00, 3.18, 4.16, 5.62];
@@ -97,7 +97,8 @@ impl AnalogSnareDrum {
         }
     }
 
-    pub fn render(&mut self, s: &AnalogSnareSettings, out: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, s: &AnalogSnareSettings, out: &mut EngineBlock) {
         let size = out.len();
         let to_48k = self.rate.at_48k(1.0);
         let decay = s.decay;

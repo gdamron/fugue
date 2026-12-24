@@ -1,6 +1,6 @@
 //! What the engines' tests play them with.
 
-use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 
 pub const RATE: u32 = 48_000;
 
@@ -24,7 +24,7 @@ pub fn params(note: f32, trigger: bool, untriggered: bool) -> EngineParameters {
 
 /// `blocks` blocks of `render`'s `audio` and `aux`.
 pub fn play(
-    mut render: impl FnMut(&EngineParameters, &mut [f32], &mut [f32]),
+    mut render: impl FnMut(&EngineParameters, &mut EngineBlock, &mut EngineBlock),
     p: &EngineParameters,
     blocks: usize,
 ) -> (Vec<f32>, Vec<f32>) {
@@ -40,7 +40,7 @@ pub fn play(
 
 /// One strike at `note`, then `seconds` left to ring.
 pub fn strike(
-    mut render: impl FnMut(&EngineParameters, &mut [f32], &mut [f32]),
+    mut render: impl FnMut(&EngineParameters, &mut EngineBlock, &mut EngineBlock),
     p: EngineParameters,
     seconds: f32,
 ) -> (Vec<f32>, Vec<f32>) {
@@ -62,7 +62,7 @@ pub fn strike(
 /// Asserts that a drum waits in silence for a strike at `note`, sounds at
 /// it, and has rung out by 90 dB four seconds on.
 pub fn assert_struck_rings_out(
-    mut render: impl FnMut(&EngineParameters, &mut [f32], &mut [f32]),
+    mut render: impl FnMut(&EngineParameters, &mut EngineBlock, &mut EngineBlock),
     note: f32,
 ) {
     let p = params(note, false, false);
@@ -87,7 +87,7 @@ pub fn loudness_over_time<E>(
     rate: u32,
     note: f32,
     new: impl Fn(u32) -> E,
-    mut render: impl FnMut(&mut E, &EngineParameters, &mut [f32], &mut [f32]),
+    mut render: impl FnMut(&mut E, &EngineParameters, &mut EngineBlock, &mut EngineBlock),
 ) -> Vec<(f32, f32)> {
     let mut engine = new(rate);
     let p = EngineParameters {

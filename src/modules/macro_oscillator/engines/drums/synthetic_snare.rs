@@ -7,7 +7,7 @@
 
 use super::super::filters::{tan_fast, ModeFilter, OnePoleFilter, Rate};
 use crate::dsp::{flush, BlockGlide, Phase, PhaseStep, Rng};
-use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
 /// One block's settings, each 0 to 1 unless noted.
 pub(super) struct SyntheticSnareSettings {
@@ -75,7 +75,8 @@ impl SyntheticSnareDrum {
         }
     }
 
-    pub fn render(&mut self, s: &SyntheticSnareSettings, out: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, s: &SyntheticSnareSettings, out: &mut EngineBlock) {
         let size = out.len();
         let decay = s.decay;
         let decay_xt = decay * (1.0 + decay * (decay - 1.0));

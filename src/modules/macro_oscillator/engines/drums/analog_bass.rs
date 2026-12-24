@@ -7,7 +7,7 @@
 
 use super::super::filters::{one_pole, tan_dirty, ModeFilter, Rate};
 use crate::dsp::{flush, sine, BlockGlide, Phase, PhaseStep};
-use crate::modules::macro_oscillator::engine::semitones_to_ratio;
+use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
 /// One block's settings, each 0 to 1 unless noted.
 pub(super) struct AnalogBassSettings {
@@ -87,7 +87,8 @@ impl AnalogBassDrum {
         }
     }
 
-    pub fn render(&mut self, s: &AnalogBassSettings, out: &mut [f32]) {
+    #[inline(never)]
+    pub fn render(&mut self, s: &AnalogBassSettings, out: &mut EngineBlock) {
         let size = out.len();
         let f0_48k = self.rate.at_48k(s.f0);
         let scale = 0.001 / f0_48k.max(1e-6);
