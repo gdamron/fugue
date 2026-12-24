@@ -5,8 +5,7 @@
 
 use serde_json::json;
 
-use super::real_modules::{silent_wav, start_doc, text};
-use super::{doc, number, set, BASE};
+use super::{doc, number, set, silent_wav, start_doc, text, BASE};
 use crate::invention::manual_backend::Pump;
 use crate::invention::runtime::RunningInvention;
 use crate::rpc::{EditWhen, RpcErrorCode};
