@@ -128,7 +128,8 @@ pub(crate) fn build_failed(what: &str, mut reason: String) -> RpcError {
 /// the batch had it (see [`EditFacts::write_control`]); this pass adds what only
 /// the whole directory can tell, such as whether a schedule's targets
 /// resolve. A control the module no longer lists at the end (a degree a
-/// later edit's count hid) is skipped: it was checked where it was written.
+/// later edit's count hid, or a development's alias for one) is skipped: it
+/// was checked where it was written.
 ///
 /// [`EditFacts::write_control`]: super::EditFacts::write_control
 fn check_writes(surfaces: &ControlSurfaceMap, candidate: &EditedCandidate) -> Result<(), RpcError> {
@@ -138,9 +139,6 @@ fn check_writes(surfaces: &ControlSurfaceMap, candidate: &EditedCandidate) -> Re
         let surface = surfaces
             .get(&write.module_id)
             .ok_or_else(|| refuse("the module has no controls".to_string()))?;
-        // A control the module no longer has at the end (a degree a later
-        // count hid, or a development's alias for one) was checked where it
-        // was written.
         let listed = surface.controls().iter().any(|meta| meta.key == write.key);
         if !listed || surface.get_control(&write.key).is_err() {
             continue;
