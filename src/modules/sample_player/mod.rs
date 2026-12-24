@@ -207,6 +207,45 @@ impl SamplePlayer {
         }
     }
 
+    /// The sample's frame for frame `i` of the block, and whether it was the
+    /// last. The elastic reader takes speed and pitch apart; otherwise the
+    /// head moves by `pitch_ratio`. Past the end it loops, or stops at the
+    /// start.
+    #[inline(always)]
+    fn play_frame(&mut self, i: usize) -> ((f32, f32), bool) {
+        let patched = self.inputs.patched(PITCH_RATIO_IN, i);
+        let pitch = patched.unwrap_or(self.pitch_ratio).max(MIN_RATIO);
+        let sample = &*self.sample;
+        let len = sample.len() as f64;
+        let (frame, position) = match self.reader.as_mut() {
+            Some(reader) => {
+                let frame = reader.read(sample, 0.0, len, self.time_ratio, pitch);
+                (frame, reader.source_position())
+            }
+            None => {
+                let frame = sample.sample_at(self.position);
+                self.position += f64::from(pitch);
+                (frame, self.position)
+            }
+        };
+        let ended = position >= len;
+        if ended {
+            let patched = self.inputs.patched(LOOP_IN, i);
+            if patched.map_or(self.loop_enabled, |on| on > 0.5) {
+                self.pending_start_gate = true;
+                match self.reader.as_mut() {
+                    Some(reader) => reader.reset_crossfade(0.0),
+                    // Keeps the fraction, so loops do not drift.
+                    None => self.position %= len,
+                }
+            } else {
+                self.armed = false;
+                self.stop();
+            }
+        }
+        (frame, ended)
+    }
+
     fn stop(&mut self) {
         self.playing = false;
         self.position = 0.0;
@@ -236,74 +275,13 @@ impl Module for SamplePlayer {
             }
             self.last_play_input = play;
 
-            let loop_enabled =
-                (self.inputs.patched(LOOP_IN, i)).map_or(self.loop_enabled, |on| on > 0.5);
-            let mut start_gate = 0.0;
-            let mut end_gate = 0.0;
-            let mut left = 0.0;
-            let mut right = 0.0;
-
-            if self.pending_start_gate && self.playing {
-                start_gate = 1.0;
-                self.pending_start_gate = false;
-            }
-
-            let sample = &*self.sample;
-            let len = sample.len();
-            if self.playing && len > 0 {
-                let pitch = self
-                    .inputs
-                    .patched(PITCH_RATIO_IN, i)
-                    .unwrap_or(self.pitch_ratio)
-                    .max(MIN_RATIO);
-
-                if let Some(reader) = self.reader.as_mut() {
-                    // Elastic: the reader decouples time (nominal head
-                    // advance) from pitch (in-window read step).
-                    if let Some(analysis) = sample.cached_elastic_analysis() {
-                        let time = self.time_ratio;
-                        if let Some((l, r)) =
-                            reader.next(sample, analysis, 0.0, len as f64, time, pitch)
-                        {
-                            left = l;
-                            right = r;
-                        }
-                    }
-
-                    if reader.source_position() >= len as f64 {
-                        end_gate = 1.0;
-                        if loop_enabled {
-                            reader.reset_crossfade(0.0);
-                            self.pending_start_gate = true;
-                        } else {
-                            self.playing = false;
-                            self.armed = false;
-                            reader.reset(0.0);
-                        }
-                    }
-                } else {
-                    let (l, r) = sample.sample_at(self.position);
-                    left = l;
-                    right = r;
-
-                    self.position += pitch as f64;
-
-                    if self.position >= len as f64 {
-                        end_gate = 1.0;
-                        if loop_enabled {
-                            // `%=` keeps the fractional read head bounded without
-                            // accumulating drift across loops.
-                            self.position %= len as f64;
-                            self.pending_start_gate = true;
-                        } else {
-                            self.playing = false;
-                            self.armed = false;
-                            self.position = 0.0;
-                        }
-                    }
-                }
-            }
-
+            let start = self.playing && std::mem::take(&mut self.pending_start_gate);
+            let ((left, right), end) = if self.playing && self.sample.len() > 0 {
+                self.play_frame(i)
+            } else {
+                ((0.0, 0.0), false)
+            };
+            let [start_gate, end_gate] = [start, end].map(|high| f32::from(u8::from(high)));
             self.outputs.set(i, [left, right, start_gate, end_gate]);
         }
         if frames > 0 {

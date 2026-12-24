@@ -170,6 +170,32 @@ impl ElasticReader {
         self.last_base
     }
 
+    /// The next output frame of a sample a loader has analyzed, silent past
+    /// `region_end` as [`Self::next`] is.
+    #[inline]
+    pub(crate) fn read(
+        &mut self,
+        sample: &SampleData,
+        region_start: f64,
+        region_end: f64,
+        time_ratio: f32,
+        pitch_ratio: f32,
+    ) -> (f32, f32) {
+        sample
+            .cached_elastic_analysis()
+            .and_then(|analysis| {
+                self.next(
+                    sample,
+                    analysis,
+                    region_start,
+                    region_end,
+                    time_ratio,
+                    pitch_ratio,
+                )
+            })
+            .unwrap_or_default()
+    }
+
     /// Emits one output frame, or `None` once the nominal head has passed
     /// `region_end`. Allocation-free; synthesis of a new window happens
     /// in-place every `cycle` frames.
