@@ -84,6 +84,7 @@ impl AutomationSlots {
     }
 
     /// Whether a write is waiting for the module to take it.
+    #[inline]
     pub(super) fn waiting(&self) -> bool {
         self.pending.load(Ordering::Relaxed)
     }
@@ -159,17 +160,24 @@ impl AutomationSlots {
 /// whichever came first; taken late, the queue's events of one sample
 /// finish ([`Module::finish_events`]) before the writes of a later one. Call
 /// it on the audio thread just before the module processes.
-/// Allocation-, free- and lock-free; one `Relaxed` load when nothing is
-/// waiting.
-#[inline]
+/// Allocation-, free- and lock-free; one `Relaxed` load, inlined, when
+/// nothing is waiting: a group run a frame at a time asks every frame.
+#[inline(always)]
 pub(crate) fn take_automation<M: Module + ?Sized>(module: &mut M) {
-    let len = match module.declared() {
-        Some((_, cells)) if cells.automation.pending.load(Ordering::Relaxed) => {
-            cells.automation.pending.store(false, Ordering::Relaxed);
-            cells.len()
-        }
-        _ => return,
+    let cells = module.declared().map(|(_, cells)| cells);
+    if cells.is_some_and(|cells| cells.automation.waiting()) {
+        take_waiting(module);
+    }
+}
+
+/// [`take_automation`] with something waiting.
+#[inline(never)]
+fn take_waiting<M: Module + ?Sized>(module: &mut M) {
+    let Some((_, cells)) = module.declared() else {
+        return;
     };
+    cells.automation.pending.store(false, Ordering::Relaxed);
+    let len = cells.len();
     for events in [false, true] {
         for index in 0..len {
             let index = ControlIndex(index as u16);
