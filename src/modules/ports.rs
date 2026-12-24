@@ -65,6 +65,12 @@ impl<const N: usize> InputPorts<N> {
         self.blocks[index][i]
     }
 
+    /// Frame `i` of the port at `index`, while something is connected to it.
+    #[inline]
+    pub fn patched(&self, index: usize, i: usize) -> Option<f32> {
+        self.connected[index].then(|| self.blocks[index][i])
+    }
+
     /// The block of the port at `index`, for its source to fill.
     #[inline]
     pub fn block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -140,6 +146,10 @@ mod tests {
         inputs.set(&IN, "reset", 0.5).unwrap();
         assert_eq!((inputs.at(0, 3), inputs.at(1, 3)), (0.0, 0.5));
         assert!(!inputs.connected(0) && inputs.connected(1));
+        assert_eq!(
+            (inputs.patched(0, 3), inputs.patched(1, 3)),
+            (None, Some(0.5))
+        );
         inputs.set_connected(1, false);
         assert!(!inputs.connected(1));
         inputs.block_mut(9)[3] = 2.0;
