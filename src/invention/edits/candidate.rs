@@ -10,6 +10,7 @@ use super::{CandidateWrite, EditFacts, EditedCandidate, ModuleFacts};
 use crate::invention::format::{Connection, Invention, ModuleSpec};
 use crate::invention::layout::Position;
 use crate::invention::names::PresentationChanges;
+use crate::invention::state::RuntimeConnectionInfo;
 use crate::invention::write_rule::{
     as_offered, fits_kind, hold, setter_refused, unknown_control, wrong_kind,
 };
@@ -36,6 +37,8 @@ pub(super) struct Candidate<'f, F> {
     controls_now: HashMap<String, BTreeMap<String, ControlKind>>,
     control_writes: Vec<CandidateWrite>,
     named_modules: BTreeSet<String>,
+    /// See [`EditedCandidate::dropped_connections`].
+    dropped_connections: Vec<RuntimeConnectionInfo>,
     /// Ids in the document the batch started from.
     original: BTreeSet<String>,
     /// The configs, as the batch found them, of those a `swap_module` in
@@ -76,6 +79,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             controls_now: HashMap::new(),
             control_writes: Vec::new(),
             named_modules: BTreeSet::new(),
+            dropped_connections: Vec::new(),
             original,
             removed_originals: BTreeSet::new(),
             carries: BTreeSet::new(),
@@ -95,6 +99,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             document: self.document,
             control_writes: self.control_writes,
             named_modules: self.named_modules,
+            dropped_connections: self.dropped_connections,
             replaced,
             carries: self.carries,
             presentation: self.presentation,
@@ -206,9 +211,12 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         self.carries.remove(id);
         // As the runtime does, a removed module takes its connections with it.
-        self.document
-            .connections
-            .retain(|conn| conn.from != id && conn.to != id);
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.document.connections)
+            .into_iter()
+            .partition(|conn| conn.from == id || conn.to == id);
+        self.document.connections = kept;
+        self.dropped_connections
+            .extend(gone.iter().map(RuntimeConnectionInfo::from_connection));
         self.controls_now.remove(id);
         if self.added.remove(id).is_some() {
             self.facts.forget(id);

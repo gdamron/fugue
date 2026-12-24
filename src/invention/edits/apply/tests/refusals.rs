@@ -6,6 +6,7 @@ use super::scripted::Step;
 use super::*;
 use crate::invention::edits::apply::plan::guard;
 use crate::invention::edits::EditedCandidate;
+use crate::invention::publish::edge;
 use crate::invention::reload::ReloadPlan;
 use crate::rpc::{EditFailureReason, RpcError, RpcErrorCode};
 
@@ -177,11 +178,61 @@ fn a_plan_that_reaches_past_the_batch_is_refused() {
     pump.render(1);
 }
 
+/// A tone into the dac through a gain the batches here remove.
+const THROUGH: &str = r#"{
+    "version": "1.0.0",
+    "modules": [
+        { "id": "osc1", "type": "oscillator" },
+        { "id": "fx", "type": "vca" },
+        { "id": "dac", "type": "dac" }
+    ],
+    "connections": [
+        { "from": "osc1", "from_port": "audio", "to": "fx", "to_port": "audio" },
+        { "from": "fx", "from_port": "audio", "to": "dac", "to_port": "audio" }
+    ]
+}"#;
+
+/// Applies `edits` to [`THROUGH`], each adding a scripted module, while
+/// another edit wires the tone straight to the dac as they are validated,
+/// and expects them refused with that wire kept.
+#[track_caller]
+fn refused_for_a_wire_made_since(edits: &[StructuralEdit]) {
+    let scripted = Scripted::default();
+    let (mut running, pump) = start_with(scripted.registry(), THROUGH);
+    let live = running.live.clone();
+    scripted.then(None).then(Some(Step::Run(Box::new(move || {
+        live.connect(edge("osc1", "audio", "dac", "audio")).unwrap();
+    }))));
+
+    let error = running
+        .apply_edits(edits)
+        .expect_err("the batch is refused");
+    assert_eq!(error.code, RpcErrorCode::Internal);
+    assert!(error.message.contains("'osc1'"), "{}", error.message);
+    let connections = running.document().unwrap().connections;
+    assert_eq!(connections.len(), 3);
+    assert!(connections
+        .iter()
+        .any(|conn| conn.from == "osc1" && conn.to == "dac"));
+    pump.render(1);
+}
+
+#[test]
+fn a_wire_made_while_a_batch_removes_a_module_it_joined_is_not_undone() {
+    refused_for_a_wire_made_since(&[add("t", SCRIPTED, json!({})), remove("fx")]);
+    refused_for_a_wire_made_since(&[
+        add("t", SCRIPTED, json!({})),
+        remove("fx"),
+        add("fx", "vca", json!({})),
+    ]);
+}
+
 fn candidate(named: &[&str], replaced: &[&str]) -> EditedCandidate {
     EditedCandidate {
         document: doc(BASE),
         control_writes: Vec::new(),
         named_modules: named.iter().map(|id| id.to_string()).collect(),
+        dropped_connections: Vec::new(),
         replaced: replaced.iter().map(|id| id.to_string()).collect(),
         carries: Default::default(),
         presentation: Default::default(),

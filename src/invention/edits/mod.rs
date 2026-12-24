@@ -35,6 +35,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::invention::format::Invention;
+use crate::invention::state::RuntimeConnectionInfo;
 use crate::module_config::ConfigKey;
 use crate::rpc::{ControlWrite, EditFailure, StructuralEdit};
 use crate::{ControlKind, ControlSurface, ControlValue, GraphModule};
@@ -216,6 +217,10 @@ pub(crate) struct EditedCandidate {
     /// Every module id an edit names, as a module or as a connection
     /// endpoint. A commit must not touch a module outside this set.
     pub(crate) named_modules: BTreeSet<String>,
+    /// Each connection that went with a module the batch removed, as it was
+    /// then. A commit may remove these though no edit names their other end,
+    /// and only these: one made since is another edit's.
+    pub(crate) dropped_connections: Vec<RuntimeConnectionInfo>,
     /// Ids that existed before the batch, were removed by it and added
     /// again, or swapped. Each is rebuilt, reported as rebuilt, even when
     /// its type and config came back identical, which a diff of the

@@ -52,6 +52,18 @@ pub struct RuntimeConnectionInfo {
 }
 
 impl RuntimeConnectionInfo {
+    /// The connection a document writes as `conn`, an absent port as the
+    /// unnamed one.
+    pub(crate) fn from_connection(conn: &Connection) -> Self {
+        let port = |port: &Option<String>| port.clone().unwrap_or_default();
+        Self {
+            from: conn.from.clone(),
+            from_port: port(&conn.from_port),
+            to: conn.to.clone(),
+            to_port: port(&conn.to_port),
+        }
+    }
+
     /// The connection as a document writes it, an unnamed port left out.
     pub(crate) fn to_connection(&self) -> Connection {
         let named = |port: &String| (!port.is_empty()).then(|| port.clone());
