@@ -106,6 +106,40 @@ impl Iterator for BlockSteps {
 
 impl ExactSizeIterator for BlockSteps {}
 
+/// A value that moves to each block's target by adding one equal step a
+/// frame, as the string and drum models' references do.
+///
+/// Next to a [`BlockRamp`] it costs a single addition a frame, but the
+/// additions round, so a block ends within rounding of its target rather
+/// than on it, and a value that is not a number sticks until
+/// [`BlockGlide::snap`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BlockGlide {
+    value: f32,
+    step: f32,
+}
+
+impl BlockGlide {
+    /// Moves to `value` at once.
+    #[inline]
+    pub fn snap(&mut self, value: f32) {
+        self.value = value;
+    }
+
+    /// Heads for `target` over the next `frames` frames.
+    #[inline]
+    pub fn start(&mut self, target: f32, frames: usize) {
+        self.step = (target - self.value) / frames.max(1) as f32;
+    }
+
+    /// The value for the next frame.
+    #[inline]
+    pub fn next(&mut self) -> f32 {
+        self.value += self.step;
+        self.value
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +185,17 @@ mod tests {
         assert!(ramp.steps(f32::NAN, 8).all(|v| v == 0.5));
         ramp.snap(f32::NAN);
         assert!(ramp.steps(1.0, 8).all(|v| v == 1.0));
+    }
+
+    #[test]
+    fn a_block_glide_lands_on_its_target_or_starts_there() {
+        let mut glide = BlockGlide::default();
+        glide.start(1.0, 12);
+        let values: Vec<f32> = (0..12).map(|_| glide.next()).collect();
+        assert!((values[11] - 1.0).abs() < 1e-6);
+        assert!(values.windows(2).all(|w| w[1] > w[0]));
+        glide.snap(5.0);
+        glide.start(5.0, 12);
+        assert_eq!(glide.next(), 5.0);
     }
 }

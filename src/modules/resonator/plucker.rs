@@ -96,9 +96,7 @@ impl Plucker {
         }
         if !self.is_sounding() {
             // Emptied, so the next pluck starts clean.
-            for _ in 0..self.comb.len() {
-                self.comb.write_and_advance(0.0);
-            }
+            self.comb.clear();
         }
     }
 }

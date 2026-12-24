@@ -5,8 +5,8 @@
 //! triangles for the shell, swept by a pitch blip, beside band-limited
 //! noise that holds a moment before it decays.
 
-use super::super::filters::{flush, tan_fast, BlockGlide, ModeFilter, OnePoleFilter, Rate};
-use crate::dsp::{Phase, PhaseStep, Rng};
+use super::super::filters::{flush, tan_fast, ModeFilter, OnePoleFilter, Rate};
+use crate::dsp::{BlockGlide, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 
 /// One block's settings, each 0 to 1 unless noted.

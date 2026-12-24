@@ -15,7 +15,7 @@
 
 use std::f32::consts::PI;
 
-use crate::dsp::{exp2, tan_quarter_turn, DcBlocker, DelayLine, Rng, Svf};
+use crate::dsp::{exp2, tan_quarter_turn, BlockGlide, DcBlocker, DelayLine, Rng, Svf};
 
 use super::t60_seconds;
 
@@ -81,26 +81,18 @@ pub(crate) struct StringSettings {
     pub position: f32,
 }
 
-/// A value spread linearly over a block, starting where the last ended.
-#[derive(Clone, Copy, Default)]
-struct Glide {
-    value: f32,
-    step: f32,
-}
-
-impl Glide {
-    /// Heads for `target` over `frames`, or lands there now when `jump`.
-    fn start(&mut self, target: f32, frames: usize, jump: bool) {
-        if jump {
-            self.value = target;
+impl StringSettings {
+    /// The `dispersion` for a `structure` control, 0 to 1: a bridge that
+    /// curves less and less up to 0.24, a plain string to 0.26, and one
+    /// that stiffens from there.
+    pub(crate) fn dispersion_for(structure: f32) -> f32 {
+        if structure < 0.24 {
+            (structure - 0.24) * 4.166
+        } else if structure > 0.26 {
+            (structure - 0.26) * 1.351_35
+        } else {
+            0.0
         }
-        self.step = (target - self.value) / frames.max(1) as f32;
-    }
-
-    #[inline]
-    fn next(&mut self) -> f32 {
-        self.value += self.step;
-        self.value
     }
 }
 
@@ -111,10 +103,10 @@ pub(crate) struct KarplusString {
     line: DelayLine,
     /// The stiffness allpass's own delay (one sample when not dispersive).
     stretch: DelayLine,
-    delay: Glide,
-    position: Glide,
-    dispersion: Glide,
-    compensation: Glide,
+    delay: BlockGlide,
+    position: BlockGlide,
+    dispersion: BlockGlide,
+    compensation: BlockGlide,
     damping_filter: DampingFilter,
     loop_filter: Svf,
     dc_blocker: DcBlocker,
@@ -127,7 +119,7 @@ pub(crate) struct KarplusString {
     /// fundamental (the stiffness allpass holds it back, a curved bridge's
     /// DC blocker moves it ahead). The main delay takes it up, so the
     /// string stays in tune.
-    loop_excess: Glide,
+    loop_excess: BlockGlide,
     /// The excess last worked out, and the period, loop and dispersion it
     /// is for.
     excess: f32,
@@ -147,10 +139,10 @@ impl KarplusString {
             dispersive,
             line: DelayLine::new(length),
             stretch: DelayLine::new(if dispersive { length / 2 } else { 1 }),
-            delay: Glide::default(),
-            position: Glide::default(),
-            dispersion: Glide::default(),
-            compensation: Glide::default(),
+            delay: BlockGlide::default(),
+            position: BlockGlide::default(),
+            dispersion: BlockGlide::default(),
+            compensation: BlockGlide::default(),
             damping_filter: DampingFilter::default(),
             loop_filter: Svf::new(sample_rate, rate * 0.25, 0.5),
             dc_blocker: DcBlocker::with_cutoff(sample_rate, BRIDGE_DC_HZ),
@@ -158,12 +150,12 @@ impl KarplusString {
             dispersion_noise: 0.0,
             curved_bridge: 0.0,
             frequency: 220.0 / rate,
-            loop_excess: Glide::default(),
+            loop_excess: BlockGlide::default(),
             excess: 0.0,
             excess_key: (u32::MAX, u32::MAX, u32::MAX),
             empty: true,
         };
-        string.delay.value = 1.0 / string.frequency;
+        string.delay.snap(1.0 / string.frequency);
         string
     }
 
@@ -181,8 +173,8 @@ impl KarplusString {
 
     /// Silences the string at once.
     pub(crate) fn reset(&mut self) {
-        clear(&mut self.line);
-        clear(&mut self.stretch);
+        self.line.clear();
+        self.stretch.clear();
         self.damping_filter = DampingFilter::default();
         self.loop_filter.reset();
         self.dc_blocker.reset();
@@ -207,14 +199,20 @@ impl KarplusString {
         let delay = (1.0 / self.frequency).clamp(MIN_DELAY, longest);
         let clamped_position = 0.5 - 0.98 * (settings.position.clamp(0.0, 1.0) - 0.5).abs();
         let jump = std::mem::take(&mut self.empty);
-        self.delay.start(delay, frames, jump);
-        self.position.start(clamped_position, frames, jump);
+        let glide = |value: &mut BlockGlide, target: f32| {
+            if jump {
+                value.snap(target);
+            }
+            value.start(target, frames);
+        };
+        glide(&mut self.delay, delay);
+        glide(&mut self.position, clamped_position);
         let dispersion = if self.dispersive {
             settings.dispersion.clamp(-1.0, 1.0)
         } else {
             0.0
         };
-        self.dispersion.start(dispersion, frames, jump);
+        glide(&mut self.dispersion, dispersion);
 
         let damping = settings.damping.clamp(0.0, 1.0);
         let brightness_control = settings.brightness.clamp(0.0, 1.0);
@@ -239,8 +237,7 @@ impl KarplusString {
         // damped two-pole low-pass shifts it by 2·atan(Ω), Ω the warped
         // ratio of the pitch to the cutoff. Shorten the line to match.
         let omega = tan_quarter_turn(PI * self.frequency) / tan_quarter_turn(PI * cutoff);
-        self.compensation
-            .start(1.0 - omega.atan() / PI, frames, jump);
+        glide(&mut self.compensation, 1.0 - omega.atan() / PI);
         if self.dispersive {
             let loop_delay = delay * (1.0 - omega.atan() / PI) - 1.0;
             // Worked out again only when the loop or its dispersion moves,
@@ -253,7 +250,7 @@ impl KarplusString {
                 self.excess = self.allpass_excess_at(pitch, loop_delay, dispersion)
                     - self.bridge_lead_at(pitch, dispersion);
             }
-            self.loop_excess.start(self.excess, frames, jump);
+            glide(&mut self.loop_excess, self.excess);
         }
 
         let mut largest = 0.0f32;
@@ -286,11 +283,6 @@ impl KarplusString {
         self.dispersion_noise += noise_filter * (noise - self.dispersion_noise);
 
         let dispersion = self.dispersion.next();
-        let stretch_point = if dispersion <= 0.0 {
-            0.0
-        } else {
-            dispersion * (2.0 - dispersion) * 0.475
-        };
         let noise_amount = if dispersion > 0.75 {
             let n = 4.0 * (dispersion - 0.75);
             n * n * 0.025
@@ -298,21 +290,10 @@ impl KarplusString {
             0.0
         };
         let curving = (-dispersion).max(0.0);
-        let ap_gain = -0.618 * dispersion / (0.15 + dispersion.abs());
         *delay *= 1.0 + self.dispersion_noise * noise_amount
             - self.curved_bridge * curving * curving * 0.01;
 
-        // The allpass always runs, at least its shortest delay, so that it
-        // holds the string's recent past when dispersion fades in. Below
-        // that it fades its gain out instead of switching off.
-        let raw = *delay * stretch_point;
-        // Whole samples, so the main read takes up the fraction and the
-        // loop keeps its full length.
-        let ap_delay = raw
-            .max(MIN_DELAY)
-            .min((self.stretch.len() - 1) as f32)
-            .floor();
-        let ap_gain = ap_gain * (raw / MIN_DELAY).min(1.0);
+        let (ap_delay, ap_gain) = self.stiffness_allpass(*delay, dispersion);
         let main = (*delay - ap_delay - self.loop_excess.next()).max(1.0);
         let s = self.line.read_fractional(main);
         let read = self.stretch.read(ap_delay as usize);
@@ -327,9 +308,31 @@ impl KarplusString {
         self.curved_bridge = (value.abs() + value) * sign;
         s
     }
-}
 
-impl KarplusString {
+    /// The stiffness allpass's length, in samples, and gain for a loop of
+    /// `delay` samples at `dispersion`.
+    ///
+    /// It always runs, at least its shortest delay, so that it holds the
+    /// string's recent past when dispersion fades in. Below that it fades
+    /// its gain out instead of switching off. Its length is whole samples:
+    /// the main read takes up the fraction and the loop keeps its full
+    /// length.
+    #[inline]
+    fn stiffness_allpass(&self, delay: f32, dispersion: f32) -> (f32, f32) {
+        let stretch_point = if dispersion <= 0.0 {
+            0.0
+        } else {
+            dispersion * (2.0 - dispersion) * 0.475
+        };
+        let raw = delay * stretch_point;
+        let length = raw
+            .max(MIN_DELAY)
+            .min((self.stretch.len() - 1) as f32)
+            .floor();
+        let gain = -0.618 * dispersion / (0.15 + dispersion.abs()) * (raw / MIN_DELAY).min(1.0);
+        (length, gain)
+    }
+
     /// How much longer than its length, in samples, the stiffness allpass
     /// delays a fundamental of `pitch` (a fraction of the sample rate) for
     /// a loop of `delay` samples at `dispersion`: its phase delay there,
@@ -338,13 +341,7 @@ impl KarplusString {
         if dispersion <= 0.0 {
             return 0.0;
         }
-        let stretch_point = dispersion * (2.0 - dispersion) * 0.475;
-        let raw = delay * stretch_point;
-        let length = raw
-            .max(MIN_DELAY)
-            .min((self.stretch.len() - 1) as f32)
-            .floor();
-        let gain = -0.618 * dispersion / (0.15 + dispersion) * (raw / MIN_DELAY).min(1.0);
+        let (length, gain) = self.stiffness_allpass(delay, dispersion);
         // H = (z^-D - g) / (1 - g·z^-D), at the fundamental.
         let omega = 2.0 * PI * pitch;
         let (sin, cos) = (omega * length).sin_cos();
@@ -374,13 +371,6 @@ impl KarplusString {
         let real = (versine * (1.0 - pole * cos) + pole * sin * sin) / norm;
         let imaginary = sin * (1.0 - pole) / norm;
         (curving * imaginary).atan2(1.0 - curving + curving * real) / omega
-    }
-}
-
-/// Zeroes `line` in place.
-fn clear(line: &mut DelayLine) {
-    for _ in 0..line.len() {
-        line.write_and_advance(0.0);
     }
 }
 

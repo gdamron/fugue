@@ -5,8 +5,8 @@
 //! bridged-T resonator whose pitch the pulse itself bends at the attack.
 //! Un-triggered, a sine stands in for the resonator.
 
-use super::super::filters::{flush, one_pole, tan_dirty, BlockGlide, ModeFilter, Rate};
-use crate::dsp::{sine, Phase, PhaseStep};
+use super::super::filters::{flush, one_pole, tan_dirty, ModeFilter, Rate};
+use crate::dsp::{sine, BlockGlide, Phase, PhaseStep};
 use crate::modules::macro_oscillator::engine::semitones_to_ratio;
 
 /// One block's settings, each 0 to 1 unless noted.
