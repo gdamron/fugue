@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::CONTROL_SCHEDULER_TYPE_ID;
 use super::{schedule, ControlScheduler, ControlSchedulerControls, SurfaceDirectory};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 
 /// Factory for constructing ControlScheduler modules from configuration.
@@ -65,15 +65,9 @@ impl ModuleFactory for ControlSchedulerFactory {
         let controls = ControlSchedulerControls::new(spec);
         let module = ControlScheduler::new(sample_rate, controls.clone());
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(module)),
-            handles: vec![(
-                "controls".to_string(),
-                Arc::new(controls.clone()) as Arc<dyn std::any::Any + Send + Sync>,
-            )],
-            control_surface: Some(Arc::new(controls)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(module)
+            .with_handle("controls", controls.clone())
+            .with_controls(controls))
     }
 }
 

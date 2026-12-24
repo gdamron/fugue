@@ -53,7 +53,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_declared, apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::payload::{Payload, Retired, Shared};
 use crate::Module;
 

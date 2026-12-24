@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rand::RngExt;
 
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, whole_number_in, ConfigError, ConfigKey, ConfigReader};
@@ -124,12 +124,7 @@ impl ModuleFactory for MelodyFactory {
             "note_weights",
             declared::shown(&weights.unwrap_or_default()),
         );
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(melody)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(melody).with_controls(surface))
     }
 }
 

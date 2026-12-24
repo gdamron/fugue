@@ -38,7 +38,7 @@
 //! }
 //! ```
 
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::traits::rest::{Ports, Skip};
 use crate::{InputBounds, Module};
 
@@ -78,12 +78,7 @@ impl ModuleFactory for SustainFactory {
         _sample_rate: u32,
         _config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(Sustain::new())),
-            handles: Vec::new(),
-            control_surface: None,
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(Sustain::new()))
     }
 }
 

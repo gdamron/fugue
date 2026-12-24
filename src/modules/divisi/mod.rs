@@ -63,7 +63,7 @@
 mod carry;
 mod rest;
 
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::indexed_names::IndexedNames;
 use crate::modules::ports::{rises, InputPorts};
@@ -117,14 +117,8 @@ impl ModuleFactory for DivisiFactory {
             }
         }
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(
-                Divisi::new(voices).with_pitch_reuse(reuse_pitch),
-            )),
-            handles: Vec::new(),
-            control_surface: None,
-            sink: None,
-        })
+        let divisi = Divisi::new(voices).with_pitch_reuse(reuse_pitch);
+        Ok(ModuleBuildResult::module(divisi))
     }
 }
 

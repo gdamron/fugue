@@ -63,11 +63,10 @@
 //! - `history_limits`: the `max_turns` and `max_chars` of earlier requests
 //!   and answers sent with each request.
 
-use std::any::Any;
 use std::sync::Arc;
 
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::Module;
 
@@ -165,21 +164,15 @@ impl ModuleFactory for AgentFactory {
         }
 
         let (cells, edges) = controls.audio_parts();
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(AgentModule {
-                cells,
-                edges,
-                inputs: inputs::AgentInputs::new(),
-                last_trigger: 0.0,
-                last_reset: 0.0,
-            })),
-            handles: vec![(
-                "controls".to_string(),
-                Arc::new(controls.clone()) as Arc<dyn Any + Send + Sync>,
-            )],
-            control_surface: Some(Arc::new(controls)),
-            sink: None,
+        Ok(ModuleBuildResult::module(AgentModule {
+            cells,
+            edges,
+            inputs: inputs::AgentInputs::new(),
+            last_trigger: 0.0,
+            last_reset: 0.0,
         })
+        .with_handle("controls", controls.clone())
+        .with_controls(controls))
     }
 }
 
