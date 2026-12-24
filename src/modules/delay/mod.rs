@@ -31,8 +31,7 @@ use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{DelayLine, LinearRamp};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::modules::note_division;
@@ -147,15 +146,8 @@ impl ModuleFactory for DelayFactory {
         }
         let max_time = max_time.min(LONGEST_SECONDS);
         let min_time = reader.float(&MIN_TIME_KEY)?.unwrap_or(0.0);
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let delay = Delay::with_cells(sample_rate, max_time, min_time, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(delay)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            Delay::with_cells(sample_rate, max_time, min_time, cells)
         })
     }
 }

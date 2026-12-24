@@ -1,4 +1,5 @@
 use super::*;
+use crate::GraphModule;
 
 pub(super) const RATE: u32 = 48_000;
 
