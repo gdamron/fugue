@@ -11,6 +11,7 @@
 //! silence themselves.
 
 use super::{StruckString, BRIDGE_IN, INPUTS};
+use crate::dsp::{shortest_hold, Peaked};
 use crate::traits::rest::{Cleared, Ports, Skip, Tail};
 
 /// Every input, by bit: each must hold while it rests.
@@ -26,18 +27,12 @@ const CLEARED: Cleared = Cleared {
     silent_while: Some(BRIDGE),
 };
 
-/// The shortest a tail stays quiet before it retires, in seconds.
-const HOLD_SECONDS: f32 = 0.05;
-
 /// What it has rung since it last fell silent.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Ringing {
-    /// The most it sent into the strings, and played, since then.
-    sent_peak: f32,
-    out_peak: f32,
-    /// The most it sent into the strings, and played, in the last block.
-    sent: f32,
-    out: f32,
+    /// What it sent into the strings, and played.
+    sent: Peaked,
+    out: Peaked,
     /// Whether the hammer struck, or the bridge moved, in the last block.
     pub fed: bool,
 }
@@ -45,35 +40,29 @@ pub(super) struct Ringing {
 impl Ringing {
     /// A block starts.
     pub fn begin(&mut self) {
-        self.sent = 0.0;
-        self.out = 0.0;
+        self.sent.begin();
+        self.out.begin();
         self.fed = false;
     }
 
     /// A frame sent at most `sent` into the strings.
     #[inline]
     pub fn sent(&mut self, sent: f32) {
-        self.sent = self.sent.max(sent);
-        self.sent_peak = self.sent_peak.max(sent);
+        self.sent.note(sent);
     }
 
     /// The block played `out` at its loudest.
     fn heard(&mut self, out: f32) {
-        self.out = out;
-        self.out_peak = self.out_peak.max(out);
+        self.out.note(out);
     }
 
     /// The nearer to its peak of what it sent and what it played, as a
     /// fraction of that peak; infinite before it has sounded.
     fn level(&self) -> f32 {
-        if self.sent_peak == 0.0 {
+        if !self.sent.sounded() {
             return f32::INFINITY;
         }
-        let played = match self.out_peak > 0.0 {
-            true => self.out / self.out_peak,
-            false => 0.0,
-        };
-        (self.sent / self.sent_peak).max(played)
+        self.sent.fraction().max(self.out.fraction())
     }
 }
 
@@ -142,15 +131,14 @@ impl StruckString {
         if self.at_rest() {
             return None;
         }
-        let hold = (self.sample_rate * HOLD_SECONDS).ceil() as u64;
         // Long enough too for what the strings hold to come round, and for
         // what the bridge brought to be counted.
         let pass = (self.strings.pass() + self.back) as u64;
         Some(Tail {
             level: self.ringing.level(),
-            peak: self.ringing.out_peak,
+            peak: self.ringing.out.peak(),
             fed: self.ringing.fed,
-            hold: hold.max(pass),
+            hold: shortest_hold(self.sample_rate).max(pass),
             cleared: self.still().then_some(CLEARED),
         })
     }
