@@ -6,13 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue, Timeline,
+    apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue, Timeline,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
-use crate::traits::ControlMeta;
 use crate::{ControlValue, Module};
 
 use super::ports::OutputPorts;
@@ -380,17 +378,5 @@ impl Module for Clock {
     fn gate_beats(&self, port: &str) -> Option<(u64, f64)> {
         let index = OUTPUTS.iter().position(|output| *output == port)?;
         Some((self.instance, 1.0 / GATES_PER_BEAT.get(index)?))
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }

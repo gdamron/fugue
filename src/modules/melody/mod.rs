@@ -10,17 +10,13 @@ use std::sync::Arc;
 
 use rand::RngExt;
 
-use crate::control_request::{
-    local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
-    RtValue,
-};
+use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::invention::load_warnings::{warn, Warning};
 use crate::module_config::{finite_f32, whole_number_in, ConfigError, ConfigKey, ConfigReader};
 use crate::music::{Note, Scale};
 use crate::payload::{Payload, Retired};
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::ports::{rises, InputPorts, OutputPorts};
@@ -442,18 +438,6 @@ impl Module for MelodyGenerator {
                 f(&TABLE, &self.cells, weight_index(position));
             }
         }
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

@@ -1,13 +1,10 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use crate::control_request::{
-    local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
-    RtValue,
-};
+use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
-use crate::{ControlMeta, Module};
+use crate::Module;
 
 use self::controls::{ENABLED, TABLE, TICK_RATE as TICK_RATE_CONTROL};
 
@@ -158,18 +155,6 @@ impl Module for CodeModule {
             (TICK_RATE_CONTROL, RtValue::F32(rate)) => Ok(RtValue::F32(rate.max(0.0))),
             _ => Err(Refusal::Unsupported),
         }
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::control_request::ControlContext;
 use crate::invention::load_warnings::collected;
 use crate::modules::seeded_stream::UNSEEDED;
-use crate::{ControlValue, ModuleBuildResult};
+use crate::{ControlMeta, ControlValue, ModuleBuildResult};
 
 fn make_melody() -> MelodyGenerator {
     MelodyGenerator::new(60, vec![0, 2, 3, 5, 7, 9, 10])
