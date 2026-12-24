@@ -125,7 +125,6 @@ use crate::control_request::{
     RtValue,
 };
 use crate::dsp::{declick_step, LinearRamp};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
 use crate::modules::mixer::gain_ramp_frames;
 use crate::music::Note;
@@ -133,10 +132,10 @@ use crate::payload::{Payload, Retired, Shared};
 use crate::{ControlMeta, Module};
 
 pub use self::controls::{LoopSpec, ZoneSpec};
+pub use self::factory::SampleInstrumentFactory;
 pub use self::recordings::{zone_recordings, zone_recordings_with, ZoneRecordings};
 pub use self::voice::MAX_VOICES;
 
-use self::config::parse_config;
 use self::controls::{control_at, index_of, midi_note, InstrumentControl, ZoneAudio};
 use self::controls::{held_release, RELEASE_RANGE};
 use self::voice::{note_from_freq, Voice, ZoneRuntime};
@@ -144,6 +143,8 @@ use super::ports::{rises, InputPorts, OutputPorts};
 
 mod config;
 mod controls;
+mod factory;
+mod glides;
 mod notes;
 mod recordings;
 mod rest;
@@ -152,9 +153,6 @@ mod voice;
 
 const DEFAULT_VOICE_COUNT: usize = 8;
 const DEFAULT_RELEASE: f32 = 0.1;
-
-/// Builds sample instruments from config.
-pub struct SampleInstrumentFactory;
 
 const TYPE_ID: &str = "sample_instrument";
 const INPUTS: [&str; 4] = ["frequency", "gate", "velocity", "pedal"];
@@ -166,69 +164,6 @@ const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
 const GROUPS: ConfigKey = ConfigKey::text("groups");
-
-impl ModuleFactory for SampleInstrumentFactory {
-    fn type_id(&self) -> &'static str {
-        TYPE_ID
-    }
-
-    fn config_keys(&self) -> &'static [ConfigKey] {
-        const { &[VOICE_COUNT, RELEASE, ConfigKey::json("zones"), GROUPS] }
-    }
-
-    fn build(
-        &self,
-        sample_rate: u32,
-        config: &serde_json::Value,
-    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        build(sample_rate, config, true)
-    }
-
-    /// Its controls are the same whatever it loads, so a probe loads none.
-    fn build_for_probe(
-        &self,
-        sample_rate: u32,
-        config: &serde_json::Value,
-    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        build(sample_rate, config, false)
-    }
-}
-
-/// An instrument built from `config`, loading the recordings of the zones
-/// that can sound unless `load` is false (see [`controls::build`]).
-fn build(
-    sample_rate: u32,
-    config: &serde_json::Value,
-    load: bool,
-) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-    let config::Parsed {
-        specs,
-        voices,
-        release,
-        groups,
-    } = parse_config(config)?;
-    let built = controls::build(sample_rate, release, &specs, groups.as_deref(), load)?;
-    // A recorded `level.N` write is later than the zone's authored
-    // level, so it wins; a `root_note.N` is refused, as a live write is.
-    crate::factory::apply_control_keys(&built.surface, config, |key| {
-        key.starts_with("level.") || key.starts_with("root_note.")
-    })?;
-    let instrument = SampleInstrument::new(
-        built.table,
-        built.cells,
-        &specs,
-        (built.audio, built.sounding),
-        voices,
-        sample_rate,
-    );
-
-    Ok(ModuleBuildResult {
-        module: GraphModule::Module(Box::new(instrument)),
-        handles: Vec::new(),
-        control_surface: Some(Arc::new(built.surface)),
-        sink: None,
-    })
-}
 
 /// Plays recorded notes across a keyboard, polyphonically. See the module docs.
 pub struct SampleInstrument {
@@ -340,79 +275,6 @@ impl SampleInstrument {
             last_frame: 0,
             pedal_down: false,
             pedal_holds: false,
-        }
-    }
-
-    /// Whether a voice plays zone `zone`. A stolen note's crossfade tail
-    /// keeps the level it had, so only active voices count.
-    fn sounds(&self, zone: usize) -> bool {
-        self.voices
-            .iter()
-            .any(|voice| voice.active && voice.zone == zone)
-    }
-
-    /// Moves zone `zone`'s level to `level`: a glide while the zone
-    /// sounds, at once while it is silent, as nothing heard would step.
-    fn set_level(&mut self, zone: usize, level: f32) {
-        self.level_ramps[zone].set_target(level);
-        if !self.sounds(zone) {
-            self.settle_level(zone);
-            return;
-        }
-        if self.gliding.contains(&zone) {
-            return;
-        }
-        if self.gliding.len() == self.gliding.capacity() {
-            self.drop_silent_glides();
-        }
-        // Once silent zones are dropped, each entry has a voice of its own,
-        // so the list has room: a sounding zone never steps for want of it.
-        if self.gliding.len() < self.gliding.capacity() {
-            self.gliding.push(zone);
-        } else {
-            self.settle_level(zone);
-        }
-    }
-
-    /// Lands every listed zone that no longer sounds on its target, and
-    /// drops it: notes stolen between renders can leave such entries.
-    fn drop_silent_glides(&mut self) {
-        let mut i = 0;
-        while i < self.gliding.len() {
-            let zone = self.gliding[i];
-            if self.sounds(zone) {
-                i += 1;
-            } else {
-                self.settle_level(zone);
-                self.gliding.swap_remove(i);
-            }
-        }
-    }
-
-    /// Ends zone `zone`'s glide at its target.
-    fn settle_level(&mut self, zone: usize) {
-        let ramp = &mut self.level_ramps[zone];
-        ramp.settle();
-        self.levels[zone] = ramp.value();
-    }
-
-    /// The gliding zones' levels for the next frame. A zone that fell
-    /// silent mid-glide lands on its target, so its next note starts there.
-    #[inline]
-    fn next_levels(&mut self) {
-        let mut i = 0;
-        while i < self.gliding.len() {
-            let zone = self.gliding[i];
-            if self.sounds(zone) {
-                self.levels[zone] = self.level_ramps[zone].next_value();
-            } else {
-                self.settle_level(zone);
-            }
-            if self.level_ramps[zone].is_gliding() {
-                i += 1;
-            } else {
-                self.gliding.swap_remove(i);
-            }
         }
     }
 
