@@ -13,9 +13,7 @@
 //! sample in a feedback group. So the slots need no ordering of their own
 //! and use `Relaxed` throughout; control threads never touch them. A slot
 //! holds only the latest write, so writes coalesce per block (per sample in
-//! a feedback group), last one wins, exactly as the scheduler's writes to
-//! shared controls did before. A refused write is counted, never
-//! formatted.
+//! a feedback group), last one wins. A refused write is counted, never formatted.
 //!
 //! A write to a control a higher tier holds (see [`super::hold`]) is
 //! dropped and counted, never stored, and its writer told, so a ramp is
@@ -40,6 +38,7 @@ use super::declare::{integer_domain, DeclKind};
 use super::event::EventCounter;
 use super::hold::frame_zero;
 use super::request::{ControlIndex, RtValue};
+use super::staged::held_number;
 use super::target_map::TargetMap;
 use crate::Module;
 
@@ -158,7 +157,8 @@ impl AutomationSlots {
 /// order written, counting refusals. Everything waiting at one sample
 /// falls due together, so an event reads the values written for it,
 /// whichever came first; taken late, the queue's events of one sample
-/// finish ([`Module::finish_events`]) before the writes of a later one. Call it on the audio thread just before the module processes.
+/// finish ([`Module::finish_events`]) before the writes of a later one. Call
+/// it on the audio thread just before the module processes.
 /// Allocation-, free- and lock-free; one `Relaxed` load when nothing is
 /// waiting.
 #[inline]
@@ -275,14 +275,8 @@ impl Automation {
         };
         let value = match self.kind {
             DeclKind::Number { .. } => {
-                let value = match (self.whole, &self.aliases) {
-                    (true, None) => value.trunc(),
-                    _ => value,
-                };
-                Some(RtValue::F32(match self.clamp {
-                    Some((min, max)) => value.max(min).min(max),
-                    None => value,
-                }))
+                let whole = self.whole && self.aliases.is_none();
+                Some(RtValue::F32(held_number(value, whole, self.clamp)))
             }
             DeclKind::Integer { min, max } => {
                 let (low, high) = integer_domain(min, max, self.clamp);

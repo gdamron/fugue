@@ -170,20 +170,23 @@ struct Slot {
 }
 
 impl Slot {
-    /// The write standing here at `at`, by what decides between two: its
-    /// due sample, rank and receipt.
-    fn standing_at(&self, at: u64) -> Option<(u64, Rank, u64)> {
+    /// The write standing here, if it applies at a sample `at` takes, by
+    /// what decides between two: its due sample, rank and receipt.
+    #[inline]
+    fn standing(&self, at: impl Fn(u64) -> bool) -> Option<(u64, Rank, u64)> {
         let rank = rank_of(self.hold.load(Relaxed))?;
         let due = self.due.load(Relaxed);
-        (self.at.load(Relaxed) == at).then(|| (due, rank, self.id.load(Relaxed)))
+        at(self.at.load(Relaxed)).then(|| (due, rank, self.id.load(Relaxed)))
     }
 
-    /// The write standing here since sample `since`, by what decides
-    /// between two: its due sample, rank and receipt.
-    fn standing_since(&self, since: u64) -> Option<(u64, Rank, u64)> {
-        let rank = rank_of(self.hold.load(Relaxed))?;
-        let due = self.due.load(Relaxed);
-        (self.at.load(Relaxed) >= since).then(|| (due, rank, self.id.load(Relaxed)))
+    /// Records the write `applying` names, of `standing`, as the one
+    /// standing here.
+    #[inline]
+    fn stand(&self, standing: Standing, applying: Applying) {
+        self.at.store(applying.at, Relaxed);
+        self.due.store(standing.due, Relaxed);
+        self.id.store(applying.id.0, Relaxed);
+        self.hold.store(standing.word(), Relaxed);
     }
 
     /// The value kept here, by what decides between two ([`contest`]);
@@ -313,7 +316,7 @@ impl Staged {
         let control = control.load(Relaxed);
         // One that gave way stands no more (its hold is 0).
         let stronger = (self.slots.get(usize::from(control)))
-            .and_then(|slot| slot.standing_at(than.at))
+            .and_then(|slot| slot.standing(|at| at == than.at))
             .is_some_and(|theirs| theirs > than.key);
         if stronger {
             self.order[kept].store(control, Relaxed);
@@ -362,6 +365,14 @@ impl ControlCells {
     }
 }
 
+/// `value` as a number control holds it: truncated when `whole`, then
+/// clamped to `clamp`.
+#[inline]
+pub(super) fn held_number(value: f32, whole: bool, clamp: Option<(f32, f32)>) -> f32 {
+    let value = if whole { value.trunc() } else { value };
+    clamp.map_or(value, |(min, max)| value.max(min).min(max))
+}
+
 impl ControlDecl {
     /// `value` clamped (and truncated) as declared, which is how the module
     /// keeps it.
@@ -369,11 +380,7 @@ impl ControlDecl {
     pub(crate) fn held(&self, value: RtValue) -> RtValue {
         match (self.kind, value) {
             (DeclKind::Number { .. }, RtValue::F32(value)) => {
-                let value = if self.whole { value.trunc() } else { value };
-                RtValue::F32(match self.clamp {
-                    Some((min, max)) => value.max(min).min(max),
-                    None => value,
-                })
+                RtValue::F32(held_number(value, self.whole, self.clamp))
             }
             (DeclKind::Integer { min, max }, RtValue::I32(value)) if self.clamp.is_some() => {
                 RtValue::I32(value.clamp(min, max))
@@ -407,7 +414,10 @@ pub(crate) fn contest<M: Module + ?Sized>(
         .since
         .unwrap_or(applying.at)
         .min(applying.at);
-    if let Some(theirs) = slot.standing_since(since).filter(|theirs| mine < *theirs) {
+    if let Some(theirs) = slot
+        .standing(|at| at >= since)
+        .filter(|theirs| mine < *theirs)
+    {
         return Err(standing.rank.loses_to(theirs.1));
     }
     admits_hold(module, control, standing)?;
@@ -427,16 +437,24 @@ pub(crate) fn stand<M: Module + ?Sized>(
     let mut stand = |_: &ControlTable, cells: &ControlCells, index: ControlIndex| {
         let slot = cells.staged.slots.get(usize::from(index.0));
         if let Some(slot) = slot.filter(|slot| slot.held.load(Relaxed) == EMPTY) {
-            slot.at.store(applying.at, Relaxed);
-            slot.due.store(standing.due, Relaxed);
-            slot.id.store(applying.id.0, Relaxed);
-            slot.hold.store(standing.word(), Relaxed);
+            slot.stand(standing, applying);
         }
     };
     if let Some((table, cells)) = module.declared() {
         stand(table, cells, control);
     }
     module.for_each_alias(control, &mut stand);
+}
+
+/// Declared `control` of `module`, its cells, and the slot it stages in.
+#[inline]
+fn slot_of<M: Module + ?Sized>(
+    module: &M,
+    control: ControlIndex,
+) -> Option<(&ControlDecl, &ControlCells, &Slot)> {
+    let (table, cells) = module.declared()?;
+    let slot = cells.staged.slots.get(usize::from(control.0))?;
+    Some((table.decl(control)?.0, cells, slot))
 }
 
 /// Stages a plain write, taking its hold now: `Ok(false)` when it must apply
@@ -451,13 +469,7 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
     applying: Applying,
     outcomes: &mut Outcomes,
 ) -> Result<bool, Outcome> {
-    let Some((table, cells)) = module.declared() else {
-        return Ok(false);
-    };
-    let (Some((decl, _)), Some(slot)) = (
-        table.decl(control),
-        cells.staged.slots.get(usize::from(control.0)),
-    ) else {
+    let Some((decl, _, slot)) = slot_of(module, control) else {
         return Ok(false);
     };
     let earlier = slot.held.load(Relaxed) != EMPTY && slot.at.load(Relaxed) != applying.at;
@@ -470,23 +482,16 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
         flush_staged(module, outcomes);
     }
     let listed = contest(&*module, control, standing, applying, outcomes).inspect_err(|_| {
-        let slots = module.declared().map(|(_, cells)| &cells.staged.slots);
-        if let Some(slot) = slots.and_then(|slots| slots.get(usize::from(control.0))) {
+        if let Some((_, _, slot)) = slot_of(module, control) {
             slot.keep_earlier(standing, value);
         }
     })?;
     // Automation still waiting was written before this sample.
     take_automation(module);
-    let Some((table, cells)) = module.declared() else {
+    let Some((decl, cells, slot)) = slot_of(module, control) else {
         return Ok(false);
     };
-    let (Some((decl, _)), Some(slot)) = (
-        table.decl(control),
-        cells.staged.slots.get(usize::from(control.0)),
-    ) else {
-        return Ok(false);
-    };
-    let (hold, prev) = cells.holds.swap(control, standing);
+    let prev = cells.holds.swap(control, standing);
     // In the place of one that gave way, as if neither had applied.
     let prev = if listed {
         slot.prev.load(Relaxed)
@@ -497,11 +502,8 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
     };
     slot.value.store(encode(value), Relaxed);
     slot.held.store(encode(decl.held(value)), Relaxed);
-    slot.id.store(applying.id.0, Relaxed);
-    slot.at.store(applying.at, Relaxed);
-    slot.due.store(standing.due, Relaxed);
+    slot.stand(standing, applying);
     slot.timed.store(applying.timed, Relaxed);
-    slot.hold.store(hold, Relaxed);
     slot.prev.store(prev, Relaxed);
     // One that gave way here keeps its place in the order.
     if !listed {
