@@ -56,7 +56,7 @@ type Fold<'a> = &'a dyn Fn(&str, &str, ControlValue) -> Option<ControlValue>;
 /// refuses the values, or that no longer has every exposed control (a
 /// count written below a position another key reaches), builds as
 /// written, a third time: the writes after the build then apply, or
-/// report what is wrong, as they always did. Returns what the kept build
+/// report what is wrong. Returns what the kept build
 /// reported, and the keys of `config` the kept build started its inner
 /// modules at.
 pub(super) fn build_started(
@@ -68,6 +68,15 @@ pub(super) fn build_started(
     let as_written = || {
         let written = Starting::as_written(factory.definition.clone());
         assemble(written).map(|built| (built, Vec::new()))
+    };
+    // Built from `starting`, or as written where there is none or its
+    // values are refused.
+    let started = |starting: Option<Starting>| {
+        let Some(starting) = starting else {
+            return as_written();
+        };
+        let folded = starting.folded.clone();
+        assemble(starting).map_or_else(|_| as_written(), |built| Ok((built, folded)))
     };
     let with_starting_values = |config, skip: &[&str], fold| {
         with_starting_values(factory, sample_rate, config, skip, fold)
@@ -81,14 +90,9 @@ pub(super) fn build_started(
         true => Some(&none),
         false => event_names(factory, sample_rate).as_ref(),
     };
-    let mut skip: Vec<&str> = match events {
-        Some(events) => keys
-            .iter()
-            .copied()
-            .filter(|key| events.contains(*key))
-            .collect(),
-        None => Vec::new(),
-    };
+    let skip: Vec<&str> = (keys.iter().copied())
+        .filter(|key| events.is_some_and(|events| events.contains(*key)))
+        .collect();
     let as_given: Fold = &|_, _, value| Some(value);
     let Some(starting) = with_starting_values(config, &skip, as_given) else {
         return as_written();
@@ -103,8 +107,8 @@ pub(super) fn build_started(
         first => first,
     };
     if let Ok(built) = first {
-        // Events its modules could not say beforehand are found as they
-        // were before: on the built surface, building again without them.
+        // Events its modules could not name beforehand are found on the
+        // built surface, building again without them.
         let fired: Vec<&str> = match events {
             Some(_) => Vec::new(),
             None => (keys.iter().copied())
@@ -114,34 +118,15 @@ pub(super) fn build_started(
         if fired.is_empty() {
             return Ok((built, folded));
         }
-        skip = fired;
-        return match with_starting_values(config, &skip, as_given) {
-            Some(starting) => {
-                let folded = starting.folded.clone();
-                match assemble(starting) {
-                    Ok(built) => Ok((built, folded)),
-                    Err(_) => as_written(),
-                }
-            }
-            None => as_written(),
-        };
+        return started(with_starting_values(config, &fired, as_given));
     }
     let accepted = accepted_by_reached(factory, sample_rate, config);
     let accepted: Fold = &|module, control, value| accepted(module, control, value);
-    match with_starting_values(config, &skip, accepted) {
-        // The values each module takes, when they differ from those it
-        // refused, may build where those did not.
-        Some(starting)
-            if !refuses_alike(&starting.definition, factory, sample_rate, config, &skip) =>
-        {
-            let folded = starting.folded.clone();
-            match assemble(starting) {
-                Ok(built) => Ok((built, folded)),
-                Err(_) => as_written(),
-            }
-        }
-        _ => as_written(),
-    }
+    // The values each module takes, when they differ from those it refused,
+    // may build where those did not.
+    let taken = with_starting_values(config, &skip, accepted)
+        .filter(|taken| !refuses_alike(&taken.definition, factory, sample_rate, config, &skip));
+    started(taken)
 }
 
 /// Whether `started` folds exactly what the first build folded, which its
