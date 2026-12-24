@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::{decibels_to_level, LinearRamp, FLOOR_DECIBELS};
@@ -124,12 +124,7 @@ impl Gain {
             modulation: [0.0; MAX_BLOCK],
             output: [0.0; MAX_BLOCK],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = gain.cells.load(index) {
-                let _ = apply_declared(&mut gain, index, value);
-            }
-        }
+        apply_held(&mut gain, &[]);
         gain.decibels_ramp.settle();
         gain.depth_ramp.settle();
         gain.sign.settle();

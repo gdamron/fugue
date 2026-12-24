@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::LookaheadLimiter;
@@ -145,11 +145,7 @@ impl Limiter {
             inputs: [[0.0; MAX_BLOCK]; 2],
             outputs: [[0.0; MAX_BLOCK]; 2],
         };
-        for index in [CEILING, RELEASE] {
-            if let Some(value) = module.cells.load(index) {
-                let _ = apply_declared(&mut module, index, value);
-            }
-        }
+        apply_held(&mut module, &[]);
         module.limiter.settle();
         module
     }
