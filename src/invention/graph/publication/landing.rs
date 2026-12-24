@@ -15,7 +15,8 @@
 //! (`TargetGone`). When due, [`SignalGraph::take_timed_edit`] takes its
 //! publication, which [`SignalGraph::land_timed_edit`] installs at that
 //! segment start, after every request due at the same sample has applied
-//! to the graph it replaces, as an immediate edit does at a block start.
+//! to the graph it replaces, as an immediate edit does at a block start
+//! (see `graph::requests`, which tells how edits and requests are ordered).
 //! The tables it keeps play after it, so a step falling on the landing
 //! sample reaches a target it rebuilds.
 //! Segments run as blocks of their own, so an install between two is the
