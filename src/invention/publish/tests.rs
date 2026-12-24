@@ -132,7 +132,9 @@ pub(super) fn at_turn() {
 }
 
 use probe::{DropProbeFactory, DROP_PROBE};
-use rig::{level_wav, read, recorded_document, schedule, write, Rig, BASE, SAMPLE_RATE};
+use rig::{
+    audio_block, level_wav, read, recorded_document, schedule, write, Rig, BASE, SAMPLE_RATE,
+};
 
 /// Queues `prepared` under `publisher` to land `when`, refused once `ttl`
 /// samples pass, recording nothing of its own as it is adopted.
