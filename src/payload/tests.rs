@@ -502,17 +502,6 @@ mod debug_checks {
     }
 
     #[test]
-    fn scopes_nest_and_restore() {
-        assert!(!on_audio_thread());
-        let outer = AudioThreadScope::enter();
-        let inner = AudioThreadScope::enter();
-        drop(inner);
-        assert!(on_audio_thread());
-        drop(outer);
-        assert!(!on_audio_thread());
-    }
-
-    #[test]
     #[should_panic(expected = "check has_room first")]
     fn retiring_past_a_full_retirer_panics() {
         let queue = RetireQueue::with_capacity(1);

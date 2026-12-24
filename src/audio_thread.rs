@@ -94,3 +94,36 @@ impl<T> ControlLock<T> {
         self.0.try_lock()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scopes_nest_and_restore() {
+        assert!(!on_audio_thread());
+        let outer = AudioThreadScope::enter();
+        let inner = AudioThreadScope::enter();
+        drop(inner);
+        assert!(on_audio_thread());
+        drop(outer);
+        assert!(!on_audio_thread());
+    }
+
+    #[test]
+    fn a_control_lock_is_taken_off_the_audio_thread_and_only_tried_on_it() {
+        let lock = ControlLock::new(1);
+        *lock.lock().unwrap() += 1;
+        let _scope = AudioThreadScope::enter();
+        assert_eq!(*lock.try_lock().unwrap(), 2);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "taking a control lock called on the audio thread")]
+    fn taking_a_control_lock_on_the_audio_thread_panics() {
+        let lock = ControlLock::new(1);
+        let _scope = AudioThreadScope::enter();
+        drop(lock.lock());
+    }
+}

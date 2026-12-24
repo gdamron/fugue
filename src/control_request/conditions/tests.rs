@@ -410,14 +410,14 @@ fn an_install_maps_the_target_and_every_source_or_refuses() {
     });
     assert_eq!(log(&outcomes), [(2, Outcome::Refused(Refusal::TargetGone))]);
     assert_eq!(conditions.len(), 2);
-    let entry = &conditions.entries[0];
-    assert_eq!(entry.request.target.module_idx, 11);
-    assert_eq!(entry.condition.parts()[0].module(), Some(10));
-    assert_eq!(entry.condition.parts()[1].module(), Some(7));
-    // Then module 10, a source of both, goes.
+    // Then module 10, a source of both, goes: each is looked up by where
+    // the first mapping put it, its target and then its sources.
+    let mut looked_up = Vec::new();
     conditions.remap(INSTALLED + 1, &mut store.outcomes, |_, module| {
+        looked_up.push(module);
         (module != 10).then_some(module)
     });
+    assert_eq!(looked_up, [11, 10, 7, 7, 10, 7]);
     let gone = Outcome::Refused(Refusal::SourceGone);
     assert_eq!(log(&outcomes), [(1, gone), (3, gone)]);
     assert_eq!(slots.taken(), 0);

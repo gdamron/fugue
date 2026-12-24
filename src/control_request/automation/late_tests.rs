@@ -11,13 +11,10 @@ use crate::factory::{GraphModule, ModuleFactory};
 use crate::modules::sample_instrument::SampleInstrumentFactory;
 use crate::Module;
 
-/// Held `notes`, each at 0.4, under a 1 ms release, the file to remove.
-fn held_notes(notes: &[f32]) -> (Box<dyn Module + Send>, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "fugue-late-automation-{}-{:?}.wav",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+/// Held `notes`, each at 0.4, under a 1 ms release.
+fn held_notes(notes: &[f32]) -> Box<dyn Module + Send> {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("held.wav");
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 44_100,
@@ -41,12 +38,12 @@ fn held_notes(notes: &[f32]) -> (Box<dyn Module + Send>, std::path::PathBuf) {
         instrument.set_control("note_on", note).unwrap();
         instrument.process(1);
     }
-    (instrument, path)
+    instrument
 }
 
 #[test]
 fn a_release_written_a_sample_after_a_note_off_taken_late_does_not_reach_back() {
-    let (mut instrument, path) = held_notes(&[60.0]);
+    let mut instrument = held_notes(&[60.0]);
     {
         let (table, cells) = instrument.declared().unwrap();
         let (off, release) = (table.resolve("note_off"), table.resolve("release"));
@@ -63,7 +60,6 @@ fn a_release_written_a_sample_after_a_note_off_taken_late_does_not_reach_back() 
         instrument.process(1);
     }
     let heard = instrument.get_output("audio_left").unwrap();
-    let _ = std::fs::remove_file(path);
     assert!(heard.abs() < 2e-3, "the old release ended it: {heard}");
 }
 
@@ -73,7 +69,7 @@ fn a_release_written_a_sample_after_a_note_off_taken_late_does_not_reach_back() 
 /// release in force there.
 #[test]
 fn note_offs_written_out_of_sample_order_fade_under_their_samples_release() {
-    let (mut instrument, path) = held_notes(&[60.0, 64.0]);
+    let mut instrument = held_notes(&[60.0, 64.0]);
     {
         let (table, cells) = instrument.declared().unwrap();
         let (off, release) = (table.resolve("note_off"), table.resolve("release"));
@@ -93,6 +89,5 @@ fn note_offs_written_out_of_sample_order_fade_under_their_samples_release() {
         instrument.process(1);
     }
     let heard = instrument.get_output("audio_left").unwrap();
-    let _ = std::fs::remove_file(path);
     assert!(heard.abs() < 2e-3, "a later release reached back: {heard}");
 }
