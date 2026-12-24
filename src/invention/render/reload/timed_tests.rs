@@ -5,13 +5,15 @@
 //! engine's is, and the render lands it without allocating.
 
 use crate::alloc_counter::allocator_events;
+use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::render::test_support::{
     beat_sample, daemon, daemon_render, engine, next_bar, render, unnumbered, AFTER, BLOCK,
     CLOCKED_SINE, LEAD_IN,
 };
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
-use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, ReloadError};
+use crate::test_support::sampler::wav;
+use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, ReloadError, RenderEngine};
 
 /// The piece with `edit` made to its JSON.
 fn edited(edit: impl FnOnce(&mut serde_json::Value)) -> Invention {
@@ -152,6 +154,53 @@ fn what_changed_while_it_waited_is_carried_over_as_the_live_engine_carries_it() 
         document.layout
     );
     assert_eq!(document.modules[3].name.as_deref(), Some("Out"));
+}
+
+/// A relative asset path written while a reload from another directory waits
+/// names the same file from the document that lands.
+#[test]
+fn a_relative_write_while_it_waited_names_the_same_file_where_it_lands() {
+    let dir = tempfile::tempdir().unwrap();
+    let playing = dir.path().join("a");
+    std::fs::create_dir(&playing).unwrap();
+    let held = wav(dir.path(), "held.wav", 480);
+    let written = wav(&playing, "new.wav", 480);
+    let piece = |directory: &std::path::Path, output: &str| {
+        let mut document = edited(|document| {
+            document["modules"][2]["id"] = output.into();
+            document["modules"][1] = serde_json::json!({ "id": "kit", "type": "sample_kit",
+                "config": { "samples": [{ "key": 36, "asset": held }] } });
+            document["connections"] = serde_json::json!([]);
+        });
+        document.source_path = Some(directory.join("piece.json"));
+        document
+    };
+    let beside = dir.path().join("b");
+    for (landing, recorded) in [
+        (beside.as_path(), written.as_str()),
+        (dir.path(), "a/new.wav"),
+    ] {
+        let load = || {
+            let mut engine = RenderEngine::new(SAMPLE_RATE);
+            engine.load_invention(piece(&playing, "dac")).unwrap();
+            engine
+        };
+        let (mut engine, planner) = (load(), load());
+        let change = planner.plan_reload(piece(landing, "out")).unwrap();
+        let queued = engine.apply_reload_at(change, &next_bar(), None).unwrap();
+        let write = ControlWrite {
+            intent: ControlWriteIntent::Author,
+            ..ControlWrite::new("kit", "asset.0", ControlValue::String("new.wav".into()))
+        };
+        engine.write_controls(&[write]).unwrap();
+        render(&mut engine, LEAD_IN + AFTER);
+        let status = engine.request_status(&queued.id).unwrap();
+        assert_eq!(status.state, RequestState::Adopted);
+        let document = engine.document().unwrap();
+        assert_eq!(document.source_path, Some(landing.join("piece.json")));
+        let asset = &document.modules[1].config["samples"][0]["asset"];
+        assert_eq!(asset, recorded);
+    }
 }
 
 /// A kept write plays on over a timed write made after it, as on the live

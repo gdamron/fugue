@@ -3,6 +3,7 @@
 //! recorded in.
 
 use std::collections::VecDeque;
+use std::path::Path;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -413,6 +414,32 @@ impl RuntimeState {
         self.write_stored_control(id, key, value);
     }
 
+    /// [`Self::record_authored_control`] of a write made while the retained
+    /// document's file was `origin` (see [`Self::rebased`]).
+    pub(crate) fn record_rebased(
+        &mut self,
+        origin: Option<&Path>,
+        (id, key): (&str, &str),
+        value: &ControlValue,
+    ) {
+        let value = self.rebased(origin, (id, key), value);
+        self.record_authored_control(id, key, &value);
+    }
+
+    /// `value`, written to control `key` of `id` while the retained
+    /// document's file was `origin`, as the document records it now: a
+    /// relative asset path names the same file (see
+    /// [`audio_assets::rebase_asset_write`]).
+    pub(crate) fn rebased(
+        &self,
+        origin: Option<&Path>,
+        (id, key): (&str, &str),
+        value: &ControlValue,
+    ) -> ControlValue {
+        let asset = self.names_audio(id, key);
+        audio_assets::rebase_asset_write(origin, self.source_path(), asset, value)
+    }
+
     /// Writes back control `key` of `id` after a write to it failed as it
     /// was made, leaving the module playing what it did.
     ///
@@ -435,9 +462,7 @@ impl RuntimeState {
                 return Some(held);
             };
             let from = before.source_path.as_deref();
-            let asset = self.names_audio(id, key);
-            let rebased =
-                audio_assets::rebase_asset_write(from, self.source_path(), asset, &scalar);
+            let rebased = self.rebased(from, (id, key), &scalar);
             Some(match rebased == scalar {
                 true => held,
                 false => authored_document::control_json(&rebased),
@@ -509,7 +534,7 @@ impl RuntimeState {
     }
 
     /// The file the retained document was loaded from or saved to, if any.
-    pub(crate) fn source_path(&self) -> Option<&std::path::Path> {
+    pub(crate) fn source_path(&self) -> Option<&Path> {
         self.document.as_ref()?.source_path.as_deref()
     }
 
