@@ -7,6 +7,7 @@ use serde_json::json;
 use super::sample_levels::{constant_wav, document, peak};
 use super::*;
 use crate::rpc::StructuralEdit;
+use crate::test_support::edits::next_bar;
 
 /// Each module that takes an asset: its config playing `asset`, and the
 /// control that re-points it.
@@ -249,10 +250,7 @@ fn a_relative_write_folded_into_a_timed_reload_from_elsewhere_keeps_its_file() {
     incoming.save_to_file(&b).unwrap();
 
     let (mut running, pump) = start_pumped(first);
-    let when = crate::rpc::EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
-    };
+    let when = next_bar();
     let incoming = Invention::from_file(&b.to_string_lossy()).unwrap();
     let queued = running.reload_at(incoming, &when, None).unwrap();
     running

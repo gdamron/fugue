@@ -6,7 +6,8 @@ use crate::invention::manual_backend::{start_pumped, Pump, SAMPLE_RATE};
 use crate::modules::dac::device_sample;
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestStatus, StructuralEdit};
-use crate::{Invention, RunningInvention};
+pub(super) use crate::test_support::edits::next_bar;
+use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, RunningInvention};
 
 /// The device's callback size, which is also the graph's block size.
 pub(super) const BLOCK: usize = 64;
@@ -180,11 +181,11 @@ pub(super) const ADD: &str = r#"[
     {"op":"connect","from":"low","from_port":"audio","to":"dac","to_port":"audio"}
 ]"#;
 
-/// The next downbeat.
-pub(super) fn next_bar() -> EditWhen {
-    EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
+/// An authored write of `value` to `key` of `module_id`.
+pub(super) fn author(module_id: &str, key: &str, value: impl Into<ControlValue>) -> ControlWrite {
+    ControlWrite {
+        intent: ControlWriteIntent::Author,
+        ..ControlWrite::new(module_id, key, value.into())
     }
 }
 

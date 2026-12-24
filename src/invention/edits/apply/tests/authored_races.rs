@@ -185,20 +185,13 @@ fn tape_gain_waiting() -> (RunningInvention, Pump) {
     (running, pump)
 }
 
-fn author(running: &RunningInvention, module_id: &str, key: &str, value: ControlValue) {
-    let intent = ControlWriteIntent::Author;
-    (running.snapshot())
-        .set_control_with_intent(module_id, key, value, intent)
-        .unwrap();
-}
-
 #[test]
 fn a_timed_write_landing_after_an_authored_payload_is_recorded_after_it() {
     let (running, pump) = tape_gain_waiting();
     // Notes carrying a gain of their own, replacing the stored one, written
     // while the batch waits: they apply first.
     let notes = ControlValue::String(r#"{"notes": [2], "gain": 0.25}"#.into());
-    author(&running, "tape", "notes", notes.clone());
+    running.set_control("tape", "notes", notes.clone()).unwrap();
     pump.block();
     assert_eq!(running.get_control("tape", "gain").unwrap(), number(0.25));
     pump.render(8);
@@ -214,7 +207,9 @@ fn a_timed_write_landing_after_an_authored_payload_is_recorded_after_it() {
 #[test]
 fn a_write_folded_into_a_timed_batch_to_a_module_it_does_not_write_keeps_its_value() {
     let (running, pump) = tape_gain_waiting();
-    author(&running, "osc2", "frequency", number(660.0));
+    running
+        .set_control("osc2", "frequency", number(660.0))
+        .unwrap();
     pump.block();
     let epoch = running.live.authored_epoch();
     pump.render(8);
@@ -272,7 +267,7 @@ fn a_batch_write_made_while_an_authored_payload_waits_is_recorded_after_it() {
     // Notes carrying a gain of their own, still waiting to apply when the
     // batch commits its gain, which applies after them.
     let notes = ControlValue::String(r#"{"notes": [2], "gain": 0.25}"#.into());
-    author(&running, "tape", "notes", notes.clone());
+    running.set_control("tape", "notes", notes.clone()).unwrap();
     running
         .apply_edits(&[set("tape", "gain", number(0.75))])
         .expect("the batch commits");
@@ -292,7 +287,7 @@ fn a_batch_write_recorded_after_an_authored_payload_is_folded_into_a_timed_edit_
     let tape = r#"{ "id": "tape", "type": "tape", "config": { "gain": 0.5, "notes": [1] } }"#;
     let (mut running, pump) = start_with(registry, &base_with(tape));
     let notes = ControlValue::String(r#"{"notes": [2], "gain": 0.25}"#.into());
-    author(&running, "tape", "notes", notes.clone());
+    running.set_control("tape", "notes", notes.clone()).unwrap();
     running
         .apply_edits(&[set("tape", "gain", number(0.75))])
         .expect("the batch commits");

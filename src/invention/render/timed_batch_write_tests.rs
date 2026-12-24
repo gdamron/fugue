@@ -7,12 +7,11 @@
 //! allocating.
 
 use super::test_support::{
-    daemon, daemon_of, daemon_render, edits, engine, first_difference, loaded, next_bar, pad,
-    recorded, render, unnumbered, whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
+    author, daemon, daemon_of, daemon_render, edits, engine, first_difference, loaded, next_bar,
+    pad, recorded, render, unnumbered, whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
 };
 use crate::alloc_counter::allocator_events;
 use crate::rpc::{EditWhen, RequestState};
-use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 /// Adds a voice an octave down and retunes it, and retunes the sine the
 /// batch keeps.
@@ -22,13 +21,6 @@ const WRITES: &str = r#"[
     {"op":"set_control","module_id":"low","key":"frequency","value":55.0},
     {"op":"set_control","module_id":"osc","key":"frequency","value":330.0}
 ]"#;
-
-fn author(value: f32) -> ControlWrite {
-    ControlWrite {
-        intent: ControlWriteIntent::Author,
-        ..ControlWrite::new("osc", "frequency", ControlValue::Number(value))
-    }
-}
 
 #[test]
 fn its_writes_land_with_it_on_the_daemons_sample_and_are_recorded() {
@@ -124,8 +116,10 @@ fn an_authored_write_to_a_control_it_writes_is_kept_over_it() {
         .unwrap();
     // A drag: each write replaces the copy kept before it.
     for value in [400.0, 420.0, 440.0] {
-        running.write_controls(&[author(value)]);
-        engine.write_controls(&[author(value)]).unwrap();
+        running.write_controls(&[author("osc", "frequency", value)]);
+        engine
+            .write_controls(&[author("osc", "frequency", value)])
+            .unwrap();
         assert_eq!(render(&mut engine, 4), daemon_render(&pump, 4), "{value}");
     }
     let waiting = engine.request_status(&queued.id).unwrap();
@@ -225,7 +219,9 @@ fn rendering_lands_it_and_its_writes_without_allocating() {
     let queued = engine
         .apply_edits_at(&edits(WRITES), &next_bar(), None)
         .unwrap();
-    engine.write_controls(&[author(440.0)]).unwrap();
+    engine
+        .write_controls(&[author("osc", "frequency", 440.0)])
+        .unwrap();
     let mut out = vec![0.0f32; 2 * BLOCK * AFTER];
     let (_, allocs, frees) = allocator_events(|| engine.render_interleaved(&mut out).unwrap());
     assert_eq!((allocs, frees), (0, 0));

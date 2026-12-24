@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::invention::render::test_support::{edits, first_difference, loaded, pad, render};
+use crate::invention::render::test_support::{
+    author, edits, first_difference, loaded, pad, render,
+};
 use crate::test_support::sampler::wav;
-use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, RenderEngine};
+use crate::{Invention, RenderEngine};
 
 /// A sample read from `dir` beside a sine at `frequency`, and a tone made
 /// by a development at `tone`.
@@ -93,10 +95,7 @@ fn an_instance_is_taken_over_only_where_its_config_here_changes_by_its_count_alo
     let playing = |warmth: Option<f32>| {
         let mut engine = loaded(&pad(2));
         render(&mut engine, 500);
-        let authored = warmth.map(|warmth| ControlWrite {
-            intent: ControlWriteIntent::Author,
-            ..ControlWrite::new("pad", "warmth", ControlValue::Number(warmth))
-        });
+        let authored = warmth.map(|warmth| author("pad", "warmth", warmth));
         engine.write_controls(authored.as_slice()).unwrap();
         engine
     };

@@ -7,13 +7,12 @@
 //! lands it without allocating.
 
 use super::test_support::{
-    daemon, daemon_render, edits, engine, first_difference, next_bar, render, unnumbered, whens,
-    ADD, AFTER, BLOCK, LEAD_IN, SWAP,
+    author, daemon, daemon_render, edits, engine, first_difference, next_bar, render, unnumbered,
+    whens, ADD, AFTER, BLOCK, LEAD_IN, SWAP,
 };
 use super::RenderEngine;
 use crate::alloc_counter::allocator_events;
 use crate::rpc::{EditWhen, RequestState};
-use crate::{ControlValue, ControlWrite, ControlWriteIntent};
 
 #[test]
 fn a_timed_batch_lands_on_the_daemons_sample_with_its_status() {
@@ -172,10 +171,6 @@ fn a_timed_batch_is_refused_as_the_daemon_refuses_it() {
 
 #[test]
 fn an_authored_write_to_a_module_it_rebuilds_cancels_it_and_others_keep_it() {
-    let author = |module_id: &str, key: &str, value: f32| ControlWrite {
-        intent: ControlWriteIntent::Author,
-        ..ControlWrite::new(module_id, key, ControlValue::Number(value))
-    };
     let mut engine = engine();
     render(&mut engine, LEAD_IN);
     let queued = engine
