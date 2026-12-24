@@ -49,6 +49,22 @@ fn piece(developments: Value) -> Value {
     })
 }
 
+/// `document`, saved in `dir` beside the files its developments name.
+fn start_beside(dir: &std::path::Path, document: Value) -> Settled {
+    let path = dir.join("piece.json");
+    std::fs::write(&path, document.to_string()).unwrap();
+    start_file(&path)
+}
+
+/// Queues a reload to `next` with an lfo added, to land 32 blocks on.
+fn queue_with_lfo(running: &mut Settled, mut next: Value) {
+    let modules = next["modules"].as_array_mut().unwrap();
+    modules.push(json!({ "id": "lfo", "type": "lfo" }));
+    let when = crate::rpc::EditWhen::AfterSamples { samples: 2048 };
+    let next = doc(&next.to_string());
+    running.reload_at(next, &when, None).expect("queued");
+}
+
 fn inline_layout(document: &Invention) -> std::collections::BTreeMap<String, Position> {
     let definition = document.developments[0].definition.as_deref().unwrap();
     definition.layout.modules.clone()
@@ -59,14 +75,7 @@ fn a_timed_reload_landing_keeps_an_inline_move_made_while_it_waits() {
     let declared = json!([{ "name": "voice", "definition": voice() }]);
     let mut running = start(&piece(declared.clone()).to_string());
     // The reload adds a module and leaves the inside alone.
-    let mut next = piece(declared);
-    next["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "id": "lfo", "type": "lfo" }));
-    let when = crate::rpc::EditWhen::AfterSamples { samples: 2048 };
-    let next = Invention::from_json(&next.to_string()).unwrap();
-    running.reload_at(next, &when, None).expect("queued");
+    queue_with_lfo(&mut running, piece(declared));
 
     running
         .apply_edits(&[move_inside(&["voice"], "osc", 3.0)])
@@ -113,14 +122,8 @@ fn a_timed_reload_that_moves_inside_itself_keeps_its_own_arrangement() {
     let mut running = start(&piece(declared).to_string());
     let mut moved = voice();
     moved["layout"] = json!({ "modules": { "amp": { "x": 9.0, "y": 1.0 } } });
-    let mut next = piece(json!([{ "name": "voice", "definition": moved }]));
-    next["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "id": "lfo", "type": "lfo" }));
-    let when = crate::rpc::EditWhen::AfterSamples { samples: 2048 };
-    let next = Invention::from_json(&next.to_string()).unwrap();
-    running.reload_at(next, &when, None).expect("queued");
+    let next = piece(json!([{ "name": "voice", "definition": moved }]));
+    queue_with_lfo(&mut running, next);
 
     running
         .apply_edits(&[move_inside(&["voice"], "osc", 3.0)])
@@ -153,11 +156,7 @@ fn one_file_under_two_spellings_and_a_link_is_one_development() {
         { "name": "again", "path": "dev/../dev/voice.json" },
         { "name": "linked", "path": "linked.json" }
     ]);
-    let path = dir.path().join("piece.json");
-    std::fs::write(&path, piece(declared).to_string()).unwrap();
-    let document = Invention::from_file(&path.to_string_lossy()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(document).unwrap();
-    let mut running = Settled::start(runtime);
+    let mut running = start_beside(dir.path(), piece(declared));
 
     running
         .apply_edits(&[move_inside(&["linked"], "osc", 4.0)])
@@ -188,14 +187,7 @@ fn one_file_under_two_spellings_and_a_link_is_one_development() {
 
 /// Lands the timed reload `next` (`piece` with an lfo added) on `running`.
 fn land(running: &mut Settled, next: Value, between: impl FnOnce(&mut Settled)) {
-    let mut next = next;
-    next["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "id": "lfo", "type": "lfo" }));
-    let when = crate::rpc::EditWhen::AfterSamples { samples: 2048 };
-    let next = Invention::from_json(&next.to_string()).unwrap();
-    running.reload_at(next, &when, None).expect("queued");
+    queue_with_lfo(running, next);
     between(running);
     running.pump.render(64);
     running.live.adopt_landed();
@@ -240,12 +232,8 @@ fn a_file_arranged_while_a_timed_reload_waits_keeps_the_move_and_takes_the_next(
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("voice.json");
     std::fs::write(&file, serde_json::to_vec_pretty(&voice()).unwrap()).unwrap();
-    let path = dir.path().join("piece.json");
     let declared = json!([{ "name": "voice", "path": "voice.json" }]);
-    std::fs::write(&path, piece(declared.clone()).to_string()).unwrap();
-    let document = Invention::from_file(&path.to_string_lossy()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(document).unwrap();
-    let mut running = Settled::start(runtime);
+    let mut running = start_beside(dir.path(), piece(declared.clone()));
     let mut next = piece(declared);
     next["developments"][0]["path"] = json!(file.to_string_lossy());
 
@@ -271,25 +259,15 @@ fn a_move_made_once_a_timed_reload_landed_starts_from_what_it_brought() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("voice.json");
     std::fs::write(&file, serde_json::to_vec_pretty(&voice()).unwrap()).unwrap();
-    let path = dir.path().join("piece.json");
     let declared = json!([{ "name": "voice", "path": "voice.json" }]);
-    std::fs::write(&path, piece(declared.clone()).to_string()).unwrap();
-    let document = Invention::from_file(&path.to_string_lossy()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(document).unwrap();
-    let mut running = Settled::start(runtime);
+    let mut running = start_beside(dir.path(), piece(declared.clone()));
     // The file is arranged elsewhere, and a timed reload reads it again.
     let mut arranged = voice();
     arranged["layout"] = json!({ "modules": { "amp": { "x": 9.0, "y": 1.0 } } });
     std::fs::write(&file, serde_json::to_vec_pretty(&arranged).unwrap()).unwrap();
     let mut next = piece(declared);
     next["developments"][0]["path"] = json!(file.to_string_lossy());
-    next["modules"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "id": "lfo", "type": "lfo" }));
-    let when = crate::rpc::EditWhen::AfterSamples { samples: 2048 };
-    let next = Invention::from_json(&next.to_string()).unwrap();
-    running.reload_at(next, &when, None).expect("queued");
+    queue_with_lfo(&mut running, next);
     // Landed on the audio thread, not yet adopted by anything.
     running.pump.render(64);
 
@@ -346,15 +324,11 @@ fn a_batch_with_a_file_that_changed_on_disk_moves_nothing_inline_either() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("pad.json");
     std::fs::write(&file, serde_json::to_vec_pretty(&voice()).unwrap()).unwrap();
-    let path = dir.path().join("piece.json");
     let declared = json!([
         { "name": "voice", "definition": voice() },
         { "name": "pad", "path": "pad.json" }
     ]);
-    std::fs::write(&path, piece(declared).to_string()).unwrap();
-    let document = Invention::from_file(&path.to_string_lossy()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(document).unwrap();
-    let mut running = Settled::start(runtime);
+    let mut running = start_beside(dir.path(), piece(declared));
     let changed = b"{ \"version\": \"1.0.0\", \"modules\": [], \"connections\": [] }";
     std::fs::write(&file, changed).unwrap();
 
