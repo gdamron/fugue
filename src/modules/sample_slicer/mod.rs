@@ -43,7 +43,7 @@ use std::sync::Arc;
 use crate::control_request::{
     local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::pkg::SampleSlice;
@@ -120,39 +120,25 @@ impl ModuleFactory for SampleSlicerFactory {
         }
 
         let elastic = elastic_mode_from_config("sample_slicer", config)?;
-        let (voice, control_surface) = if elastic {
-            // Analysis is computed here, off the audio thread, and cached on
-            // the (process-cached) buffer for every module sharing it.
-            sample.elastic_analysis();
-            let cells = Arc::new(ControlCells::new(controls::defaults()));
-            let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-            let voice = ElasticVoice {
-                reader: ElasticReader::new(sample_rate),
-                time_ratio: 1.0,
-                pitch_ratio: 1.0,
-                cells,
-                start: 0.0,
-                end: 0.0,
-            };
-            (
-                Some(voice),
-                Some(Arc::new(surface) as Arc<dyn crate::ControlSurface + Send + Sync>),
-            )
-        } else {
-            (None, None)
+        if !elastic {
+            let slicer = SampleSlicer::new(sample, ranges, initial_slice, None);
+            return Ok(ModuleBuildResult::module(slicer));
+        }
+        // Analysis is computed here, off the audio thread, and cached on
+        // the (process-cached) buffer for every module sharing it.
+        sample.elastic_analysis();
+        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        let voice = ElasticVoice {
+            reader: ElasticReader::new(sample_rate),
+            time_ratio: 1.0,
+            pitch_ratio: 1.0,
+            cells,
+            start: 0.0,
+            end: 0.0,
         };
-
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(SampleSlicer::new(
-                sample,
-                ranges,
-                initial_slice,
-                voice,
-            ))),
-            handles: Vec::new(),
-            control_surface,
-            sink: None,
-        })
+        let slicer = SampleSlicer::new(sample, ranges, initial_slice, Some(voice));
+        Ok(ModuleBuildResult::module(slicer).with_controls(surface))
     }
 
     fn input_ports(&self) -> Option<&'static [&'static str]> {

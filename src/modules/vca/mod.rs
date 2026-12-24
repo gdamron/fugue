@@ -10,7 +10,7 @@ use crate::control_request::{
     apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
@@ -55,12 +55,7 @@ impl ModuleFactory for VcaFactory {
         let vca = Vca::with_level_at(level, sample_rate);
         let surface = DeclaredSurface::new(TABLE.clone(), vca.cells.clone());
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(vca)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(vca).with_controls(surface))
     }
 }
 

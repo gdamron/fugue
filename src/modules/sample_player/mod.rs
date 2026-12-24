@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::modules::sample_loading::elastic::{ElasticReader, MIN_RATIO};
 use crate::modules::sample_loading::{
@@ -57,12 +57,7 @@ impl ModuleFactory for SamplePlayerFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let (player, surface) = build(sample_rate, config)?;
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(player)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(player).with_controls(surface))
     }
 }
 

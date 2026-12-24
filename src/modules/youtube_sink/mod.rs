@@ -5,10 +5,7 @@
 //! preferably, resolves one from the environment. YouTube broadcast creation
 //! and scheduling remain the responsibility of YouTube Studio.
 
-use std::any::Any;
-use std::sync::Arc;
-
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
 
 use super::rtmp_sink::{with_stream_keys, RtmpSink, RtmpSinkHandle, RtmpSinkStats};
@@ -50,15 +47,7 @@ impl ModuleFactory for YoutubeSinkFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let (sink, handle) = native::build(config, sample_rate)?;
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Sink(Box::new(sink)),
-            handles: vec![(
-                "handle".to_string(),
-                Arc::new(handle) as Arc<dyn Any + Send + Sync>,
-            )],
-            control_surface: None,
-            sink: Some(()),
-        })
+        Ok(ModuleBuildResult::sink(sink).with_handle("handle", handle))
     }
 
     fn is_sink(&self) -> bool {

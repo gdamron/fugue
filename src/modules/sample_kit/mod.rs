@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{ControlCells, ControlIndex, ControlTable, Refusal, RtValue};
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{finite_f32, whole_number, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::modules::sample_loading::{asset_source, check_entry_fields, SampleData};
@@ -87,12 +87,7 @@ impl ModuleFactory for SampleKitFactory {
             sample_rate,
         );
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(kit)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(built.surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(kit).with_controls(built.surface))
     }
 }
 

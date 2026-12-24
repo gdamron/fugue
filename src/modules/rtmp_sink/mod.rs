@@ -10,10 +10,7 @@
 //! `config.ffmpeg_path` to an explicit executable path when the host bundles or
 //! discovers ffmpeg itself.
 
-use std::any::Any;
-use std::sync::Arc;
-
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::ConfigKey;
 use crate::modules::dac::soft_clip;
 use crate::modules::stereo_tap::{StereoTap, PORTS};
@@ -59,15 +56,7 @@ impl ModuleFactory for RtmpSinkFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let (sink, handle) = native::build(config, sample_rate)?;
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Sink(Box::new(sink)),
-            handles: vec![(
-                "handle".to_string(),
-                Arc::new(handle) as Arc<dyn Any + Send + Sync>,
-            )],
-            control_surface: None,
-            sink: Some(()),
-        })
+        Ok(ModuleBuildResult::sink(sink).with_handle("handle", handle))
     }
 
     fn is_sink(&self) -> bool {
