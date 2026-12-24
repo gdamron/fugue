@@ -161,3 +161,6 @@ impl<T: Into<Retired>> Drop for RetireOnUnwind<T> {
         unsafe { ManuallyDrop::drop(&mut self.0) }
     }
 }
+
+#[cfg(test)]
+mod tests;

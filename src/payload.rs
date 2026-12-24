@@ -20,8 +20,7 @@
 //!    routes: [`Payload::downcast`] into the `Shared<T>` a module keeps (or
 //!    [`Payload::take_owned`] into the box its taker owns, which then
 //!    leaves by retirement too), or [`Retirer::retire`] (superseded, wrong
-//!    type, target gone, ...). The
-//!    value a module replaces is retired too, and so is every audio-side
+//!    type, target gone, ...). The value a module replaces is retired too, and so is every audio-side
 //!    clone of a `Shared<T>`. No accessor hands out the raw [`Arc`], so a
 //!    clone cannot escape this rule.
 //! 4. A [`Retirer`], the one producer of its [`RetireQueue`], pushes
@@ -50,23 +49,18 @@
 //! # Backpressure: defer at apply
 //!
 //! When the reclaimer stalls, the retire queue fills and the `Retirer`
-//! holds up to [`RETIRE_HOLD`] retirements in a preallocated buffer. The
+//! holds as many retirements as it was built to in a preallocated buffer. The
 //! request drain must never retire past that, so it calls
 //! [`Retirer::flush`] at the start of each block, and takes a payload
 //! request only while [`Retirer::has_room`] covers
 //! [`MAX_RETIRES_PER_REQUEST`] for it on top of what every payload request
 //! still waiting for its sample has reserved (see
 //! `control_request::Outcomes`). When there is no room it stops draining
-//! for the block: requests
-//! stay queued in order, the next block retries, and a request queue that
-//! fills up meanwhile reaches submitters as `QueueFull`. Refusing at apply
+//! for the block: requests stay queued in order, the next block retries, and
+//! a request queue that fills up meanwhile reaches submitters as `QueueFull`. Refusing at apply
 //! cannot work (the refused payload itself needs a retirement) and refusing
 //! at submit would need a saturation signal that is stale by the time a
 //! submitter reads it.
-
-// Some of the API (hold sizing, introspection) serves only tests until
-// more modules keep payloads; the step sequencer's pattern is the first.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -83,9 +77,6 @@ pub(crate) use rendering::{take_caught, RenderScope, RetireOnUnwind, CAUGHT};
 /// Retirements an engine's [`RetireQueue`] holds before its [`Retirer`]
 /// starts holding them. The reclaimer drains every few tens of ms.
 pub(crate) const RETIRE_CAPACITY: usize = 256;
-
-/// Retirements a [`Retirer`] can hold while the queue is full.
-pub(crate) const RETIRE_HOLD: usize = 64;
 
 /// The most retirements applying one request may make: the value a module
 /// replaces plus one superseded or refused payload. The drain reserves this
@@ -129,6 +120,7 @@ impl Payload {
     }
 
     /// Whether the payload holds a `T`.
+    #[cfg(test)]
     pub(crate) fn is<T: 'static>(&self) -> bool {
         match &self.0 {
             Some(Erased::Shared(value)) => value.is::<T>(),
@@ -366,11 +358,13 @@ impl Retirer {
     }
 
     /// Retirements waiting for room in the queue.
+    #[cfg(test)]
     pub(crate) fn held(&self) -> usize {
         self.hold.len()
     }
 
     /// Retirements leaked by contract violations (release builds only).
+    #[cfg(test)]
     pub(crate) fn leaked(&self) -> usize {
         self.leaked
     }

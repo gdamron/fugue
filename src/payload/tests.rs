@@ -4,47 +4,13 @@
 //! stalled consumer, and the debug check catches an audio-thread drop.
 
 use std::sync::mpsc::{self, Receiver, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
-use super::{Payload, RetireQueue, Retired, Retirer, Shared, MAX_RETIRES_PER_REQUEST, RETIRE_HOLD};
+use super::{Payload, RetireQueue, Retired, Retirer, Shared, MAX_RETIRES_PER_REQUEST};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
-
-/// Records which thread drops each [`Tracked`] value.
-#[derive(Clone, Default)]
-struct Ledger(Arc<Mutex<Vec<(usize, ThreadId)>>>);
-
-impl Ledger {
-    fn value(&self, id: usize) -> Tracked {
-        Tracked {
-            id,
-            ledger: self.clone(),
-        }
-    }
-
-    fn drops(&self) -> Vec<(usize, ThreadId)> {
-        self.0.lock().unwrap().clone()
-    }
-
-    fn dropped_ids(&self) -> Vec<usize> {
-        let mut ids: Vec<usize> = self.drops().into_iter().map(|(id, _)| id).collect();
-        ids.sort_unstable();
-        ids
-    }
-}
-
-struct Tracked {
-    id: usize,
-    ledger: Ledger,
-}
-
-impl Drop for Tracked {
-    fn drop(&mut self) {
-        let dropper = thread::current().id();
-        self.ledger.0.lock().unwrap().push((self.id, dropper));
-    }
-}
+use crate::test_support::ledger::{Ledger, Tracked};
 
 /// A stand-in module that keeps its current value as a `Shared<T>`.
 struct Module<T: Send + Sync + 'static> {
@@ -177,7 +143,7 @@ fn retired_values_drop_on_the_draining_thread() {
     let (freed, control) = drain_on_control(&queue);
     assert_eq!(freed, 5);
     assert!(control != audio && control != audio_again);
-    assert_eq!(ledger.dropped_ids(), [1, 2, 3, 4]);
+    assert_eq!(ledger.sorted_ids(), [1, 2, 3, 4]);
     assert!(ledger
         .drops()
         .iter()
@@ -265,7 +231,7 @@ fn a_full_retire_path_holds_and_drops_every_value_once_off_the_audio_thread() {
     }
     assert_eq!(queue.drain(), 1);
     assert_eq!(queue.drain(), 0);
-    assert_eq!(ledger.dropped_ids(), [1, 2, 3]);
+    assert_eq!(ledger.sorted_ids(), [1, 2, 3]);
     assert!(ledger
         .drops()
         .iter()
@@ -305,20 +271,19 @@ fn a_saturated_retire_path_defers_requests_in_order() {
     submit(4).unwrap();
     assert_eq!(block(), 0);
     assert!(matches!(submit(5), Err(TrySendError::Full(_))));
-    assert_eq!(ledger.dropped_ids(), [5]);
+    assert_eq!(ledger.sorted_ids(), [5]);
 
     // Each drain frees one slot, and requests apply in order.
     let mut applied = 0;
-    while applied < 2 {
+    for _ in 0..4 {
         queue.drain();
         applied += block();
     }
-    queue.drain();
-    assert_eq!(block(), 0);
+    assert_eq!(applied, 2);
     queue.drain();
     assert_eq!(audio.2.current.id, 4);
     assert_eq!(audio.1.held(), 0);
-    assert_eq!(ledger.dropped_ids(), [0, 1, 2, 3, 5]);
+    assert_eq!(ledger.sorted_ids(), [0, 1, 2, 3, 5]);
     assert!(ledger
         .drops()
         .iter()
@@ -377,7 +342,7 @@ fn submit_apply_and_retire_across_threads_including_the_last_arc() {
     let (retirer, module) = audio.join().unwrap();
     assert_eq!(module.current.id, 2);
     drop((retirer, module));
-    assert_eq!(ledger.dropped_ids(), [0, 1, 2]);
+    assert_eq!(ledger.sorted_ids(), [0, 1, 2]);
     assert!(ledger
         .drops()
         .iter()
@@ -393,9 +358,9 @@ fn dropping_a_retirer_sends_held_values_on() {
     retirer.retire(Box::new(ledger.value(2)));
     assert_eq!(queue.drain(), 1);
     drop(retirer);
-    assert_eq!(ledger.dropped_ids(), [1]);
+    assert_eq!(ledger.sorted_ids(), [1]);
     assert_eq!(queue.drain(), 1);
-    assert_eq!(ledger.dropped_ids(), [1, 2]);
+    assert_eq!(ledger.sorted_ids(), [1, 2]);
 }
 
 #[test]
@@ -407,7 +372,7 @@ fn the_reclaimer_drains_its_payload_queue() {
     let retired = crate::spsc::Ring::<Box<Publication>>::with_capacity(1);
     let queue = RetireQueue::with_capacity(4);
     let reclaimer = Reclaimer::new(retired, Arc::clone(&queue));
-    let mut retirer = Retirer::new(queue, RETIRE_HOLD);
+    let mut retirer = Retirer::new(queue, 1);
     let value = Shared::new(ledger.value(1));
     let ((), audio) = on_audio(&mut retirer, |retirer| retirer.retire(value));
     assert!(ledger.drops().is_empty());
@@ -438,7 +403,7 @@ fn the_producer_never_waits_for_a_stalled_consumer() {
         audio_threads.push(audio);
     });
     drop(popped);
-    assert_eq!(ledger.dropped_ids(), [1]);
+    assert_eq!(ledger.sorted_ids(), [1]);
 
     for (drained, held) in [(2, 1), (3, 0)] {
         let ((), audio) = on_audio(&mut retirer, |retirer| {
@@ -449,7 +414,7 @@ fn the_producer_never_waits_for_a_stalled_consumer() {
         assert_eq!(queue.drain(), 1);
         assert_eq!(ledger.drops().len(), drained);
     }
-    assert_eq!(ledger.dropped_ids(), [1, 2, 3]);
+    assert_eq!(ledger.sorted_ids(), [1, 2, 3]);
     assert!(ledger
         .drops()
         .iter()
@@ -482,7 +447,7 @@ fn a_queue_is_claimed_again_after_its_retirer_drops_and_frees_leftovers() {
 
     // Dropping the queue frees what it still holds.
     drop(queue);
-    assert_eq!(ledger.dropped_ids(), [1, 2]);
+    assert_eq!(ledger.sorted_ids(), [1, 2]);
 }
 
 #[cfg(debug_assertions)]
@@ -597,6 +562,6 @@ fn a_payload_from_an_arc_shares_it_and_its_last_drop_is_the_drainers() {
         module.apply(requests.try_recv().unwrap(), retirer);
     });
     drain_on_control(&queue);
-    assert_eq!(ledger.dropped_ids(), [0]);
+    assert_eq!(ledger.sorted_ids(), [0]);
     assert_eq!(Arc::strong_count(&cached), 1);
 }

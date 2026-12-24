@@ -17,9 +17,6 @@
 //! preempted mid-push makes the ring look empty at that slot rather than
 //! making the consumer spin.
 
-// Not every user calls every method outside tests.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

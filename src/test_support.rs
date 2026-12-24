@@ -2,6 +2,7 @@
 
 pub(crate) mod dial;
 pub(crate) mod host_dial;
+pub(crate) mod ledger;
 pub(crate) mod levels;
 #[cfg(unix)]
 pub(crate) mod program;
