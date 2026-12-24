@@ -7,6 +7,7 @@ use crate::rpc::{EditWhen, StructuralEdit};
 use crate::{ControlValue, LoggedSetting, RenderEngine, RequestLog};
 
 use super::test_support::{first_difference, offline, Session, BLOCK};
+use crate::test_support::edits::{add, connect, remove, set};
 
 /// A live session of the scheduler document, `batch` queued `when` after
 /// `blocks.0`, for `blocks.1` more: the exported log and what played.
@@ -32,20 +33,7 @@ fn replayed(log: &RequestLog, played: &[f32]) -> RenderEngine {
 }
 
 fn add_tone() -> StructuralEdit {
-    StructuralEdit::AddModule {
-        name: None,
-        id: "tone".into(),
-        module_type: "oscillator".into(),
-        config: serde_json::json!({}),
-    }
-}
-
-fn set(module_id: &str, key: &str, value: f32) -> StructuralEdit {
-    StructuralEdit::SetControl {
-        module_id: module_id.into(),
-        key: key.into(),
-        value: ControlValue::Number(value),
-    }
+    add("tone", "oscillator", serde_json::json!({}))
 }
 
 #[test]
@@ -54,15 +42,10 @@ fn a_replayed_edit_plays_the_step_it_removes_and_sets_what_it_builds() {
     // set to 330 Hz on the right.
     let at = step_sample() as u64;
     let batch = [
-        StructuralEdit::RemoveModule { id: "sched".into() },
+        remove("sched"),
         add_tone(),
         set("tone", "frequency", 330.0),
-        StructuralEdit::Connect {
-            from: "tone".into(),
-            from_port: "audio".into(),
-            to: "dac".into(),
-            to_port: "audio_right".into(),
-        },
+        connect("tone", "audio", "dac", "audio_right"),
     ];
     let when = EditWhen::AtSample { sample: at };
     let (log, played) = session(&batch, &when, (0, at as usize / BLOCK + 200));

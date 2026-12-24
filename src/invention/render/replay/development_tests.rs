@@ -2,9 +2,10 @@
 //! invention declares: the render loads the invention's developments, so
 //! the replay builds it as live did and plays what played.
 
-use crate::rpc::{EditWhen, StructuralEdit};
+use crate::rpc::EditWhen;
 
 use super::test_support::{first_difference, replayed, Session};
+use crate::test_support::edits::{add, connect};
 
 /// The step sequencer's line, with a `voice` development declared and
 /// not yet used.
@@ -33,15 +34,6 @@ fn document() -> String {
     doc.to_string()
 }
 
-fn connect(from: &str, from_port: &str, to: &str, to_port: &str) -> StructuralEdit {
-    StructuralEdit::Connect {
-        from: from.into(),
-        from_port: from_port.into(),
-        to: to.into(),
-        to_port: to_port.into(),
-    }
-}
-
 #[test]
 fn a_replayed_edit_builds_a_development_the_invention_declares() {
     let doc = document();
@@ -49,12 +41,7 @@ fn a_replayed_edit_builds_a_development_the_invention_declares() {
     session.play(200);
     // On the next bar, a voice joins the line on the right.
     let batch = [
-        StructuralEdit::AddModule {
-            name: None,
-            id: "voice2".into(),
-            module_type: "voice".into(),
-            config: serde_json::json!({}),
-        },
+        add("voice2", "voice", serde_json::json!({})),
         connect("seq", "frequency", "voice2", "frequency"),
         connect("adsr", "envelope", "voice2", "level"),
         connect("voice2", "audio", "dac", "audio_right"),

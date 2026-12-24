@@ -7,10 +7,11 @@ use crate::control_request::{RtValue, When};
 use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::publish::EditTime;
 use crate::invention::render::test_support::loaded;
-use crate::rpc::{EditWhen, StructuralEdit};
+use crate::rpc::EditWhen;
 use crate::{LoggedEditOutcome, LoggedWhen, RequestLog};
 
 use super::test_support::{first_difference, offline, replayed, Session};
+use crate::test_support::edits::{add, connect, disconnect};
 
 const DOC: &str = include_str!("../../../../examples/step_sequencer.json");
 
@@ -50,20 +51,14 @@ fn live_session() -> (RequestLog, Vec<f32>) {
     );
     session.play(200);
     let batch = [
-        StructuralEdit::AddModule {
-            name: None,
-            id: "osc2".into(),
-            module_type: "oscillator".into(),
-            config: serde_json::json!({ "waveform": "triangle" }),
-        },
-        StructuralEdit::Disconnect {
-            from: "osc".into(),
-            from_port: "audio".into(),
-            to: "vca".into(),
-            to_port: "audio".into(),
-        },
-        connect(["seq", "frequency", "osc2", "frequency"]),
-        connect(["osc2", "audio", "vca", "audio"]),
+        add(
+            "osc2",
+            "oscillator",
+            serde_json::json!({ "waveform": "triangle" }),
+        ),
+        disconnect("osc", "audio", "vca", "audio"),
+        connect("seq", "frequency", "osc2", "frequency"),
+        connect("osc2", "audio", "vca", "audio"),
     ];
     let bar = EditWhen::NextBeat {
         every: 4.0,
@@ -87,15 +82,6 @@ fn live_session() -> (RequestLog, Vec<f32>) {
     session.play(1600);
 
     session.finish()
-}
-
-fn connect([from, from_port, to, to_port]: [&str; 4]) -> StructuralEdit {
-    StructuralEdit::Connect {
-        from: from.into(),
-        from_port: from_port.into(),
-        to: to.into(),
-        to_port: to_port.into(),
-    }
 }
 
 #[test]

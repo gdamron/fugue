@@ -29,6 +29,7 @@ mod timed_writes;
 mod write_back;
 mod writes_only;
 
+use crate::test_support::edits::{add, connect, remove, set};
 use scripted::{Scripted, SCRIPTED};
 
 const BASE: &str = r#"{
@@ -63,36 +64,6 @@ fn start_with(registry: ModuleRegistry, json: &str) -> (RunningInvention, Pump) 
 
 fn start(json: &str) -> (RunningInvention, Pump) {
     start_pumped(doc(json))
-}
-
-fn add(id: &str, module_type: &str, config: serde_json::Value) -> StructuralEdit {
-    StructuralEdit::AddModule {
-        name: None,
-        id: id.into(),
-        module_type: module_type.into(),
-        config,
-    }
-}
-
-fn remove(id: &str) -> StructuralEdit {
-    StructuralEdit::RemoveModule { id: id.into() }
-}
-
-fn connect(from: &str, from_port: &str, to: &str, to_port: &str) -> StructuralEdit {
-    StructuralEdit::Connect {
-        from: from.into(),
-        from_port: from_port.into(),
-        to: to.into(),
-        to_port: to_port.into(),
-    }
-}
-
-fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
-    StructuralEdit::SetControl {
-        module_id: module_id.into(),
-        key: key.into(),
-        value,
-    }
 }
 
 fn number(value: f32) -> ControlValue {

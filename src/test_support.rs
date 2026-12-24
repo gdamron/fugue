@@ -1,6 +1,7 @@
 //! Helpers shared by tests.
 
 pub(crate) mod dial;
+pub(crate) mod edits;
 pub(crate) mod host_dial;
 pub(crate) mod ledger;
 pub(crate) mod levels;
