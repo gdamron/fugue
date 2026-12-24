@@ -59,7 +59,8 @@ impl SnareDrumEngine {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engines::testing::{
-        assert_rate_independent, loudness_over_time, params, peak, play, strike, RATE,
+        assert_rate_independent, assert_struck_rings_out, loudness_over_time, params, peak, play,
+        strike, RATE,
     };
 
     fn engine() -> SnareDrumEngine {
@@ -69,22 +70,7 @@ mod tests {
     #[test]
     fn it_waits_for_a_strike_and_then_rings_out() {
         let mut drum = engine();
-        let (out, aux) = play(
-            |p, o, a| drum.render(p, o, a),
-            &params(50.0, false, false),
-            400,
-        );
-        assert!(peak(&out) + peak(&aux) < 1e-9);
-        let (out, aux) = strike(
-            |p, o, a| drum.render(p, o, a),
-            params(50.0, false, false),
-            4.0,
-        );
-        for x in [&out, &aux] {
-            assert!(peak(&x[..4_800]) > 0.1, "struck at {}", peak(&x[..4_800]));
-            let tail = peak(&x[x.len() - 4_800..]);
-            assert!(tail < 10f32.powf(-90.0 / 20.0), "rings at {tail}");
-        }
+        assert_struck_rings_out(|p, o, a| drum.render(p, o, a), 50.0);
     }
 
     /// More `harmonics`, more snares: the sound gets noisier, so it
