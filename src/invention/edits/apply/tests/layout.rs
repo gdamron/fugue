@@ -350,3 +350,41 @@ fn swapping_a_module_keeps_its_position() {
         .unwrap();
     assert_eq!(placed(&running)["osc1"], Position { x: 3.0, y: 4.0 });
 }
+
+#[test]
+fn a_move_inside_a_development_is_not_made_on_a_definition_changed_since_it_was_checked() {
+    let piece = |modules: serde_json::Value| {
+        let definition = json!({ "version": "1.0.0", "modules": modules, "connections": [] });
+        doc(&json!({
+            "version": "1.0.0",
+            "developments": [{ "name": "voice", "definition": definition }],
+            "modules": [{ "id": "v", "type": "voice" }, { "id": "dac", "type": "dac" }],
+            "connections": []
+        })
+        .to_string())
+    };
+    let osc = json!({ "id": "osc", "type": "oscillator" });
+    let (mut running, _pump) = start_doc(piece(json!([osc])));
+    let inside = |id: &str| StructuralEdit::MoveModules {
+        development: Some(vec!["voice".into()]),
+        positions: [(id.to_string(), at(3.0, 4.0))].into(),
+    };
+
+    let edits = [inside("osc")];
+    let arranged = running.arrangements(&edits).unwrap();
+    // The definition the move was checked against goes before it is made.
+    let lfo = json!({ "id": "lfo", "type": "lfo" });
+    running.reload(piece(json!([lfo]))).unwrap();
+    assert!(running
+        .present_arranged(&edits, arranged)
+        .unwrap()
+        .is_none());
+    let document = running.document().unwrap();
+    let definition = document.developments[0].definition.as_deref().unwrap();
+    assert!(definition.layout.modules.is_empty());
+
+    // Checked again, it is refused for what the piece holds now.
+    let error = running.apply_edits(&edits).unwrap_err();
+    assert_eq!(error.edit.unwrap().reason, EditFailureReason::UnknownModule);
+    running.apply_edits(&[inside("lfo")]).expect("moves");
+}

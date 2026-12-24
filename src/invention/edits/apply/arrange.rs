@@ -210,7 +210,7 @@ impl RunningInvention {
     /// [`Self::present_modules`] with its development moves checked:
     /// `None`, with nothing applied, when the definitions they were checked
     /// against changed before the lock was taken.
-    fn present_arranged(
+    pub(super) fn present_arranged(
         &self,
         edits: &[StructuralEdit],
         arranged: Arranged,
@@ -262,7 +262,7 @@ impl RunningInvention {
     /// be written, and each id is one of its own modules. At most one file
     /// is written per batch, and its new text is staged here, before any
     /// lock is taken (see [`development_file::stage_layout`]).
-    fn arrangements(&self, edits: &[StructuralEdit]) -> Result<Arranged, RpcError> {
+    pub(super) fn arrangements(&self, edits: &[StructuralEdit]) -> Result<Arranged, RpcError> {
         let (definitions, piece) = self.definitions_and_source();
         let loaded = definitions.loaded();
         let mut found: Vec<Arrangement> = Vec::new();
@@ -349,7 +349,7 @@ impl RunningInvention {
 
 /// A batch's arrangements, with the definitions they were checked against
 /// and the one file's new text, staged.
-struct Arranged {
+pub(super) struct Arranged {
     definitions: DevelopmentDefinitions,
     found: Vec<Arrangement>,
     staged: Option<(usize, Staged)>,
