@@ -8,6 +8,7 @@ use crate::control_request::Timeline;
 use crate::invention::manual_backend::{start_pumped, start_pumped_with, Pump};
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestState, RpcErrorCode, StructuralEdit};
+use crate::test_support::edits::{add, connect, remove, set};
 use crate::test_support::host_dial::HostDialFactory;
 
 const DOCUMENT: &str = r#"{
@@ -51,40 +52,14 @@ fn next_bar() -> EditWhen {
     }
 }
 
-fn set(module_id: &str, key: &str, value: f32) -> StructuralEdit {
-    StructuralEdit::SetControl {
-        module_id: module_id.into(),
-        key: key.into(),
-        value: ControlValue::Number(value),
-    }
-}
-
-fn add(id: &str, module_type: &str, config: serde_json::Value) -> StructuralEdit {
-    StructuralEdit::AddModule {
-        name: None,
-        id: id.into(),
-        module_type: module_type.into(),
-        config,
-    }
-}
-
-fn connect(from: &str, to: &str) -> StructuralEdit {
-    StructuralEdit::Connect {
-        from: from.into(),
-        from_port: "audio".into(),
-        to: to.into(),
-        to_port: "audio".into(),
-    }
-}
-
 /// Swaps the filter for a highpass one and retunes the oscillator.
 fn swap_and_retune() -> Vec<StructuralEdit> {
     let highpass = serde_json::json!({ "filter_type": "highpass", "cutoff": 2000.0 });
     vec![
-        StructuralEdit::RemoveModule { id: "fx".into() },
+        remove("fx"),
         add("fx", "filter", highpass),
-        connect("osc", "fx"),
-        connect("fx", "dac"),
+        connect("osc", "audio", "fx", "audio"),
+        connect("fx", "audio", "dac", "audio"),
         set("osc", "frequency", 330.0),
     ]
 }

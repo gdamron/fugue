@@ -6,16 +6,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::rpc::StructuralEdit;
+use crate::test_support::edits::{add, connect, remove, set};
 use crate::ControlWriteIntent;
-
-fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
-    StructuralEdit::SetControl {
-        module_id: module_id.into(),
-        key: key.into(),
-        value,
-    }
-}
 
 fn stored_config(running: &RunningInvention, id: &str) -> serde_json::Value {
     running.state.lock().unwrap().modules[id].config.clone()
@@ -175,26 +167,11 @@ fn reloading_the_document_saved_after_an_apply_edits_batch_changes_nothing() {
     let report = running
         .apply_edits(&[
             set("osc1", "frequency", number(261.63)),
-            StructuralEdit::RemoveModule { id: "osc2".into() },
-            StructuralEdit::AddModule {
-                name: None,
-                id: "osc2".into(),
-                module_type: "oscillator".into(),
-                config: json!({ "frequency": 2.0 }),
-            },
+            remove("osc2"),
+            add("osc2", "oscillator", json!({ "frequency": 2.0 })),
             set("osc2", "frequency", number(110.5)),
-            StructuralEdit::Connect {
-                from: "osc2".into(),
-                from_port: "audio".into(),
-                to: "dac".into(),
-                to_port: "audio".into(),
-            },
-            StructuralEdit::AddModule {
-                name: None,
-                id: "osc3".into(),
-                module_type: "oscillator".into(),
-                config: json!({}),
-            },
+            connect("osc2", "audio", "dac", "audio"),
+            add("osc3", "oscillator", json!({})),
             set("osc3", "frequency", number(55.25)),
         ])
         .expect("the batch commits");

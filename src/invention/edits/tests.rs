@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::rpc::{EditFailureReason, EditOp};
+use crate::test_support::edits::{add, connect, disconnect, remove, set};
 use crate::ControlValue;
 
 mod batch_semantics;
@@ -123,45 +124,6 @@ fn apply(edits: Vec<StructuralEdit>) -> Result<EditedCandidate, EditFailure> {
 
 fn refused(edits: Vec<StructuralEdit>) -> EditFailure {
     apply(edits).expect_err("the batch should be refused")
-}
-
-fn add(id: &str, module_type: &str, config: serde_json::Value) -> StructuralEdit {
-    StructuralEdit::AddModule {
-        name: None,
-        id: id.into(),
-        module_type: module_type.into(),
-        config,
-    }
-}
-
-fn remove(id: &str) -> StructuralEdit {
-    StructuralEdit::RemoveModule { id: id.into() }
-}
-
-fn connect(from: &str, from_port: &str, to: &str, to_port: &str) -> StructuralEdit {
-    StructuralEdit::Connect {
-        from: from.into(),
-        from_port: from_port.into(),
-        to: to.into(),
-        to_port: to_port.into(),
-    }
-}
-
-fn disconnect(from: &str, from_port: &str, to: &str, to_port: &str) -> StructuralEdit {
-    StructuralEdit::Disconnect {
-        from: from.into(),
-        from_port: from_port.into(),
-        to: to.into(),
-        to_port: to_port.into(),
-    }
-}
-
-fn set(module_id: &str, key: &str, value: ControlValue) -> StructuralEdit {
-    StructuralEdit::SetControl {
-        module_id: module_id.into(),
-        key: key.into(),
-        value,
-    }
 }
 
 fn config_of<'d>(document: &'d Invention, id: &str) -> &'d serde_json::Value {
