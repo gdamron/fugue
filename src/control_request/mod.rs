@@ -15,10 +15,12 @@
 //!
 //! Every ordering argument lives in [`queue`] and [`EventCounter`],
 //! and the `loom_tests` models check the shipped source files against loom's
-//! atomics and cells (the `sync` shim below), so modules never need one.
+//! atomics and cells (see `crate::sync`), so modules never need one.
 //!
 //! The drain that feeds the pending store lives with the graph, in
 //! `invention::graph::requests`.
+use crate::sync;
+
 mod automation;
 mod backlog;
 #[cfg(test)]
@@ -43,37 +45,6 @@ mod target_map;
 mod timeline;
 mod transport;
 mod watch;
-
-/// The atomics and cell the queue is built on. The loom models compile the
-/// same source files against loom's versions instead.
-mod sync {
-    pub(super) use std::hint::spin_loop;
-    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-    pub(super) use std::sync::Arc;
-
-    pub(super) use crate::audio_thread::debug_assert_control_thread;
-
-    /// `std`'s `UnsafeCell` behind `loom::cell::UnsafeCell`'s closure API,
-    /// so the queue's slot accesses compile unchanged against loom, which
-    /// checks every one of them for data races.
-    pub(super) struct UnsafeCell<T>(std::cell::UnsafeCell<T>);
-
-    impl<T> UnsafeCell<T> {
-        pub(super) fn new(value: T) -> Self {
-            Self(std::cell::UnsafeCell::new(value))
-        }
-
-        #[inline]
-        pub(super) fn with<R>(&self, f: impl FnOnce(*const T) -> R) -> R {
-            f(self.0.get())
-        }
-
-        #[inline]
-        pub(super) fn with_mut<R>(&self, f: impl FnOnce(*mut T) -> R) -> R {
-            f(self.0.get())
-        }
-    }
-}
 
 pub(crate) use automation::{take_automation, Automation, EventReserve};
 pub(crate) use backlog::{Held, BACKLOG_CAPACITY};

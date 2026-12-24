@@ -57,6 +57,7 @@ pub(crate) mod spsc;
 mod stereo_frame_ring;
 #[cfg(not(target_arch = "wasm32"))]
 mod streaming;
+mod sync;
 #[cfg(test)]
 mod test_support;
 pub mod traits;
