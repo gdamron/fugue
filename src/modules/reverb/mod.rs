@@ -33,15 +33,13 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, local_set, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{finite_or_zero, Damper, LinearRamp};
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::controls::{DAMPING, DECAY, DRY, FREEZE, ROOM_SIZE, TABLE, WET, WIDTH};
@@ -399,14 +397,6 @@ impl Module for Reverb {
             self.retuning.retarget(self.tuning());
         }
         Ok(applied)
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
     }
 
     fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {

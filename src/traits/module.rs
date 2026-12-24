@@ -2,7 +2,8 @@
 
 use super::{rest, ControlMeta, FeedbackCut};
 use crate::control_request::{
-    BeatTable, ControlCells, ControlIndex, ControlTable, Refusal, RtValue, Timeline,
+    local_controls, local_get, local_set, BeatTable, ControlCells, ControlIndex, ControlTable,
+    Refusal, RtValue, Timeline,
 };
 use crate::invention::timelines::Enclosure;
 use crate::payload::{Payload, Retired};
@@ -540,18 +541,23 @@ pub trait Module: Send {
     #[doc(hidden)]
     fn finish_events(&mut self) {}
 
-    /// Module-local control metadata, for using a module outside a graph.
+    /// The controls this module declares, for using it outside a graph; none
+    /// for a module that declares none.
     fn controls(&self) -> Vec<ControlMeta> {
-        vec![]
+        local_controls(self)
     }
 
-    /// Module-local numeric control getter.
-    fn get_control(&self, _key: &str) -> Result<f32, String> {
-        Err("Module has no controls".to_string())
+    /// What control `key` holds, for using this module outside a graph: a
+    /// choice as its position, a boolean as 0 or 1. A module that declares
+    /// none answers `Module has no controls`.
+    fn get_control(&self, key: &str) -> Result<f32, String> {
+        local_get(self, key)
     }
 
-    /// Module-local numeric control setter.
-    fn set_control(&mut self, _key: &str, _value: f32) -> Result<(), String> {
-        Err("Module has no controls".to_string())
+    /// Sets control `key` at once, for using this module outside a graph.
+    /// Takes what [`Module::get_control`] gives, and answers as it does for a
+    /// module that declares none.
+    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
+        local_set(self, key, value)
     }
 }

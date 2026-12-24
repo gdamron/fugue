@@ -41,14 +41,12 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal,
-    RtValue,
+    local_get, local_set, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::pkg::SampleSlice;
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::sample_loading::asset_from_config;
@@ -342,10 +340,6 @@ impl Module for SampleSlicer {
         Ok(RtValue::F32(*field))
     }
 
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
     fn get_control(&self, key: &str) -> Result<f32, String> {
         self.require_elastic(key)?;
         local_get(self, key)
@@ -358,16 +352,18 @@ impl Module for SampleSlicer {
 }
 
 impl SampleSlicer {
-    /// Refuses a ratio control with the reason it is missing: only
-    /// `mode: "elastic"` has them.
+    /// Refuses every key unless `mode` is `"elastic"`, a ratio control with
+    /// the reason it is missing.
     fn require_elastic(&self, key: &str) -> Result<(), String> {
-        let ratio = matches!(key, "time_ratio" | "pitch_ratio");
-        if ratio && self.elastic.is_none() {
-            return Err(format!(
-                "sample_slicer has no '{key}' control unless built with mode \"elastic\""
-            ));
+        if self.elastic.is_some() {
+            return Ok(());
         }
-        Ok(())
+        Err(match key {
+            "time_ratio" | "pitch_ratio" => {
+                format!("sample_slicer has no '{key}' control unless built with mode \"elastic\"")
+            }
+            _ => format!("Unknown control: {key}"),
+        })
     }
 }
 
