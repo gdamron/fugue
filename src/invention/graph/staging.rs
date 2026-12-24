@@ -181,15 +181,4 @@ impl SignalGraph {
             flush_watched(instance.module_mut(), outcomes);
         }
     }
-
-    /// [`Self::flush_module`] through the graph's drain, when it holds it.
-    pub(super) fn flush_staged_on(&mut self, module_idx: usize) {
-        let (Some(drain), Some((_, instance))) = (
-            self.requests.as_mut(),
-            self.modules.get_index_mut(module_idx),
-        ) else {
-            return;
-        };
-        flush_staged(instance.module_mut(), &mut drain.pending.outcomes);
-    }
 }
