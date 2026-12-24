@@ -14,7 +14,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::physical::{Losses, Stringing, Unison, MAX_STRINGS};
@@ -251,12 +251,7 @@ impl StruckString {
             audio: [0.0; MAX_BLOCK],
             impact: [0.0; MAX_BLOCK],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = module.cells.load(index) {
-                let _ = apply_declared(&mut module, index, value);
-            }
-        }
+        apply_held(&mut module, &[]);
         module.level.settle();
         module.follow_frequency(0);
         module.refresh();

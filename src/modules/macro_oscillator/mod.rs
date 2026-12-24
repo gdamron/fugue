@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
@@ -214,12 +214,7 @@ impl MacroOscillator {
             audio: [0.0; MAX_BLOCK],
             aux: [0.0; MAX_BLOCK],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = module.cells.load(index) {
-                let _ = apply_declared(&mut module, index, value);
-            }
-        }
+        apply_held(&mut module, &[]);
         // The configured model and level are where the voice starts, not
         // a fade.
         module.voice.start_on(module.model);
