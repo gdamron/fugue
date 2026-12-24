@@ -43,24 +43,15 @@ impl<F: EditFacts> Candidate<'_, F> {
         };
         let mut removed = Vec::new();
         self.document.connections.retain(|conn| {
-            let port = |port: &Option<String>| port.clone().unwrap_or_default();
-            let (from_port, to_port) = (port(&conn.from_port), port(&conn.to_port));
-            let wire = edge(&conn.from, &from_port, &conn.to, &to_port);
+            let conn = RuntimeConnectionInfo::from_connection(conn);
+            let wire = edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port);
             let kept = kept_by_swap(id, &ports, &wire);
             if !kept {
-                removed.push(RuntimeConnectionInfo {
-                    from: conn.from.clone(),
-                    from_port,
-                    to: conn.to.clone(),
-                    to_port,
-                });
+                removed.push(conn);
             }
             kept
         });
-        // The other end of each connection removed is changed too.
-        for conn in &removed {
-            self.name_endpoints(&conn.from, &conn.to);
-        }
+        self.dropped_connections.extend(removed.iter().cloned());
         let has = |key: &str| facts.controls.contains_key(key);
         authored_document::upsert_module(&mut self.document, id, module_type, config, has);
         if self.original.contains(id) {

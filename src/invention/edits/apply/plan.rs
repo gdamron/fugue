@@ -136,9 +136,9 @@ pub(crate) fn plan_edits(
 
 /// Refuses a plan that adds, removes, rebuilds, retunes or rewires a module
 /// no edit names, other than by a connection that went with a module the
-/// batch removed, or rebuilds a module no edit replaced. Either means the
-/// invention changed underneath the batch (a script's edit, say) in a way
-/// the batch would silently undo.
+/// batch removed or swapped, or rebuilds a module no edit replaced. Either
+/// means the invention changed underneath the batch (a script's edit, say)
+/// in a way the batch would silently undo.
 pub(super) fn guard(plan: &ReloadPlan, candidate: &EditedCandidate) -> Result<(), RpcError> {
     let removed = (plan.removed_connections.iter())
         .filter(|conn| !candidate.dropped_connections.contains(conn));
