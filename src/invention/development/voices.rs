@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
 
+use super::declared_controls::SharedPayload;
 use super::DevelopmentFactory;
 use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::load_warnings::{self, Warning};
@@ -159,7 +160,7 @@ pub(super) fn build(
         }
     }
     said.into_iter().for_each(load_warnings::warn);
-    let mut built = built.map_err(|error| as_the_instance(&error.to_string()))?;
+    let mut built = built.map_err(|error| as_the_instance(&*error))?;
     let outputs = names(factory.definition.outputs.iter().map(|o| &o.name)).len();
     super::carry::mark_voiced(&mut built, (voices.count, outputs), &factory.definition);
     Ok(built)
@@ -249,25 +250,24 @@ fn names<'a>(names: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
 
 /// A refusal from inside the voices, said as the instance's: every voice
 /// builds alike, so the first one's says it, without its generated id.
-pub(super) fn as_the_instance(error: &str) -> String {
+pub(super) fn as_the_instance(error: &(dyn Error + 'static)) -> String {
     // A payload (a sequence, a melody) reaches one inner control, so it
     // cannot reach every voice; the refusal would name two voices.
-    if let Some(rest) = error.strip_prefix("Development control '") {
-        if let Some((control, said)) = rest.split_once("': ") {
-            if said.starts_with("a payload control reaches exactly one inner control") {
-                return format!(
-                    "control '{control}' carries a payload, which reaches one inner control \
-                     only, so an instance cannot play several voices of it"
-                );
-            }
-        }
+    let shared = error.downcast_ref::<SharedPayload>();
+    // A name holding what ends a quoted id is left in the raw words.
+    if let Some(SharedPayload { control, .. }) = shared.filter(|s| !s.control.contains("': ")) {
+        return format!(
+            "control '{control}' carries a payload, which reaches one inner control \
+             only, so an instance cannot play several voices of it"
+        );
     }
+    let error = error.to_string();
     let Some(rest) = error.strip_prefix("module '") else {
-        return error.to_string();
+        return error;
     };
     match rest.split_once("': ") {
         Some((id, said)) if generated(id) => said.to_string(),
-        _ => error.to_string(),
+        _ => error,
     }
 }
 
