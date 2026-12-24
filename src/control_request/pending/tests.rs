@@ -4,9 +4,9 @@
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::{
-    outcome_channel, outcome_channel_reserving, ControlIndex, OutcomeReceiver, RequestId, RtValue,
-    When,
+    outcome_channel_reserving, ControlIndex, OutcomeReceiver, RequestId, RtValue, When,
 };
+use crate::test_support::requests::{self, log};
 
 const INSTALLED: u64 = 2;
 
@@ -18,13 +18,9 @@ fn target(generation: u64, module_idx: usize, control: u16) -> ControlTarget {
     }
 }
 
-/// A store for `capacity` requests whose retirer holds a few payloads,
-/// and the receiving end of its outcomes.
+/// A store for `capacity` requests, with room for every outcome.
 pub(super) fn store_of(capacity: usize) -> (PendingStore, OutcomeReceiver) {
-    let queue = crate::payload::RetireQueue::with_capacity(4);
-    let (sender, outcomes) = outcome_channel(4096);
-    let store = PendingStore::new(capacity, Retirer::new(queue, 8), sender);
-    (store, outcomes)
+    requests::store_of(capacity, 4096)
 }
 
 /// Request `id` writing `value` to `target`.
@@ -46,12 +42,6 @@ fn apply_at(store: &mut PendingStore, now: u64) -> Vec<(usize, u16, f32)> {
         Ok(())
     });
     applied
-}
-
-fn log(outcomes: &OutcomeReceiver) -> Vec<(u64, Outcome)> {
-    std::iter::from_fn(|| outcomes.try_recv())
-        .map(|(id, outcome, _)| (id.0, outcome))
-        .collect()
 }
 
 #[test]

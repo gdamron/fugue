@@ -2,11 +2,11 @@
 //! write, the order a flush applies in, and what it reports.
 
 use super::*;
-use crate::control_request::outcome::{outcome_channel, OutcomeReceiver};
+use crate::control_request::outcome::OutcomeReceiver;
 use crate::control_request::pending::PendingStore;
 use crate::control_request::{Rank, Refusal};
-use crate::payload::{RetireQueue, Retirer};
 use crate::test_support::dial::{DialFactory, LEVEL, SHAPE, STEPS};
+use crate::test_support::requests::{log, store_of};
 use crate::{GraphModule, ModuleFactory};
 
 fn dial() -> Box<dyn Module> {
@@ -18,15 +18,7 @@ fn dial() -> Box<dyn Module> {
 }
 
 fn store() -> (PendingStore, OutcomeReceiver) {
-    let (sender, outcomes) = outcome_channel(64);
-    let retirer = Retirer::new(RetireQueue::with_capacity(4), 8);
-    (PendingStore::new(8, retirer, sender), outcomes)
-}
-
-fn log(outcomes: &OutcomeReceiver) -> Vec<(u64, Outcome)> {
-    std::iter::from_fn(|| outcomes.try_recv())
-        .map(|(id, outcome, _)| (id.0, outcome))
-        .collect()
+    store_of(8, 64)
 }
 
 fn applying(id: u64, at: u64) -> Applying {
@@ -262,20 +254,18 @@ fn staging_and_flushing_neither_allocate_nor_free() {
 
 /// The worst case a block can stage: every built-in type with every plain
 /// control it declares staged at once, then flushed. Nothing allocates or
-/// frees, every write settles, and a full table flushes in microseconds
-/// (printed with `--nocapture`).
+/// frees, and every write settles.
 #[test]
 fn a_full_table_stages_and_flushes_without_allocating() {
     use crate::module_config::tests::registry::{base_config, UNBUILDABLE};
     let registry = crate::ModuleRegistry::default();
-    let (mut widest, mut slowest) = (0, std::time::Duration::ZERO);
+    let mut widest = 0;
     for type_id in registry.types() {
         if registry.is_sink(type_id) || UNBUILDABLE.iter().any(|(id, _)| *id == type_id) {
             continue;
         }
-        let Ok(mut built) = registry.build(type_id, 48_000, &base_config(type_id)) else {
-            continue;
-        };
+        let built = registry.build(type_id, 48_000, &base_config(type_id));
+        let mut built = built.unwrap_or_else(|error| panic!("'{type_id}' did not build: {error}"));
         let module = built.module.module_mut();
         let Some((table, cells)) = module.declared() else {
             continue;
@@ -288,10 +278,7 @@ fn a_full_table_stages_and_flushes_without_allocating() {
             })
             .filter_map(|index| Some((index, cells.load(index)?)))
             .collect();
-        let (sender, received) = outcome_channel(writes.len().max(1));
-        let retirer = Retirer::new(RetireQueue::with_capacity(4), 8);
-        let mut store = PendingStore::new(8, retirer, sender);
-        let start = std::time::Instant::now();
+        let (mut store, received) = store_of(8, writes.len().max(1));
         let (staged, allocs, frees) = crate::alloc_counter::allocator_events(|| {
             let outcomes = &mut store.outcomes;
             let mut staged = 0;
@@ -301,7 +288,6 @@ fn a_full_table_stages_and_flushes_without_allocating() {
             flush_staged(&mut *module, outcomes);
             staged
         });
-        slowest = slowest.max(start.elapsed());
         widest = widest.max(staged);
         assert_eq!((allocs, frees), (0, 0), "'{type_id}'");
         assert_eq!(store.outcomes.staged(), 0, "'{type_id}'");
@@ -310,7 +296,6 @@ fn a_full_table_stages_and_flushes_without_allocating() {
         assert_eq!(log(&received).len(), writes.len(), "'{type_id}'");
     }
     assert!(widest > 8, "a table of {widest}");
-    eprintln!("widest table staged: {widest} controls; slowest stage and flush: {slowest:?}");
 }
 
 #[test]

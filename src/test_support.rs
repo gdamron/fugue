@@ -6,6 +6,7 @@ pub(crate) mod ledger;
 pub(crate) mod levels;
 #[cfg(unix)]
 pub(crate) mod program;
+pub(crate) mod requests;
 pub(crate) mod rester;
 pub(crate) mod ringer;
 pub(crate) mod sampler;

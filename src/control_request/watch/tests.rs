@@ -8,9 +8,9 @@ use crate::alloc_counter::allocator_events;
 use crate::control_request::pending::PendingStore;
 use crate::control_request::timeline::first_sample_reaching;
 use crate::control_request::{
-    outcome_channel, BeatTime, ControlIndex, OutcomeReceiver, RequestId, RtValue, BEFORE_START,
+    BeatTime, ControlIndex, OutcomeReceiver, RequestId, RtValue, BEFORE_START,
 };
-use crate::payload::Retirer;
+use crate::test_support::requests::{log, store_of};
 
 const INSTALLED: u64 = 1;
 
@@ -19,6 +19,23 @@ struct Scripted {
     position: f64,
     rate: f64,
     beats_before: u64,
+    /// The beats in a bar, for one keeping a meter.
+    bar: Option<f64>,
+    /// How many times its meter was set.
+    meters: u64,
+}
+
+impl Scripted {
+    /// One without a meter, `beats_before` beats begun before its beat 0.
+    fn at(position: f64, rate: f64, beats_before: u64) -> Self {
+        Self {
+            position,
+            rate,
+            beats_before,
+            bar: None,
+            meters: 0,
+        }
+    }
 }
 
 impl Timeline for Scripted {
@@ -39,6 +56,14 @@ impl Timeline for Scripted {
     }
 
     fn latch(&mut self) {}
+
+    fn next_bar_line(&self, from: f64) -> Option<f64> {
+        self.bar.map(|bar| grid_after(from, bar, 0.0))
+    }
+
+    fn bar_lines_moved(&self) -> u64 {
+        self.meters
+    }
 }
 
 /// A scripted clock at module 0, recording the targets it applies to and
@@ -56,11 +81,7 @@ struct Host {
 impl Host {
     fn at(position: f64, rate: f64) -> Self {
         Self {
-            clock: Scripted {
-                position,
-                rate,
-                beats_before: 0,
-            },
+            clock: Scripted::at(position, rate, 0),
             applied: Vec::with_capacity(8),
             latched: Vec::with_capacity(8),
             finished: Vec::with_capacity(8),
@@ -120,12 +141,7 @@ impl BeatHost for Host {
 }
 
 fn store() -> (PendingStore, OutcomeReceiver) {
-    let queue = crate::payload::RetireQueue::with_capacity(4);
-    let (sender, outcomes) = outcome_channel(64);
-    (
-        PendingStore::new(4, Retirer::new(queue, 8), sender),
-        outcomes,
-    )
+    store_of(4, 64)
 }
 
 /// Request `id` to module `module_idx`, `beats` after its clock's position.
@@ -143,12 +159,6 @@ fn request(id: u64, module_idx: usize, beats: f32) -> Request {
     });
     request.id = RequestId(id);
     request
-}
-
-fn log(outcomes: &OutcomeReceiver) -> Vec<(u64, Outcome)> {
-    std::iter::from_fn(|| outcomes.try_recv())
-        .map(|(id, outcome, _)| (id.0, outcome))
-        .collect()
 }
 
 #[test]
@@ -262,11 +272,7 @@ fn a_reset_counts_as_reaching_the_next_whole_beat() {
     watches.pass(0, INSTALLED, &mut host, &mut store.outcomes);
     // Reset at 1.5: beats 0 and 1 begun, and the reset starts the third,
     // so beat 4.25 of the count is beat 2.25 of the clock now.
-    host.clock = Scripted {
-        position: BEFORE_START,
-        rate: 1.0 / 128.0,
-        beats_before: 2,
-    };
+    host.clock = Scripted::at(BEFORE_START, 1.0 / 128.0, 2);
     let pass = watches.pass(500, INSTALLED, &mut host, &mut store.outcomes);
     assert_eq!(pass, (false, Some(287)));
     assert!(log(&outcomes).is_empty());
@@ -280,11 +286,7 @@ fn a_reset_past_the_beat_reaches_it_on_time() {
     let mut host = Host::at(2.2, 1.0 / 128.0);
     watches.pass(0, INSTALLED, &mut host, &mut store.outcomes);
     // Reset at 2.5, short of beat 2.7: it starts beat 3 of the count.
-    host.clock = Scripted {
-        position: BEFORE_START,
-        rate: 1.0 / 128.0,
-        beats_before: 3,
-    };
+    host.clock = Scripted::at(BEFORE_START, 1.0 / 128.0, 3);
     let pass = watches.pass(38, INSTALLED, &mut host, &mut store.outcomes);
     assert_eq!(pass, (true, None));
     assert_eq!(log(&outcomes), [(1, Outcome::Applied { at: 38 })]);
@@ -565,16 +567,13 @@ fn a_grid_follows_the_clock_s_new_beat_0_after_a_reset() {
     let pass = watches.pass(0, INSTALLED, &mut host, &mut store.outcomes);
     assert_eq!(pass, (false, Some(255)));
     // Reset at 3: the next multiple of 4 is the new beat 0, at once.
-    host.clock = Scripted {
-        position: BEFORE_START,
-        rate: 1.0 / 128.0,
-        beats_before: 4,
-    };
+    host.clock = Scripted::at(BEFORE_START, 1.0 / 128.0, 4);
     let pass = watches.pass(128, INSTALLED, &mut host, &mut store.outcomes);
     assert_eq!(pass, (true, None));
     assert_eq!(log(&outcomes), [(7, Outcome::Applied { at: 128 })]);
 }
 
+mod bars;
 mod cursor;
 mod edges;
 mod ramp;

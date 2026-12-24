@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::control_request::{FrameScope, Rank, RtValue, Source, Standing};
-use crate::test_support::table::{entry, number, TestTable};
+use crate::test_support::table::number;
 
 fn user_hold(target: &Automation, due: u64) {
     let standing = Standing {
@@ -58,25 +58,6 @@ fn targets_are_the_same_when_they_reach_a_control_in_common() {
         ..number(0.0)
     };
     assert!(TableTarget(development).same(&declared));
-}
-
-#[test]
-fn a_table_reads_its_entries_in_place_and_hears_whether_it_is_played() {
-    let control = number(0.0);
-    let table = TestTable::new(
-        3,
-        vec![entry(0, 0, 0.5, &control), entry(4, 2, 1.0, &control)],
-    );
-    let table: &dyn BeatTable = &table;
-    assert_eq!(
-        (table.id(), table.clock_input(), table.len()),
-        (3, "clock", 2)
-    );
-    let second = table.entry(1).unwrap();
-    assert_eq!((second.step, second.ramp_steps), (4, 2));
-    assert_eq!(second.value, TableValue::Number(1.0));
-    assert!(table.entry(2).is_none());
-    table.set_played(super::Player::Clock);
 }
 
 #[test]

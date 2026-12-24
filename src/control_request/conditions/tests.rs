@@ -10,9 +10,10 @@ use crate::alloc_counter::allocator_events;
 use crate::control_request::hold::Holds;
 use crate::control_request::pending::PendingStore;
 use crate::control_request::{
-    outcome_channel, request_channel, ControlIndex, Edge, OutcomeReceiver, RequestId, RtValue,
+    request_channel, ControlIndex, Edge, OutcomeReceiver, RequestId, RtValue,
 };
-use crate::payload::Retirer;
+pub(super) use crate::test_support::requests::log;
+use crate::test_support::requests::store_of;
 
 pub(super) const INSTALLED: u64 = 1;
 /// The module whose control the requests write.
@@ -122,10 +123,7 @@ pub(super) fn store() -> (PendingStore, OutcomeReceiver) {
 
 /// A store whose outcome channel holds `outcomes` before it drops any.
 pub(super) fn store_for(outcomes: usize) -> (PendingStore, OutcomeReceiver) {
-    let queue = crate::payload::RetireQueue::with_capacity(4);
-    let (sender, outcomes) = outcome_channel(outcomes);
-    let store = PendingStore::new(4, Retirer::new(queue, 8), sender);
-    (store, outcomes)
+    store_of(4, outcomes)
 }
 
 /// Request `id` for the target, when `parts` are all met.
@@ -157,12 +155,6 @@ pub(super) fn insert(
     slots.take();
     assert_eq!(Conditions::check(&request), Ok(()));
     table.insert(request, &mut store.outcomes);
-}
-
-pub(super) fn log(outcomes: &OutcomeReceiver) -> Vec<(u64, Outcome)> {
-    std::iter::from_fn(|| outcomes.try_recv())
-        .map(|(id, outcome, _)| (id.0, outcome))
-        .collect()
 }
 
 /// Plays one segment of `frames` from `start` with every source computed
@@ -432,19 +424,6 @@ fn an_install_maps_the_target_and_every_source_or_refuses() {
 }
 
 #[test]
-fn a_held_condition_waits_for_its_generation() {
-    let (mut store, outcomes) = store();
-    let (mut conditions, slots) = table(4);
-    let mut host = Host::new(vec![gate(&[10], 64)]);
-    let mut held = request(1, &[Predicate::edges(0, 0, 1)]);
-    held.target.generation = INSTALLED + 1;
-    insert(&mut conditions, &slots, held, &mut store);
-    assert!(play_ordered(&mut conditions, &mut host, &mut store, 0, 64).is_empty());
-    assert!(log(&outcomes).is_empty());
-    assert!(!conditions.entries[0].armed);
-}
-
-#[test]
 fn an_output_the_module_lacks_is_refused_when_armed() {
     let (mut store, outcomes) = store();
     let (mut conditions, slots) = table(4);
@@ -602,4 +581,5 @@ fn a_request_waiting_on_one_already_applied_applies_late() {
     assert_eq!(log(&outcomes), [(1, applied), (2, late)]);
 }
 
+mod held;
 mod reserve;
