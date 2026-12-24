@@ -1,10 +1,11 @@
 //! Applying one edit at a time to the candidate document.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::checks::{check_connect, check_disconnect, check_exists, check_new, EditedGraph};
 use super::refusals::{
-    already_connected, duplicate_module, invalid_value, no_input_port, no_output_port,
-    not_connected, refused_config, unknown_module, unknown_module_type, Refusal,
+    invalid_value, refused_config, unknown_module, unknown_module_type, Refusal,
 };
 use super::{CandidateWrite, EditFacts, EditedCandidate, ModuleFacts};
 use crate::invention::format::{Connection, Invention, ModuleSpec};
@@ -171,9 +172,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         name: Option<&str>,
     ) -> Applied {
         self.named_modules.insert(id.to_string());
-        if self.exists(id) {
-            return Err(duplicate_module(id));
-        }
+        check_new(self, id)?;
         if !self.facts.has_type(module_type) {
             return Err(unknown_module_type(module_type));
         }
@@ -192,9 +191,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
 
     fn remove_module(&mut self, id: &str) -> Applied {
         self.named_modules.insert(id.to_string());
-        if !self.exists(id) {
-            return Err(unknown_module(id));
-        }
+        check_exists(self, id)?;
         authored_document::remove_module(&mut self.document, id);
         self.presentation.layout.push((id.to_string(), None));
         self.presentation.names.push((id.to_string(), None));
@@ -221,22 +218,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
 
     fn connect(&mut self, from: &str, from_port: &str, to: &str, to_port: &str) -> Applied {
         self.name_endpoints(from, to);
-        let source = self.module_facts(from)?;
-        if !source.outputs.iter().any(|port| port == from_port) {
-            return Err(no_output_port(from, from_port, &source.outputs));
-        }
-        let dest = self.module_facts(to)?;
-        if !dest.inputs.iter().any(|port| port == to_port) {
-            return Err(no_input_port(to, to_port, &dest.inputs));
-        }
-        if self
-            .document
-            .connections
-            .iter()
-            .any(|conn| same_connection(conn, from, from_port, to, to_port))
-        {
-            return Err(already_connected(from, from_port, to, to_port));
-        }
+        check_connect(self, (from, from_port), (to, to_port))?;
         self.document.connections.push(Connection {
             from: from.to_string(),
             from_port: Some(from_port.to_string()),
@@ -248,18 +230,10 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
 
     fn disconnect(&mut self, from: &str, from_port: &str, to: &str, to_port: &str) -> Applied {
         self.name_endpoints(from, to);
-        for id in [from, to] {
-            if !self.exists(id) {
-                return Err(unknown_module(id));
-            }
-        }
-        let before = self.document.connections.len();
+        check_disconnect(self, (from, from_port), (to, to_port))?;
         self.document
             .connections
-            .retain(|conn| !same_connection(conn, from, from_port, to, to_port));
-        if self.document.connections.len() == before {
-            return Err(not_connected(from, from_port, to, to_port));
-        }
+            .retain(|conn| !same_connection(conn, (from, from_port), (to, to_port)));
         Ok(())
     }
 
@@ -328,7 +302,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
     /// batch's first write to it, which its writes are checked against.
     fn read_authored_controls(&mut self, id: &str) {
         let read = self.added.contains_key(id) || self.controls_now.contains_key(id);
-        if read || !self.exists(id) {
+        if read || !self.has_module(id) {
             return;
         }
         if let Some(controls) = self.facts.authored_controls(id) {
@@ -410,10 +384,6 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         self.named_modules.insert(to.to_string());
     }
 
-    fn exists(&self, id: &str) -> bool {
-        self.spec(id).is_some()
-    }
-
     /// Module `id`'s entry in the document at this point in the batch.
     fn spec(&self, id: &str) -> Option<&ModuleSpec> {
         self.document.modules.iter().find(|spec| spec.id == id)
@@ -421,9 +391,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
 
     /// Facts for a module that exists at this point in the batch.
     fn module_facts(&self, id: &str) -> Result<ModuleFacts, Refusal> {
-        if !self.exists(id) {
-            return Err(unknown_module(id));
-        }
+        check_exists(self, id)?;
         if let Some(facts) = self.added.get(id) {
             return Ok(facts.clone());
         }
@@ -437,6 +405,31 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             facts.controls = controls.clone();
         }
         Ok(facts)
+    }
+}
+
+impl<F: EditFacts> EditedGraph for Candidate<'_, F> {
+    fn has_module(&self, id: &str) -> bool {
+        self.spec(id).is_some()
+    }
+
+    fn outputs(&self, id: &str) -> Result<Cow<'_, [String]>, Refusal> {
+        Ok(match self.added.get(id) {
+            Some(facts) => Cow::Borrowed(&facts.outputs),
+            None => Cow::Owned(self.module_facts(id)?.outputs),
+        })
+    }
+
+    fn inputs(&self, id: &str) -> Result<Cow<'_, [String]>, Refusal> {
+        Ok(match self.added.get(id) {
+            Some(facts) => Cow::Borrowed(&facts.inputs),
+            None => Cow::Owned(self.module_facts(id)?.inputs),
+        })
+    }
+
+    fn has_connection(&self, from: (&str, &str), to: (&str, &str)) -> bool {
+        let mut connections = self.document.connections.iter();
+        connections.any(|conn| same_connection(conn, from, to))
     }
 }
 
@@ -479,15 +472,10 @@ fn refuse_unknown<'a>(document: &Invention, mut ids: impl Iterator<Item = &'a St
 
 /// Matches the way the retained document spells a connection: a missing
 /// port name is the empty port, as `RuntimeState::document` writes it.
-fn same_connection(
-    conn: &Connection,
-    from: &str,
-    from_port: &str,
-    to: &str,
-    to_port: &str,
-) -> bool {
-    conn.from == from
-        && conn.to == to
-        && conn.from_port.as_deref().unwrap_or("") == from_port
-        && conn.to_port.as_deref().unwrap_or("") == to_port
+fn same_connection(conn: &Connection, from: (&str, &str), to: (&str, &str)) -> bool {
+    let port = |port: &Option<String>, name: &str| port.as_deref().unwrap_or("") == name;
+    conn.from == from.0
+        && conn.to == to.0
+        && port(&conn.from_port, from.1)
+        && port(&conn.to_port, to.1)
 }

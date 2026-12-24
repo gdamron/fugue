@@ -3,7 +3,8 @@
 
 use super::{Applied, Candidate};
 use crate::invention::authored_document;
-use crate::invention::edits::refusals::{refused_config, unknown_module, unknown_module_type};
+use crate::invention::edits::checks::check_exists;
+use crate::invention::edits::refusals::{refused_config, unknown_module_type};
 use crate::invention::edits::EditFacts;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::{edge, kept_by_swap};
@@ -24,9 +25,7 @@ impl<F: EditFacts> Candidate<'_, F> {
         config: &serde_json::Value,
     ) -> Applied {
         self.named_modules.insert(id.to_string());
-        if !self.exists(id) {
-            return Err(unknown_module(id));
-        }
+        check_exists(self, id)?;
         if !self.facts.has_type(module_type) {
             return Err(unknown_module_type(module_type));
         }

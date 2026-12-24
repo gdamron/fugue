@@ -2,9 +2,9 @@
 //!
 //! The daemon's `ApplyEdits` and an offline render's batch (see
 //! [`RenderEngine::apply_edits`](crate::invention::render::RenderEngine::apply_edits))
-//! check the same edits in the same order, and refuse each the same way
-//! through these, so an agent reads the same reason and message from
-//! either.
+//! make the same checks (see [`checks`](super::checks)) and refuse each edit
+//! the same way through these, so an agent reads the same reason and message
+//! from either.
 
 use crate::rpc::{truncate_on_char_boundary, EditFailureReason, MODULE_ERROR_BYTES};
 
