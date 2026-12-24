@@ -21,7 +21,7 @@ impl OscillatorInputs {
         }
     }
 
-    /// Fills an input port's buffer with a constant value (control thread / tests).
+    /// Fills an input port's buffer with a constant value.
     pub fn set(&mut self, port: &str, value: f32) -> Result<(), String> {
         match port {
             "frequency" => {
@@ -81,11 +81,5 @@ impl OscillatorInputs {
     #[inline]
     pub fn am(&self, i: usize) -> f32 {
         self.am[i]
-    }
-}
-
-impl Default for OscillatorInputs {
-    fn default() -> Self {
-        Self::new()
     }
 }

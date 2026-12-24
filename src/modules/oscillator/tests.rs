@@ -38,19 +38,58 @@ fn test_fast_sine_has_no_half_cycle_discontinuity() {
 }
 
 #[test]
-fn test_oscillator_signal_overrides_control() {
-    let mut osc = Oscillator::new(44100, OscillatorType::Sine);
+fn a_frequency_signal_overrides_the_control_while_connected() {
+    let mut osc = Oscillator::new(48_000, OscillatorType::Sawtooth).with_frequency(12_000.0);
+    osc.set_input("frequency", 6_000.0).unwrap();
+    osc.process(2);
+    assert_eq!(&osc.output_block(0)[..2], &[-1.0, -0.75]);
 
-    // Set control frequency
-    osc.set_control("frequency", 440.0).unwrap();
-
-    // Signal input should override
-    osc.set_input("frequency", 880.0).unwrap();
-    assert_eq!(osc.effective_frequency(), 880.0);
-
-    // After disconnecting the frequency port, should use control again
     osc.set_input_connected(0, false);
-    assert_eq!(osc.effective_frequency(), 440.0);
+    osc.process(2);
+    assert_eq!(&osc.output_block(0)[..2], &[-0.5, 0.0]);
+}
+
+/// At depth `d`, a modulator of 1 leaves the level whole, -1 takes `d` of
+/// it away, and 0 lands halfway.
+#[test]
+fn amplitude_mod_scales_the_level_by_its_depth() {
+    for (depth, expected) in [
+        (0.0, [1.0, 1.0, 1.0]),
+        (0.5, [1.0, 0.75, 0.5]),
+        (1.0, [1.0, 0.5, 0.0]),
+    ] {
+        let mut osc = Oscillator::new(48_000, OscillatorType::Square).with_frequency(20.0);
+        osc.set_control("amplitude_mod_depth", depth).unwrap();
+        osc.input_block_mut(2)[..3].copy_from_slice(&[1.0, 0.0, -1.0]);
+        osc.process(3);
+        assert_eq!(&osc.output_block(0)[..3], &expected, "depth {depth}");
+    }
+}
+
+/// Moving on over a rest plays what processing it would have, whether the
+/// pitch comes from the control, a signal or FM.
+#[test]
+fn advancing_over_a_rest_is_playing_it() {
+    for (signal, depth) in [(None, 0.0), (Some(330.0), 0.0), (Some(330.0), 200.0)] {
+        let build = || {
+            let mut osc = Oscillator::new(48_000, OscillatorType::Sawtooth).with_frequency(220.0);
+            osc.set_control("frequency_mod_depth", depth).unwrap();
+            if let Some(hz) = signal {
+                osc.set_input("frequency", hz).unwrap();
+            }
+            osc.set_input("frequency_mod", 0.5).unwrap();
+            osc.process(MAX_BLOCK);
+            osc
+        };
+        let (mut played, mut moved) = (build(), build());
+        for _ in 0..50 {
+            played.process(MAX_BLOCK);
+        }
+        moved.advance(50 * MAX_BLOCK as u64);
+        played.process(MAX_BLOCK);
+        moved.process(MAX_BLOCK);
+        assert_eq!(played.output_block(0), moved.output_block(0));
+    }
 }
 
 #[test]
