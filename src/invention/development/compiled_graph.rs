@@ -43,8 +43,8 @@ pub(super) struct InnerRoute {
     /// A loop's back-edge: the destination reads the source's previous
     /// sample (see [`is_back_edge`]).
     pub(super) delayed: bool,
-    /// The first route into `to_port`: it writes `0.0 + value`, exactly
-    /// the main graph's zeroing then summing, and later routes add to it.
+    /// The first route into `to_port`: as in the main graph, it writes
+    /// `0.0 + value` and later routes add to it.
     pub(super) first: bool,
 }
 

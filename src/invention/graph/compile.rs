@@ -79,8 +79,7 @@ impl TopologyFacts for IndexMap<String, ModuleInstance> {
 pub(crate) struct CompiledTopology {
     /// The routes into each module, by destination module.
     pub(crate) compiled_routes: Vec<Vec<CompiledRoute>>,
-    /// Each module's connected input ports, each once. The hot path zeros
-    /// these before summing routes, so several sources into one port mix.
+    /// Each module's connected input ports, each once: those a route feeds.
     /// Recompiling compares it by index to keep unconnected inputs, so it
     /// is emptied whenever a module is added or removed outside a
     /// publication.
@@ -214,11 +213,14 @@ fn compile_ordered(
         // is processed at or after the destination within the per-sample
         // order, so the destination reads the source's previous sample.
         let delayed = is_back_edge(&group_of, &pos, from_idx, to_idx);
-        compiled_routes[to_idx].push(CompiledRoute {
+        let into = &mut compiled_routes[to_idx];
+        let first = !into.iter().any(|route| route.to_port == to_port);
+        into.push(CompiledRoute {
             from_module: from_idx,
             from_port,
             to_port,
             delayed,
+            first,
         });
     }
 
@@ -253,13 +255,8 @@ fn compile_ordered(
     let connected_in_ports: Vec<Vec<usize>> = compiled_routes
         .iter()
         .map(|routes| {
-            let mut ports: Vec<usize> = Vec::new();
-            for route in routes {
-                if !ports.contains(&route.to_port) {
-                    ports.push(route.to_port);
-                }
-            }
-            ports
+            let first = routes.iter().filter(|route| route.first);
+            first.map(|route| route.to_port).collect()
         })
         .collect();
 
