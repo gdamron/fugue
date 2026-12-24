@@ -22,6 +22,7 @@
 //! in [`Ramps`] replacing the table's ramp there; with no room, it writes.
 
 use super::goal::{grid_after, missed_at};
+use super::tables::{Playing, Tables};
 use super::BeatHost;
 use crate::control_request::hold::FrameScope;
 use crate::control_request::ramps::{BeatRamp, EntryKey, Ramps};
@@ -52,19 +53,14 @@ pub(crate) struct StepClock {
     pub(crate) beats: f64,
 }
 
+/// Where a table is on its clock.
 struct Cursor {
-    /// The table's id ([`BeatTable::id`]).
-    table: usize,
-    /// Its module, in the installed order.
-    module: usize,
     clock: StepClock,
     /// Set once the clock is first looked at.
     anchor: Option<Anchor>,
     /// The plan it plays, and the index of its next entry.
     plan: u64,
     next: usize,
-    /// Found again since the graph last looked for tables.
-    found: bool,
 }
 
 impl Cursor {
@@ -79,7 +75,7 @@ impl Cursor {
                 // After a reset, step 0 is the clock's new beat 0.
                 let origin = match seen {
                     Some(_) => {
-                        ramps.end_table(self.table);
+                        ramps.end_table(table.id());
                         0.0
                     }
                     None => grid_after(timeline.position(), self.clock.beats, 0.0),
@@ -93,7 +89,7 @@ impl Cursor {
             }
         };
         if table.plan() != self.plan {
-            ramps.end_table(self.table);
+            ramps.end_table(table.id());
             self.plan = table.plan();
             let reached = timeline.position();
             let step = |index| {
@@ -109,43 +105,35 @@ impl Cursor {
     }
 }
 
-/// The tables a graph's drain plays, one cursor each. Single-threaded
-/// (the audio thread), allocated once on a control thread and never
-/// grown.
-pub(crate) struct Cursors {
-    entries: Vec<Cursor>,
-    limit: usize,
-}
+/// The tables a graph's drain plays on clocks, one cursor each.
+/// Single-threaded (the audio thread), allocated once on a control thread
+/// and never grown.
+pub(crate) struct Cursors(Tables<Cursor>);
 
 impl Cursors {
     /// Room for `capacity` tables. Allocates: control thread.
     pub(crate) fn new(capacity: usize) -> Self {
-        Self {
-            entries: Vec::with_capacity(capacity),
-            limit: capacity,
-        }
+        Self(Tables::new(capacity))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.0.is_empty()
     }
 
     /// The clocks the tables step on.
     pub(crate) fn clocks(&self) -> impl Iterator<Item = usize> + '_ {
-        self.entries.iter().map(|cursor| cursor.clock.module)
+        self.0.iter().map(|playing| playing.cursor.clock.module)
     }
 
     /// Whether it plays table `table`.
     pub(crate) fn has(&self, table: usize) -> bool {
-        self.entries.iter().any(|cursor| cursor.table == table)
+        self.0.has(table)
     }
 
     /// Starts looking for the graph's tables again, after the modules
-    /// changed: those not found by [`Self::sought`] end there.
+    /// changed: those not found by [`Self::prune`] end there.
     pub(crate) fn seek(&mut self) {
-        for cursor in &mut self.entries {
-            cursor.found = false;
-        }
+        self.0.seek();
     }
 
     /// Table `table` is at `module`, stepping on `clock`, or on no clock it
@@ -160,56 +148,40 @@ impl Cursors {
         clock: Option<StepClock>,
         ramps: &mut Ramps,
     ) -> bool {
-        let at = self.entries.iter().position(|cursor| cursor.table == table);
-        let clock = clock.filter(|clock| clock.beats.is_finite() && clock.beats > 0.0);
-        let (Some(clock), at) = (clock, at) else {
+        let steps = |clock: &StepClock| clock.beats.is_finite() && clock.beats > 0.0;
+        let Some(clock) = clock.filter(steps) else {
             return false;
         };
-        let Some(i) = at else {
-            if self.entries.len() >= self.limit {
-                return false;
-            }
-            self.entries.push(Cursor {
-                table,
-                module,
+        let Some(cursor) = self.0.find(table, module) else {
+            let cursor = Cursor {
                 clock,
                 anchor: None,
                 plan: 0,
                 next: 0,
-                found: true,
-            });
-            return true;
+            };
+            return self.0.add(table, module, cursor);
         };
-        let cursor = &mut self.entries[i];
-        let same = (cursor.clock.id, cursor.clock.beats) == (clock.id, clock.beats);
-        if !same {
+        if (cursor.clock.id, cursor.clock.beats) != (clock.id, clock.beats) {
             ramps.end_table(table);
             cursor.anchor = None;
         }
-        cursor.module = module;
         cursor.clock = clock;
-        cursor.found = true;
         ramps.retable(table, module, clock.module);
         true
     }
 
     /// Ends the cursors of tables not found since [`Self::seek`], and
-    /// their ramps. Allocation- and free-free.
-    pub(crate) fn sought(&mut self, ramps: &mut Ramps) {
-        self.entries.retain(|cursor| {
-            if !cursor.found {
-                ramps.end_table(cursor.table);
-            }
-            cursor.found
-        });
+    /// their ramps, freeing their room for tables found after. Allocation-
+    /// and free-free.
+    pub(crate) fn prune(&mut self, ramps: &mut Ramps) {
+        self.0.prune(|table| ramps.end_table(table));
     }
 
-    /// Puts the cursors in their modules' order, so entries of several
-    /// tables firing at one sample write in module order (the last
-    /// module's write lands), however and whenever each table was found.
-    /// In place: allocation- and free-free.
-    pub(crate) fn order(&mut self) {
-        self.entries.sort_unstable_by_key(|cursor| cursor.module);
+    /// Prunes again ([`Self::prune`]), then puts the cursors in module
+    /// order. Allocation- and free-free.
+    pub(crate) fn sought(&mut self, ramps: &mut Ramps) {
+        self.prune(ramps);
+        self.0.order();
     }
 
     /// One pass at sample `now`: tells each table its step and fires every
@@ -224,16 +196,16 @@ impl Cursors {
         ramps: &mut Ramps,
     ) -> (bool, Option<u64>) {
         let (mut any, mut wait) = (false, None::<u64>);
-        for cursor in &mut self.entries {
+        for playing in self.0.iter_mut() {
             // Played after the install instead, on the graph it installs.
-            if host.defers(cursor.module) {
+            if host.defers(playing.module) {
                 continue;
             }
-            let fired = fire(cursor, now, &*host, ramps);
+            let fired = fire(playing, now, &*host, ramps);
             // The next sample stays where the clock now predicts, so an
             // entry writing its tempo lands its following steps there.
             if fired.on_time {
-                host.latch(cursor.clock.module);
+                host.latch(playing.cursor.clock.module);
             }
             any |= fired.any;
             wait = wait.into_iter().chain(fired.wait).min();
@@ -252,14 +224,14 @@ struct Fired {
     wait: Option<u64>,
 }
 
-/// Fires `cursor`'s entries due at `now`.
-fn fire(cursor: &mut Cursor, now: u64, host: &impl BeatHost, ramps: &mut Ramps) -> Fired {
+/// Fires the entries of the table `playing` due at `now`.
+fn fire(playing: &mut Playing<Cursor>, now: u64, host: &impl BeatHost, ramps: &mut Ramps) -> Fired {
+    let Some(table) = playing.table(host) else {
+        return Fired::default();
+    };
+    let Playing { module, cursor, .. } = playing;
     let mut fired = Fired::default();
     let Some(timeline) = host.timeline(cursor.clock.module) else {
-        return fired;
-    };
-    let table = host.table(cursor.module);
-    let Some(table) = table.filter(|table| table.id() == cursor.table) else {
         return fired;
     };
     if timeline.position().is_nan() {
@@ -286,8 +258,8 @@ fn fire(cursor: &mut Cursor, now: u64, host: &impl BeatHost, ramps: &mut Ramps) 
         fired.any = true;
         fired.on_time |= due == now;
         let key = EntryKey {
-            module: cursor.module,
-            table: cursor.table,
+            module: *module,
+            table: table.id(),
             plan: cursor.plan,
             entry: cursor.next,
         };

@@ -29,6 +29,7 @@
 //! table's ramp there, and the drain's ramps in beats.
 
 pub(super) use self::ramps::EdgeRamps;
+use super::tables::{Playing, Tables};
 use super::BeatHost;
 use crate::control_request::condition::GATE_LEVEL;
 use crate::control_request::hold::FrameScope;
@@ -146,10 +147,8 @@ impl Targets {
     }
 }
 
+/// Where a table is on its inputs' edges.
 struct EdgeCursor {
-    /// The table's id ([`BeatTable::id`]), its module, and its inputs.
-    table: usize,
-    module: usize,
     ports: Ports,
     plan: u64,
     targets: Targets,
@@ -160,16 +159,13 @@ struct EdgeCursor {
     scan: Count,
     reached: usize,
     live: bool,
-    /// Found again since the graph last looked for tables.
-    found: bool,
 }
 
 /// The tables a graph's drain plays on edges, one cursor each, and their
 /// ramps. Single-threaded (the audio thread), allocated once on a control
 /// thread and never grown.
 pub(crate) struct EdgeCursors {
-    entries: Vec<EdgeCursor>,
-    limit: usize,
+    tables: Tables<EdgeCursor>,
     ramps: EdgeRamps,
 }
 
@@ -178,14 +174,13 @@ impl EdgeCursors {
     /// thread.
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
-            limit: capacity,
+            tables: Tables::new(capacity),
             ramps: EdgeRamps::new(),
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.tables.is_empty()
     }
 
     /// Takes `room` for its tables' ramps, when it has more (see
@@ -196,36 +191,29 @@ impl EdgeCursors {
 
     /// Whether it plays table `table`.
     pub(crate) fn has(&self, table: usize) -> bool {
-        self.entries.iter().any(|cursor| cursor.table == table)
+        self.tables.has(table)
     }
 
-    /// Starts looking for the graph's tables again: those not found by
-    /// [`Self::sought`] end there.
+    /// Starts looking for the graph's tables again, after the modules
+    /// changed: those not found by [`Self::prune`] end there.
     pub(crate) fn seek(&mut self) {
-        for cursor in &mut self.entries {
-            cursor.found = false;
-        }
+        self.tables.seek();
     }
 
     /// `table` is at `module`, counting edges on `ports`. Returns whether
     /// the drain plays it: with room. One new to it takes up its module's
     /// count. Allocation- and free-free.
     pub(crate) fn found(&mut self, table: &dyn BeatTable, module: usize, ports: Ports) -> bool {
-        if let Some(cursor) = self.entries.iter_mut().find(|c| c.table == table.id()) {
-            (cursor.module, cursor.ports, cursor.found) = (module, ports, true);
+        if let Some(cursor) = self.tables.find(table.id(), module) {
+            cursor.ports = ports;
             return true;
-        }
-        if self.entries.len() >= self.limit {
-            return false;
         }
         let counted = table.counted();
         let count = Count {
             counted,
             next: played(table, counted.step),
         };
-        self.entries.push(EdgeCursor {
-            table: table.id(),
-            module,
+        let cursor = EdgeCursor {
             ports,
             plan: table.plan(),
             targets: Targets(None),
@@ -233,54 +221,49 @@ impl EdgeCursors {
             scan: count,
             reached: 0,
             live: false,
-            found: true,
-        });
-        true
+        };
+        self.tables.add(table.id(), module, cursor)
     }
 
-    /// Ends the cursors not found since [`Self::seek`] and their ramps,
-    /// freeing their room for tables found after. Allocation- and
-    /// free-free.
+    /// Ends the cursors of tables not found since [`Self::seek`], and
+    /// their ramps, freeing their room for tables found after. Allocation-
+    /// and free-free.
     pub(crate) fn prune(&mut self) {
-        let Self { entries, ramps, .. } = self;
-        entries.retain(|cursor| {
-            if !cursor.found {
-                ramps.end(cursor.table, &|_| true);
-            }
-            cursor.found
-        });
+        let Self { tables, ramps } = self;
+        tables.prune(|table| ramps.end(table, &|_| true));
     }
 
-    /// Ends the cursors not found since [`Self::seek`] and their ramps,
-    /// then puts the rest in module order and finds where their entries
-    /// and ramps write. Allocation- and free-free.
+    /// Prunes again ([`Self::prune`]), then puts the cursors in module
+    /// order and finds where their entries and ramps write. Allocation- and
+    /// free-free.
     pub(crate) fn sought(&mut self, host: &impl EdgeHost) {
         self.prune();
-        let Self { entries, ramps, .. } = self;
-        entries.sort_unstable_by_key(|cursor| cursor.module);
-        for cursor in entries.iter_mut() {
-            let Some(table) = table_of(cursor, host) else {
-                ramps.end(cursor.table, &|_| true);
+        let Self { tables, ramps } = self;
+        tables.order();
+        for playing in tables.iter_mut() {
+            let Some(table) = playing.table(host) else {
+                ramps.end(playing.table, &|_| true);
                 continue;
             };
-            cursor.targets = Targets::of(table, host);
-            ramps.retarget(cursor.table, |index| target_of(table, index, host));
+            playing.cursor.targets = Targets::of(table, host);
+            ramps.retarget(playing.table, |index| target_of(table, index, host));
         }
     }
 
     /// Starts playing the segment for `target`, before it computes.
     pub(crate) fn begin(&mut self, target: usize, host: &impl EdgeHost) {
-        let Self { entries, ramps, .. } = self;
-        for cursor in entries.iter_mut() {
-            cursor.live = false;
-            let Some(table) = table_of(cursor, host) else {
+        let Self { tables, ramps } = self;
+        for playing in tables.iter_mut() {
+            playing.cursor.live = false;
+            let Some(table) = playing.table(host) else {
                 continue;
             };
+            let Playing { module, cursor, .. } = playing;
             sync(cursor, table, ramps, host);
             cursor.scan = cursor.count;
             cursor.reached = 0;
             cursor.live =
-                cursor.targets.may_have(target) && host.splits(cursor.module, cursor.ports, target);
+                cursor.targets.may_have(target) && host.splits(*module, cursor.ports, target);
         }
     }
 
@@ -300,33 +283,33 @@ impl EdgeCursors {
         let (_, frames) = host.segment();
         let mine = |module: Option<usize>| module == Some(target);
         let mut next = frames;
-        let Self { entries, ramps, .. } = self;
-        for cursor in entries.iter_mut().filter(|cursor| cursor.live) {
-            let Some(table) = table_of(cursor, host) else {
+        let Self { tables, ramps } = self;
+        for playing in tables.iter_mut().filter(|playing| playing.cursor.live) {
+            let Some(table) = playing.table(host) else {
                 continue;
             };
             // Frames counted ahead brought nothing of it: no edge, while
             // it has a ramp here.
             let mut edge = false;
-            while cursor.reached <= frame {
-                let at = cursor.reached;
-                edge = step(cursor, table, at, &mine, ramps, beat_ramps, host);
-                cursor.reached += 1;
+            while playing.cursor.reached <= frame {
+                let at = playing.cursor.reached;
+                edge = step(playing, table, at, &mine, ramps, beat_ramps, host);
+                playing.cursor.reached += 1;
             }
             if !edge {
-                let ahead = (cursor.reached - frame) as u32;
-                let since = cursor.scan.counted.since.saturating_sub(ahead);
-                between(cursor, table, frame, since, &mine, ramps, host);
+                let ahead = (playing.cursor.reached - frame) as u32;
+                let since = playing.cursor.scan.counted.since.saturating_sub(ahead);
+                between(playing, table, frame, since, &mine, ramps, host);
             }
             // Counts on, up to the next frame something of it is due at.
-            while cursor.reached < frames {
-                if due(cursor, table, cursor.reached, &mine, ramps, host) {
-                    next = next.min(cursor.reached);
+            while playing.cursor.reached < frames {
+                if due(playing, table, playing.cursor.reached, &mine, ramps, host) {
+                    next = next.min(playing.cursor.reached);
                     break;
                 }
-                let at = cursor.reached;
-                step(cursor, table, at, &mine, ramps, beat_ramps, host);
-                cursor.reached += 1;
+                let at = playing.cursor.reached;
+                step(playing, table, at, &mine, ramps, beat_ramps, host);
+                playing.cursor.reached += 1;
             }
         }
         next
@@ -337,31 +320,26 @@ impl EdgeCursors {
     /// Allocation-, free- and lock-free.
     pub(crate) fn commit(&mut self, host: &impl EdgeHost, beat_ramps: &mut Ramps) {
         let (_, frames) = host.segment();
-        let Self { entries, ramps, .. } = self;
-        for cursor in entries.iter_mut() {
-            let Some(table) = table_of(cursor, host) else {
+        let Self { tables, ramps } = self;
+        for playing in tables.iter_mut() {
+            let Some(table) = playing.table(host) else {
                 continue;
             };
+            let cursor = &mut playing.cursor;
             sync(cursor, table, ramps, host);
-            let (module, ports) = (cursor.module, cursor.ports);
+            cursor.scan = cursor.count;
+            let (module, ports) = (playing.module, cursor.ports);
             let late = |target: Option<usize>| {
                 !target.is_some_and(|target| host.splits(module, ports, target))
             };
-            cursor.scan = cursor.count;
             for at in 0..frames {
-                step(cursor, table, at, &late, ramps, beat_ramps, host);
+                step(playing, table, at, &late, ramps, beat_ramps, host);
             }
-            let since = cursor.scan.counted.since;
-            between(cursor, table, frames, since, &late, ramps, host);
-            cursor.count = cursor.scan;
+            let since = playing.cursor.scan.counted.since;
+            between(playing, table, frames, since, &late, ramps, host);
+            playing.cursor.count = playing.cursor.scan;
         }
     }
-}
-
-/// The table `cursor` plays, while its module still has it.
-fn table_of<'a>(cursor: &EdgeCursor, host: &'a impl EdgeHost) -> Option<&'a dyn BeatTable> {
-    host.table(cursor.module)
-        .filter(|table| table.id() == cursor.table)
 }
 
 /// The installed module entry `index` of `table` writes.
@@ -401,29 +379,38 @@ fn sync(
     cursor.plan = table.plan();
     cursor.count.next = played(table, cursor.count.counted.step);
     cursor.targets = Targets::of(table, host);
-    ramps.end(cursor.table, &|_| true);
+    ramps.end(table.id(), &|_| true);
+}
+
+/// What the table's clock and reset inputs read at frame `at` of the
+/// segment.
+#[inline]
+fn inputs(playing: &Playing<EdgeCursor>, at: usize, host: &impl EdgeHost) -> (f32, f32) {
+    let ports = playing.cursor.ports;
+    let gate = host.input(playing.module, Some(ports.clock), at);
+    (gate, host.input(playing.module, ports.reset, at))
 }
 
 /// Whether frame `at` brings something of `mine` due: an edge or restart
 /// while the table has a ramp on it, or an edge bringing its entry.
 fn due(
-    cursor: &EdgeCursor,
+    playing: &Playing<EdgeCursor>,
     table: &dyn BeatTable,
     at: usize,
     mine: &impl Fn(Option<usize>) -> bool,
     ramps: &EdgeRamps,
     host: &impl EdgeHost,
 ) -> bool {
-    let gate = host.input(cursor.module, Some(cursor.ports.clock), at);
-    let reset = host.input(cursor.module, cursor.ports.reset, at);
-    let (restart, rise) = cursor.scan.rises(gate, reset);
-    if (rise || restart) && ramps.any(cursor.table, mine) {
+    let (gate, reset) = inputs(playing, at, host);
+    let scan = &playing.cursor.scan;
+    let (restart, rise) = scan.rises(gate, reset);
+    if (rise || restart) && ramps.any(playing.table, mine) {
         return true;
     }
     if !rise {
         return false;
     }
-    let (step, mut next) = cursor.scan.peek(restart);
+    let (step, mut next) = scan.peek(restart);
     while table
         .entry(next)
         .is_some_and(|entry| reached(entry.step, step))
@@ -436,10 +423,10 @@ fn due(
     false
 }
 
-/// Counts frame `at` of the segment for `cursor`, playing what falls due
-/// there on targets `mine` takes. Returns whether an edge rose.
+/// Counts frame `at` of the segment for the table `playing`, playing what
+/// falls due there on targets `mine` takes. Returns whether an edge rose.
 fn step(
-    cursor: &mut EdgeCursor,
+    playing: &mut Playing<EdgeCursor>,
     table: &dyn BeatTable,
     at: usize,
     mine: &impl Fn(Option<usize>) -> bool,
@@ -447,10 +434,9 @@ fn step(
     beat_ramps: &mut Ramps,
     host: &impl EdgeHost,
 ) -> bool {
-    let gate = host.input(cursor.module, Some(cursor.ports.clock), at);
-    let reset = host.input(cursor.module, cursor.ports.reset, at);
-    let (restart, rise) = cursor.scan.frame(gate, reset);
-    let id = cursor.table;
+    let (gate, reset) = inputs(playing, at, host);
+    let (id, scan) = (playing.table, &mut playing.cursor.scan);
+    let (restart, rise) = scan.frame(gate, reset);
     if restart {
         ramps.end(id, mine);
     }
@@ -462,13 +448,13 @@ fn step(
     let _scope = FrameScope::enter(start + at as u64);
     // The ramps under way reach their boundary first, exactly.
     ramps.edge(id, table, mine);
-    let step = cursor.scan.counted.step;
-    while let Some(entry) = table.entry(cursor.scan.next) {
+    let step = scan.counted.step;
+    while let Some(entry) = table.entry(scan.next) {
         if !reached(entry.step, step) {
             break;
         }
-        let index = cursor.scan.next;
-        cursor.scan.next += 1;
+        let index = scan.next;
+        scan.next += 1;
         let target = target_of(table, index, host);
         if !mine(target) {
             continue;
@@ -488,7 +474,7 @@ fn step(
 /// Writes, at frame `at` of the segment, the value of each of the table's
 /// ramps on targets `mine` takes, `since` samples after the last edge.
 fn between(
-    cursor: &EdgeCursor,
+    playing: &Playing<EdgeCursor>,
     table: &dyn BeatTable,
     at: usize,
     since: u32,
@@ -498,5 +484,6 @@ fn between(
 ) {
     let (start, _) = host.segment();
     let _scope = FrameScope::enter(start + at as u64);
-    ramps.between(cursor.table, table, &cursor.scan.counted, since, mine);
+    let counted = &playing.cursor.scan.counted;
+    ramps.between(playing.table, table, counted, since, mine);
 }
