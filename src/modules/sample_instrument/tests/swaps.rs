@@ -1,12 +1,13 @@
 //! A zone's audio is swapped in without the audio thread freeing the audio
 //! it replaces, or the samples its voices let go of.
 
-use super::{build_instrument, write_level_wav, Surface, TOL};
+use super::{build_instrument, Surface, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::control_request::ControlIndex;
 use crate::modules::sample_instrument::controls::{index_of, InstrumentControl};
 use crate::payload::Payload;
+use crate::test_support::wav::write_level_wav;
 
 /// Zone 0's next audio, loaded from `asset` as a control thread loads it.
 fn loaded(surface: &Surface, asset: &std::path::Path) -> Payload {

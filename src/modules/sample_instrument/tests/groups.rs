@@ -2,12 +2,13 @@
 //! in none), keeps every zone's place, and plays notes among them without
 //! allocating on the audio thread.
 
-use super::{build_instrument, write_level_wav, TOL};
+use super::{build_instrument, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::factory::ModuleFactory;
 use crate::modules::sample_instrument::controls::{control_at, index_of, InstrumentControl};
 use crate::modules::sample_instrument::SampleInstrumentFactory;
+use crate::test_support::wav::write_level_wav;
 use crate::ControlValue;
 
 /// Two velocity layers over every key, `soft` and `loud`, recorded at 0.25

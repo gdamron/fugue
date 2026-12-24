@@ -3,6 +3,7 @@
 use std::f32::consts::TAU;
 
 use super::*;
+use crate::test_support::largest_step;
 
 const RATE: u32 = 48_000;
 
@@ -23,13 +24,6 @@ fn run(filter: &mut Filter, from: usize, frames: usize) -> Vec<f32> {
             filter.get_output("audio").unwrap()
         })
         .collect()
-}
-
-fn largest_step(signal: &[f32]) -> f32 {
-    signal
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max)
 }
 
 fn fade_frames() -> usize {

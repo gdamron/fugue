@@ -150,13 +150,6 @@ pub(super) fn sine_437(len: usize) -> Vec<f32> {
         .collect()
 }
 
-pub(super) fn largest_step(signal: &[f32]) -> f32 {
-    signal
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max)
-}
-
 /// A finite input too large to shape with plain arithmetic still records
 /// as a bounded sample, and the delay recovers once it has passed.
 #[test]

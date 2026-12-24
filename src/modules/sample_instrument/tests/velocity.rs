@@ -1,12 +1,14 @@
 //! A zone's `velocity_range` picks the recording a strike plays: zones on
 //! the same keys at different ranges are the dynamics of one note.
 
-use super::{build_instrument, freq, write_level_wav, TOL};
+use super::{build_instrument, freq, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
+
 use crate::modules::sample_instrument::{
     controls, parse_config, SampleInstrument, MAX_VOICES, VELOCITY_IN,
 };
+use crate::test_support::wav::write_level_wav;
 
 /// Two zones over every key: `soft` at [0, 0.5] and `loud` at [0.5, 1].
 fn two_dynamics(soft: &std::path::Path, loud: &std::path::Path) -> serde_json::Value {

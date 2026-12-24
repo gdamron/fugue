@@ -3,8 +3,9 @@
 //! note off under it eases out along the declick a stolen voice fades by,
 //! never faster, with no corner where it starts or ends.
 
-use super::{build_instrument, run, write_level_wav, TOL};
+use super::{build_instrument, run, TOL};
 use crate::dsp::DECLICK_SECONDS;
+use crate::test_support::wav::write_level_wav;
 use crate::ControlValue;
 
 const RATE: f32 = 44_100.0;

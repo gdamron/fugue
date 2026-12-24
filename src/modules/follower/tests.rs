@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::largest_step;
 
 const SR: u32 = 48_000;
 
@@ -22,12 +23,6 @@ fn instant() -> Follower {
     follower.set_control("attack", 0.0).unwrap();
     run(&mut follower, [&[0.0; 1024], &[0.0; 1024], &[0.0; 1024]]);
     follower
-}
-
-fn largest_step(out: &[f32]) -> f32 {
-    out.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
 }
 
 #[test]

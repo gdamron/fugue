@@ -1,50 +1,7 @@
 use super::*;
 use crate::factory::ModuleFactory;
+use crate::test_support::wav::{write_level_wav, write_levels_wav};
 use crate::{ControlSurface, ControlValue};
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Process-unique suffix so parallel tests never collide on a temp path.
-/// (The shared sample cache is keyed by path, so a reused path would
-/// otherwise serve a stale buffer.)
-fn unique_suffix() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{}-{}", nanos, seq)
-}
-
-fn temp_wav_path() -> PathBuf {
-    std::env::temp_dir().join(format!("fugue-sample-instrument-{}.wav", unique_suffix()))
-}
-
-/// A mono WAV at 44.1k holding exactly `levels` as its frames.
-fn write_levels_wav(levels: &[f32]) -> PathBuf {
-    let path = temp_wav_path();
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 44_100,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for level in levels {
-        writer
-            .write_sample((level.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path
-}
-
-/// A mono WAV whose every frame has amplitude `level`.
-fn write_level_wav(level: f32, frames: usize) -> PathBuf {
-    write_levels_wav(&vec![level; frames])
-}
 
 type Surface = Arc<dyn ControlSurface + Send + Sync>;
 

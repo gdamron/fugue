@@ -1,13 +1,14 @@
 //! A slot's level glides to a write while the slot sounds, as a mixer's
 //! fader does, and moves at once while it is silent.
 
-use super::tests::{build_kit, write_level_wav, TOL};
+use super::tests::{build_kit, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::control_request::RtValue;
 use crate::dsp::DECLICK_SECONDS;
 use crate::modules::mixer::gain_ramp_frames;
 use crate::modules::sample_kit::controls::{index_of, KitControl};
+use crate::test_support::wav::write_level_wav;
 
 const RATE: u32 = 44_100;
 

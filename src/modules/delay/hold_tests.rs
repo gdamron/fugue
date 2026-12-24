@@ -1,7 +1,8 @@
 //! Hold: the loop, its fades, and the gap it leaves in the line.
 
-use super::tests::{largest_step, run, sine_437, RATE};
+use super::tests::{run, sine_437, RATE};
 use super::*;
+use crate::test_support::largest_step;
 
 #[test]
 fn every_held_pass_after_the_first_is_bit_identical() {

@@ -1,10 +1,11 @@
 //! A zone's level glides to a write while the zone sounds, as a mixer's
 //! fader does, and moves at once while it is silent.
 
-use super::{build_instrument, write_level_wav, TOL};
+use super::{build_instrument, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::modules::mixer::gain_ramp_frames;
+use crate::test_support::wav::write_level_wav;
 
 const RATE: u32 = 44_100;
 
