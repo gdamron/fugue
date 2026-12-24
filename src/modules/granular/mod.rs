@@ -38,8 +38,7 @@ use crate::dsp::{
     finite_or_zero, share_per_frame, ClockDivider, Diffuser, GrainShape, LinearRamp, OnePole,
     Onsets, Recording, RisingEdge,
 };
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::delay::soft_clip;
 use crate::modules::mixer::gain_ramp_frames;
@@ -110,15 +109,8 @@ impl ModuleFactory for GranularFactory {
             .into());
         }
         let seed = reader.int::<u64>(&SEED_KEY)?.unwrap_or(0);
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let module = Granular::with_cells(sample_rate, length, seed, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(module)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            Granular::with_cells(sample_rate, length, seed, cells)
         })
     }
 }

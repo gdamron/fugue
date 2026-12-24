@@ -1,4 +1,5 @@
 use super::*;
+use crate::factory::GraphModule;
 use crate::ModuleRegistry;
 use serde_json::json;
 

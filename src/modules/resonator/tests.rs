@@ -8,7 +8,7 @@ const SHAPES: [&str; 4] = ["structure", "brightness", "damping", "position"];
 /// A resonator with every control at its default and nothing connected
 /// but `strum`.
 pub(super) fn resonator() -> Resonator {
-    let mut r = Resonator::with_cells(RATE, Arc::new(ControlCells::new(controls::defaults())));
+    let mut r = Resonator::with_cells(RATE, Arc::new(ControlCells::new(TABLE.defaults())));
     r.set_input_connected(STRUM_IN, true);
     r
 }

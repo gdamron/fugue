@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::control_request::apply_declared;
+use crate::factory::GraphModule;
 
 const SR: u32 = 48_000;
 
