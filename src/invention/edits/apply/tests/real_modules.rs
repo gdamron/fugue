@@ -78,41 +78,29 @@ fn a_batch_builds_a_recorder_for_real_only_as_it_commits_one() {
 }
 
 #[test]
-fn a_control_written_to_an_added_module_is_made_through_its_setter() {
-    // An oscillator's `waveform` is both its config key and its control.
-    let (mut running, pump) = start(BASE);
-    let report = running
-        .apply_edits(&[
-            add("lead", "oscillator", json!({ "frequency": 220.0 })),
-            set("lead", "waveform", text("square")),
-        ])
-        .expect("the batch commits");
-    assert!(report.controls_failed.is_empty());
-    assert_eq!(
-        running.get_control("lead", "waveform").unwrap(),
-        text("square")
-    );
-    pump.render(1);
-    assert_eq!(
-        running.get_control("lead", "waveform").unwrap(),
-        text("square")
-    );
-}
-
-#[test]
-fn a_control_written_to_a_replaced_module_is_made_through_its_setter() {
-    let (mut running, _pump) = start(BASE);
-    running
-        .apply_edits(&[
-            remove("spare"),
-            add("spare", "oscillator", json!({ "frequency": 330.0 })),
-            set("spare", "waveform", text("sawtooth")),
-        ])
-        .expect("the batch commits");
-    assert_eq!(
-        running.get_control("spare", "waveform").unwrap(),
-        text("sawtooth")
-    );
+fn a_control_written_to_an_added_or_replaced_module_reads_back_and_plays_on() {
+    let added = [
+        add("lead", "oscillator", json!({ "frequency": 220.0 })),
+        set("lead", "waveform", text("square")),
+    ];
+    let replaced = [
+        remove("spare"),
+        add("spare", "oscillator", json!({ "frequency": 330.0 })),
+        set("spare", "waveform", text("sawtooth")),
+    ];
+    let cases = [
+        ("lead", "square", &added[..]),
+        ("spare", "sawtooth", &replaced[..]),
+    ];
+    for (id, waveform, edits) in cases {
+        let (mut running, pump) = start(BASE);
+        let report = running.apply_edits(edits).expect("the batch commits");
+        assert!(report.controls_failed.is_empty(), "{id}");
+        let held = || running.get_control(id, "waveform").unwrap();
+        assert_eq!(held(), text(waveform), "{id}");
+        pump.render(1);
+        assert_eq!(held(), text(waveform), "{id}, once it plays");
+    }
 }
 
 const TARGETS_OSC1: &str =
