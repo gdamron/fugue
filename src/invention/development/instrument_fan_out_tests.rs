@@ -1,7 +1,7 @@
 //! A development key reaching the same zone of two sample instruments:
 //! each instrument loads what it names, so a note on either plays the
-//! sample written, and a note saved in the development's config plays
-//! once as it runs.
+//! sample written, and so does every note written before the development
+//! runs.
 
 use std::collections::HashSet;
 

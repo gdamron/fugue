@@ -1,3 +1,6 @@
+//! A development's inner graph as the audio thread runs it, and the order
+//! and grouping it is compiled with on a control thread.
+
 use super::intern::intern;
 use super::*;
 use crate::invention::graph::chunks::{plan_groups, Edge};
@@ -7,11 +10,15 @@ use crate::invention::graph::scc::{
 use crate::invention::graph::ProcessGroup;
 use crate::invention::timelines::{self, Flow, Link};
 
+/// Where a development's input port lands: input port `port_index` of
+/// inner module `module_index`.
 pub(super) struct ExternalInputRoute {
     pub(super) module_index: usize,
     pub(super) port_index: usize,
 }
 
+/// What a development's output port `name` plays: output port `port_index`
+/// of inner module `module_index`.
 pub(super) struct ExternalOutputRoute {
     pub(super) name: &'static str,
     pub(super) module_index: usize,
@@ -41,6 +48,8 @@ pub(super) struct InnerRoute {
     pub(super) first: bool,
 }
 
+/// A development's inner modules with their routes, the order they run in
+/// and the buffers they play into, all allocated as it is built.
 pub(super) struct CompiledDevelopmentGraph {
     pub(super) modules: Vec<GraphModule>,
     /// The routes into each inner module: the development's inputs first,
@@ -362,8 +371,8 @@ pub(super) fn written_within(
 /// close a loop is left out rather than folded into a feedback group, so
 /// only routing groups the modules (see [`Grouping`]): a scheduler writing
 /// a module upstream of it (its own clock, say) lands its write a block
-/// later, and a payload retargeting it can reorder the groups
-/// without regrouping them on the audio thread.
+/// later, and a payload retargeting it can reorder the groups without
+/// regrouping them on the audio thread.
 pub(super) fn process_order(
     n: usize,
     routes: &[(usize, usize)],

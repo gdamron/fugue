@@ -1,6 +1,6 @@
 //! Two sample players behind one development: one `sample` key loads into
-//! both, and an exposed `play` restored from a saved config starts each
-//! once, even where a player's own config also starts it.
+//! both, and an exposed `play` restored from a saved config starts
+//! neither.
 
 use std::collections::HashSet;
 

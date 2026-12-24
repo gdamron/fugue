@@ -74,30 +74,28 @@ const WARM_CHUNK: usize = 64;
 
 /// Runs every group of `graph` over `frames` frames of `inputs`.
 fn run_graph(graph: &mut CompiledDevelopmentGraph, inputs: &[[f32; MAX_BLOCK]], frames: usize) {
-    {
-        graph.current_sample += frames as u64;
+    graph.current_sample += frames as u64;
 
-        for gi in 0..graph.group_order.len() {
-            let group = graph.group_order[gi];
-            let chunk = match graph.written_within[group] {
-                true => None,
-                false => graph.groups[group].chunks.as_ref().map(|c| c.frames),
-            };
-            if chunk == Some(1) {
-                run_unit_chunks(graph, inputs, group, frames);
-            } else if chunk.is_some() {
-                run_chunked_group(graph, inputs, group, frames);
-            } else if graph.groups[group].feedback {
-                run_feedback_group(graph, inputs, group, frames);
-            } else {
-                let module = graph.groups[group].members[0];
-                run_block(graph, inputs, module, frames);
-            }
+    for gi in 0..graph.group_order.len() {
+        let group = graph.group_order[gi];
+        let chunk = match graph.written_within[group] {
+            true => None,
+            false => graph.groups[group].chunks.as_ref().map(|c| c.frames),
+        };
+        if chunk == Some(1) {
+            run_unit_chunks(graph, inputs, group, frames);
+        } else if chunk.is_some() {
+            run_chunked_group(graph, inputs, group, frames);
+        } else if graph.groups[group].feedback {
+            run_feedback_group(graph, inputs, group, frames);
+        } else {
+            let module = graph.groups[group].members[0];
+            run_block(graph, inputs, module, frames);
         }
+    }
 
-        if frames > 0 {
-            store_carry(graph, frames);
-        }
+    if frames > 0 {
+        store_carry(graph, frames);
     }
 }
 

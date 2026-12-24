@@ -1,7 +1,7 @@
 //! A development's config writes a whole-number control exactly: a
 //! fraction an f32 would round whole is refused, as a JSON number and as
 //! text (set aside with a warning, the control left as it starts), and a
-//! whole number builds as it always did.
+//! whole number builds.
 
 use serde_json::json;
 
