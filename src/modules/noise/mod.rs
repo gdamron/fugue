@@ -90,7 +90,7 @@ impl Noise {
             rng: Rng::new(seed),
             pink: PinkFilter::new(sample_rate),
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
-            cells: Arc::new(ControlCells::new(controls::defaults())),
+            cells: Arc::new(ControlCells::new(TABLE.defaults())),
             outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
         let _ = apply_declared(&mut noise, LEVEL, RtValue::F32(level));

@@ -13,8 +13,3 @@ const DECLS: &[ControlDecl] = &[ControlDecl::new(
 .clamped(0.0, 1.0)];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
-
-/// Each control's starting value, in table order.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}

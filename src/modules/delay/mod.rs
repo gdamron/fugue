@@ -236,7 +236,7 @@ impl Delay {
             sample_rate,
             max_time,
             0.0,
-            Arc::new(ControlCells::new(controls::defaults())),
+            Arc::new(ControlCells::new(TABLE.defaults())),
         )
     }
 

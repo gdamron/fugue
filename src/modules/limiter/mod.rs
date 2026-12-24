@@ -115,7 +115,7 @@ impl Limiter {
     /// A limiter at `sample_rate` looking `lookahead` seconds ahead, with
     /// every control at its default.
     pub fn new(sample_rate: u32, lookahead: f32) -> Self {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_cells(sample_rate, lookahead, cells)
     }
 
