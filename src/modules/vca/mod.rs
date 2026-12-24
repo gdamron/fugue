@@ -19,10 +19,9 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::controls::{LEVEL, TABLE};
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
-mod outputs;
 mod rest;
 
 /// The rate a VCA built without one glides at.
@@ -32,6 +31,10 @@ pub const DEFAULT_RATE: u32 = 48_000;
 pub struct VcaFactory;
 
 const TYPE_ID: &str = "vca";
+const INPUTS: [&str; 2] = ["audio", "level"];
+const OUTPUTS: [&str; 1] = ["audio"];
+const AUDIO_IN: usize = 0;
+const LEVEL_IN: usize = 1;
 const LEVEL_KEY: ConfigKey = ConfigKey::float("level");
 
 impl ModuleFactory for VcaFactory {
@@ -93,8 +96,8 @@ pub struct Vca {
     /// to its value, as a mixer's fader does: a step would click.
     level: LinearRamp,
     cells: Arc<ControlCells>,
-    inputs: inputs::VcaInputs,
-    outputs: outputs::VcaOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<1>,
 }
 
 impl Vca {
@@ -112,11 +115,14 @@ impl Vca {
     /// Creates a new VCA at `level` (clamped to 0 to 1) running at
     /// `sample_rate`.
     pub fn with_level_at(level: f32, sample_rate: u32) -> Self {
+        // Connected but not yet written, the level lets the audio through.
+        let mut inputs = InputPorts::new();
+        inputs.block_mut(LEVEL_IN).fill(1.0);
         let mut vca = Self {
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
             cells: Arc::new(ControlCells::new([RtValue::F32(1.0)])),
-            inputs: inputs::VcaInputs::new(),
-            outputs: outputs::VcaOutputs::new(),
+            inputs,
+            outputs: OutputPorts::new([0.0]),
         };
         let _ = apply_declared(&mut vca, LEVEL, RtValue::F32(level));
         // The configured level is where it starts, not a glide.
@@ -139,10 +145,11 @@ impl Module for Vca {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        if self.inputs.cv_connected() {
+        if self.inputs.connected(LEVEL_IN) {
             for i in 0..frames {
-                let value = self.inputs.audio(i) * self.inputs.cv(i, 0.0);
-                self.outputs.set(i, value);
+                let value =
+                    self.inputs.at(AUDIO_IN, i) * self.inputs.at(LEVEL_IN, i).clamp(0.0, 1.0);
+                self.outputs.set(i, [value]);
             }
             // The level glides on under the CV, so a disconnect falls back
             // to the level written, not to one written long ago.
@@ -153,14 +160,14 @@ impl Module for Vca {
             }
         } else if self.level.is_gliding() {
             for i in 0..frames {
-                let value = self.inputs.audio(i) * self.level.next_value();
-                self.outputs.set(i, value);
+                let value = self.inputs.at(AUDIO_IN, i) * self.level.next_value();
+                self.outputs.set(i, [value]);
             }
         } else {
             let level = self.level.value();
             for i in 0..frames {
-                let value = self.inputs.audio(i) * level;
-                self.outputs.set(i, value);
+                let value = self.inputs.at(AUDIO_IN, i) * level;
+                self.outputs.set(i, [value]);
             }
         }
         true
@@ -175,11 +182,11 @@ impl Module for Vca {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -191,11 +198,11 @@ impl Module for Vca {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -204,7 +211,11 @@ impl Module for Vca {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // An unpatched `level` gives way to the level control.
-        Some(if index == 1 { self.level.target() } else { 0.0 })
+        Some(if index == LEVEL_IN {
+            self.level.target()
+        } else {
+            0.0
+        })
     }
 
     #[allow(private_interfaces)]
@@ -259,6 +270,15 @@ mod tests {
         vca.set_input("level", 0.0).unwrap();
         vca.process(1);
         assert_eq!(vca.get_output("audio").unwrap(), 0.0);
+    }
+
+    #[test]
+    fn a_level_connected_but_not_yet_written_lets_the_audio_through() {
+        let mut vca = Vca::new();
+        vca.set_input("audio", 0.5).unwrap();
+        vca.set_input_connected(LEVEL_IN, true);
+        vca.process(1);
+        assert_eq!(vca.get_output("audio").unwrap(), 0.5);
     }
 
     #[test]

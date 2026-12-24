@@ -46,10 +46,9 @@ use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::controls::{BPM, DIVISION, PHASE, RATE, RATE_MOD_DEPTH, TABLE, WAVEFORM};
+use super::ports::{rises, InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
-mod outputs;
 mod rest;
 
 /// Low Frequency Oscillator for modulation.
@@ -107,14 +106,21 @@ pub struct Lfo {
     cells: Arc<ControlCells>,
 
     // Input values
-    inputs: inputs::LfoInputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
     prev_sync: f32,
     /// The last frame the last block played, whose rate a rest holds.
     last_frame: usize,
 
     // Cached outputs
-    outputs: outputs::LfoOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
+
+const INPUTS: [&str; 3] = ["sync", "rate_mod", "bpm"];
+const OUTPUTS: [&str; 2] = ["bipolar", "unipolar"];
+const SYNC_IN: usize = 0;
+const RATE_MOD_IN: usize = 1;
+/// While `bpm` is patched it sets the tempo, not the `bpm` control.
+const BPM_IN: usize = 2;
 
 impl Lfo {
     /// Creates a new LFO with default controls.
@@ -140,10 +146,10 @@ impl Lfo {
             started: false,
             exact: Phase::ZERO,
             cells,
-            inputs: inputs::LfoInputs::new(),
+            inputs: InputPorts::new(),
             prev_sync: 0.0,
             last_frame: 0,
-            outputs: outputs::LfoOutputs::new(),
+            outputs: OutputPorts::new([0.0, 0.5]),
         };
         apply_held(&mut lfo, &[]);
         // Built, the LFO starts at its offset rather than gliding there.
@@ -183,23 +189,20 @@ impl Lfo {
     /// while synced, else its rate, either with its rate modulation.
     #[inline]
     fn rate_at(&self, i: usize) -> f64 {
-        let rate_mod = self.inputs.rate_mod(i) * self.rate_mod_depth;
+        let rate_mod = self.inputs.at(RATE_MOD_IN, i) * self.rate_mod_depth;
         match self.synced {
             Some(hz) => (hz + f64::from(rate_mod)).clamp(0.001, 100.0),
             None => f64::from((self.rate + rate_mod).clamp(0.001, 100.0)),
         }
     }
 
-    /// Generates the sample for frame `i` based on current waveform and phase.
+    /// The bipolar sample of frame `i`, moving the phase on to the next.
     fn generate(&mut self, i: usize) -> f32 {
-        // Check for sync trigger (rising edge detection)
-        if self.inputs.sync(i) > 0.5 && self.prev_sync <= 0.5 {
-            self.phase = 0.0;
-            self.exact = Phase::ZERO;
+        let sync = self.inputs.at(SYNC_IN, i);
+        if rises(sync, self.prev_sync) {
+            self.reset();
         }
-        self.prev_sync = self.inputs.sync(i);
-
-        let waveform = self.waveform;
+        self.prev_sync = sync;
 
         let offset = self.offset.next_value();
         let phase = if offset == 0.0 {
@@ -209,8 +212,7 @@ impl Lfo {
             phase - phase.floor()
         };
 
-        // Generate waveform (bipolar: -1.0 to +1.0)
-        let sample = match waveform {
+        let sample = match self.waveform {
             OscillatorType::Sine => (phase * 2.0 * PI).sin(),
             OscillatorType::Square => {
                 if phase < 0.5 {
@@ -223,7 +225,6 @@ impl Lfo {
             OscillatorType::Triangle => 4.0 * (phase - 0.5).abs() - 1.0,
         };
 
-        // Advance phase
         let freq = self.rate_at(i);
         self.exact
             .advance(PhaseStep::per_sample(freq, f64::from(self.sample_rate)));
@@ -243,12 +244,12 @@ impl Module for Lfo {
             self.started = true;
             self.offset.settle();
         }
-        let tempo = note_division::tempo(self.inputs.bpm(), self.bpm);
+        let tempo = note_division::tempo(self.inputs.patched(BPM_IN, 0), self.bpm);
         let synced = note_division::division_seconds(self.division, tempo).map(|s| 1.0 / s);
         self.synced = synced;
         for i in 0..frames {
             let out = self.generate(i);
-            self.outputs.set_bipolar(i, out);
+            self.outputs.set(i, [out, (out + 1.0) * 0.5]);
         }
         if frames > 0 {
             self.last_frame = frames - 1;
@@ -269,11 +270,11 @@ impl Module for Lfo {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -285,11 +286,11 @@ impl Module for Lfo {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -298,7 +299,7 @@ impl Module for Lfo {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // An unpatched `bpm` gives way to the tempo control at once.
-        (index != inputs::BPM).then_some(0.0)
+        (index != BPM_IN).then_some(0.0)
     }
 
     #[allow(private_interfaces)]

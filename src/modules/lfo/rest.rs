@@ -3,7 +3,7 @@
 //! its rate, its tempo and its sync hold it moves on by any number of
 //! frames exactly.
 
-use super::Lfo;
+use super::{Lfo, BPM_IN};
 use crate::dsp::PhaseStep;
 use crate::modules::note_division;
 use crate::traits::rest::{Ports, Skip};
@@ -32,7 +32,7 @@ impl Lfo {
     /// played, in one step: at the tempo that frame carried, which held
     /// while it rested, though the block read its tempo at its first.
     pub(super) fn rest_advance(&mut self, frames: u64) {
-        let tempo = note_division::tempo(self.inputs.bpm_at(self.last_frame), self.bpm);
+        let tempo = note_division::tempo(self.inputs.patched(BPM_IN, self.last_frame), self.bpm);
         self.synced = note_division::division_seconds(self.division, tempo).map(|s| 1.0 / s);
         let step =
             PhaseStep::per_sample(self.rate_at(self.last_frame), f64::from(self.sample_rate));
