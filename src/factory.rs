@@ -1,8 +1,8 @@
 //! How a module type is built from its config.
 
-use crate::control_request::{ControlCells, ControlTable};
+use crate::control_request::{ControlCells, ControlTable, RtValue};
 use crate::invention::declared::DeclaredSurface;
-use crate::module_config::ConfigKey;
+use crate::module_config::{ConfigError, ConfigKey, ConfigKind, ConfigReader};
 use crate::{ControlSurface, Module, SinkModule};
 use std::any::Any;
 use std::sync::Arc;
@@ -259,6 +259,31 @@ pub(crate) fn build_declared<M: Module + 'static>(
     let surface = DeclaredSurface::new(table.clone(), cells.clone());
     apply_control_keys(&surface, config, |key| table.resolve(key).is_some())?;
     Ok(ModuleBuildResult::module(make(cells)).with_controls(surface))
+}
+
+/// The cells of a module whose controls `table` declares, and the surface over
+/// them, for a type that reads its number controls as [`ConfigReader::float`]
+/// does (`null` is absent, text is refused). Each float key among `keys` starts
+/// the control of its name at the value the config holds; every other control
+/// starts at its default.
+///
+/// # Panics
+///
+/// If a float key names no control.
+pub(crate) fn start_floats(
+    table: &ControlTable,
+    reader: &ConfigReader,
+    keys: &[ConfigKey],
+) -> Result<(Arc<ControlCells>, DeclaredSurface), ConfigError> {
+    let cells = Arc::new(ControlCells::new(table.defaults()));
+    for key in keys.iter().filter(|key| key.kind == ConfigKind::Float) {
+        let control = table.resolve(key.key).expect("a float key names a control");
+        if let Some(value) = reader.float(key)? {
+            cells.publish(control, RtValue::F32(value));
+        }
+    }
+    let surface = DeclaredSurface::new(table.clone(), cells.clone());
+    Ok((cells, surface))
 }
 
 /// Owned module storage used by the signal graph.

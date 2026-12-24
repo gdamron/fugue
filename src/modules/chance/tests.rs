@@ -1,6 +1,7 @@
 use super::*;
 use crate::music::scales::{in_key, scale_degrees, strongest_degrees};
 use crate::music::Note;
+use crate::GraphModule;
 
 fn chance(config: serde_json::Value) -> Box<dyn Module> {
     match ChanceFactory.build(48_000, &config).unwrap().module {

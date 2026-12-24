@@ -36,8 +36,7 @@ use crate::control_request::{
     apply_held, local_set, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{finite_or_zero, Damper, LinearRamp};
-use crate::factory::{ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::Module;
@@ -411,7 +410,6 @@ pub struct ReverbFactory;
 
 const TYPE_ID: &str = "reverb";
 const FREEZE_KEY: ConfigKey = ConfigKey::boolean("freeze");
-/// The number controls' config keys, in control index order, then `freeze`.
 const CONFIG_KEYS: &[ConfigKey] = &[
     ConfigKey::float("room_size"),
     ConfigKey::float("decay"),
@@ -437,17 +435,11 @@ impl ModuleFactory for ReverbFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        for (index, key) in CONFIG_KEYS[..FREEZE.0 as usize].iter().enumerate() {
-            if let Some(value) = reader.float(key)? {
-                cells.publish(ControlIndex(index as u16), RtValue::F32(value));
-            }
-        }
+        let (cells, surface) = start_floats(&TABLE, &reader, CONFIG_KEYS)?;
         if let Some(freeze) = or_warn(reader.boolean(&FREEZE_KEY)) {
             cells.publish(FREEZE, RtValue::Bool(freeze));
         }
-        let reverb = Reverb::with_cells(sample_rate, cells.clone());
-        let surface = DeclaredSurface::new(TABLE.clone(), cells);
+        let reverb = Reverb::with_cells(sample_rate, cells);
 
         Ok(ModuleBuildResult::module(reverb).with_controls(surface))
     }

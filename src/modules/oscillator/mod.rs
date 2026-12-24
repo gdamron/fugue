@@ -6,8 +6,7 @@ use crate::control_request::{
     apply_declared, apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{Phase, PhaseStep};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{apply_control_keys, start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::{Module, MAX_BLOCK};
 use std::f32::consts::PI;
@@ -41,9 +40,11 @@ fn fast_sine(phase: f32) -> f32 {
 pub struct OscillatorFactory;
 
 const TYPE_ID: &str = "oscillator";
-const FREQUENCY_KEY: ConfigKey = ConfigKey::float("frequency");
-const FREQUENCY_MOD_DEPTH_KEY: ConfigKey = ConfigKey::float("frequency_mod_depth");
-const AMPLITUDE_MOD_DEPTH_KEY: ConfigKey = ConfigKey::float("amplitude_mod_depth");
+const CONFIG_KEYS: &[ConfigKey] = &[
+    ConfigKey::float("frequency"),
+    ConfigKey::float("frequency_mod_depth"),
+    ConfigKey::float("amplitude_mod_depth"),
+];
 
 impl ModuleFactory for OscillatorFactory {
     fn type_id(&self) -> &'static str {
@@ -59,11 +60,7 @@ impl ModuleFactory for OscillatorFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        &[
-            FREQUENCY_KEY,
-            FREQUENCY_MOD_DEPTH_KEY,
-            AMPLITUDE_MOD_DEPTH_KEY,
-        ]
+        CONFIG_KEYS
     }
 
     fn build(
@@ -72,36 +69,12 @@ impl ModuleFactory for OscillatorFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let frequency = reader.float(&FREQUENCY_KEY)?.unwrap_or(440.0);
-        let fm_amount = reader.float(&FREQUENCY_MOD_DEPTH_KEY)?.unwrap_or(0.0);
-        let am_amount = reader.float(&AMPLITUDE_MOD_DEPTH_KEY)?.unwrap_or(0.0);
-        let initial = [frequency, fm_amount, am_amount];
-        built(sample_rate, initial, config, |key| key == "waveform")
-    }
-}
+        let (cells, surface) = start_floats(&TABLE, &reader, CONFIG_KEYS)?;
+        apply_control_keys(&surface, config, |key| key == "waveform")?;
+        let osc = Oscillator::with_cells(sample_rate, cells);
 
-/// An oscillator and its surface, starting from `frequency`, `fm_amount`
-/// and `am_amount`, with `config`'s control keys that `applied` names
-/// written over them (by name, as a client would).
-pub(crate) fn built(
-    sample_rate: u32,
-    [frequency, fm_amount, am_amount]: [f32; 3],
-    config: &serde_json::Value,
-    applied: impl Fn(&str) -> bool,
-) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-    let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-    cells.publish(FREQUENCY, RtValue::F32(frequency));
-    cells.publish(FREQUENCY_MOD_DEPTH, RtValue::F32(fm_amount));
-    cells.publish(AMPLITUDE_MOD_DEPTH, RtValue::F32(am_amount));
-    let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-    apply_control_keys(&surface, config, applied)?;
-    let osc = Oscillator::with_cells(sample_rate, cells);
-    Ok(ModuleBuildResult {
-        module: GraphModule::Module(Box::new(osc)),
-        handles: Vec::new(),
-        control_surface: Some(Arc::new(surface)),
-        sink: None,
-    })
+        Ok(ModuleBuildResult::module(osc).with_controls(surface))
+    }
 }
 
 /// A waveform generator that produces audio signals.
