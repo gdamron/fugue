@@ -9,6 +9,7 @@ use crate::dsp::{declick_gain, declick_step, DECLICK_SECONDS};
 use crate::modules::sample_kit::controls::{index_of, KitControl};
 use crate::modules::sample_loading::load_cached_sample;
 use crate::payload::Payload;
+use crate::test_support::signal::largest_step;
 use crate::test_support::wav::{write_level_wav, write_levels_wav};
 
 const RATE: u32 = 44_100;
@@ -114,10 +115,7 @@ fn a_retrigger_inside_the_fade_carries_the_first_fade_on() {
     assert_eq!((allocs, frees), (0, 0));
     // A sine at 220 Hz moves by at most 0.016 a frame; the fades add their
     // slope, up to 0.006 each at the middle of the declick's curve.
-    let jump = frames
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
+    let jump = largest_step(&frames);
     assert!(jump < 0.035, "{jump}");
     let _ = std::fs::remove_file(path);
 }
@@ -258,10 +256,7 @@ fn worst_fade_jump(frames: &[f32], fold: usize, level: f32) -> f32 {
         .enumerate()
         .map(|(at, &v)| if at >= fold { v - level } else { v })
         .collect();
-    fades
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
+    largest_step(&fades)
 }
 
 #[test]

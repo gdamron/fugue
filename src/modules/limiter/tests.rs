@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::signal::largest_step;
 
 const SR: u32 = 48_000;
 
@@ -45,10 +46,7 @@ fn a_lower_ceiling_glides_in_without_clipping_what_is_in_flight() {
     run(&mut limiter, &vec![0.9; 2400]);
     limiter.set_control("ceiling", -12.0).unwrap();
     let out = run(&mut limiter, &vec![0.9; 4800]);
-    let step = out
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
+    let step = largest_step(&out);
     assert!(step < 0.01, "largest step {step}");
     assert!((out[4799] - decibels_to_level(-12.0)).abs() < 1e-4);
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::signal::largest_step;
 use crate::GraphModule;
 
 pub(super) const RATE: u32 = 48_000;
@@ -117,10 +118,7 @@ fn a_time_change_crossfades_without_a_step() {
     let second = run(&mut delay, &tone[24_000..]);
     let joined: Vec<f32> = first.into_iter().chain(second).collect();
     // A 440 Hz sine at 0.5 moves at most about 0.03 a sample.
-    let largest = joined[5_000..]
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max);
+    let largest = largest_step(&joined[5_000..]);
     assert!(largest < 0.06, "step of {largest}");
 }
 

@@ -55,10 +55,7 @@ fn the_gap_hold_leaves_in_the_line_is_heard_without_a_step() {
     delay.set_control("hold", 0.0).unwrap();
     out.extend(run(&mut delay, &tone[50_000..]));
     // A 437 Hz sine at 0.5 moves at most about 0.03 a sample.
-    let largest = out[24_001..]
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max);
+    let largest = largest_step(&out[24_001..]);
     assert!(largest < 0.035, "step of {largest}");
 }
 
