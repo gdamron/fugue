@@ -42,6 +42,7 @@ use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::delay::soft_clip;
 use crate::modules::mixer::gain_ramp_frames;
+use crate::modules::ports::{InputPorts, OutputPorts};
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::{
@@ -65,6 +66,7 @@ const LONGEST_BUFFER: f32 = 60.0;
 const SHORTEST_BUFFER_FRAMES: usize = 64;
 
 const INPUTS: [&str; 4] = ["audio_left", "audio_right", "trigger", "clock"];
+const LEFT_IN: usize = 0;
 const RIGHT_IN: usize = 1;
 const TRIGGER_IN: usize = 2;
 const CLOCK_IN: usize = 3;
@@ -175,9 +177,8 @@ pub struct Granular {
 
     trigger: RisingEdge,
     clock: ClockDivider,
-    inputs: [[f32; MAX_BLOCK]; 4],
-    connected: [bool; 4],
-    out: [[f32; MAX_BLOCK]; 2],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl Granular {
@@ -214,9 +215,8 @@ impl Granular {
             last: (0.0, 0.0),
             trigger: RisingEdge::default(),
             clock: ClockDivider::default(),
-            inputs: [[0.0; MAX_BLOCK]; 4],
-            connected: [false; 4],
-            out: [[0.0; MAX_BLOCK]; 2],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
         apply_held(&mut module, &[]);
         // Built, the processor starts where its controls are.
@@ -268,7 +268,7 @@ impl Granular {
         let overlap = (reach * SILENT_BELOW * 2.12).min(1.0);
         let regular = self.density < 0.5;
         let divisions = divisions(reach);
-        let synced = self.sync && self.connected[CLOCK_IN];
+        let synced = self.sync && self.inputs.connected(CLOCK_IN);
         let recording = !self.freeze;
         if recording && self.was_frozen {
             self.playback.thaw(&self.recording);
@@ -276,12 +276,9 @@ impl Granular {
         self.playback.begin_block();
         self.was_frozen = self.freeze;
         for i in 0..frames {
-            let left = finite_or_zero(self.inputs[0][i]);
-            let right = if self.connected[RIGHT_IN] {
-                finite_or_zero(self.inputs[RIGHT_IN][i])
-            } else {
-                left
-            };
+            let left = finite_or_zero(self.inputs.at(LEFT_IN, i));
+            let right = self.inputs.patched(RIGHT_IN, i);
+            let right = right.map_or(left, finite_or_zero);
             self.frozen += self.frozen_step * (f32::from(u8::from(self.freeze)) - self.frozen);
             let gain = self.feedback.next_value() * (1.0 - self.frozen);
             let fed_left = self.feedback_filters[0].highpass(self.last.0);
@@ -290,8 +287,8 @@ impl Granular {
             let right = right + gain * (soft_limit(gain * 1.4 * fed_right + right) - right);
             self.recording.write(left, right, recording);
 
-            let trigger = self.trigger.rose(self.inputs[TRIGGER_IN][i]);
-            let onset = self.clock.tick(self.inputs[CLOCK_IN][i], divisions);
+            let trigger = self.trigger.rose(self.inputs.at(TRIGGER_IN, i));
+            let onset = self.clock.tick(self.inputs.at(CLOCK_IN, i), divisions);
             let onsets = if synced {
                 Onsets::Clock(onset)
             } else {
@@ -309,8 +306,8 @@ impl Granular {
             });
             let (left, right) = self.diffuser.tick(left, right, self.diffusion.next_value());
             self.last = (left, right);
-            self.out[0][i] = soft_clip(left).clamp(-1.0, 1.0);
-            self.out[1][i] = soft_clip(right).clamp(-1.0, 1.0);
+            let heard = [left, right].map(|x| soft_clip(x).clamp(-1.0, 1.0));
+            self.outputs.set(i, heard);
         }
     }
 }
@@ -334,41 +331,29 @@ impl Module for Granular {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        &mut self.inputs[index.min(INPUTS.len() - 1)]
+        self.inputs.block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        &self.out[index.min(1)]
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = INPUTS
-            .iter()
-            .position(|name| *name == port)
-            .ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.inputs[index].fill(value);
-        self.connected[index] = true;
-        Ok(())
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        let index = OUTPUTS
-            .iter()
-            .position(|name| *name == port)
-            .ok_or_else(|| format!("Unknown output port: {port}"))?;
-        Ok(self.out[index][0])
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
-        if let Some(flag) = self.connected.get_mut(index) {
-            *flag = connected;
-        }
+        self.inputs.set_connected(index, connected);
     }
 
     fn input_fades_in(&self, index: usize) -> bool {
         // Unpatched, the right input plays the left, so a cable patched in
         // steps from that rather than from silence: only the left fades in.
-        index == 0
+        index == LEFT_IN
     }
 
     fn input_rest(&self, index: usize) -> Option<f32> {
