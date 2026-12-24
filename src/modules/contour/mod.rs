@@ -11,14 +11,12 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, choice, local_controls, local_get, local_set, ControlCells, ControlIndex,
-    ControlTable, Refusal, RtValue,
+    apply_held, choice, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
-use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use super::ports::{InputPorts, OutputPorts};
@@ -407,17 +405,5 @@ impl Module for Contour {
             _ => return Err(Refusal::Unsupported),
         }
         Ok(value)
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }

@@ -51,12 +51,10 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
-    ControlTable, Refusal, RtValue,
+    apply_declared, apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::payload::{Payload, Retired, Shared};
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use super::ports::{InputPorts, OutputPorts};
@@ -341,18 +339,6 @@ impl Module for StepSequencer {
         payload: Payload,
     ) -> Result<Retired, (Refusal, Payload)> {
         self.apply_pattern(control, payload)
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

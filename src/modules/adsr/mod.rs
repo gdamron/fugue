@@ -3,13 +3,11 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
-use crate::traits::ControlMeta;
 use crate::Module;
 
 use self::controls::{ATTACK as ATTACK_CONTROL, DECAY as DECAY_CONTROL};
@@ -297,18 +295,6 @@ impl Module for Adsr {
         };
         *field = value.max(0.0);
         Ok(RtValue::F32(*field))
-    }
-
-    fn controls(&self) -> Vec<ControlMeta> {
-        local_controls(self)
-    }
-
-    fn get_control(&self, key: &str) -> Result<f32, String> {
-        local_get(self, key)
-    }
-
-    fn set_control(&mut self, key: &str, value: f32) -> Result<(), String> {
-        local_set(self, key, value)
     }
 }
 

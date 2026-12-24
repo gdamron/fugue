@@ -140,7 +140,7 @@ fn the_controls_are_listed_in_order_and_show_the_pattern() {
     );
     let shown = r#"[{"note":0,"gate_length":0.8},{"note":null}]"#;
     assert_eq!(surface.get_control("pattern").unwrap(), shown.into());
-    let listed = ControlMeta::string("pattern", controls::PATTERN_DESCRIPTION)
+    let listed = crate::ControlMeta::string("pattern", controls::PATTERN_DESCRIPTION)
         .with_default(crate::ControlValue::from(shown));
     assert_eq!(surface.controls()[3], listed);
     let module = built.module.module();
