@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -193,12 +193,7 @@ impl DrumMap {
             reset: [0.0; MAX_BLOCK],
             outputs: [[0.0; MAX_BLOCK]; 4],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = map.cells.load(index) {
-                let _ = apply_declared(&mut map, index, value);
-            }
-        }
+        apply_held(&mut map, &[]);
         map
     }
 

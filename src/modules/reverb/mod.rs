@@ -33,7 +33,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::{Damper, LinearRamp};
@@ -197,11 +197,7 @@ impl Reverb {
             ringing: Ringing::silent(),
             emptied: false,
         };
-        for control in [ROOM_SIZE, DECAY, DAMPING, WET, DRY, WIDTH, FREEZE] {
-            if let Some(value) = reverb.cells.load(control) {
-                let _ = apply_declared(&mut reverb, control, value);
-            }
-        }
+        apply_held(&mut reverb, &[]);
         // Built, the reverb starts where its controls are, not gliding there.
         reverb.retuning = Retuning::settled(reverb.tuning(), sample_rate);
         reverb.listening.settle();

@@ -28,7 +28,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::{DelayLine, LinearRamp};
@@ -291,11 +291,7 @@ impl Delay {
             ringing: Ringing::default(),
             asked: Cell::new(false),
         };
-        for control in [TIME, DIVISION, BPM, FEEDBACK, GLIDE, TIME_MOD_DEPTH, HOLD] {
-            if let Some(value) = delay.cells.load(control) {
-                let _ = apply_declared(&mut delay, control, value);
-            }
-        }
+        apply_held(&mut delay, &[]);
         // Built, the delay starts where its controls are, not gliding there.
         delay.heads.retarget(delay.time_samples());
         delay.heads.settle();

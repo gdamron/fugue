@@ -33,8 +33,8 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{LinearRamp, Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -145,12 +145,7 @@ impl Lfo {
             last_frame: 0,
             outputs: outputs::LfoOutputs::new(),
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = lfo.cells.load(index) {
-                let _ = apply_declared(&mut lfo, index, value);
-            }
-        }
+        apply_held(&mut lfo, &[]);
         // Built, the LFO starts at its offset rather than gliding there.
         lfo.offset.settle();
         lfo

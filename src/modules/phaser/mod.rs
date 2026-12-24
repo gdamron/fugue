@@ -29,7 +29,7 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::dsp::{exp2, sine, tan_quarter_turn, FirstOrderAllpass, LinearRamp, Phase, PhaseStep};
@@ -192,12 +192,7 @@ impl Phaser {
             bpm_connected: false,
             out: [[0.0; MAX_BLOCK]; 2],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = phaser.cells.load(index) {
-                let _ = apply_declared(&mut phaser, index, value);
-            }
-        }
+        apply_held(&mut phaser, &[]);
         phaser.settle();
         phaser
     }

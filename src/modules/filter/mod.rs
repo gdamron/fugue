@@ -45,8 +45,8 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::traits::ControlMeta;
 use crate::Module;
@@ -174,14 +174,10 @@ impl Filter {
             coeff_resonance: -1.0,
             classic: Classic::default(),
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = filter.cells.load(index) {
-                let _ = apply_declared(&mut filter, index, value);
-            }
-        }
+        apply_held(&mut filter, &[]);
         filter
     }
+
     /// Sets the filter type (legacy API).
     pub fn with_filter_type(mut self, filter_type: FilterType) -> Self {
         self.set_filter_type(filter_type);

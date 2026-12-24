@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
+    apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
@@ -154,12 +154,7 @@ impl Adsr {
             last_gate_high: false,
             phase: EnvelopePhase::Idle,
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = adsr.cells.load(index) {
-                let _ = apply_declared(&mut adsr, index, value);
-            }
-        }
+        apply_held(&mut adsr, &[]);
         adsr
     }
 
