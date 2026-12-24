@@ -1,43 +1,46 @@
 //! A local command that ends when fugue does.
 
 use std::io;
+#[cfg(unix)]
+use std::io::Write;
 use std::process::{Child, Command};
 
 use crate::child_process::spawn;
 
-/// A command and, on Unix, a process group of its own that holds every
-/// program it starts.
+/// A command and, on Unix, a process group that holds it and every program it
+/// starts.
 ///
 /// Out of fugue's group it gets no signal from the terminal fugue runs in, so
-/// a watcher in its group kills them all once fugue has ended, however it
-/// ended. Dropping this ends only the watcher.
+/// a watcher that leads its group kills them all once fugue has ended, however
+/// it ended. Dropping this ends only the watcher.
+///
+/// The command does not lead its group, so a script reaches what it started
+/// with `kill 0`, not with `kill -- -$$`.
 pub(super) struct Watched {
     pub(super) child: Child,
-    /// Held to be ended with it.
     #[cfg(unix)]
-    watcher: Option<Watcher>,
+    watcher: Watcher,
 }
 
 impl Watched {
+    /// The watcher is started first and `command` joins its group before it
+    /// runs, so no command that stays in it is ever unwatched. One that moves
+    /// to another group is missed if fugue ends before the watcher has its id.
+    ///
+    /// A `pre_exec` hook would make std start it by `fork`, and the audio
+    /// thread would then fault on each page it writes.
     #[cfg(unix)]
     pub(super) fn start(command: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
 
-        let child = spawn(command.process_group(0))?;
-        let watcher = Watcher::start(child.id());
-        let mut watched = Self {
-            child,
-            watcher: None,
-        };
-        match watcher {
-            Ok(watcher) => watched.watcher = Some(watcher),
-            // Its group is gone: the command has moved to one of its own.
-            Err(err) if err.raw_os_error() == Some(libc::EPERM) => {}
+        let watcher = Watcher::start()
+            .map_err(|err| io::Error::other(format!("cannot start its watcher: {err}")))?;
+        let child = spawn(command.process_group(watcher.0.id() as libc::pid_t))?;
+        let mut watched = Self { child, watcher };
+        if let Err(err) = watched.watcher.follow(watched.child.id()) {
             // Unwatched, it could go on spending tokens after fugue.
-            Err(err) => {
-                watched.kill();
-                return Err(io::Error::other(format!("cannot watch it: {err}")));
-            }
+            watched.kill();
+            return Err(io::Error::other(format!("cannot watch it: {err}")));
         }
         Ok(watched)
     }
@@ -47,32 +50,49 @@ impl Watched {
         spawn(command).map(|child| Self { child })
     }
 
-    /// Kills the command and, on Unix, every program in its group.
+    /// Kills the command and, on Unix, every program in its group. To be
+    /// called before the command is waited for, while its id is still its own.
     pub(super) fn kill(&mut self) {
-        // A group keeps its id while any program is in it, so this reaches
-        // what the command started even once the command has exited.
-        // SAFETY: `killpg` only sends a signal.
-        #[cfg(unix)]
-        unsafe {
-            libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL);
-        }
+        // First, so that it can move to no other group.
         let _ = self.child.kill();
+        // One it may have made since it joined the watcher's.
+        #[cfg(unix)]
+        kill_group(self.child.id());
         let _ = self.child.wait();
+        // Once it is gone: macOS passes over a program whose fork is under way.
+        #[cfg(unix)]
+        kill_group(self.watcher.0.id());
     }
 }
 
-/// A shell that kills its process group once its input closes, which only
-/// fugue holds open.
+#[cfg(unix)]
+fn kill_group(id: u32) {
+    // SAFETY: `killpg` only sends a signal.
+    unsafe { libc::killpg(id as libc::pid_t, libc::SIGKILL) };
+}
+
+/// A shell that leads a process group, and kills it once its input closes,
+/// which only fugue holds open. It kills the command it is told to follow and
+/// that command's group too: some, such as `timeout`, move to one of their own.
+///
+/// It cannot tell whether the id is still the command's. Fugue ends it once
+/// the command has been waited for, so only a fugue that dies between the two,
+/// or whose end of the input another program holds, leaves it with a stale one.
 #[cfg(unix)]
 struct Watcher(Child);
 
 #[cfg(unix)]
 impl Watcher {
     /// Ignores what a terminal can send the group: a command that reads the
-    /// terminal has the whole group stopped.
-    const SCRIPT: &str = "trap '' HUP INT QUIT TERM TSTP TTIN TTOU; read _; kill -9 0";
+    /// terminal has the whole group stopped. The command is killed before the
+    /// groups, so that it cannot move from one to the other between them. The
+    /// pause lets a fork it had under way finish, which macOS passes over.
+    const SCRIPT: &str = "trap '' HUP INT QUIT TERM TSTP TTIN TTOU
+        read command; read _
+        [ \"$command\" ] && kill -9 \"$command\" \"-$command\"
+        sleep 0.1; kill -9 0";
 
-    fn start(group: u32) -> io::Result<Self> {
+    fn start() -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         use std::process::Stdio;
 
@@ -84,8 +104,14 @@ impl Watcher {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(group as i32);
+            .process_group(0);
         spawn(&mut shell).map(Self)
+    }
+
+    fn follow(&mut self, command: u32) -> io::Result<()> {
+        let input = self.0.stdin.as_mut().expect("its input is piped");
+        // In one write, so no id is read cut short.
+        input.write_all(format!("{command}\n").as_bytes())
     }
 }
 
@@ -102,25 +128,32 @@ impl Drop for Watcher {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::mpsc;
     use std::thread;
 
     use super::*;
     use crate::test_support::program::{Program, START_SLEEP};
-    use crate::test_support::wait_until;
+    use crate::test_support::{wait_until, WAIT_TIMEOUT};
 
-    /// A command killed when this is dropped, as a failing test drops it.
+    /// A command killed when this is dropped, as a failing test drops it, unless
+    /// it has ended: its id may then be another program's.
     struct Killed(Watched);
 
     impl Killed {
         /// Closes the watcher's input, as fugue's end does.
         fn close_input(&mut self) {
-            drop(self.0.watcher.as_mut().unwrap().0.stdin.take());
+            drop(self.0.watcher.0.stdin.take());
         }
     }
 
     impl Drop for Killed {
         fn drop(&mut self) {
-            self.0.kill();
+            if let Ok(None) = self.0.child.try_wait() {
+                self.0.kill();
+            }
         }
     }
 
@@ -141,6 +174,71 @@ mod tests {
         command.close_input();
         assert!(wait_until(|| command.0.child.try_wait().unwrap().is_some()));
         assert!(program.ends());
+    }
+
+    #[test]
+    fn a_command_that_moves_to_a_group_of_its_own_is_killed_with_what_it_started() {
+        let kills: [fn(&mut Killed); 2] = [Killed::close_input, |command| command.0.kill()];
+        for kill in kills {
+            let files = tempfile::tempdir().unwrap();
+            let ready = files.path().join("ready");
+            let moved = "setpgrp(0, 0); exec @ARGV";
+            let command = &mut Command::new("perl");
+            command.args(["-e", moved, "sh", "-c", &format!("{START_SLEEP} wait")]);
+            let mut command = Killed(Watched::start(command.arg(&ready)).unwrap());
+            let program = Program::written_to(&ready);
+            kill(&mut command);
+            assert!(program.ends());
+        }
+    }
+
+    /// Set for a host that the test below runs.
+    const HOST: &str = "FUGUE_HOST_KILLED_AS_IT_STARTS_A_COMMAND";
+
+    #[test]
+    fn a_command_whose_host_is_killed_as_it_starts_dies_too() {
+        let mut host = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "agents::native::backends::watched::tests::host"])
+            .arg("--ignored")
+            .env(HOST, "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The command holds the host's output open for as long as it runs, and
+        // runs until the host's input, held here, closes.
+        let mut output = host.stdout.take().unwrap();
+        let (ending, ended) = mpsc::channel();
+        thread::spawn(move || ending.send(output.read_to_end(&mut Vec::new()).is_ok()));
+        let ended = ended.recv_timeout(WAIT_TIMEOUT);
+        drop(host.stdin.take());
+        assert!(!host.wait().unwrap().success(), "the host was not killed");
+        assert_eq!(ended, Ok(true), "the command outlived its host");
+    }
+
+    /// A host killed once its command has joined the watcher's group and is
+    /// about to run, before the watcher can be told its id. The hook that does
+    /// it makes this command start by `fork`, unlike those of an agent.
+    #[test]
+    #[ignore = "run by the test above, which it is killed for"]
+    fn host() {
+        if std::env::var_os(HOST).is_none() {
+            return;
+        }
+        let host = std::process::id() as libc::pid_t;
+        let mut command = Command::new("cat");
+        // SAFETY: `kill` may be called between a fork and an exec.
+        unsafe {
+            command.pre_exec(move || {
+                libc::kill(host, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        // Kept: dropping it would end the watcher.
+        let _watched = Watched::start(&mut command);
+        loop {
+            thread::park();
+        }
     }
 
     #[test]
