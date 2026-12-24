@@ -5,11 +5,16 @@
 //! cycles fall back to sample-by-sample so a back-edge always observes a true
 //! one-sample delay regardless of where block boundaries land.
 
+#[path = "support/document.rs"]
+mod document;
 #[path = "support/offline.rs"]
 mod offline;
 #[path = "support/signal.rs"]
 mod signal;
 
+use document::conn;
+use fugue::MAX_BLOCK;
+use serde_json::{json, Value};
 use signal::assert_identical;
 
 /// Renders `frames` stereo frames of `json` at the given `block_size`.
@@ -128,5 +133,84 @@ fn multiple_sources_into_one_port_sum() {
             combined[i],
             expected
         );
+    }
+}
+
+/// A noise and an oscillator through a development holding a loop, into two
+/// vcas that feed each other, with sources waiting to be patched.
+fn piece_to_edit() -> Value {
+    let vca =
+        |id: &str, level: f32| json!({ "id": id, "type": "vca", "config": { "level": level } });
+    let osc = |id: &str, frequency: f32| {
+        json!({ "id": id, "type": "oscillator",
+                "config": { "waveform": "sine", "frequency": frequency } })
+    };
+    let audio = |from: &str, to: &str| conn(from, "audio", to, "audio");
+    json!({
+        "version": "1.0.0",
+        "developments": [{
+            "name": "ring",
+            "definition": {
+                "version": "1.0.0",
+                "inputs": [{ "name": "in", "to": "sum", "to_port": "audio" }],
+                "outputs": [{ "name": "out", "from": "sum", "from_port": "audio" }],
+                "modules": [vca("sum", 1.0), vca("again", 0.4)],
+                "connections": [audio("sum", "again"), audio("again", "sum")]
+            }
+        }],
+        "modules": [
+            { "id": "noise", "type": "noise", "config": { "seed": 3, "level": 0.1 } },
+            osc("low", 110.0), osc("high", 990.0),
+            vca("quiet", 0.2), vca("quieter", 0.1),
+            { "id": "ring", "type": "ring" },
+            vca("a", 0.6), vca("b", 0.6),
+            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+        ],
+        "connections": [
+            conn("noise", "white", "ring", "in"),
+            audio("low", "quiet"), audio("high", "quieter"),
+            conn("ring", "out", "a", "audio"), audio("quiet", "a"),
+            audio("a", "b"), audio("b", "a"),
+            audio("a", "dac"), audio("b", "dac")
+        ]
+    })
+}
+
+/// Cables patched in and out as it plays ramp and glide the same whatever
+/// the block size, into a module run a block at a time (the dac), into one
+/// of a loop run a frame at a time (`a`) and into a development.
+#[test]
+fn a_piece_edited_as_it_plays_is_block_size_invariant() {
+    // Shorter than the ten milliseconds an edit takes, so edits overlap.
+    const BETWEEN: usize = 448;
+    let play = |block: usize| {
+        let mut engine = offline::engine(&piece_to_edit());
+        engine.set_block_size(block);
+        let mut out = offline::interleaved(&mut engine, BETWEEN);
+        for (patch, from, to, port) in [
+            (true, "quieter", "dac", "audio"),
+            (true, "quieter", "a", "audio"),
+            (true, "quieter", "ring", "in"),
+            (false, "quiet", "a", "audio"),
+            (false, "quieter", "dac", "audio"),
+            (false, "a", "dac", "audio"),
+            (false, "b", "dac", "audio"),
+            (true, "a", "dac", "audio"),
+        ] {
+            let edited = if patch {
+                engine.connect(from, "audio", to, port)
+            } else {
+                engine.disconnect(from, "audio", to, port)
+            };
+            edited.unwrap_or_else(|e| panic!("{from} to {to}, patched {patch}: {e}"));
+            out.extend(offline::interleaved(&mut engine, BETWEEN));
+        }
+        out.extend(offline::interleaved(&mut engine, 2 * MAX_BLOCK));
+        out
+    };
+    let baseline = play(1);
+    assert!(baseline.iter().any(|s| s.abs() > 0.05));
+    for block in [7, 64, MAX_BLOCK] {
+        assert_identical(&baseline, &play(block), &format!("edited block={block}"));
     }
 }

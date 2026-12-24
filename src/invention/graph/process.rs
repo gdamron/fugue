@@ -454,3 +454,6 @@ enum Step {
     Emit(bool),
     Absorb,
 }
+
+#[cfg(test)]
+mod tests;
