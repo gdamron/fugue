@@ -16,8 +16,7 @@ use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LookaheadLimiter;
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::{Module, MAX_BLOCK};
 
@@ -62,17 +61,8 @@ impl ModuleFactory for LimiterFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let lookahead = reader.float(&LOOKAHEAD_KEY)?.unwrap_or(DEFAULT_LOOKAHEAD);
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Keys that are no control are left to the registry, which refuses
-        // them by name.
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let limiter = Limiter::with_cells(sample_rate, lookahead, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(limiter)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            Limiter::with_cells(sample_rate, lookahead, cells)
         })
     }
 }

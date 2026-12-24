@@ -16,9 +16,7 @@ use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{decibels_to_level, finite_or_zero, LinearRamp, FLOOR_DECIBELS};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
-use crate::module_config::ConfigKey;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
@@ -56,27 +54,12 @@ impl ModuleFactory for GainFactory {
         TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [ConfigKey] {
-        &[]
-    }
-
     fn build(
         &self,
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Keys that are no control are left to the registry, which refuses
-        // them by name.
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let gain = Gain::with_cells(sample_rate, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(gain)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        build_declared(&TABLE, config, |cells| Gain::with_cells(sample_rate, cells))
     }
 }
 

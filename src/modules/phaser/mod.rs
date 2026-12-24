@@ -32,9 +32,7 @@ use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{exp2, sine, tan_quarter_turn, FirstOrderAllpass, LinearRamp, Phase, PhaseStep};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
-use crate::module_config::ConfigKey;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::modules::delay::soft_clip;
 use crate::modules::note_division;
 use crate::Module;
@@ -73,24 +71,13 @@ impl ModuleFactory for PhaserFactory {
         TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [ConfigKey] {
-        &[]
-    }
-
     fn build(
         &self,
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let phaser = Phaser::with_cells(sample_rate, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(phaser)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            Phaser::with_cells(sample_rate, cells)
         })
     }
 }

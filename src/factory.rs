@@ -1,5 +1,7 @@
 //! How a module type is built from its config.
 
+use crate::control_request::{ControlCells, ControlTable};
+use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
 use crate::{ControlSurface, Module, SinkModule};
 use std::any::Any;
@@ -242,6 +244,21 @@ pub(crate) fn apply_control_keys(
             .map_err(|error| format!("config '{key}': {error}"))?;
     }
     Ok(())
+}
+
+/// Builds a module whose controls `table` declares, each starting at the
+/// value `config` holds under its key, or at its default. `make` is given the
+/// cells that hold them. A key that is no control is left to the registry,
+/// which refuses it by name unless the factory declares it.
+pub(crate) fn build_declared<M: Module + 'static>(
+    table: &ControlTable,
+    config: &serde_json::Value,
+    make: impl FnOnce(Arc<ControlCells>) -> M,
+) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+    let cells = Arc::new(ControlCells::new(table.defaults()));
+    let surface = DeclaredSurface::new(table.clone(), cells.clone());
+    apply_control_keys(&surface, config, |key| table.resolve(key).is_some())?;
+    Ok(ModuleBuildResult::module(make(cells)).with_controls(surface))
 }
 
 /// Owned module storage used by the signal graph.
