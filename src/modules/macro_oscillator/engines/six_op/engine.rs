@@ -5,11 +5,11 @@
 //! Gillet): `harmonics` picks the patch, each trigger moves to the other
 //! voice so the last note rings on, and with nothing patched to `trigger`
 //! the engine drones with `morph` scrubbing through the envelopes. Fugue
-//! adds the crossfades between patches and modes, and the soft clip is a
-//! generic rational one. See THIRD_PARTY_NOTICES.md.
+//! adds the crossfades between patches and modes. See THIRD_PARTY_NOTICES.md.
 
 use super::patches::{PATCHES, PATCH_COUNT};
 use super::voice::{scrub_length, FmVoice, Play};
+use crate::dsp::soft_clip;
 use crate::modules::macro_oscillator::engine::EngineParameters;
 
 /// How far past a patch's band `harmonics` must move before the next patch
@@ -134,12 +134,4 @@ impl SixOpEngine {
             self.voices[self.active].note_off();
         }
     }
-}
-
-/// A smooth limit at ±1: close to the input below about 0.5, and never
-/// past ±1.
-#[inline]
-fn soft_clip(x: f32) -> f32 {
-    let x = x.clamp(-3.0, 3.0);
-    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
 }
