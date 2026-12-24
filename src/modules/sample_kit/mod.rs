@@ -29,7 +29,7 @@ use crate::control_request::{
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{finite_f32, whole_number, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
-use crate::modules::sample_loading::{check_entry_fields, SampleData};
+use crate::modules::sample_loading::{asset_source, check_entry_fields, SampleData};
 use crate::payload::{Payload, Retired, Shared};
 use crate::{ControlMeta, Module};
 
@@ -125,12 +125,8 @@ fn parse_config(config: &serde_json::Value) -> Result<Vec<SlotSpec>, String> {
         let asset = slot
             .get("asset")
             .ok_or_else(|| format!("samples[{}] is missing 'asset'", index))?;
-        let asset: crate::pkg::AudioAssetRef = serde_json::from_value(asset.clone())
+        let asset = asset_source(asset)
             .map_err(|err| format!("samples[{}]: invalid asset reference: {}", index, err))?;
-        let asset = match asset {
-            crate::pkg::AudioAssetRef::Text(text) => text,
-            crate::pkg::AudioAssetRef::Local { path } => path,
-        };
 
         let level = match slot.get("level") {
             Some(value) => finite_f32(value).map_err(|r| {

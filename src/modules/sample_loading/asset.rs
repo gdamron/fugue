@@ -15,10 +15,6 @@
 //!
 //! [`DeclaredSurface::with_context`]: crate::invention::declared::DeclaredSurface::with_context
 
-// Shared by the sample modules as they move onto declared controls; until
-// then only the test sampler loads through it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::sync::Arc;
 
 use super::{load_cached_sample, resolve_source, SampleData};

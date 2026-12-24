@@ -2,7 +2,7 @@
 //! `zones` list (see the module docs for the fields).
 
 use crate::module_config::{finite_f32, whole_number, whole_number_in, ConfigReader};
-use crate::modules::sample_loading::check_entry_fields;
+use crate::modules::sample_loading::{asset_source, check_entry_fields};
 
 use super::controls::{held_release, LoopSpec, ZoneSpec};
 use super::velocity::{parse_velocity_range, VelocityRange};
@@ -165,12 +165,8 @@ fn parse_zone(
     let asset = zone
         .get("asset")
         .ok_or_else(|| format!("zones[{}] is missing 'asset'", index))?;
-    let asset: crate::pkg::AudioAssetRef = serde_json::from_value(asset.clone())
+    let asset = asset_source(asset)
         .map_err(|err| format!("zones[{}]: invalid asset reference: {}", index, err))?;
-    let asset = match asset {
-        crate::pkg::AudioAssetRef::Text(text) => text,
-        crate::pkg::AudioAssetRef::Local { path } => path,
-    };
 
     let level = match zone.get("level") {
         Some(value) => finite_f32(value).map_err(|r| {

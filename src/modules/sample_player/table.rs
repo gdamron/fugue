@@ -8,6 +8,7 @@ use crate::control_request::{
     ControlContext, ControlDecl, ControlIndex, ControlTable, DeclKind, PayloadCodec, Prepared,
     RtValue,
 };
+use crate::modules::sample_loading::elastic::MIN_RATIO;
 use crate::modules::sample_loading::AssetLoader;
 use crate::payload::Payload;
 use crate::ControlValue;
@@ -18,9 +19,6 @@ pub(super) const PLAYING: ControlIndex = ControlIndex(2);
 pub(super) const LOOP: ControlIndex = ControlIndex(3);
 pub(super) const PITCH_RATIO: ControlIndex = ControlIndex(4);
 pub(super) const TIME_RATIO: ControlIndex = ControlIndex(5);
-
-/// The smallest ratio held: the read head always moves forward.
-pub(super) const MIN_RATIO: f32 = 1e-4;
 
 const ASSET_DESCRIPTION: &str = "Audio sample path, https URL, or package ref like \
      'fugue.drums.808@1.2.0:kick/long.wav' (WAV or FLAC)";

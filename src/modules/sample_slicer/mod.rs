@@ -51,11 +51,11 @@ use crate::pkg::SampleSlice;
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use super::sample_loading::elastic::ElasticReader;
+use super::sample_loading::asset_from_config;
+use super::sample_loading::elastic::{ElasticReader, MIN_RATIO};
 use super::sample_loading::{elastic_mode_from_config, load_sample_source, SampleData};
-use super::sample_player::asset_from_config;
 
-use self::controls::{MIN_RATIO, PITCH_RATIO, TABLE, TIME_RATIO};
+use self::controls::{PITCH_RATIO, TABLE, TIME_RATIO};
 use super::ports::{rises, InputPorts, OutputPorts};
 
 mod controls;
