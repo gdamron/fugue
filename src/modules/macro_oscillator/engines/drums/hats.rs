@@ -25,7 +25,7 @@ pub(super) struct HiHatSettings {
     pub noisiness: f32,
 }
 
-/// The metallic source under a [`HiHat`].
+/// The metallic source under a [`HiHat`], one for each [`HiHatKind`].
 enum Metal {
     Squares(SquareNoise),
     Rings(RingModNoise),
@@ -46,10 +46,6 @@ pub(super) struct HiHat {
     sample_rate: f32,
     rng: Rng,
     metal: Metal,
-    swing: bool,
-    resonance: bool,
-    two_stage: bool,
-
     envelope: f32,
     noise_clock: f32,
     noise_sample: f32,
@@ -62,19 +58,15 @@ pub(super) struct HiHat {
 
 impl HiHat {
     pub fn new(sample_rate: u32, kind: HiHatKind) -> Self {
-        let analog = matches!(kind, HiHatKind::Analog);
+        let (seed, metal) = match kind {
+            HiHatKind::Analog => (0x4848, Metal::Squares(SquareNoise::default())),
+            HiHatKind::Ringing => (0x5252, Metal::Rings(RingModNoise::new(sample_rate))),
+        };
         Self {
             rate: Rate::new(sample_rate),
             sample_rate: sample_rate.max(1) as f32,
-            rng: Rng::new(if analog { 0x4848 } else { 0x5252 }),
-            metal: if analog {
-                Metal::Squares(SquareNoise::default())
-            } else {
-                Metal::Rings(RingModNoise::new(sample_rate))
-            },
-            swing: analog,
-            resonance: analog,
-            two_stage: !analog,
+            rng: Rng::new(seed),
+            metal,
             envelope: 0.0,
             noise_clock: 0.0,
             noise_sample: 0.0,
@@ -101,6 +93,7 @@ impl HiHat {
             self.envelope = (1.5 + 0.5 * (1.0 - decay)) * (0.3 + 0.7 * s.accent);
         }
 
+        let analog = matches!(self.metal, Metal::Squares(_));
         match &mut self.metal {
             Metal::Squares(noise) => noise.render(2.0 * s.cycles, out),
             Metal::Rings(noise) => {
@@ -117,11 +110,7 @@ impl HiHat {
         let cutoff = (150.0 / self.sample_rate * semitones_to_ratio(s.tone * 72.0))
             .clamp(0.0, 16_000.0 / self.sample_rate);
         let g = tan_accurate(cutoff);
-        let q = if self.resonance {
-            3.0 + 3.0 * s.tone
-        } else {
-            1.0
-        };
+        let q = if analog { 3.0 + 3.0 * s.tone } else { 1.0 };
         self.coloration.set_g_q(g, q);
         self.high_pass.set_g_q(g, 0.5);
 
@@ -141,7 +130,7 @@ impl HiHat {
 
             self.envelope = flush(
                 self.envelope
-                    * if self.envelope > 0.5 || !self.two_stage {
+                    * if self.envelope > 0.5 || analog {
                         envelope_decay
                     } else {
                         cut_decay
@@ -153,7 +142,7 @@ impl HiHat {
             } else {
                 self.envelope
             };
-            let x = if self.swing {
+            let x = if analog {
                 let x = x * if x > 0.0 { 4.0 } else { 0.1 };
                 (x / (1.0 + x.abs()) + 0.1) * gain
             } else {
