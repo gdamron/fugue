@@ -10,9 +10,10 @@
 //!    [`Skip::Still`], [`Skip::Exact`] or [`Skip::Settles`].
 //!
 //! A module that rings down (a resonator's body, a delay's repeats or a
-//! reverb's tail, never quite silent by themselves) also says so ([`Module::rings_down`](crate::Module::rings_down))
-//! and describes the tail it holds ([`Tail`]), so that its holder can
-//! retire a tail nobody can hear: clear it, and then rest by the rule.
+//! reverb's tail, never quite silent by themselves) also says so
+//! ([`Module::rings_down`](crate::Module::rings_down)) and describes the
+//! tail it holds ([`Tail`]), so that its holder can retire a tail nobody can
+//! hear: clear it, and then rest by the rule.
 //!
 //! A module that declares nothing keeps its holder awake, so a type is safe
 //! until it declares. Both answers are asked on the audio thread after a

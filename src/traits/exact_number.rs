@@ -86,7 +86,8 @@ impl ControlValue {
     ///
     /// let exact = |value| ControlValue::from_json(&value).unwrap();
     /// assert_eq!(exact(json!(16_777_217)), ControlValue::String("16777217".into()));
-    /// assert_eq!(exact(json!(9_007_199_254_740_991_i64)), ControlValue::String("9007199254740991".into()));
+    /// let largest = 9_007_199_254_740_991_i64;
+    /// assert_eq!(exact(json!(largest)), ControlValue::String(largest.to_string()));
     /// assert_eq!(exact(json!(i64::MAX)), ControlValue::String(i64::MAX.to_string()));
     /// assert_eq!(exact(json!(-i64::MAX)), ControlValue::String((-i64::MAX).to_string()));
     /// assert_eq!(exact(json!(60)), ControlValue::Number(60.0));

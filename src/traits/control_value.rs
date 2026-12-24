@@ -4,17 +4,21 @@ use serde::{Deserialize, Serialize};
 
 use super::ControlKind;
 
-/// Runtime value for a module control.
+/// A control's value: what a client writes to it and reads back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ControlValue {
+    /// A number, whole ones included.
     Number(f32),
+    /// A switch.
     Bool(bool),
+    /// Text, a choice's option, or a larger value as JSON text.
     String(String),
 }
 
 impl ControlValue {
+    /// The number, or an error for another kind.
     pub fn as_number(&self) -> Result<f32, String> {
         match self {
             Self::Number(value) => Ok(*value),
@@ -22,6 +26,7 @@ impl ControlValue {
         }
     }
 
+    /// The switch, or an error for another kind.
     pub fn as_bool(&self) -> Result<bool, String> {
         match self {
             Self::Bool(value) => Ok(*value),
@@ -29,6 +34,7 @@ impl ControlValue {
         }
     }
 
+    /// The text, or an error for another kind.
     pub fn as_string(&self) -> Result<&str, String> {
         match self {
             Self::String(value) => Ok(value),
@@ -36,16 +42,10 @@ impl ControlValue {
         }
     }
 
-    /// Best-effort coercion of this value to the shape declared by `kind`.
-    ///
-    /// MCP clients (and other JSON front-ends) sometimes deliver every control
-    /// value as a string — a numeric control receives `"0.74"` rather than
-    /// `0.74` — or hand a bare number to a string control. Coercing against the
-    /// control's own declared kind lets those writes land without guessing:
-    /// the kind states exactly what the control expects. Values that already
-    /// match the kind, or that cannot represent it (e.g. a non-numeric string
-    /// for a number control), pass through unchanged so the module setter stays
-    /// the single source of validation errors.
+    /// This value as `kind` takes it: some JSON clients send every value as
+    /// text (`"0.74"`), or a bare number to a text control. A value `kind`
+    /// cannot read passes through unchanged, for the control's setter to
+    /// refuse.
     pub fn coerced_to(self, kind: &ControlKind) -> ControlValue {
         match kind {
             ControlKind::Number { .. } => match self {
