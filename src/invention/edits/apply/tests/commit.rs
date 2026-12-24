@@ -35,17 +35,17 @@ fn moving_batch() -> Vec<StructuralEdit> {
 fn a_batch_the_graph_moves_under_is_planned_again_and_commits() {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), BASE);
-    // Checked, validated, then the first attempt's build lets another edit
-    // publish; the second attempt's build passes.
+    // The first attempt's build lets another edit publish; the second's
+    // passes.
     let hook = replace_spare(&running);
-    scripted.then(None).then(None).then(Some(hook));
+    scripted.when_built(hook);
     let events = Events::listen(&running);
     let generation = running.live.generation();
 
     let report = running
         .apply_edits(&moving_batch())
         .expect("the batch commits");
-    assert_eq!(scripted.builds(), 4);
+    assert_eq!(scripted.builds(), 2);
     assert_eq!(report.added, ["t"]);
     assert_eq!(report.removed, ["spare"]);
     // The other edit's publication, then the batch's.
@@ -60,9 +60,8 @@ fn a_batch_the_graph_moves_under_is_planned_again_and_commits() {
 fn a_batch_the_graph_keeps_moving_under_is_refused_after_three_attempts() {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), BASE);
-    scripted.then(None).then(None);
     for _ in 0..3 {
-        scripted.then(Some(replace_spare(&running)));
+        scripted.when_built(replace_spare(&running));
     }
     let events = Events::listen(&running);
 
@@ -71,7 +70,7 @@ fn a_batch_the_graph_keeps_moving_under_is_refused_after_three_attempts() {
         .expect_err("the batch is refused");
     assert_eq!(error.code, RpcErrorCode::Internal);
     assert!(error.edit.is_none());
-    assert_eq!(scripted.builds(), 5);
+    assert_eq!(scripted.builds(), 3);
 
     // Only the other edits landed.
     let state = running.state.lock().unwrap();
@@ -97,7 +96,7 @@ fn a_write_that_fails_when_made_is_reported_and_the_batch_still_commits() {
     // The running module refuses writes its authored config would take, so
     // the batch passes its checks and the write fails only when made.
     let scripted = Scripted::default();
-    scripted.then(Some(Step::Refuse(long.clone())));
+    scripted.when_built(Step::Refuse(long.clone()));
     let (mut running, pump) = start_with(scripted.registry(), &base_with(flaky));
     let events = Events::listen(&running);
 

@@ -442,24 +442,21 @@ fn an_added_module_is_built_for_real_once_and_written_through_its_setter() {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), BASE);
 
-    // Checked by `describe` and by the validation build, both thrown away,
-    // then built once for real by the commit.
     running
         .apply_edits(&[add("a", SCRIPTED, json!({ "level": 0.1 }))])
         .expect("the batch commits");
-    assert_eq!(scripted.builds(), 3);
+    assert_eq!(scripted.builds(), 1);
     assert!(scripted.writes().is_empty());
 
-    // One check, a validation build of both modules, and the commit's
-    // build. The write goes through the module's setter, as it would for a
-    // module whose control key is not its config key.
+    // The write goes through the module's setter, as it would for a module
+    // whose control key is not its config key.
     running
         .apply_edits(&[
             add("b", SCRIPTED, json!({ "level": 0.1 })),
             set("b", "level", number(0.5)),
         ])
         .expect("the batch commits");
-    assert_eq!(scripted.builds(), 7);
+    assert_eq!(scripted.builds(), 2);
     assert_eq!(running.get_control("b", "level").unwrap(), number(0.5));
     // Once on the described instance the batch is checked against, once on
     // the instance built for real.

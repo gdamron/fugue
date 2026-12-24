@@ -119,9 +119,9 @@ fn a_wire_made_while_a_swap_drops_another_from_the_same_module_is_not_undone() {
     let (mut running, pump) = start_with(scripted.registry(), SWEPT);
     let live = running.live.clone();
     // Another edit lands as the batch is validated.
-    scripted.then(None).then(Some(Step::Run(Box::new(move || {
+    scripted.when_checked(Step::Run(Box::new(move || {
         live.connect(edge("lfo", "bipolar", "fx", "audio")).unwrap();
-    }))));
+    })));
 
     let error = running
         .apply_edits(&[add("t", SCRIPTED, json!({})), swap("fx", "vca", json!({}))])
