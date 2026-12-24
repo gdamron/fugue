@@ -157,6 +157,8 @@ pub struct Clock {
     sample_rate: u32,
     /// Applied on the thread running the clock, as `gate_length` is.
     bpm: f32,
+    /// The samples a beat lasts at `bpm`, worked out as it changes.
+    samples_per_beat: f64,
     gate_length: f32,
     cells: Arc<ControlCells>,
     sample_count: u64,
@@ -184,6 +186,11 @@ pub struct Clock {
     instance: u64,
 }
 
+/// How many samples a beat lasts at `bpm`.
+fn samples_per_beat(sample_rate: u32, bpm: f32) -> f64 {
+    f64::from(sample_rate) * 60.0 / f64::from(bpm)
+}
+
 /// The next clock's `instance`: never reused.
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
@@ -199,6 +206,7 @@ impl Clock {
         let mut clock = Self {
             sample_rate,
             bpm: 120.0,
+            samples_per_beat: samples_per_beat(sample_rate, 120.0),
             gate_length: 0.25,
             cells: Arc::new(ControlCells::new(TABLE.defaults())),
             sample_count: 0,
@@ -229,7 +237,7 @@ impl Clock {
 
     /// The number of samples per beat at the current tempo.
     pub fn samples_per_beat(&self) -> f64 {
-        (self.sample_rate as f64 * 60.0) / self.bpm()
+        self.samples_per_beat
     }
 
     fn update_signal(&mut self) {
@@ -336,6 +344,7 @@ impl Module for Clock {
                     self.tempo_changes = self.tempo_changes.wrapping_add(1);
                 }
                 self.bpm = bpm;
+                self.samples_per_beat = samples_per_beat(self.sample_rate, bpm);
             }
             (GATE_LENGTH, RtValue::F32(length)) => self.gate_length = length.clamp(0.0, 1.0),
             (BEATS_PER_BAR, RtValue::I32(beats)) => {

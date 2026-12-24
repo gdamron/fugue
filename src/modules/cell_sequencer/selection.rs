@@ -35,7 +35,9 @@ impl CellSequencer {
     }
 
     /// Selects `cell` of the bank: plays it from the next clock edge, or once
-    /// the cycle ends.
+    /// the cycle ends. Kept out of line: it is rare, and its three copies in
+    /// the per-sample path would slow every sample.
+    #[inline(never)]
     pub(super) fn request_cell(&mut self, i: usize, cell: usize) {
         if self.bank.is_empty() {
             self.current_step = 0;

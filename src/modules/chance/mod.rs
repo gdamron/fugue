@@ -254,7 +254,6 @@ impl Module for Chance {
                 self.advance(step);
             }
 
-            let glide = melody::glide(self.shape.steps, self.clock.step_length());
             let mut gates = [false; 3];
             for (index, gate) in self.gates.iter_mut().enumerate() {
                 let (high, rose) = gate.tick(clock_high);
@@ -262,6 +261,7 @@ impl Module for Chance {
                 let channel = &mut self.channels[index];
                 if let Some(value) = channel.pending.filter(|_| rose) {
                     channel.pending = None;
+                    let glide = melody::glide(self.shape.steps, self.clock.step_length());
                     channel.take(&self.shape, value, glide);
                 }
                 channel.tick();
