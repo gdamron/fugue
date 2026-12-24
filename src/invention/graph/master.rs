@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::modules::dac::device_sample;
+use crate::sync;
 
 #[cfg(test)]
 mod level_tests;
@@ -17,16 +18,6 @@ mod loom_tests;
 
 pub use levels::MasterLevels;
 use levels::{BlockLevels, LevelMeter};
-
-/// The atomics, lock and yield the level meter is built on. The loom models
-/// compile the same source file against loom's versions instead.
-mod sync {
-    pub(super) use std::sync::atomic::{AtomicU64, Ordering};
-    pub(super) use std::sync::Mutex;
-    pub(super) use std::thread::yield_now;
-
-    pub(super) use crate::audio_thread::debug_assert_control_thread;
-}
 
 /// Everything that watches the master output, shared between the audio-thread
 /// graph and the runtime handle that samplers read through. Clones share state.

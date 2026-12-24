@@ -1,8 +1,7 @@
 //! Exhaustive interleaving models of the level meter's slot handoff.
 //!
 //! `levels.rs` is compiled a second time here against loom's atomics,
-//! mutex and yield (the `sync` module below replaces the master module's
-//! `std` one), so the models check the code that ships. Each explores the
+//! mutex and yield (`crate::sync::modeled`, in place of `crate::sync`), so the models check the code that ships. Each explores the
 //! interleavings and weak-memory outcomes loom models between an audio
 //! thread folding blocks and a sampler draining windows, and asserts what
 //! the handoff promises: every block lands in exactly one window, whole,
@@ -15,54 +14,7 @@
 // it defines is exercised here.
 #![allow(clippy::duplicate_mod, dead_code)]
 
-mod sync {
-    pub(super) use loom::sync::atomic::Ordering;
-    pub(super) use loom::sync::Mutex;
-    pub(super) use loom::thread::yield_now;
-
-    /// The audio-thread scope is not modeled.
-    pub(super) fn debug_assert_control_thread(_what: &str) {}
-
-    /// loom's `AtomicU64`, with every access also made a `Relaxed` RMW of a
-    /// shadow atomic. loom remembers only the last access to an atomic, so
-    /// when one thread loads a slot field and another then loads and stores
-    /// it, the schedule where the store precedes the first load is never
-    /// explored; the shadow makes any two accesses dependent, so loom
-    /// explores both orders. `Relaxed` RMWs create no happens-before edge,
-    /// so this adds schedules without hiding a stale read. (The request
-    /// queue's loom models use the same shim, for the same reason.)
-    #[derive(Default)]
-    pub(super) struct AtomicU64 {
-        value: loom::sync::atomic::AtomicU64,
-        shadow: loom::sync::atomic::AtomicU64,
-    }
-
-    impl AtomicU64 {
-        fn conflict(&self) {
-            self.shadow.fetch_add(1, Ordering::Relaxed);
-        }
-
-        pub(super) fn load(&self, order: Ordering) -> u64 {
-            self.conflict();
-            self.value.load(order)
-        }
-
-        pub(super) fn store(&self, value: u64, order: Ordering) {
-            self.conflict();
-            self.value.store(value, order);
-        }
-
-        pub(super) fn fetch_add(&self, value: u64, order: Ordering) -> u64 {
-            self.conflict();
-            self.value.fetch_add(value, order)
-        }
-
-        pub(super) fn fetch_xor(&self, value: u64, order: Ordering) -> u64 {
-            self.conflict();
-            self.value.fetch_xor(value, order)
-        }
-    }
-}
+use crate::sync::modeled as sync;
 
 #[path = "levels.rs"]
 mod levels;
