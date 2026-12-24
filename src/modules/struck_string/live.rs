@@ -29,10 +29,7 @@ impl StruckString {
     /// Moves the live settings one tick on and, when any moved or the
     /// strings changed, works their losses out again.
     pub(super) fn refresh(&mut self) {
-        let gliding = self.decay.is_gliding()
-            || self.brightness.is_gliding()
-            || self.mute.is_gliding()
-            || self.release.is_gliding();
+        let gliding = self.losses_gliding();
         let decay = self.decay.next_value();
         let brightness = self.brightness.next_value();
         let mute = self.mute.next_value();
@@ -68,12 +65,17 @@ impl StruckString {
         1.0 - self.damper * (1.0 - self.damped)
     }
 
-    /// Whether a live setting or the damper is still moving.
-    pub(super) fn live_moving(&self) -> bool {
+    /// Whether a setting the strings' losses follow is still gliding.
+    fn losses_gliding(&self) -> bool {
         self.decay.is_gliding()
             || self.brightness.is_gliding()
             || self.mute.is_gliding()
             || self.release.is_gliding()
+    }
+
+    /// Whether a live setting or the damper is still moving.
+    pub(super) fn live_moving(&self) -> bool {
+        self.losses_gliding()
             || self.level.is_gliding()
             || self.stale
             || self.damper != if self.gate_high { 0.0 } else { 1.0 }

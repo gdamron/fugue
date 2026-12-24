@@ -31,16 +31,25 @@ impl Resonator {
         let held_audio = self.inputs[AUDIO_IN][self.last_frame];
         !self.rising
             && held_audio == 0.0
-            && !self.level.is_gliding()
-            && !self.structure.is_gliding()
-            && !self.brightness.is_gliding()
-            && !self.damping.is_gliding()
-            && !self.position.is_gliding()
+            && !self.is_gliding()
             && self.ready_odd.iter().all(|&x| x == 0.0)
             && self.ready_even.iter().all(|&x| x == 0.0)
             && gathered.iter().all(|&x| x == 0.0)
             && self.voices.at_rest(self.model, !self.connected[AUDIO_IN])
             && self.played_silence()
+    }
+
+    /// Whether a control is still on its way to where it was written.
+    pub(super) fn is_gliding(&self) -> bool {
+        [
+            &self.level,
+            &self.structure,
+            &self.brightness,
+            &self.damping,
+            &self.position,
+        ]
+        .iter()
+        .any(|ramp| ramp.is_gliding())
     }
 
     /// Whether every output carried exactly zero on the last frame played:
