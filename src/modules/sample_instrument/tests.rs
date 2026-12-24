@@ -68,8 +68,6 @@ fn test_gate_starts_note_at_zone_root() {
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.5).abs() < TOL);
     assert!((instrument.get_output("audio_right").unwrap() - 0.5).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -90,9 +88,6 @@ fn test_note_resolves_to_containing_zone() {
     instrument.set_input("gate", 1.0).unwrap();
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.4).abs() < TOL);
-
-    let _ = std::fs::remove_file(low);
-    let _ = std::fs::remove_file(high);
 }
 
 #[test]
@@ -123,9 +118,6 @@ fn test_note_outside_all_ranges_resolves_to_nearest_zone() {
     // Both notes sound (the first is releasing); the new one adds 0.4.
     let level = instrument.get_output("audio_left").unwrap();
     assert!(level > 0.4 - TOL, "{level}");
-
-    let _ = std::fs::remove_file(low);
-    let _ = std::fs::remove_file(high);
 }
 
 #[test]
@@ -147,8 +139,6 @@ fn test_pitch_ratio_derives_from_zone_root() {
     assert!((instrument.get_output("audio_left").unwrap() - 0.3).abs() < 2.0 * TOL);
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.5).abs() < 2.0 * TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -182,8 +172,6 @@ fn test_gate_fall_releases_with_fade() {
         last = level;
     }
     assert_eq!(last, 0.0);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -205,8 +193,6 @@ fn test_two_notes_in_same_zone_do_not_choke() {
     instrument.set_control("note_off", 60.0).unwrap();
     run(&mut instrument, 44_100 / 5);
     assert!((instrument.get_output("audio_left").unwrap() - 0.3).abs() < 2.0 * TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -237,8 +223,6 @@ fn test_retrigger_same_note_reuses_its_voice() {
     // Once the ramp has run out only the restarted note remains.
     run(&mut instrument, 300);
     assert!((instrument.get_output("audio_left").unwrap() - 0.1).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -262,8 +246,6 @@ fn test_gate_fall_releases_held_note_after_frequency_moves() {
     instrument.set_input("gate", 0.0).unwrap();
     run(&mut instrument, 64);
     assert_eq!(instrument.get_output("audio_left").unwrap(), 0.0);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -289,8 +271,6 @@ fn test_note_off_control_only_releases_its_own_note() {
     instrument.set_control("note_off", 60.0).unwrap();
     run(&mut instrument, 64);
     assert_eq!(instrument.get_output("audio_left").unwrap(), 0.0);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -306,8 +286,6 @@ fn test_velocity_scales_note_level() {
     instrument.set_input("gate", 1.0).unwrap();
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.25).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -330,8 +308,6 @@ fn test_zone_level_control_scales_output() {
         crate::modules::mixer::gain_ramp_frames(44_100) as usize,
     );
     assert!((instrument.get_output("audio_left").unwrap() - 0.5).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -361,9 +337,6 @@ fn test_asset_swap_keeps_sounding_voice_on_old_buffer() {
     instrument.set_control("note_on", 64.0).unwrap();
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.75).abs() < 2.0 * TOL);
-
-    let _ = std::fs::remove_file(original);
-    let _ = std::fs::remove_file(replacement);
 }
 
 #[test]
@@ -386,8 +359,6 @@ fn test_voice_pool_steals_oldest_when_exhausted() {
     // After the ramp only the two live notes remain.
     run(&mut instrument, 300);
     assert!((instrument.get_output("audio_left").unwrap() - 0.4).abs() < 2.0 * TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -438,8 +409,6 @@ fn test_stealing_a_sounding_voice_does_not_step_the_output() {
     // leaving the new note alone at its own level.
     run(&mut instrument, 441);
     assert!((instrument.get_output("audio_left").unwrap() - 0.4).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// Every note written before the instrument runs plays as it binds, in
@@ -469,8 +438,6 @@ fn every_note_written_before_the_instrument_runs_plays_as_it_binds() {
     run(&mut instrument, 200);
     let heard = instrument.get_output("audio_left").unwrap();
     assert!((heard - 1.0).abs() < 2.0 * TOL, "64 and 67: {heard}");
-
-    let _ = std::fs::remove_file(asset);
 }
 
 #[test]
@@ -497,8 +464,6 @@ fn test_note_control_validation() {
         .set_control("note_on", ControlValue::String("loud".to_string()))
         .unwrap_err();
     assert!(err.contains("Expected numeric control value"), "{err}");
-
-    let _ = std::fs::remove_file(path);
 }
 
 mod config;

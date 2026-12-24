@@ -1,11 +1,10 @@
 //! WAV files for tests of the modules that play them.
 
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
 use hound::{Sample, SampleFormat, WavSpec, WavWriter};
+use tempfile::TempPath;
 
 /// Files of 16-bit integers.
 pub(crate) fn int16(channels: u16, sample_rate: u32) -> WavSpec {
@@ -48,26 +47,27 @@ pub(crate) fn write<S: Sample>(path: &Path, spec: WavSpec, samples: impl IntoIte
     std::fs::write(path, bytes(spec, samples)).unwrap();
 }
 
-/// A path no other test, or run, uses: the sample cache is keyed by path,
-/// so a reused one could play another test's sample.
-pub(crate) fn unique_path(extension: &str) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+/// An empty file, removed as it is dropped, at a path no other test uses:
+/// the sample cache is keyed by path, so a reused one could play another
+/// test's sample.
+pub(crate) fn temp_file(extension: &str) -> TempPath {
+    tempfile::Builder::new()
+        .prefix("fugue-test-")
+        .rand_bytes(16)
+        .suffix(&format!(".{extension}"))
+        .tempfile()
         .unwrap()
-        .as_nanos();
-    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("fugue-test-{nanos}-{count}.{extension}"))
+        .into_temp_path()
 }
 
 /// A mono 44.1 kHz WAV holding exactly `levels` as its frames.
-pub(crate) fn write_levels_wav(levels: &[f32]) -> PathBuf {
-    let path = unique_path("wav");
+pub(crate) fn write_levels_wav(levels: &[f32]) -> TempPath {
+    let path = temp_file("wav");
     write(&path, int16(1, 44_100), levels.iter().copied().map(as_i16));
     path
 }
 
 /// A mono 44.1 kHz WAV whose every frame has amplitude `level`.
-pub(crate) fn write_level_wav(level: f32, frames: usize) -> PathBuf {
+pub(crate) fn write_level_wav(level: f32, frames: usize) -> TempPath {
     write_levels_wav(&vec![level; frames])
 }

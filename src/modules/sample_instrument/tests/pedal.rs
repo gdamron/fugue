@@ -32,13 +32,13 @@ fn heard(instrument: &Instrument) -> f32 {
 
 /// One zone over every key whose sample holds `level` for a second, so
 /// each sounding note adds `level`, released over 10 ms.
-fn constant(level: f32) -> (Instrument, std::path::PathBuf) {
+fn constant(level: f32) -> Instrument {
     let path = write_level_wav(level, 44_100);
     let (instrument, _surface) = build_instrument(serde_json::json!({
         "release": 0.01,
         "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
     }));
-    (instrument, path)
+    instrument
 }
 
 /// Frames past a 10 ms release.
@@ -46,7 +46,7 @@ const RELEASED: usize = 600;
 
 #[test]
 fn two_keys_struck_under_the_pedal_both_ring() {
-    let (mut instrument, path) = constant(0.25);
+    let mut instrument = constant(0.25);
     pedal(&mut instrument, true);
     strike(&mut instrument, 60, 100);
     lift(&mut instrument, 100);
@@ -57,12 +57,11 @@ fn two_keys_struck_under_the_pedal_both_ring() {
         "{}",
         heard(&instrument)
     );
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
 fn the_pedal_coming_up_releases_the_keys_that_are_up_and_not_one_still_down() {
-    let (mut instrument, path) = constant(0.25);
+    let mut instrument = constant(0.25);
     pedal(&mut instrument, true);
     strike(&mut instrument, 60, 100);
     lift(&mut instrument, 100);
@@ -81,19 +80,17 @@ fn the_pedal_coming_up_releases_the_keys_that_are_up_and_not_one_still_down() {
     // It releases as its own key comes up.
     lift(&mut instrument, RELEASED);
     assert!(heard(&instrument).abs() < TOL, "{}", heard(&instrument));
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
 fn a_pedal_pressed_after_a_key_came_up_does_not_catch_its_note() {
-    let (mut instrument, path) = constant(0.25);
+    let mut instrument = constant(0.25);
     pedal(&mut instrument, false);
     strike(&mut instrument, 60, 100);
     lift(&mut instrument, 10);
     pedal(&mut instrument, true);
     run(&mut instrument, RELEASED);
     assert!(heard(&instrument).abs() < TOL, "{}", heard(&instrument));
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -134,12 +131,11 @@ fn a_key_struck_again_under_the_pedal_sounds_again_beside_the_others() {
     );
     lift(&mut instrument, RELEASED);
     assert!(heard(&instrument).abs() < TOL, "{}", heard(&instrument));
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
 fn the_note_off_control_is_a_key_coming_up_so_the_pedal_holds_it() {
-    let (mut instrument, path) = constant(0.25);
+    let mut instrument = constant(0.25);
     pedal(&mut instrument, true);
     run(&mut instrument, 1);
     instrument.set_control("note_on", 60.0).unwrap();
@@ -154,7 +150,6 @@ fn the_note_off_control_is_a_key_coming_up_so_the_pedal_holds_it() {
     pedal(&mut instrument, false);
     run(&mut instrument, RELEASED);
     assert!(heard(&instrument).abs() < TOL, "{}", heard(&instrument));
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -166,7 +161,7 @@ fn a_note_off_control_takes_the_pedal_as_the_last_sample_heard_it() {
         (true, false, true),
         (false, true, false),
     ] {
-        let (mut instrument, path) = constant(0.25);
+        let mut instrument = constant(0.25);
         pedal(&mut instrument, before);
         instrument.set_control("note_on", 60.0).unwrap();
         run(&mut instrument, 100);
@@ -181,7 +176,6 @@ fn a_note_off_control_takes_the_pedal_as_the_last_sample_heard_it() {
             "pedal {before} then {on}: heard {}",
             heard(&instrument)
         );
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -226,7 +220,6 @@ fn the_pedal_release_fades_without_a_step_larger_than_the_note_makes() {
     let midway = peak(lift + 1_000, lift + 1_200);
     assert!(midway > 0.2 && midway < 0.3, "{midway}");
     assert!(peak(lift + 2_300, out.len()) < TOL);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -234,7 +227,7 @@ fn a_full_pool_steals_a_note_the_pedal_holds_before_a_key_still_down() {
     let low = write_level_wav(0.1, 44_100);
     let mid = write_level_wav(0.2, 44_100);
     let high = write_level_wav(0.4, 44_100);
-    let zone = |note: u8, path: &std::path::PathBuf| serde_json::json!({ "root_note": note, "asset": path.to_str().unwrap() });
+    let zone = |note: u8, path: &std::path::Path| serde_json::json!({ "root_note": note, "asset": path.to_str().unwrap() });
     let (mut instrument, _surface) = build_instrument(serde_json::json!({
         "voice_count": 2,
         "release": 0.01,
@@ -254,9 +247,6 @@ fn a_full_pool_steals_a_note_the_pedal_holds_before_a_key_still_down() {
         "{}",
         heard(&instrument)
     );
-    for path in [low, mid, high] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
@@ -309,9 +299,6 @@ fn a_pedal_held_up_plays_exactly_as_an_unpatched_one() {
         instrument.set_control("note_off", 67.0).unwrap();
         instrument.set_control("release", 1.0).unwrap();
         keep(&mut instrument, 2_000);
-        for path in paths {
-            let _ = std::fs::remove_file(path);
-        }
         heard_all
     };
     assert_eq!(play(false), play(true));

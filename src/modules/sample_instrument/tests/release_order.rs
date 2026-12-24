@@ -9,7 +9,7 @@ use crate::test_support::wav::write_level_wav;
 
 /// A held note at 0.4, on an instrument whose release (1 ms) has run out
 /// within 64 frames.
-fn held_note() -> (Box<dyn crate::Module + Send>, std::path::PathBuf) {
+fn held_note() -> Box<dyn crate::Module + Send> {
     let path = write_level_wav(0.4, 44_100);
     let config = serde_json::json!({
         "release": 0.001,
@@ -18,7 +18,7 @@ fn held_note() -> (Box<dyn crate::Module + Send>, std::path::PathBuf) {
     let (mut instrument, _surface) = build_instrument(config);
     instrument.set_control("note_on", 60.0).unwrap();
     run(&mut instrument, 1);
-    (instrument, path)
+    instrument
 }
 
 fn heard(instrument: &dyn crate::Module) -> f32 {
@@ -28,7 +28,7 @@ fn heard(instrument: &dyn crate::Module) -> f32 {
 #[test]
 fn a_release_written_at_a_note_offs_sample_applies_to_it_in_either_order() {
     for release_first in [false, true] {
-        let (mut instrument, path) = held_note();
+        let mut instrument = held_note();
         if release_first {
             instrument.set_control("release", 1.0).unwrap();
         }
@@ -43,13 +43,12 @@ fn a_release_written_at_a_note_offs_sample_applies_to_it_in_either_order() {
             (level - 0.4).abs() < 0.01,
             "release first: {release_first}, heard {level}"
         );
-        let _ = std::fs::remove_file(path);
     }
 }
 
 #[test]
 fn a_release_written_a_sample_after_a_note_off_does_not_reach_back() {
-    let (mut instrument, path) = held_note();
+    let mut instrument = held_note();
     instrument.set_control("note_off", 60.0).unwrap();
     run(&mut instrument, 1);
     let fading = heard(instrument.as_ref());
@@ -63,5 +62,4 @@ fn a_release_written_a_sample_after_a_note_off_does_not_reach_back() {
         heard(instrument.as_ref()).abs() < TOL,
         "the old release ended it"
     );
-    let _ = std::fs::remove_file(path);
 }

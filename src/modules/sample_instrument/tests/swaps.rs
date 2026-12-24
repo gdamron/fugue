@@ -46,9 +46,6 @@ fn applying_zone_audio_frees_nothing_on_the_audio_thread() {
     instrument.set_control("note_on", 64.0).unwrap();
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.75).abs() < 2.0 * TOL);
-
-    let _ = std::fs::remove_file(first);
-    let _ = std::fs::remove_file(second);
 }
 
 #[test]
@@ -81,10 +78,6 @@ fn a_voice_letting_go_of_twice_replaced_audio_frees_nothing() {
     });
     assert_eq!((allocs, frees), (0, 0));
     assert!((instrument.get_output("audio_left").unwrap() - 0.125).abs() < TOL);
-
-    for path in [first, second, third] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
@@ -109,7 +102,4 @@ fn a_note_taking_audio_swapped_in_at_its_instant_frees_nothing() {
     assert_eq!((allocs, frees), (0, 0));
     drop(retired);
     assert!((instrument.get_output("audio_left").unwrap() - 0.25).abs() < TOL);
-
-    let _ = std::fs::remove_file(first);
-    let _ = std::fs::remove_file(second);
 }

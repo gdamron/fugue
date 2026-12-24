@@ -85,8 +85,6 @@ fn test_config_validation_errors() {
             .to_string();
         assert!(err.contains(expected), "{config}: {err}");
     }
-
-    let _ = std::fs::remove_file(wav);
 }
 
 #[test]
@@ -138,7 +136,6 @@ fn zone_numbers_read_whole_floats_and_are_refused_with_their_path() {
             "{fields}: {error}"
         );
     }
-    let _ = std::fs::remove_file(wav);
 }
 
 #[test]
@@ -192,5 +189,4 @@ fn the_retired_spellings_are_refused() {
             "groups"
         ]
     );
-    let _ = std::fs::remove_file(wav);
 }

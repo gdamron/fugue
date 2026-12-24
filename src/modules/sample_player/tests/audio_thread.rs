@@ -13,17 +13,17 @@ use crate::ControlSurface;
 use crate::Module;
 
 /// A stopped classic one-shot of `frames`.
-fn one_shot(frames: &[[f32; 2]]) -> (SamplePlayer, std::path::PathBuf) {
+fn one_shot(frames: &[[f32; 2]]) -> SamplePlayer {
     let path = write_test_wav(44_100, 1, frames);
     let config = serde_json::json!({ "asset": path.to_str().unwrap() });
-    (build(44_100, &config).unwrap().0, path)
+    build(44_100, &config).unwrap().0
 }
 
 #[test]
 fn a_retrigger_written_as_a_one_shot_ends_is_not_lost() {
     // At the block that ends the sample, and with the end mid-block.
     for block in [1, 4] {
-        let (mut player, path) = one_shot(&[[0.4, 0.0], [0.4, 0.0]]);
+        let mut player = one_shot(&[[0.4, 0.0], [0.4, 0.0]]);
         write(&mut player, "play", true);
         player.process(1);
         player.process(block);
@@ -34,13 +34,12 @@ fn a_retrigger_written_as_a_one_shot_ends_is_not_lost() {
         player.process(1);
         assert_eq!(player.get_output("start").unwrap(), 1.0, "block {block}");
         assert!(player.get_output("audio_left").unwrap() > 0.3);
-        let _ = std::fs::remove_file(path);
     }
 }
 
 #[test]
 fn a_retrigger_while_playing_starts_again_and_a_stop_stays_stopped() {
-    let (mut player, path) = one_shot(&[[0.4, 0.0]; 8]);
+    let mut player = one_shot(&[[0.4, 0.0]; 8]);
     write(&mut player, "play", true);
     player.process(3);
     write(&mut player, "play", true);
@@ -57,7 +56,6 @@ fn a_retrigger_while_playing_starts_again_and_a_stop_stays_stopped() {
     player.set_input("play", 1.0).unwrap();
     player.process(1);
     assert_eq!(player.get_output("start").unwrap(), 1.0);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -98,7 +96,5 @@ fn an_asset_swap_during_playback_allocates_frees_and_waits_on_nothing() {
         drop(replaced);
         assert!(player.get_output("audio_left").unwrap() > 0.3, "{mode}");
         assert_eq!(read(&player, "playing"), true.into(), "{mode}");
-        let _ = std::fs::remove_file(first);
-        let _ = std::fs::remove_file(second);
     }
 }

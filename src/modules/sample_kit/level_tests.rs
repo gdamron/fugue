@@ -65,7 +65,6 @@ fn a_level_written_while_a_slot_sounds_glides_without_a_step() {
     }
     assert_eq!(outputs[glide as usize - 1], 0.0, "it lands on the level");
     assert_eq!(outputs[glide as usize], 0.0);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -77,7 +76,6 @@ fn a_level_written_while_the_slot_is_silent_holds_from_the_next_plays_first_fram
     play(&mut kit);
     let first = heard(&mut kit, 1)[0];
     assert!((first - 0.25).abs() < TOL, "{first}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -91,7 +89,6 @@ fn a_slot_that_ends_mid_glide_starts_its_next_play_at_the_written_level() {
     play(&mut kit);
     let first = heard(&mut kit, 1)[0];
     assert!((first - 0.25).abs() < TOL, "{first}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -107,5 +104,4 @@ fn a_play_while_the_slot_glides_starts_at_the_level_written() {
     let declick = (DECLICK_SECONDS * RATE as f32).ceil() as u32 + 1;
     let after = *heard(&mut kit, declick).last().unwrap();
     assert!((after - 0.25).abs() < TOL, "{after}");
-    let _ = std::fs::remove_file(path);
 }
