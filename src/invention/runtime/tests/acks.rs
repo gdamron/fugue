@@ -4,13 +4,15 @@
 //! same sample replaced them.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_manual, ManualBackend, Pump};
 use crate::invention::publish::Progress;
 use crate::invention::runtime::acks::ack_wait;
-use crate::modules::AudioDiagnosticsSnapshot;
+use crate::modules::dac::BlockRenderFn;
+use crate::modules::{AudioBackend, AudioDiagnosticsSnapshot};
 use crate::rpc::{ControlRequestState, ControlTiming, ControlWhen, RequestSource};
 use crate::{ControlWrite, ControlWriteIntent, RpcEventPayload};
 use std::sync::Arc;
+use std::time::Instant;
 
 const DOCUMENT: &str = r#"{
     "version": "1.0.0",
@@ -56,18 +58,54 @@ pub(super) fn on_manual() -> (RunningInvention, Pump, Arc<RecordingSink>) {
     (running, pump, sink)
 }
 
-#[test]
-fn a_write_applied_within_the_wait_is_acknowledged_applied_and_announced() {
-    let (running, pump, sink) = on_manual();
+/// A [`ManualBackend`] that reports itself a device playing: its last block
+/// never grows old, so whether a reply waits on it is not up to the clock.
+struct PlayingBackend {
+    manual: ManualBackend,
+    diagnostics: Arc<AudioDiagnostics>,
+}
 
-    // The device plays a block while the reply waits.
+impl AudioBackend for PlayingBackend {
+    fn sample_rate(&self) -> u32 {
+        self.manual.sample_rate()
+    }
+
+    fn start(&mut self, render: BlockRenderFn) -> Result<(), Box<dyn std::error::Error>> {
+        self.manual.start(render)
+    }
+
+    fn stop(&mut self) {
+        self.manual.stop();
+    }
+
+    fn diagnostics(&self) -> Option<Arc<AudioDiagnostics>> {
+        Some(Arc::clone(&self.diagnostics))
+    }
+}
+
+#[test]
+fn a_reply_waits_for_a_playing_device_to_take_its_write() {
+    let pump = Pump::default();
+    let diagnostics = AudioDiagnostics::new();
+    // An hour ahead, so it reads as just played throughout.
+    diagnostics.record_callback_at(Instant::now() + Duration::from_secs(3600));
+    let backend = PlayingBackend {
+        manual: pump.backend(),
+        diagnostics: Arc::new(diagnostics),
+    };
+    let running = runtime().start_with_backend(backend).unwrap();
+    let sink = Arc::new(RecordingSink::default());
+    running.set_event_sink(sink.clone());
+
+    // The device plays a block while the reply waits, and the wait ends.
+    let mut pauses = 0;
     let writes = [frequency(330.0, RequestSource::Agent)];
-    let acks = running.write_controls_awaiting(&writes, |waiting| {
-        assert!(waiting());
+    let acks = running.write_controls_pausing(&writes, || {
+        pauses += 1;
         pump.block();
-        assert!(!waiting());
     });
 
+    assert_eq!(pauses, 1);
     assert!(acks.error.is_none());
     let [ack] = &acks.controls[..] else {
         panic!("one write, one ack: {:?}", acks.controls);
@@ -77,27 +115,6 @@ fn a_write_applied_within_the_wait_is_acknowledged_applied_and_announced() {
     assert_eq!(ack.requested, Some(330.0.into()));
     assert!(ack.request.is_some());
     assert_eq!(announced(&sink), [(330.0.into(), ack.request.clone())]);
-}
-
-#[test]
-fn a_reply_waits_for_a_playing_device_to_take_its_write() {
-    // Four blocks of 50 ms, so the reply waits its longest. Without a wait,
-    // a block would have to fall in the instant before it reads the outcome.
-    let backend = TickBackend::new(48_000).every(Duration::from_millis(50));
-    let running = runtime().start_with_backend(backend).unwrap();
-    let blocks = || (running.status().diagnostics).map_or(0, |device| device.callback_count);
-
-    // A loaded machine can hold the device's thread past one reply's wait, so
-    // each attempt starts just after a block, with a whole wait ahead of it.
-    let applied = (0..5).any(|attempt| {
-        let played = blocks();
-        assert!(wait_until(|| blocks() > played));
-        let write = frequency(330.0 + attempt as f32, RequestSource::Agent);
-        let acks = running.write_controls(&[write]);
-        acks.controls[0].state == Some(ControlRequestState::Applied)
-    });
-    running.stop();
-    assert!(applied);
 }
 
 #[test]

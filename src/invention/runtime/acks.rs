@@ -67,15 +67,16 @@ impl RunningInvention {
     /// announced as a `ControlChanged` event naming its request if it
     /// applies later.
     pub fn write_controls(&self, writes: &[ControlWrite]) -> ControlAcks {
-        self.write_controls_awaiting(writes, |waiting| self.wait_while(waiting))
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(1));
+        self.write_controls_pausing(writes, pause)
     }
 
-    /// [`Self::write_controls`], waiting for its writes with `wait`, which is
-    /// given whether any due now is still waiting.
-    pub(super) fn write_controls_awaiting(
+    /// [`Self::write_controls`], calling `pause` between looks at whether its
+    /// writes have applied.
+    pub(super) fn write_controls_pausing(
         &self,
         writes: &[ControlWrite],
-        wait: impl FnOnce(&dyn Fn() -> bool),
+        pause: impl FnMut(),
     ) -> ControlAcks {
         let snapshot = self.snapshot();
         let checked = match snapshot.check_writes(writes) {
@@ -112,7 +113,8 @@ impl RunningInvention {
             .filter(|(write, ..)| write.timing.when.is_none())
             .filter_map(|(_, _, submitted)| submitted.as_ref().ok())
             .collect();
-        wait(&|| (due_now.iter()).any(|ack| self.progress(ack) == Progress::Waiting));
+        let waiting = || (due_now.iter()).any(|ack| self.progress(ack) == Progress::Waiting);
+        self.wait_while(waiting, pause);
         snapshot.announce_applied();
         let held: Vec<_> = (made.iter())
             .filter_map(|(_, _, submitted)| submitted.as_ref().ok()?.request)
@@ -137,19 +139,27 @@ impl RunningInvention {
         self.snapshot().announce_applied();
     }
 
-    /// Waits while `waiting`, as long as [`ack_wait`] allows.
+    /// Calls `pause` while `waiting`, for as long as [`ack_wait`] allows: at
+    /// least once when it allows any wait, however late this thread runs.
     #[cfg(not(target_arch = "wasm32"))]
-    fn wait_while(&self, waiting: &dyn Fn() -> bool) {
+    fn wait_while(&self, waiting: impl Fn() -> bool, mut pause: impl FnMut()) {
         let diagnostics = self.backend.diagnostics().map(|d| d.snapshot());
-        let deadline = std::time::Instant::now() + ack_wait(diagnostics.as_ref());
-        while waiting() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        let wait = ack_wait(diagnostics.as_ref());
+        if wait.is_zero() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + wait;
+        while waiting() {
+            pause();
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
         }
     }
 
     /// The browser's thread cannot wait: a write is reported as it stands.
     #[cfg(target_arch = "wasm32")]
-    fn wait_while(&self, _waiting: &dyn Fn() -> bool) {}
+    fn wait_while(&self, _waiting: impl Fn() -> bool, _pause: impl FnMut()) {}
 
     /// How far a write taken as `ack` got.
     pub(super) fn progress(&self, ack: &ControlAck) -> Progress {

@@ -40,25 +40,20 @@ struct TickBackend {
     sample_rate: u32,
     stop: Arc<AtomicBool>,
     diagnostics: Arc<AudioDiagnostics>,
-    /// The time between blocks, which it reports as its buffer's.
-    period: Duration,
     worker: Option<JoinHandle<()>>,
 }
 
 impl TickBackend {
+    /// The time between blocks, which it reports as its buffer's.
+    const PERIOD: Duration = Duration::from_millis(2);
+
     fn new(sample_rate: u32) -> Self {
         Self {
             sample_rate,
             stop: Arc::new(AtomicBool::new(false)),
             diagnostics: Arc::new(AudioDiagnostics::new()),
-            period: Duration::from_millis(2),
             worker: None,
         }
-    }
-
-    /// The same, a block every `period`.
-    fn every(self, period: Duration) -> Self {
-        Self { period, ..self }
     }
 }
 
@@ -72,7 +67,7 @@ impl AudioBackend for TickBackend {
         mut render: Box<dyn FnMut(&mut [f32], &mut [f32]) + Send>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let stop = self.stop.clone();
-        let (diagnostics, period) = (self.diagnostics.clone(), self.period);
+        let diagnostics = self.diagnostics.clone();
         self.worker = Some(thread::spawn(move || {
             let mut left = [0.0f32; 64];
             let mut right = [0.0f32; 64];
@@ -81,8 +76,8 @@ impl AudioBackend for TickBackend {
                 diagnostics.record_callback_at(started);
                 render(&mut left, &mut right);
                 let callback_ns = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-                diagnostics.record_callback(callback_ns, period.as_nanos() as u64);
-                thread::sleep(period);
+                diagnostics.record_callback(callback_ns, Self::PERIOD.as_nanos() as u64);
+                thread::sleep(Self::PERIOD);
             }
         }));
         Ok(())
