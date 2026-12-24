@@ -6,6 +6,9 @@ use std::path::PathBuf;
 
 mod audio_thread;
 
+/// 16-bit WAV quantization tolerance.
+const TOL: f32 = 1e-4;
+
 /// Encodes frames to a 16-bit FLAC bitstream for decode tests.
 #[cfg(not(target_arch = "wasm32"))]
 fn encode_test_flac(sample_rate: u32, channels: usize, frames: &[[f32; 2]]) -> Vec<u8> {
@@ -84,8 +87,8 @@ fn test_sample_player_load_and_playback() {
     assert_eq!(read(&player, "playing"), true.into());
     player.process(1);
     assert_eq!(player.get_output("start").unwrap(), 1.0);
-    assert!(player.get_output("audio_left").unwrap() > 0.2);
-    assert!(player.get_output("audio_right").unwrap() < -0.2);
+    assert!((player.get_output("audio_left").unwrap() - 0.25).abs() < TOL);
+    assert!((player.get_output("audio_right").unwrap() + 0.25).abs() < TOL);
 
     player.process(1);
     assert_eq!(player.get_output("start").unwrap(), 0.0);
@@ -143,16 +146,24 @@ fn test_sample_player_failed_asset_write_keeps_previous_sample() {
     let _ = std::fs::remove_file(path);
 }
 
+/// A file at half the engine's rate plays its own frames on every other
+/// engine frame, and between them the cubic through their neighbors, the
+/// file's last frame held past its end.
 #[test]
-fn test_sample_player_resamples_on_load() {
-    let path = write_test_wav(22_050, 1, &[[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [0.5, 0.0]]);
-    let (player, _) = player(&path);
-    let sample_len = player.sample.len();
-    assert!(
-        sample_len >= 7,
-        "expected resampled buffer, got {}",
-        sample_len
-    );
+fn a_file_at_half_the_engines_rate_plays_between_its_frames_too() {
+    let path = write_test_wav(22_050, 1, &[[0.0; 2], [0.5; 2], [1.0; 2], [0.5; 2]]);
+    let (mut player, _) = player(&path);
+    let expected = [0.0, 0.21875, 0.5, 0.8125, 1.0, 0.78125, 0.5, 0.46875];
+    assert_eq!(player.sample.len(), expected.len());
+
+    write(&mut player, "play", true);
+    player.process(expected.len());
+    let played = &player.output_block(0)[..expected.len()];
+    for (frame, (out, want)) in played.iter().zip(expected).enumerate() {
+        assert!((out - want).abs() < TOL, "{frame}: {out}, not {want}");
+    }
+    let ends = &player.output_block(3)[..expected.len()];
+    assert_eq!(ends, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
 
     let _ = std::fs::remove_file(path);
 }
@@ -230,12 +241,7 @@ fn test_sample_player_pitch_input_overrides_control() {
         }
     }
 
-    // 64 frames at 2x ≈ 32 process calls, well under the 64 a 1x read needs.
-    assert!(
-        count <= 40,
-        "expected ~32 frames with pitch CV 2x, got {}",
-        count
-    );
+    assert_eq!(count, 32, "64 frames read two at a time");
 
     let _ = std::fs::remove_file(path);
 }
