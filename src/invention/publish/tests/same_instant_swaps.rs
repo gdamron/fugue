@@ -7,25 +7,6 @@
 use super::*;
 use crate::{ControlValue, RenderEngine};
 
-/// Writes a mono WAV at the engine rate, a second of `level`, into `dir`.
-fn level_wav(dir: &std::path::Path, name: &str, level: f32) -> String {
-    let path = dir.join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SAMPLE_RATE,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..SAMPLE_RATE {
-        writer
-            .write_sample((level * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path.to_string_lossy().into_owned()
-}
-
 /// `module` (id `m`) into the DAC.
 fn document(module_type: &str, config: serde_json::Value) -> String {
     serde_json::json!({

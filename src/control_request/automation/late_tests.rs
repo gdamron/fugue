@@ -9,23 +9,14 @@ use crate::control_request::hold::FrameScope;
 use crate::control_request::RtValue;
 use crate::factory::{GraphModule, ModuleFactory};
 use crate::modules::sample_instrument::SampleInstrumentFactory;
+use crate::test_support::wav;
 use crate::Module;
 
 /// Held `notes`, each at 0.4, under a 1 ms release.
 fn held_notes(notes: &[f32]) -> Box<dyn Module + Send> {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("held.wav");
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 44_100,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..44_100 {
-        writer.write_sample((0.4 * i16::MAX as f32) as i16).unwrap();
-    }
-    writer.finalize().unwrap();
+    wav::write(&path, wav::int16(1, 44_100), [wav::as_i16(0.4); 44_100]);
     let config = serde_json::json!({
         "release": 0.001,
         "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]

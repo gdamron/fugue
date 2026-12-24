@@ -14,6 +14,7 @@ use crate::audio_thread::AudioThreadScope;
 use crate::control_request::Outcome;
 use crate::invention::declared::DeclaredSurface;
 use crate::modules::sample_loading::{hold_sample_cache, load_cached_sample};
+use crate::test_support::wav;
 use crate::ControlValue;
 
 const DAC: &str = r#"{
@@ -21,26 +22,6 @@ const DAC: &str = r#"{
     "modules": [{ "id": "dac", "type": "dac" }],
     "connections": []
 }"#;
-
-/// Writes a mono WAV at the engine rate, every frame at `level`, into
-/// `dir` as `name`.
-fn level_wav(dir: &std::path::Path, name: &str, level: f32, frames: usize) -> String {
-    let path = dir.join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SAMPLE_RATE,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer
-            .write_sample((level * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    path.to_string_lossy().into_owned()
-}
 
 /// A kit `kit` of `samples` (each a key and an asset), live.
 fn rig(samples: serde_json::Value) -> Rig {
@@ -63,8 +44,8 @@ fn rig(samples: serde_json::Value) -> Rig {
 
 /// A kick (key 36, at 0.5) and a ride (named, at 0.25), each 1 s long.
 fn kick_and_ride(dir: &std::path::Path) -> Rig {
-    let kick = level_wav(dir, "kick.wav", 0.5, SAMPLE_RATE as usize);
-    let ride = level_wav(dir, "ride.wav", 0.25, SAMPLE_RATE as usize);
+    let kick = level_wav(dir, "kick.wav", 0.5);
+    let ride = level_wav(dir, "ride.wav", 0.25);
     rig(serde_json::json!([
         { "key": 36, "asset": kick },
         { "key": "ride", "asset": ride }
@@ -119,7 +100,7 @@ const TOL: f32 = 2e-3;
 fn a_block_renders_while_a_control_thread_holds_the_kits_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = kick_and_ride(dir.path());
-    let quiet = level_wav(dir.path(), "quiet.wav", 0.125, SAMPLE_RATE as usize);
+    let quiet = level_wav(dir.path(), "quiet.wav", 0.125);
     set(&rig, "asset.0", quiet.as_str().into()).unwrap();
     set(&rig, "level.0", 0.5.into()).unwrap();
     set(&rig, "play", 36.0.into()).unwrap();
@@ -199,8 +180,8 @@ fn a_swap_waits_for_the_next_play_while_the_sounding_sample_rings_out() {
     let kick = load_cached_sample(&dir.path().join("kick.wav").to_string_lossy(), SAMPLE_RATE);
     let kick = kick.unwrap();
     let held = Arc::strong_count(&kick);
-    let quiet = level_wav(dir.path(), "quiet.wav", 0.125, SAMPLE_RATE as usize);
-    let quieter = level_wav(dir.path(), "quieter.wav", 0.0625, SAMPLE_RATE as usize);
+    let quiet = level_wav(dir.path(), "quiet.wav", 0.125);
+    let quieter = level_wav(dir.path(), "quieter.wav", 0.0625);
     set(&rig, "play", 36.0.into()).unwrap();
     rig.render(1);
 
@@ -264,8 +245,13 @@ fn slot_keys_are_fixed_and_a_slot_past_the_count_is_no_control() {
 fn a_commit_changing_an_asset_forgets_a_write_to_it_not_yet_applied() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = kick_and_ride(dir.path());
-    let wav = |name| level_wav(dir.path(), name, 0.75, 64);
-    let (written, committed) = (wav("written.wav"), wav("committed.wav"));
+    let short = |name| {
+        let path = dir.path().join(name);
+        let frames = [wav::as_i16(0.75); 64];
+        wav::write(&path, wav::int16(1, SAMPLE_RATE), frames);
+        path.to_string_lossy().into_owned()
+    };
+    let (written, committed) = (short("written.wav"), short("committed.wav"));
     let value = ControlValue::from(written.as_str());
     let author = crate::ControlWriteIntent::Author;
     (super::timed_status::front_door(&rig))

@@ -3,11 +3,13 @@
 //! the audio thread, and makes the edits and writes between them as control
 //! threads would, so what each block takes up is exact.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::invention::graph::{MasterObservers, SignalGraph};
 use crate::invention::publish::*;
 use crate::invention::runtime::module_ports;
+use crate::test_support::wav;
 use crate::{ControlValue, Invention, InventionBuilder, ModuleRegistry};
 
 pub(super) const SAMPLE_RATE: u32 = 48_000;
@@ -156,6 +158,16 @@ impl Rig {
             .unwrap();
         change.prepare().unwrap()
     }
+}
+
+/// Writes a mono WAV at the engine rate, a second of `level`, into `dir` as
+/// `name`, and returns its path. An instrument plays any pitch of it at
+/// `level`.
+pub(super) fn level_wav(dir: &Path, name: &str, level: f32) -> String {
+    let path = dir.join(name);
+    let samples = std::iter::repeat_n(wav::as_i16(level), SAMPLE_RATE as usize);
+    wav::write(&path, wav::int16(1, SAMPLE_RATE), samples);
+    path.to_string_lossy().into_owned()
 }
 
 /// `id.key` as its surface reads now.

@@ -9,21 +9,13 @@ use serde_json::json;
 use super::*;
 use crate::invention::declared::add_offline;
 use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::test_support::wav;
 
 /// A 48 kHz mono file of `frames` frames, each at `level`.
 fn tone(dir: &std::path::Path, name: &str, level: f32, frames: usize) -> String {
     let path = dir.join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..frames {
-        writer.write_sample(level).unwrap();
-    }
-    writer.finalize().unwrap();
+    let samples = std::iter::repeat_n(level, frames);
+    wav::write(&path, wav::float(1, 48_000), samples);
     path.to_string_lossy().into_owned()
 }
 

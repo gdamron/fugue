@@ -22,25 +22,6 @@ const DAC: &str = r#"{
     "connections": []
 }"#;
 
-/// Writes a mono WAV at the engine rate, one second of `level`, into `dir`
-/// as `name`. Any pitch plays it back at `level`.
-fn level_wav(dir: &std::path::Path, name: &str, level: f32) -> String {
-    let path = dir.join(name);
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SAMPLE_RATE,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for _ in 0..SAMPLE_RATE {
-        let sample = (level * i16::MAX as f32) as i16;
-        writer.write_sample(sample).unwrap();
-    }
-    writer.finalize().unwrap();
-    path.to_string_lossy().into_owned()
-}
-
 /// An instrument `inst` with one zone over every key, rooted at 60,
 /// playing a sample at 0.5, and a release short enough that a note
 /// released at a block's start is silent by its end. Live.
