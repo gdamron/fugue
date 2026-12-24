@@ -8,8 +8,8 @@
 //! rebuilt from it: an alias into a nested development asks that
 //! development's factory, and one into any other module asks that module,
 //! built on its own at the definition's config to probe (loading none of
-//! the recordings it would play). An instance that configures nothing asks nothing:
-//! its controls start as its definition does.
+//! the recordings it would play). An instance that configures nothing asks
+//! nothing: its controls start as its definition does.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

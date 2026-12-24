@@ -5,11 +5,11 @@
 //! A development runs its inner groups (see `Grouping`) in an order set by
 //! their routes and by what each module writes (see [`process_order`]).
 //! Writing an inner scheduler's `schedule` can change what it writes, and
-//! with it that order; never the groups, which routes alone decide. The development's
-//! surface records the new schedule first, computes the order on the
-//! control thread, and wraps the payload with it ([`Reordered`]). The
-//! development unwraps it on the thread that applies payloads (the audio
-//! thread, live) and, in the same call, hands the inner payload to its
+//! with it that order; never the groups, which routes alone decide. The
+//! development's surface records the new schedule first, computes the order
+//! on the control thread, and wraps the payload with it ([`Reordered`]).
+//! The development unwraps it on the thread that applies payloads (the
+//! audio thread, live) and, in the same call, hands the inner payload to its
 //! module and copies the order over its own: the new schedule never plays
 //! in the old order, nor the old one in the new. Copying in place
 //! allocates nothing: the order always lists every inner group once.
@@ -32,10 +32,10 @@ pub(super) struct InnerOrder {
 }
 
 impl InnerOrder {
-    /// The order of the groups for what each inner module writes now, as `surfaces`
-    /// report it (see [`ControlSurface::control_targets`]), and per group
-    /// whether a member writes inside it (see [`written_within`]). Control
-    /// thread: allocates.
+    /// The order of the groups for what each inner module writes now, as
+    /// `surfaces` report it (see [`ControlSurface::control_targets`]), and
+    /// per group whether a member writes inside it (see
+    /// [`written_within`]). Control thread: allocates.
     pub(super) fn compute(
         &self,
         surfaces: &IndexMap<String, ControlSurfaceInstance>,
