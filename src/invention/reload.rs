@@ -206,12 +206,16 @@ impl RunningInvention {
         &self,
         validated: &ValidatedDocument,
     ) -> Result<ReloadPlan, ReloadError> {
-        let running = document::Running {
+        document::plan(&self.running(), validated)
+    }
+
+    /// The graph a reload is planned against.
+    fn running(&self) -> document::Running<'_> {
+        document::Running {
             state: &self.state,
             surfaces: &self.control_surfaces,
             governed: true,
-        };
-        document::plan(&running, validated)
+        }
     }
 }
 
