@@ -2,12 +2,12 @@
 //!
 //! # Why one MPSC queue
 //!
-//! Producers are dynamic: RPC handlers, script threads, agents and the audio
-//! thread's own automation come and go. Per-producer SPSC rings would need
-//! each producer registered (and its ring allocated) before it could write,
-//! and merging rings on the audio side has no single arrival order to merge
-//! by. One MPSC queue has one: the order in which pushes claim positions,
-//! which is the order "last write wins" coalescing needs.
+//! Producers are dynamic: RPC handlers, script threads and agents come and
+//! go. Per-producer SPSC rings would need each producer registered (and its
+//! ring allocated) before it could write, and merging rings on the audio
+//! side has no single arrival order to merge by. One MPSC queue has one: the
+//! order in which pushes claim positions, which is the order "last write
+//! wins" coalescing needs.
 //!
 //! std's bounded channel is not a fit either: its `try_send` and
 //! `try_recv` can spin or yield while a peer is preempted mid-operation,
@@ -19,8 +19,7 @@
 //! This is Dmitry Vyukov's bounded array queue with the consumer side
 //! specialised to one thread. Positions are `u64` stamps counting up from 0
 //! (wrapping at `u64::MAX`); position `pos` lives in slot `pos % capacity`.
-//! Each slot's
-//! `seq` says what the slot is waiting for:
+//! Each slot's `seq` says what the slot is waiting for:
 //!
 //! - `seq == pos`: free for the producer of `pos`;
 //! - `seq == pos + 1`: holds the value pushed at `pos`, for the consumer;

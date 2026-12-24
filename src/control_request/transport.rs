@@ -3,9 +3,10 @@
 //! The engine counts samples since its graph was created: Fugue runs from
 //! load, and the count never goes back. A pause holds it (see
 //! [`Transport::request_pause`]): while the graph is held, no sample is
-//! rendered, so nothing timed on the count moves either. The audio thread owns the count (`SignalGraph::current_sample`)
-//! and publishes it here after every block; control threads read it to
-//! time requests (see [`RequestSender::submit`](super::RequestSender::submit)).
+//! rendered, so nothing timed on the count moves either. The audio thread
+//! owns the count (`SignalGraph::current_sample`) and publishes it here
+//! after every block; control threads read it to time requests (see
+//! [`RequestSender::submit`](super::RequestSender::submit)).
 //! There is no beat or tempo at this layer: clock timelines build on it.
 //!
 //! Offline render runs the same `process_block` over the same counter, so a
@@ -37,10 +38,9 @@ const UNANCHORED: i64 = i64::MIN;
 /// The engine's published sample count. Shared between the audio thread,
 /// its only writer, and any number of control-thread readers.
 ///
-/// One atomic word with one writer, so `Relaxed` is enough on both sides:
-/// per-location coherence means no reader ever sees the count go back, and
-/// nothing else is published through it (a request carries its own data
-/// through the queue, which orders it).
+/// Its count is one word with one writer, stored `Release` and loaded
+/// `Acquire`, so a reader that saw a block counted receives every outcome
+/// the block sent (see [`Self::rendered`]).
 pub(crate) struct Transport {
     /// Samples the audio thread has rendered, which is also the sample the
     /// next block starts at.

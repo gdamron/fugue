@@ -17,8 +17,8 @@
 //! request is: one that would leave a ramp waiting or running without room
 //! is refused ([`Refusal::PendingFull`](super::Refusal::PendingFull)) then,
 //! never at its beat. A table's entry finding no room (past the limit)
-//! writes its value at once, a jump where the scheduler before tables
-//! glided, and is counted ([`Ramps::crowded`]), which a status shows.
+//! writes its value at once, a jump, and is counted ([`Ramps::crowded`]),
+//! which a status shows.
 //!
 //! # Writes
 //!
@@ -311,10 +311,9 @@ impl Ramps {
 
     /// Ends every table's ramp on a control `target` reaches: a table's
     /// next entry on it. Each first writes its value at the clock's next
-    /// sample, as a scheduler advanced its ramps before firing, so the
-    /// entry's own ramp leaves the control where that one reached (its end,
-    /// when it arrives there). (A request's ramp ends as the entry frees
-    /// its hold.) Allocation- and free-free.
+    /// sample, so the entry's own ramp leaves the control where that one
+    /// reached (its end, when it arrives there). (A request's ramp ends as
+    /// the entry frees its hold.) Allocation- and free-free.
     pub(crate) fn supersede_entry(&mut self, target: &TableTarget, host: &impl BeatHost) {
         for running in &mut self.entries {
             let RampOn::Entry(key) = running.on else {

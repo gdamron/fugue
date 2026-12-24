@@ -1,12 +1,11 @@
 //! Declared controls: each module type's typed table of what it accepts.
 //!
-//! A module that has moved onto requests declares its controls once, as a
-//! [`ControlTable`]. A control thread resolves every key against it into a
-//! [`ControlIndex`] and coerces every value into an [`RtValue`], so strings
-//! never reach the audio thread, and a module only ever applies values of
-//! the kind it declared.
+//! A module declares its controls once, as a [`ControlTable`]. A control
+//! thread resolves every key against it into a [`ControlIndex`] and coerces
+//! every value into an [`RtValue`], so strings never reach the audio
+//! thread, and a module only ever applies values of the kind it declared.
 //!
-//! Key validity is fixed when the table is built (R5): a control with
+//! Key validity is fixed when the table is built: a control with
 //! `count > 1` declares `key.0` to `key.{count - 1}`, all valid for the life
 //! of the module, whatever another control later makes audible.
 
@@ -162,7 +161,7 @@ impl DeclKind {
     }
 }
 
-/// Who writes a control (R1).
+/// Who writes a control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Writer {
     /// Written by requests: control threads and automation.
@@ -300,7 +299,7 @@ impl ControlDecl {
         decl
     }
 
-    /// Declares `key.0` to `key.{count - 1}` instead of `key` (R5).
+    /// Declares `key.0` to `key.{count - 1}` instead of `key`.
     pub(crate) const fn indexed(mut self, count: u16) -> Self {
         self.indexed = true;
         self.count = count;
