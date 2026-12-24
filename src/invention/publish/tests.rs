@@ -121,7 +121,7 @@ thread_local! {
 
 /// Runs `hook` as this thread is next about to take its turn as an authored
 /// writer (see [`LiveGraph::authoring`]).
-fn on_turn(hook: impl FnOnce() + 'static) {
+pub(crate) fn on_turn(hook: impl FnOnce() + 'static) {
     AT_TURN.set(Some(Box::new(hook)));
 }
 
@@ -129,6 +129,12 @@ pub(super) fn at_turn() {
     if let Some(hook) = AT_TURN.take() {
         hook();
     }
+}
+
+/// Whether an authored writer, or a commit, holds its turn on `live`.
+pub(crate) fn turn_is_held(live: &LiveGraph) -> bool {
+    let turn = live.authoring.try_lock();
+    matches!(turn, Err(std::sync::TryLockError::WouldBlock))
 }
 
 use probe::{DropProbeFactory, DROP_PROBE};
