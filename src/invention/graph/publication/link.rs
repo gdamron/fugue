@@ -47,23 +47,15 @@ pub(crate) const MAX_INSTALLS_PER_BLOCK: usize = 8;
 
 /// The audio thread's end of a live graph's link to the control thread.
 ///
-/// It tracks the generation of the installed publication, so each queued
-/// input write (tagged with the generation it was resolved against) is
-/// applied to the right instance:
-///
-/// - tagged with the installed generation: applied at its index;
-/// - tagged with the generation an install just replaced: mapped into the
-///   new order through its survivor remap, and dropped when its module was
-///   removed or rebuilt (its target went away);
-/// - tagged with a newer generation: its publication is published but not
-///   yet installed (a retirement is held, say), so it waits in a fixed,
-///   preallocated ring and is applied right after that install. When the
-///   ring is full the queue is left undrained, so the control side sees
-///   [`crate::invention::runtime::GraphCommandError::QueueFull`] rather than
-///   a write being lost;
-/// - anything else: dropped. The publisher's generations are consecutive
-///   and the writes are mapped through every install, so this is only a
-///   defensive fallback.
+/// Each queued input write is tagged with the generation it was resolved
+/// against, and reaches its instance as a control request does (see
+/// `graph::requests` and [`SignalGraph::dispose`]), dropped where a request
+/// is refused. One tagged with a generation not yet installed (a retirement
+/// is held, say) waits in a fixed, preallocated ring and is applied right
+/// after that install. When the ring is full the queue is left undrained,
+/// so the control side sees
+/// [`crate::invention::runtime::GraphCommandError::QueueFull`] rather than a
+/// write being lost.
 pub(crate) struct AudioLink {
     pub(super) inputs: Consumer<InputWrite>,
     pub(super) retire: Producer<Box<Publication>>,

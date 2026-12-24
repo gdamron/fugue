@@ -43,9 +43,8 @@ impl SignalGraph {
     pub(super) fn apply_due(&mut self, drain: &mut RequestDrain, now: u64) -> Option<u64> {
         // New beat spans count from the clocks as they are before a
         // request timed in samples (a reset) moves them. An edit splits
-        // the sample: what was submitted before it applies before it
-        // installs, so a span submitted after the edit counts from after
-        // such a reset.
+        // the sample (see `super`), so a span submitted after it counts
+        // from after such a reset.
         drain.watches.arm(drain.installed, self);
         // Conditions start reading here and read controls; one met in a
         // segment its target had already computed applies now, late.

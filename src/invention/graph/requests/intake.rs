@@ -129,16 +129,13 @@ impl Installed<'_> {
 impl SignalGraph {
     /// Pops the queue into the pending store, in order, while there is room
     /// (see the module docs), taking at most `budget` requests. Stops at an
-    /// edit: when `can_install`, it first applies every request now due,
-    /// those timed in beats included, so those submitted before the edit act
-    /// on the graph it replaces, then returns the edit's publication for
-    /// `drain_link` to install. Allocation-, free- and lock-free.
+    /// edit: when `can_install`, it first applies every request now due (see
+    /// [`super`]), then returns the edit's publication for `drain_link` to
+    /// install. Allocation-, free- and lock-free.
     ///
-    /// A `bridge` (with the generation it maps from) is a timed edit's
-    /// retired publication (see `publication::landing`): requests tagged
-    /// with that generation are mapped through it, those timed in samples
-    /// as they are taken, watches and conditions before anything is
-    /// applied.
+    /// Requests tagged with the generation a `bridge` maps from (see
+    /// `publication::landing`) are mapped through it: those timed in samples
+    /// as they are taken, watches and conditions before anything is applied.
     pub(in crate::invention::graph) fn drain_requests(
         &mut self,
         installed: u64,
@@ -159,9 +156,8 @@ impl SignalGraph {
                 edit.target.generation, installed.generation,
                 "edits install in order"
             );
-            // What was submitted before the edit acts on the graph it
-            // replaces, at this same sample. The segment start after the
-            // install looks again for the next one due.
+            // The segment start after the install looks again for the next
+            // one due.
             graph.installing = Self::take_publication(drain, edit);
             let _ = graph.apply_due(drain, installed.now);
             graph.installing.take()

@@ -30,11 +30,9 @@
 //! An immediate edit sends no outcome: its acknowledgement is its commit,
 //! which no audio-side condition can undo.
 //!
-//! A timed edit (any other `when`) is popped as a request is, waits where
-//! one with its `when` waits, and is installed at the segment start it
-//! applies at (see `publication::landing`), so it has an outcome. Until it
-//! lands, requests are tagged with the generation it replaces; those taken
-//! after it lands are mapped through the publication it retired.
+//! A timed edit (any other `when`) waits as a request does and has an
+//! outcome; `publication::landing` tells how it lands, and what becomes of
+//! requests tagged with the generation it replaces.
 //!
 //! # Tiers
 //!
@@ -110,20 +108,14 @@ pub(crate) struct RequestDrain {
     /// full is refused (`Refusal::PendingFull`) rather than left queued,
     /// since what fills the store waits for samples that never come.
     pub(crate) clockless: bool,
-    /// The newest generation the publisher has queued an edit for. Newer
-    /// than `installed` means an edit is waiting in the queue, so requests
-    /// ahead of it are taken even into a full store (see [`intake`]).
+    /// The newest generation the publisher has queued an immediate edit
+    /// for, or adopted a landed timed edit as. Newer than `installed` means
+    /// an edit is waiting in the queue (see [`intake`]).
     ///
     /// The publisher stores it with `Release` once everything tagged with
-    /// the generation before is queued, and every load here is `Acquire`.
-    /// Seeing generation `g` therefore guarantees everything queued before
-    /// the store is visible, which for an edit applied at once includes the
-    /// edit itself: the drain takes requests in front of a waiting edit only
-    /// when the edit is there to peek. (A timed edit's generation is stored
-    /// once the audio thread has landed it, so none is left waiting.)
-    /// [`Self::adopted`] relies on the same guarantee to release the bridge
-    /// (see `publication::landing`). A stale value only holds back one more
-    /// block.
+    /// the generation before is queued, an immediate edit included, and
+    /// every load here is `Acquire`: whoever sees generation `g` sees all of
+    /// that in the queue. A stale value only holds back one more block.
     published: Arc<AtomicU64>,
     /// Reserved requests queued and taken: one waiting is taken even into
     /// a full store, as an edit is.
