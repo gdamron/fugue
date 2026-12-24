@@ -215,3 +215,55 @@ fn a_filter_whose_poles_sit_at_zero_wakes_as_it_would_have_played() {
     let difference = biggest_difference(&on, &off);
     assert!(difference < 1.0e-6, "differs by {difference}");
 }
+
+/// Smoothers one after another each settle after the one before has, up to
+/// the longest warm-up a voice may owe: one more and it never rests.
+#[test]
+fn a_voice_whose_warm_up_would_run_too_long_stays_awake() {
+    let smoothed = |count: usize| {
+        let mut modules = vec![rester("g", "gate"), rester("count", "count")];
+        let mut connections =
+            vec![json!({ "from": "g", "from_port": "out", "to": "out", "to_port": "b" })];
+        let mut last = "count".to_string();
+        for n in 0..count {
+            let id = format!("s{n}");
+            modules.push(rester(&id, "smooth"));
+            connections
+                .push(json!({ "from": last, "from_port": "out", "to": id, "to_port": "in" }));
+            last = id;
+        }
+        modules.push(rester("out", "times"));
+        connections.push(json!({ "from": last, "from_port": "out", "to": "out", "to_port": "a" }));
+        piece(
+            voice(json!(modules), json!(connections), Some("g")),
+            json!([]),
+        )
+    };
+    let (_, rested) = render(&smoothed(4), true, 1_000);
+    assert!(rested > 0, "2,048 frames is no more than it may owe");
+    let (_, rested) = render(&smoothed(5), true, 1_000);
+    assert_eq!(rested, 0);
+}
+
+/// A loop inside a voice carries its own sound around, so no silence at the
+/// voice's output says it is over.
+#[test]
+fn a_voice_holding_a_loop_stays_awake() {
+    let modules = json!([
+        rester("g", "gate"),
+        rester("back", "times"),
+        rester("out", "times")
+    ]);
+    let mut connections = vec![
+        json!({ "from": "g", "from_port": "out", "to": "back", "to_port": "a" }),
+        json!({ "from": "back", "from_port": "out", "to": "out", "to_port": "a" }),
+        json!({ "from": "g", "from_port": "out", "to": "out", "to_port": "b" }),
+    ];
+    let rested = |connections: &[Value]| {
+        let voice = voice(modules.clone(), json!(connections), Some("g"));
+        render(&piece(voice, json!([])), true, 1_000).1
+    };
+    assert!(rested(&connections) > 0, "without the loop it rests");
+    connections.push(json!({ "from": "back", "from_port": "out", "to": "back", "to_port": "b" }));
+    assert_eq!(rested(&connections), 0);
+}
