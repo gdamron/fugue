@@ -36,6 +36,8 @@ pub mod noise;
 pub(crate) mod note_division;
 pub mod oscillator;
 pub mod phaser;
+#[cfg(test)]
+mod port_tests;
 pub(crate) mod ports;
 pub mod resonator;
 pub mod reverb;
