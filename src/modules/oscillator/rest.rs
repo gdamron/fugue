@@ -24,18 +24,9 @@ impl Oscillator {
     /// Moves the phase on by `frames` steps of the pitch its last frame
     /// played, in one step.
     pub(super) fn rest_advance(&mut self, frames: u64) {
-        let control = if self.inputs.frequency_connected() {
-            0.0
-        } else {
-            self.frequency
-        };
-        let step = match self.steady_step(control, self.fm_amount) {
-            Some(step) => step,
-            None => {
-                let i = self.last_frame;
-                self.step(self.inputs.frequency(i, control) + self.inputs.fm(i) * self.fm_amount)
-            }
-        };
+        let step = self
+            .steady_step()
+            .unwrap_or_else(|| self.step_at(self.last_frame));
         self.exact.advance(step.times(frames));
         self.phase = self.exact.to_f32();
     }

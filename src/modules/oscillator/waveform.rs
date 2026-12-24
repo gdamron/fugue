@@ -12,41 +12,30 @@ pub enum OscillatorType {
 }
 
 impl OscillatorType {
+    /// Every waveform, in the order of the `waveform` options.
+    const ALL: [Self; 4] = [Self::Sine, Self::Square, Self::Sawtooth, Self::Triangle];
+
     /// Its position among the oscillator's `waveform` options.
     pub(crate) fn position(self) -> u32 {
-        self.to_index() as u32
+        self as u32
     }
 
     /// The waveform at `position` among the `waveform` options.
     pub(crate) fn from_position(position: u32) -> Option<Self> {
-        (position < 4).then(|| Self::from_index(position as f32))
+        Self::ALL.get(position as usize).copied()
     }
 
-    /// Converts oscillator type to f32 index.
-    ///
-    /// - Sine = 0.0
-    /// - Square = 1.0
-    /// - Sawtooth = 2.0
-    /// - Triangle = 3.0
+    /// Its position as the number a numeric control carries: 0 for sine to
+    /// 3 for triangle.
     pub fn to_index(self) -> f32 {
-        match self {
-            OscillatorType::Sine => 0.0,
-            OscillatorType::Square => 1.0,
-            OscillatorType::Sawtooth => 2.0,
-            OscillatorType::Triangle => 3.0,
-        }
+        self.position() as f32
     }
 
-    /// Converts f32 index to oscillator type.
-    ///
-    /// Invalid indices default to Sine.
+    /// The waveform at `index`, rounded; sine for one out of range.
     pub fn from_index(index: f32) -> OscillatorType {
-        match index.round() as i32 {
-            0 => OscillatorType::Sine,
-            1 => OscillatorType::Square,
-            2 => OscillatorType::Sawtooth,
-            3 => OscillatorType::Triangle,
-            _ => OscillatorType::Sine,
-        }
+        Self::ALL
+            .get(index.round() as usize)
+            .copied()
+            .unwrap_or(Self::Sine)
     }
 }

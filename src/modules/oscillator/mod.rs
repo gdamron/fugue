@@ -3,24 +3,24 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
-    Refusal, RtValue,
+    apply_declared, apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex,
+    ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{Phase, PhaseStep};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::traits::ControlMeta;
-use crate::Module;
+use crate::{Module, MAX_BLOCK};
 use std::f32::consts::PI;
 
 use self::controls::{AMPLITUDE_MOD_DEPTH, FREQUENCY, FREQUENCY_MOD_DEPTH, TABLE, WAVEFORM};
 pub(crate) use self::controls::{WAVEFORMS, WAVEFORM_SPELLINGS};
+use self::inputs::{OscillatorInputs, INPUTS};
 pub use self::waveform::OscillatorType;
 
 mod controls;
 mod inputs;
-mod outputs;
 mod rest;
 #[cfg(test)]
 mod tests;
@@ -118,7 +118,7 @@ pub(crate) fn built(
 ///
 /// # Controls
 /// - `frequency`: Base frequency in Hz (default: 440.0)
-/// - `waveform`: Waveform (0=Sine, 1=Square, 2=Sawtooth, 3=Triangle)
+/// - `waveform`: `sine` (the default), `square`, `sawtooth` or `triangle`
 /// - `frequency_mod_depth`: Frequency modulation depth in Hz (default: 0.0)
 /// - `amplitude_mod_depth`: Amplitude modulation depth 0.0-1.0 (default: 0.0)
 pub struct Oscillator {
@@ -140,11 +140,8 @@ pub struct Oscillator {
     am_amount: f32,
     cells: Arc<ControlCells>,
 
-    // Signal inputs
-    inputs: inputs::OscillatorInputs,
-
-    // Cached output
-    outputs: outputs::OscillatorOutputs,
+    inputs: OscillatorInputs,
+    audio: [f32; MAX_BLOCK],
 }
 
 impl Oscillator {
@@ -170,22 +167,11 @@ impl Oscillator {
             fm_amount: 0.0,
             am_amount: 0.0,
             cells,
-            inputs: inputs::OscillatorInputs::new(),
-            outputs: outputs::OscillatorOutputs::new(),
+            inputs: OscillatorInputs::new(),
+            audio: [0.0; MAX_BLOCK],
         };
-        for index in 0..TABLE.len() {
-            let index = ControlIndex(index as u16);
-            if let Some(value) = osc.cells.load(index) {
-                let _ = apply_declared(&mut osc, index, value);
-            }
-        }
+        apply_held(&mut osc, &[]);
         osc
-    }
-
-    /// Returns the effective frequency (signal or control) at frame 0.
-    #[cfg(test)]
-    fn effective_frequency(&self) -> f32 {
-        self.inputs.frequency(0, self.frequency)
     }
 
     /// This oscillator with its `frequency` control at `freq` Hz.
@@ -200,28 +186,24 @@ impl Oscillator {
         PhaseStep::from_cycles(f64::from(frequency) * self.sample_period)
     }
 
-    /// The step every frame of this block takes, when nothing modulates
-    /// the frequency: the control's, with no frequency signal and no FM.
+    /// The step every frame of a block takes when nothing modulates the
+    /// frequency: the control's, with no frequency signal and no FM.
     #[inline]
-    fn steady_step(&self, control_frequency: f32, fm_amount: f32) -> Option<PhaseStep> {
-        (!self.inputs.frequency_connected() && fm_amount == 0.0)
-            .then(|| self.step(control_frequency))
+    fn steady_step(&self) -> Option<PhaseStep> {
+        (!self.inputs.frequency_connected() && self.fm_amount == 0.0)
+            .then(|| self.step(self.frequency))
     }
 
-    /// Generates frame `i` from scalar controls sampled for this process call
-    /// and modulation inputs that remain audio-rate, stepping by `steady`
-    /// when the block's step is known ahead.
+    /// The step frame `i` takes, from its frequency and FM inputs.
     #[inline(always)]
-    fn generate_sample_with(
-        &mut self,
-        i: usize,
-        control_frequency: f32,
-        fm_amount: f32,
-        am_amount: f32,
-        osc_type: OscillatorType,
-        steady: Option<PhaseStep>,
-    ) -> f32 {
-        let sample = match osc_type {
+    fn step_at(&self, i: usize) -> PhaseStep {
+        self.step(self.inputs.frequency(i, self.frequency) + self.inputs.fm(i) * self.fm_amount)
+    }
+
+    /// Plays frame `i` and moves the phase on by `step`.
+    #[inline(always)]
+    fn play(&mut self, i: usize, step: PhaseStep) -> f32 {
+        let sample = match self.waveform {
             OscillatorType::Sine => fast_sine(self.phase),
             OscillatorType::Square => {
                 if self.phase < 0.5 {
@@ -233,24 +215,16 @@ impl Oscillator {
             OscillatorType::Sawtooth => 2.0 * self.phase - 1.0,
             OscillatorType::Triangle => 4.0 * (self.phase - 0.5).abs() - 1.0,
         };
-
-        let step = steady.unwrap_or_else(|| {
-            let base_freq = self.inputs.frequency(i, control_frequency);
-            self.step(base_freq + self.inputs.fm(i) * fm_amount)
-        });
         // Through-zero FM makes the step negative, and the phase wraps
         // backwards; a step past a cycle keeps its fraction.
         self.exact.advance(step);
         self.phase = self.exact.to_f32();
-
-        let amp_scale = if am_amount > 0.0 {
-            let normalized_amp = (self.inputs.am(i) + 1.0) * 0.5;
-            1.0 - am_amount + (normalized_amp * am_amount)
+        if self.am_amount > 0.0 {
+            let amplitude = (self.inputs.am(i) + 1.0) * 0.5;
+            sample * (1.0 - self.am_amount + amplitude * self.am_amount)
         } else {
-            1.0
-        };
-
-        sample * amp_scale
+            sample
+        }
     }
 
     /// Resets the oscillator phase to zero.
@@ -266,30 +240,11 @@ impl Module for Oscillator {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        // Scalar controls are block-rate. Signal/FM/AM inputs remain
-        // audio-rate, and feedback groups call process(1).
-        let control_frequency = if self.inputs.frequency_connected() {
-            0.0
-        } else {
-            self.frequency
-        };
-        let fm_amount = self.fm_amount;
-        let am_amount = self.am_amount;
-        let osc_type = self.waveform;
-        let steady = self.steady_step(control_frequency, fm_amount);
-
-        let mut i = 0;
-        while i < frames {
-            let audio = self.generate_sample_with(
-                i,
-                control_frequency,
-                fm_amount,
-                am_amount,
-                osc_type,
-                steady,
-            );
-            self.outputs.set(i, audio);
-            i += 1;
+        let frames = frames.min(MAX_BLOCK);
+        let steady = self.steady_step();
+        for i in 0..frames {
+            let step = steady.unwrap_or_else(|| self.step_at(i));
+            self.audio[i] = self.play(i, step);
         }
         if frames > 0 {
             self.last_frame = frames - 1;
@@ -306,19 +261,19 @@ impl Module for Oscillator {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &["audio"]
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
         self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, index: usize) -> &[f32] {
-        self.outputs.block(index)
+    fn output_block(&self, _index: usize) -> &[f32] {
+        &self.audio
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
@@ -326,7 +281,10 @@ impl Module for Oscillator {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        match port {
+            "audio" => Ok(self.audio[0]),
+            _ => Err(format!("Unknown output port: {port}")),
+        }
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
