@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::largest_step;
+use crate::test_support::signal::largest_step;
 
 #[test]
 fn the_curve_is_flat_below_bends_through_the_knee_and_slopes_above() {

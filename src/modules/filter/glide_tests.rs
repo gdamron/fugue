@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use super::glide::{ControlGlide, GLIDE_MS};
 use super::*;
-use crate::test_support::largest_step;
+use crate::test_support::signal::largest_step;
 
 const RATE: u32 = 48_000;
 const AMPLITUDE: f32 = 0.5;

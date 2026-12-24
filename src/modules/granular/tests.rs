@@ -1,7 +1,7 @@
 use self::controls::MODES;
 use super::*;
 use crate::factory::GraphModule;
-use crate::test_support::largest_step;
+use crate::test_support::signal::largest_step;
 use crate::ModuleRegistry;
 
 const SR: u32 = 48_000;
