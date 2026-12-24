@@ -15,8 +15,7 @@
 //! Standard technique (the bilinear-transform one-pole lowpass `lp`, with
 //! `allpass = 2·lp − x`); original code.
 
-/// States smaller than this are flushed to zero.
-const SUBNORMAL_FLUSH: f32 = 1e-20;
+use super::flush;
 
 /// One first-order allpass stage. See the module docs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,16 +51,7 @@ impl FirstOrderAllpass {
     pub fn process(&mut self, x: f32, coefficient: f32) -> f32 {
         let v = (x - self.state) * coefficient;
         let lowpass = v + self.state;
-        self.state = lowpass + v;
-        // A decaying state is flushed before it turns subnormal (slow on
-        // some CPUs), and a NaN or infinity let in is forgotten rather than
-        // kept for good.
-        // The negated comparison is deliberate: unlike `<`, it is also true
-        // for NaN, so one test forgets both.
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
-        if !(self.state.abs() >= SUBNORMAL_FLUSH) {
-            self.state = 0.0;
-        }
+        self.state = flush(lowpass + v);
         2.0 * lowpass - x
     }
 
@@ -116,14 +106,17 @@ mod tests {
     }
 
     #[test]
-    fn a_nan_passes_and_is_forgotten() {
-        let mut stage = FirstOrderAllpass::new();
-        stage.process(f32::NAN, 0.3);
-        assert!(stage.process(0.5, 0.3).is_finite());
-        for _ in 0..10_000 {
+    fn an_input_that_is_not_a_finite_number_is_forgotten() {
+        for wild in [f32::NAN, f32::INFINITY] {
+            let mut stage = FirstOrderAllpass::new();
+            stage.process(wild, 0.3);
             stage.process(0.0, 0.3);
+            assert!(stage.process(0.5, 0.3).is_finite(), "after {wild}");
+            for _ in 0..10_000 {
+                stage.process(0.0, 0.3);
+            }
+            assert_eq!(stage.process(0.0, 0.3), 0.0, "the tail is flushed");
         }
-        assert_eq!(stage.process(0.0, 0.3), 0.0, "the tail is flushed");
     }
 
     #[test]

@@ -44,6 +44,7 @@ impl Particle {
 
     /// Adds this particle's ringing to `out` and its bare impulses to
     /// `aux`.
+    #[inline]
     pub fn render(&mut self, b: &Burst, out: &mut [f32], aux: &mut [f32]) {
         let gain = 1.0 / b.density;
         let mut u = if b.sync { b.density } else { self.rng.unit() };

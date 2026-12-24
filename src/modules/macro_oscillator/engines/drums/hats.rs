@@ -5,9 +5,9 @@
 //! A hi-hat: clangorous metallic noise through a band-pass, roughened by
 //! a little clocked noise, then a decaying VCA and a high-pass.
 
-use super::super::filters::{flush, tan_accurate, ModeFilter, Rate};
+use super::super::filters::{tan_accurate, ModeFilter, Rate};
 use super::metallic_noise::{RingModNoise, SquareNoise};
-use crate::dsp::{BlockGlide, Rng};
+use crate::dsp::{flush, BlockGlide, Rng};
 use crate::modules::macro_oscillator::engine::{semitones_to_ratio, ENGINE_BLOCK};
 
 /// One block's settings, each 0 to 1 unless noted.

@@ -43,6 +43,7 @@ pub(crate) mod drive;
 #[cfg(feature = "spectrogram")]
 mod fft;
 mod first_order_allpass;
+mod flush;
 mod grains;
 mod halfband;
 mod limiter;
@@ -78,6 +79,7 @@ pub use drive::{DriveProcessor, DriveShape, REFERENCE_PEAK};
 #[cfg(feature = "spectrogram")]
 pub(crate) use fft::RealFft;
 pub use first_order_allpass::FirstOrderAllpass;
+pub(crate) use flush::{flush, flush_finite};
 pub use grains::{
     share_per_frame, ClockDivider, Diffuser, GrainCloud, GrainShape, LoopShape, Looper, Onsets,
     PitchShifter, Recording, RisingEdge, StretchShape, Stretcher, MAX_GRAINS,

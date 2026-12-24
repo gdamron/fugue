@@ -16,9 +16,7 @@
 
 use std::f32::consts::{FRAC_1_SQRT_2, PI};
 
-/// A state smaller than this is flushed to zero, so that silence does not
-/// leave the filter running on slow subnormal numbers.
-const SUBNORMAL_FLUSH: f32 = 1.0e-20;
+use super::flush_finite;
 
 /// The lowest cutoff. At zero the integrators would freeze, holding
 /// whatever they last carried as a DC offset; above it they always decay.
@@ -170,8 +168,8 @@ impl Svf {
         let v3 = input - self.second;
         let bandpass = self.a1 * self.first + self.a2 * v3;
         let lowpass = self.second + self.a2 * self.first + self.a3 * v3;
-        self.first = flush(2.0 * bandpass - self.first);
-        self.second = flush(2.0 * lowpass - self.second);
+        self.first = flush_finite(2.0 * bandpass - self.first);
+        self.second = flush_finite(2.0 * lowpass - self.second);
         SvfOutput {
             lowpass,
             bandpass,
@@ -223,17 +221,6 @@ impl Svf {
         self.a1 = 1.0 / (1.0 + g * (g + self.k));
         self.a2 = g * self.a1;
         self.a3 = g * self.a2;
-    }
-}
-
-/// Flushes subnormal states to zero, and recovers from an input that was
-/// not a finite number instead of carrying it forever.
-#[inline]
-fn flush(state: f32) -> f32 {
-    if state.is_finite() && state.abs() >= SUBNORMAL_FLUSH {
-        state
-    } else {
-        0.0
     }
 }
 

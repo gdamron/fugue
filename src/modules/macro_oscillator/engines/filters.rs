@@ -10,17 +10,7 @@
 
 use std::f32::consts::PI;
 
-/// `x`, or 0 once it has decayed far below hearing. A decaying envelope
-/// or filter state never reaches 0 in `f32`: it sticks in subnormal
-/// numbers, which are slow and which a module must not output.
-#[inline]
-pub(super) fn flush(x: f32) -> f32 {
-    if x.abs() < 1.0e-20 {
-        0.0
-    } else {
-        x
-    }
-}
+use crate::dsp::flush;
 
 /// `tan(π·f)` for `f` a fraction of the sample rate, accurate below about
 /// 8 kHz at 48 kHz: one multiply-add, for a cutoff that moves every sample.
@@ -238,6 +228,15 @@ mod tests {
                 (tan_accurate(f) / exact - 1.0).abs() < error,
                 "{hz}: accurate"
             );
+        }
+    }
+
+    #[test]
+    fn a_mode_plays_on_as_new_after_a_sample_that_is_not_a_number() {
+        let (mut wild, mut new) = (ModeFilter::default(), ModeFilter::default());
+        wild.process(f32::NAN);
+        for x in [0.5, -0.25, 0.0] {
+            assert_eq!(wild.process(x).lowpass, new.process(x).lowpass);
         }
     }
 

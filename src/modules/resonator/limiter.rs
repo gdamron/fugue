@@ -2,11 +2,7 @@
 //! 2015 Emilie Gillet), adapted to Fugue's sample rates. See
 //! THIRD_PARTY_NOTICES.md.
 
-use crate::dsp::soft_clip;
-
-/// A peak under this has released: only whether the peak passes full scale
-/// matters, so a long silence is not left releasing through subnormals.
-const RELEASED: f32 = 1.0e-20;
+use crate::dsp::{flush, soft_clip};
 
 /// The output limiter: a peak follower that turns the gain down when the
 /// sound passes full scale, then a soft clip.
@@ -59,10 +55,7 @@ impl Limiter {
             factor *= factor;
             frames >>= 1;
         }
-        self.peak = (f64::from(self.peak) * kept) as f32;
-        if self.peak < RELEASED {
-            self.peak = 0.0;
-        }
+        self.peak = flush((f64::from(self.peak) * kept) as f32);
     }
 
     /// Limits one stereo frame (the mono sum is kept in range too).
@@ -88,9 +81,7 @@ impl Limiter {
         } else {
             self.release
         } * error;
-        if self.peak < RELEASED {
-            self.peak = 0.0;
-        }
+        self.peak = flush(self.peak);
         let gain = if self.peak <= 1.0 {
             0.8
         } else {
@@ -115,6 +106,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sample_that_is_not_a_finite_number_is_forgotten() {
+        for wild in [f32::NAN, f32::INFINITY] {
+            let mut limiter = Limiter::new(48_000);
+            limiter.process(wild, wild);
+            limiter.process(0.1, 0.0);
+            let heard = limiter.process(0.1, 0.0);
+            assert_eq!(heard, (soft_clip(0.1 * 0.8), 0.0), "after {wild}");
+        }
+    }
+
+    #[test]
     fn moving_on_through_a_silence_is_processing_it() {
         let (mut played, mut moved) = (Limiter::new(48_000), Limiter::new(48_000));
         for limiter in [&mut played, &mut moved] {
@@ -136,15 +138,9 @@ mod tests {
         }
     }
 
-    /// The release before it was taken in one step: frame by frame in
-    /// `f32`.
-    fn release_by_frames(peak: f32, release: f32) -> f32 {
-        let peak = peak + release * (0.0 - peak);
-        if peak < RELEASED {
-            0.0
-        } else {
-            peak
-        }
+    /// One frame of silence released on its own, in `f32`.
+    fn release_a_frame(peak: f32, release: f32) -> f32 {
+        flush(peak + release * (0.0 - peak))
     }
 
     /// The gains a limiter whose peak stands at `peak` applies to `frames`
@@ -177,7 +173,7 @@ mod tests {
                 let (mut by_frames, mut frames, mut silence) = (start, 0u64, 1u64);
                 while silence <= longest {
                     while frames < silence {
-                        by_frames = release_by_frames(by_frames, release);
+                        by_frames = release_a_frame(by_frames, release);
                         frames += 1;
                     }
                     let mut limiter = Limiter::new(sample_rate);
