@@ -76,3 +76,43 @@ pub(crate) fn tempo(patched: Option<f32>, control: f32) -> f64 {
         _ => f64::from(control),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The beats of a fraction as musicians write it: `1/8`, `1/8.`, `1/8t`.
+    fn beats(fraction: &str) -> f64 {
+        let note = fraction.strip_prefix("1/").unwrap();
+        let count = note.trim_end_matches(['.', 't']);
+        let plain = 4.0 / count.parse::<f64>().unwrap();
+        match &note[count.len()..] {
+            "." => plain * 1.5,
+            "t" => plain * 2.0 / 3.0,
+            _ => plain,
+        }
+    }
+
+    #[test]
+    fn every_division_lasts_what_its_fraction_says() {
+        assert_eq!(division_seconds(0, 120.0), None);
+        assert_eq!(DIVISION_SPELLINGS.len(), DIVISIONS.len() - 1);
+        for (fraction, name) in DIVISION_SPELLINGS {
+            let position = DIVISIONS.iter().position(|d| d == name).unwrap();
+            let seconds = division_seconds(position, 120.0).unwrap();
+            assert!((seconds - beats(fraction) * 0.5).abs() < 1e-12, "{name}");
+        }
+        assert_eq!(division_seconds(DIVISIONS.len(), 120.0), None);
+    }
+
+    #[test]
+    fn a_patched_tempo_counts_only_while_it_is_usable() {
+        assert_eq!(tempo(None, 90.0), 90.0);
+        for unusable in [0.0, -120.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(tempo(Some(unusable), 90.0), 90.0);
+        }
+        assert_eq!(tempo(Some(140.0), 90.0), 140.0);
+        assert_eq!(tempo(Some(0.5), 90.0), 1.0);
+        assert_eq!(tempo(Some(5_000.0), 90.0), 1000.0);
+    }
+}

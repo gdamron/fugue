@@ -4,16 +4,12 @@ mod mix_glide;
 mod rest;
 
 #[test]
-fn test_silence_in_silence_out() {
+fn silence_in_is_exact_silence_out() {
     let mut reverb = Reverb::new(44100);
-    for _ in 0..2000 {
-        reverb.process(1);
-        let l = reverb.get_output("audio_left").unwrap();
-        let r = reverb.get_output("audio_right").unwrap();
-        assert!(!l.is_nan(), "Left output is NaN");
-        assert!(!r.is_nan(), "Right output is NaN");
-        assert!(l.is_finite(), "Left output is infinite");
-        assert!(r.is_finite(), "Right output is infinite");
+    for _ in 0..8 {
+        reverb.process(1024);
+        assert_eq!(reverb.output_block(0), [0.0; 1024]);
+        assert_eq!(reverb.output_block(1), [0.0; 1024]);
     }
 }
 
