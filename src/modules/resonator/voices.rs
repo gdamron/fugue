@@ -191,7 +191,9 @@ impl Voices {
     }
 
     /// Sets voice `v` up for `polyphony`: how many modes and strings it
-    /// rings, and where in the stereo field it sits.
+    /// rings, and where in the stereo field it sits. Inlined: every block
+    /// does it again for each silent voice.
+    #[inline(always)]
     fn configure(&mut self, v: usize, polyphony: usize) {
         let polyphony = polyphony.clamp(1, VOICES);
         self.modal[v].set_resolution(MAX_MODES / polyphony - 4);
