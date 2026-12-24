@@ -66,17 +66,15 @@ impl ModuleFacts {
                 .iter()
                 .map(|port| port.to_string())
                 .collect(),
-            controls: surface
-                .map(|surface| {
-                    surface
-                        .controls()
-                        .into_iter()
-                        .map(|meta| (meta.key, meta.kind))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            controls: surface.map(control_kinds).unwrap_or_default(),
         }
     }
+}
+
+/// Each control `surface` lists, with the kind its value is coerced to.
+fn control_kinds(surface: &dyn ControlSurface) -> BTreeMap<String, ControlKind> {
+    let controls = surface.controls().into_iter();
+    controls.map(|meta| (meta.key, meta.kind)).collect()
 }
 
 /// The runtime facts a batch is checked against.
@@ -96,18 +94,9 @@ pub(crate) trait EditFacts {
     /// and config, or the reason the type refuses the config. Only called
     /// for types [`Self::has_type`] accepts.
     ///
-    /// An implementation may keep what it built for `id`, to reuse it when
-    /// the batch commits. If it does:
-    ///
-    /// - The latest `describe` for an id supersedes any earlier one in the
-    ///   batch, and [`Self::forget`] drops it when a later edit removes the
-    ///   module. The candidate's own facts for added modules behave the same
-    ///   way.
-    /// - It was built from the config as sent. A later `set_control` in the
-    ///   batch changes the candidate's config, so the commit builds every
-    ///   added or replaced module from its final candidate config, and
-    ///   reuses a kept instance only when that config is unchanged since it
-    ///   was built.
+    /// The latest `describe` for an id replaces any earlier one in the
+    /// batch, and [`Self::forget`] drops it when a later edit removes the
+    /// module.
     fn describe(
         &mut self,
         id: &str,
@@ -252,9 +241,10 @@ pub(crate) struct EditedCandidate {
 
 impl EditedCandidate {
     /// The controls the batch wrote, one per (module, key), each carrying
-    /// the last write's value and edit index, in first-written order. This
-    /// is what a commit applies, announces (one `ControlChanged` each) and
-    /// lists in `ApplyEditsReport::controls_written`.
+    /// the last write's value and edit index, in first-written order. A
+    /// commit makes every write in `control_writes`, in order; these are
+    /// what it reports in `ApplyEditsReport::controls_written` and
+    /// announces, one `ControlChanged` each.
     pub(crate) fn final_writes(&self) -> Vec<&CandidateWrite> {
         let mut finals: Vec<&CandidateWrite> = Vec::new();
         for candidate in &self.control_writes {
