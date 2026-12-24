@@ -7,6 +7,7 @@ pub(crate) mod closed;
 mod guard;
 pub(crate) mod probe;
 pub(crate) mod registry;
+mod starting_values;
 
 const ROOT_NOTE: ConfigKey = ConfigKey::int::<u8>("root_note");
 const SEED: ConfigKey = ConfigKey::seed("seed");
