@@ -2,12 +2,16 @@
 
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
-use crate::modules::dac::inputs;
 use crate::modules::dac::output_stage::{finite_or_silence, soft_clip};
-use crate::modules::dac::outputs;
+use crate::modules::ports::{InputPorts, OutputPorts};
 use crate::{Module, SinkModule};
 
 const TYPE_ID: &str = "dac";
+/// The ports, in and out: `audio` is the mono one.
+const PORTS: [&str; 3] = ["audio", "audio_left", "audio_right"];
+const MONO: usize = 0;
+const LEFT: usize = 1;
+const RIGHT: usize = 2;
 const SOFT_CLIP: ConfigKey = ConfigKey::boolean("soft_clip");
 
 /// Factory for constructing DacModule instances from configuration.
@@ -52,8 +56,8 @@ impl ModuleFactory for DacFactory {
 /// Implements both `Module` (for signal graph integration) and `SinkModule`
 /// (for audio output collection).
 ///
-/// By default, applies soft clipping (tanh-based) to prevent harsh digital
-/// clipping when signals exceed the -1.0 to 1.0 range.
+/// By default a sample above 0.95 in magnitude is bent smoothly to stay
+/// within ±1, rather than clipping hard; anything below passes unchanged.
 ///
 /// A non-finite sample (NaN or ±inf) on either channel, after the mono
 /// input is summed in, is replaced with silence (0.0) before it can reach
@@ -84,9 +88,9 @@ impl ModuleFactory for DacFactory {
 /// ```
 pub struct DacModule {
     /// Input audio sample
-    inputs: inputs::DacInputs,
+    inputs: InputPorts<{ PORTS.len() }>,
     /// Output audio sample (after processing)
-    outputs: outputs::DacOutputs,
+    outputs: OutputPorts<{ PORTS.len() }>,
     /// Whether to apply soft clipping (default: true)
     soft_clip: bool,
     /// Non-finite samples replaced with silence since the module was built.
@@ -97,8 +101,8 @@ impl DacModule {
     /// Creates a new DacModule with soft clipping enabled.
     pub fn new() -> Self {
         Self {
-            inputs: inputs::DacInputs::new(),
-            outputs: outputs::DacOutputs::new(),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; PORTS.len()]),
             soft_clip: true,
             non_finite_samples: 0,
         }
@@ -125,24 +129,25 @@ impl Module for DacModule {
     fn process(&mut self, frames: usize) -> bool {
         let mut replaced = 0;
         for i in 0..frames {
-            let mut left = finite_or_silence(self.inputs.audio_left(i), &mut replaced);
-            let mut right = finite_or_silence(self.inputs.audio_right(i), &mut replaced);
+            let mono = self.inputs.at(MONO, i);
+            let mut left = finite_or_silence(self.inputs.at(LEFT, i) + mono, &mut replaced);
+            let mut right = finite_or_silence(self.inputs.at(RIGHT, i) + mono, &mut replaced);
             if self.soft_clip {
                 left = soft_clip(left);
                 right = soft_clip(right);
             }
-            self.outputs.set(i, left, right);
+            self.outputs.set(i, [(left + right) * 0.5, left, right]);
         }
         self.non_finite_samples += replaced;
         true
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &PORTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &PORTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -154,17 +159,17 @@ impl Module for DacModule {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&PORTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&PORTS, port)
     }
 }
 
 impl SinkModule for DacModule {
     fn sink_block(&self) -> (&[f32], &[f32]) {
-        (self.outputs.left_block(), self.outputs.right_block())
+        (self.outputs.block(LEFT), self.outputs.block(RIGHT))
     }
 
     fn non_finite_samples(&self) -> u64 {

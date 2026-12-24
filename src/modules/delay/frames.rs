@@ -14,7 +14,7 @@
 //! while a line emptied by a retire refills, the `EMPTIED` one (see
 //! [`crate::dsp::DelayLine`]).
 
-use super::{soft_clip, Delay};
+use super::{soft_clip, Delay, AUDIO_IN, TIME_MOD_IN};
 
 /// A frame's write to the line: the input is added to `fed` (the feedback
 /// share of what the frame read), clipped, and recorded at `level`.
@@ -60,7 +60,7 @@ impl Delay {
         behind: usize,
     ) -> (f32, Option<Write>) {
         let reads = self.heads.next();
-        let shift = self.inputs.time_mod[i] * modulation;
+        let shift = self.inputs.at(TIME_MOD_IN, i) * modulation;
         let shift = if shift.is_finite() { shift } else { 0.0 };
         let mut live = self.read::<EMPTIED>(reads.from, shift, behind);
         if reads.weight > 0.0 {
@@ -95,14 +95,15 @@ impl Delay {
             let (live, write) = self.frame::<EMPTIED>(i, modulation, 0);
             if let Some(write) = write {
                 self.line
-                    .write_as::<EMPTIED>(write.of(self.inputs.audio[i]));
+                    .write_as::<EMPTIED>(write.of(self.inputs.at(AUDIO_IN, i)));
                 writes += 1;
             }
-            self.out[i] = self.hold.next::<EMPTIED>(live, &self.line, 0);
+            let heard = self.hold.next::<EMPTIED>(live, &self.line, 0);
+            self.outputs.set(i, [heard]);
         }
         self.wrote(writes);
-        self.ringing.fed_by(&self.inputs.audio[..frames]);
-        self.ringing.played(&self.out[..frames]);
+        self.ringing.fed_by(&self.inputs.block(AUDIO_IN)[..frames]);
+        self.ringing.played(&self.outputs.block(0)[..frames]);
     }
 
     /// Plays `frames` frames (at most the shortest time) without the
@@ -123,9 +124,10 @@ impl Delay {
             let (live, write) = self.frame::<EMPTIED>(i, modulation, behind);
             behind += usize::from(write.is_some());
             self.writes[i] = write;
-            self.out[i] = self.hold.next::<EMPTIED>(live, &self.line, behind);
+            let heard = self.hold.next::<EMPTIED>(live, &self.line, behind);
+            self.outputs.set(i, [heard]);
         }
-        self.ringing.played(&self.out[..frames]);
+        self.ringing.played(&self.outputs.block(0)[..frames]);
         self.emitted = frames;
     }
 
@@ -144,12 +146,12 @@ impl Delay {
         for i in 0..frames {
             if let Some(write) = self.writes[i] {
                 self.line
-                    .write_as::<EMPTIED>(write.of(self.inputs.audio[i]));
+                    .write_as::<EMPTIED>(write.of(self.inputs.at(AUDIO_IN, i)));
                 writes += 1;
             }
         }
         self.wrote(writes);
-        self.ringing.fed_by(&self.inputs.audio[..frames]);
+        self.ringing.fed_by(&self.inputs.block(AUDIO_IN)[..frames]);
         self.emitted = 0;
     }
 }

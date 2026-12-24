@@ -34,7 +34,7 @@ fn a_silent_delay_rests_and_a_struck_one_holds_a_tail() {
     let mut d = delay(0.5, 0.1, 0.3);
     run(&mut d, &silence(0.01));
     assert_eq!(d.tail(), None, "never struck, its line holds nothing");
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
     assert_eq!(d.silent_while(0), Some(1));
 
     run(&mut d, &burst());
@@ -76,7 +76,7 @@ fn with_no_feedback_it_rests_once_its_line_has_played_out() {
     );
     run(&mut d, &silence(0.2));
     assert_eq!(d.tail(), None);
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
 }
 
 /// Retired, it is at rest after one block of silence, its heads, feedback
@@ -97,7 +97,7 @@ fn a_retired_delay_rests_and_plays_a_strike_as_a_fresh_one() {
         out.iter().all(|&x| x == 0.0),
         "the cleared line plays silence"
     );
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
     assert_eq!((d.time_samples(), d.feedback.value()), (time, feedback));
 
     let mut fresh = delay(0.5, 0.1, 0.3);
@@ -202,7 +202,7 @@ fn feedback_that_could_grow_a_tail_back_cannot_be_cleared() {
     run(&mut d, &burst());
     run(&mut d, &silence(0.01));
     assert!(d.tail().unwrap().cleared.is_some(), "unmodulated, 0.85");
-    d.set_input_connected(inputs::TIME_MOD, true);
+    d.set_input_connected(TIME_MOD_IN, true);
     run(&mut d, &silence(0.01));
     assert_eq!(d.tail().unwrap().cleared, None, "modulated, 0.85");
 }
@@ -215,16 +215,16 @@ fn a_tempo_that_moves_on_the_last_frame_keeps_it_awake() {
     let mut d = delay(0.5, 0.1, 0.3);
     let division = DIVISIONS.iter().position(|&d| d == "32nd_note").unwrap();
     d.set_control("division", division as f32).unwrap();
-    d.set_input_connected(inputs::BPM, true);
-    d.input_block_mut(inputs::BPM).fill(120.0);
+    d.set_input_connected(BPM_IN, true);
+    d.input_block_mut(BPM_IN).fill(120.0);
     run(&mut d, &silence(0.1));
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
-    d.input_block_mut(inputs::BPM)[MAX_BLOCK - 1] = 240.0;
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
+    d.input_block_mut(BPM_IN)[MAX_BLOCK - 1] = 240.0;
     run(&mut d, &silence(MAX_BLOCK as f32 / RATE as f32));
     assert_eq!(d.skip(&Unbounded), Skip::Never, "the new tempo is to come");
-    d.input_block_mut(inputs::BPM).fill(240.0);
+    d.input_block_mut(BPM_IN).fill(240.0);
     run(&mut d, &silence(0.1));
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
 }
 
 /// Its tail is what it played and wrote since its holder last asked: a
@@ -251,7 +251,7 @@ fn a_minute_long_line_retires_in_one_block() {
     d.retire();
     let out = run(&mut d, &silence(0.003));
     assert!(out.iter().all(|&x| x == 0.0));
-    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << inputs::BPM));
+    assert_eq!(d.skip(&Unbounded), Skip::Still(1 | 1 << BPM_IN));
     // What it held is still in the buffer, unread: 0.3 s back, the burst.
     d.set_control("time", 0.31).unwrap();
     let replay = run(&mut d, &silence(0.5));

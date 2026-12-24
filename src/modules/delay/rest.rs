@@ -22,16 +22,15 @@
 //! is (see [`crate::dsp::DelayLine::clear_lazily`]), and nothing else changes: its
 //! heads, feedback, hold, controls and write position stay as they were.
 
-use super::inputs::BPM;
-use super::Delay;
+use super::{Delay, AUDIO_IN, BPM_IN, TIME_MOD_IN};
 use crate::traits::rest::{Cleared, Ports, Skip, Tail};
 
 /// `audio`, by bit: sound into it is written into the line.
-const AUDIO: Ports = 1;
+const AUDIO: Ports = 1 << AUDIO_IN;
 
 /// `audio` and `bpm`, by bit: a new tempo moves the read heads, so it must
 /// hold too.
-const HELD: Ports = AUDIO | 1 << BPM;
+const HELD: Ports = AUDIO | 1 << BPM_IN;
 
 /// How it answers once cleared: as it does at rest.
 const CLEARED: Cleared = Cleared {
@@ -145,11 +144,11 @@ impl Delay {
     /// the run where it began: one that moved on its last frame has yet
     /// to move the heads.
     fn still(&self) -> bool {
-        let bpm = &self.inputs.bpm;
+        let bpm = self.inputs.block(BPM_IN);
         self.heard
             && self.emitted == 0
-            && self.inputs.audio[self.last_frame] == 0.0
-            && (!self.inputs.bpm_connected || bpm[self.last_frame] == bpm[0])
+            && self.inputs.at(AUDIO_IN, self.last_frame) == 0.0
+            && (!self.inputs.connected(BPM_IN) || bpm[self.last_frame] == bpm[0])
             && self.hold.released()
             && self.heads.settled()
             && !self.feedback.is_gliding()
@@ -162,14 +161,14 @@ impl Delay {
     /// cubic's weights at its midpoint), so a modulated loop must keep its
     /// feedback under 0.8.
     fn clearable(&self) -> bool {
-        let moving = self.inputs.time_mod_connected && self.time_mod_depth != 0.0;
+        let moving = self.inputs.connected(TIME_MOD_IN) && self.time_mod_depth != 0.0;
         let gain = if moving { 1.25 } else { 1.0 };
         self.still() && self.feedback.value().abs() * gain < 1.0
     }
 
     /// Whether it plays zeros and keeps nothing moving.
     fn at_rest(&self) -> bool {
-        self.still() && self.line_silent() && self.out[self.last_frame] == 0.0
+        self.still() && self.line_silent() && self.outputs.silent_at(self.last_frame)
     }
 
     /// Still while at rest and `audio` and `bpm` hold; never while it

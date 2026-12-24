@@ -47,8 +47,8 @@ use self::controls::{
 use self::frames::Write;
 use self::heads::{Glide, Heads};
 use self::hold::Hold;
-use self::inputs::{DelayInputs, INPUTS};
 use self::rest::Ringing;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 mod frames;
@@ -56,7 +56,6 @@ mod heads;
 mod hold;
 #[cfg(test)]
 mod hold_tests;
-mod inputs;
 mod rest;
 #[cfg(test)]
 mod rest_tests;
@@ -67,10 +66,14 @@ const TYPE_ID: &str = "delay";
 const MAX_TIME_KEY: ConfigKey = ConfigKey::float("max_time");
 const MIN_TIME_KEY: ConfigKey = ConfigKey::float("min_time");
 /// The inputs only the line's writes read, by index: `audio`.
-const ABSORBED: [usize; 1] = [0];
+const ABSORBED: [usize; 1] = [AUDIO_IN];
 /// How long a delay holds when its config doesn't say.
 const DEFAULT_MAX_TIME: f32 = 4.0;
+const INPUTS: [&str; 3] = ["audio", "time_mod", "bpm"];
 const OUTPUTS: [&str; 1] = ["audio"];
+const AUDIO_IN: usize = 0;
+const TIME_MOD_IN: usize = 1;
+const BPM_IN: usize = 2;
 /// Samples the line holds past its longest delay, so a read there has the
 /// neighbours a fractional read needs.
 const READ_MARGIN: usize = 3;
@@ -217,8 +220,8 @@ pub struct Delay {
     bpm: f32,
     time_mod_depth: f32,
     cells: Arc<ControlCells>,
-    inputs: DelayInputs,
-    out: [f32; MAX_BLOCK],
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<1>,
     /// Whether a frame has been played. Until then a change of time or
     /// feedback (a development's starting values, a patched tempo) lands
     /// at once instead of gliding there.
@@ -284,8 +287,8 @@ impl Delay {
             bpm: 120.0,
             time_mod_depth: 0.005,
             cells,
-            inputs: DelayInputs::new(),
-            out: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
             heard: false,
             last_frame: 0,
             ringing: Ringing::default(),
@@ -302,8 +305,7 @@ impl Delay {
     /// The tempo: the `bpm` input's while it is patched and carries one,
     /// otherwise the control's.
     fn tempo(&self) -> f64 {
-        let patched = self.inputs.bpm_connected.then_some(self.inputs.bpm[0]);
-        note_division::tempo(patched, self.bpm)
+        note_division::tempo(self.inputs.patched(BPM_IN, 0), self.bpm)
     }
 
     /// The time the controls and tempo ask for, in samples, from the
@@ -366,19 +368,16 @@ impl Module for Delay {
         self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.out
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "audio" => Ok(self.out[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -407,7 +406,7 @@ impl Module for Delay {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // An unpatched `bpm` gives way to the tempo control at once.
-        (index != inputs::BPM).then_some(0.0)
+        (index != BPM_IN).then_some(0.0)
     }
 
     #[allow(private_interfaces)]
