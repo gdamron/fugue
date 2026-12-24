@@ -323,9 +323,13 @@ impl GraphChange {
         &self.surfaces
     }
 
-    /// Whether the working topology has the connection `edge`.
-    pub(crate) fn has_edge(&self, edge: &RoutingConnection) -> bool {
-        self.mirror.edges.iter().any(|e| same_edge(e, edge))
+    /// Whether the working topology connects the output `from`, a module and
+    /// its port, to the input `to`.
+    pub(crate) fn has_edge(&self, from: (&str, &str), to: (&str, &str)) -> bool {
+        (self.mirror.edges.iter()).any(|edge| {
+            (edge.from_module.as_str(), edge.from_port.as_str()) == from
+                && (edge.to_module.as_str(), edge.to_port.as_str()) == to
+        })
     }
 
     /// The port names of module `id` in the working topology.

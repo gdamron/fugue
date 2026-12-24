@@ -28,6 +28,7 @@ pub(crate) use apply::{
     GraphFacts,
 };
 mod candidate;
+pub(crate) mod checks;
 pub(crate) mod refusals;
 #[cfg(test)]
 mod tests;

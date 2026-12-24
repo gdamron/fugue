@@ -5,17 +5,20 @@
 //! goes into one [`GraphChange`], which commits whole or not at all (see
 //! [`edit_offline`](crate::invention::publish::edit_offline)). The checks,
 //! their order and the words of their refusals are the daemon's (see
-//! [`refusals`](crate::invention::edits::refusals)). `batch_writes` checks
+//! [`checks`](crate::invention::edits::checks)). `batch_writes` checks
 //! and makes the `set_control` edits, and `planned` the ones that only
 //! place or name modules.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use super::batch_writes::CheckedBatch;
 use super::{RenderEditsReport, RenderEngine};
+use crate::invention::edits::checks::{
+    check_connect, check_disconnect, check_exists, check_new, EditedGraph,
+};
 use crate::invention::edits::refusals::{
-    already_connected, duplicate_module, no_input_port, no_output_port, not_connected,
     refused_config, unknown_module, unknown_module_type, Refusal,
 };
 use crate::invention::edits::{
@@ -251,7 +254,8 @@ impl RenderEngine {
 }
 
 /// Refuses the first edit whose names or positions cannot be used, with
-/// its index, as the daemon checks each edit before applying any.
+/// its index. Every edit's are checked before any edit is, where the daemon
+/// checks each edit's in its turn.
 pub(super) fn check_names(edits: &[StructuralEdit]) -> Result<(), RpcError> {
     for (index, edit) in edits.iter().enumerate() {
         edit.check_names(index).map_err(RpcError::invalid_edit)?;
@@ -312,6 +316,26 @@ fn builds_module(edit: &StructuralEdit) -> Option<(&str, &str, &serde_json::Valu
     }
 }
 
+impl EditedGraph for GraphChange {
+    fn has_module(&self, id: &str) -> bool {
+        self.contains(id)
+    }
+
+    fn outputs(&self, id: &str) -> Result<Cow<'_, [String]>, Refusal> {
+        let ports = self.ports(id).ok_or_else(|| unknown_module(id))?;
+        Ok(Cow::Borrowed(&ports.outputs))
+    }
+
+    fn inputs(&self, id: &str) -> Result<Cow<'_, [String]>, Refusal> {
+        let ports = self.ports(id).ok_or_else(|| unknown_module(id))?;
+        Ok(Cow::Borrowed(&ports.inputs))
+    }
+
+    fn has_connection(&self, from: (&str, &str), to: (&str, &str)) -> bool {
+        self.has_edge(from, to)
+    }
+}
+
 impl<'a> BatchRun<'a> {
     fn new(edits: &'a [StructuralEdit], built: Vec<Build>, carries: Vec<bool>) -> Self {
         Self {
@@ -352,8 +376,9 @@ impl<'a> BatchRun<'a> {
         (self.swapped, self.failure)
     }
 
-    /// Makes `edit`, the batch's edit at `index`, checking in the order
-    /// `ApplyEdits` does.
+    /// Makes `edit`, the batch's edit at `index`, checked against `change`
+    /// as it stands, even when the batch was checked on its document first:
+    /// an unplanned batch without control writes is checked nowhere else.
     fn apply_one(
         &mut self,
         change: &mut GraphChange,
@@ -362,22 +387,16 @@ impl<'a> BatchRun<'a> {
     ) -> Result<(), Refusal> {
         match edit {
             StructuralEdit::AddModule { id, .. } => {
-                if change.contains(id) {
-                    return Err(duplicate_module(id));
-                }
+                check_new(change, id)?;
                 let module = self.take_built(index)?;
                 change.upsert(id, module);
             }
             StructuralEdit::RemoveModule { id } => {
-                if !change.contains(id) {
-                    return Err(unknown_module(id));
-                }
+                check_exists(change, id)?;
                 change.remove(id);
             }
             StructuralEdit::SwapModule { id, .. } => {
-                if !change.contains(id) {
-                    return Err(unknown_module(id));
-                }
+                check_exists(change, id)?;
                 let module = self.take_built(index)?;
                 let removed = change
                     .swap(id, module, self.carries[index])
@@ -400,21 +419,9 @@ impl<'a> BatchRun<'a> {
                 to,
                 to_port,
             } => {
-                let source = change.ports(from).ok_or_else(|| unknown_module(from))?;
-                if !source.outputs.contains(from_port) {
-                    return Err(no_output_port(from, from_port, &source.outputs));
-                }
-                let dest = change.ports(to).ok_or_else(|| unknown_module(to))?;
-                if !dest.inputs.contains(to_port) {
-                    return Err(no_input_port(to, to_port, &dest.inputs));
-                }
-                let wire = edge(from, from_port, to, to_port);
-                if change.has_edge(&wire) {
-                    return Err(already_connected(from, from_port, to, to_port));
-                }
-                // Both ends and their ports were checked above.
+                check_connect(change, (from, from_port), (to, to_port))?;
                 change
-                    .connect(wire)
+                    .connect(edge(from, from_port, to, to_port))
                     .expect("a connection between checked ports");
             }
             StructuralEdit::Disconnect {
@@ -423,16 +430,8 @@ impl<'a> BatchRun<'a> {
                 to,
                 to_port,
             } => {
-                for id in [from, to] {
-                    if !change.contains(id) {
-                        return Err(unknown_module(id));
-                    }
-                }
-                let wire = edge(from, from_port, to, to_port);
-                if !change.has_edge(&wire) {
-                    return Err(not_connected(from, from_port, to, to_port));
-                }
-                change.disconnect(wire);
+                check_disconnect(change, (from, from_port), (to, to_port))?;
+                change.disconnect(edge(from, from_port, to, to_port));
             }
             // Checked with the candidate, and written once the change commits
             // or as its module was built.
