@@ -276,9 +276,9 @@ impl MelodyGenerator {
             stream: SeededStream::new(seed),
             cells,
             current_note,
-            inputs: InputPorts::new(&INPUTS),
+            inputs: InputPorts::new(),
             last_gate: 0.0,
-            outputs: OutputPorts::new(&OUTPUTS, [current_note.frequency(), 0.0]),
+            outputs: OutputPorts::new([current_note.frequency(), 0.0]),
         };
         let cells = &melody.cells;
         cells.publish(ROOT_NOTE, RtValue::F32(f32::from(melody.root_note)));
@@ -355,11 +355,11 @@ impl Module for MelodyGenerator {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

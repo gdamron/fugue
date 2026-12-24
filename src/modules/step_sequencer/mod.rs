@@ -154,8 +154,8 @@ impl StepSequencer {
             pattern,
             current_step: 0,
             voice: StepVoice::new(sample_rate),
-            inputs: InputPorts::new(&INPUTS),
-            outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0]),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0, 0.0, 1.0, 0.0, 0.0]),
         };
         apply_held(&mut seq, &[]);
         seq
@@ -309,7 +309,7 @@ impl Module for StepSequencer {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -321,7 +321,7 @@ impl Module for StepSequencer {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

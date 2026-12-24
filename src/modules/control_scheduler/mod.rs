@@ -212,8 +212,8 @@ impl ControlScheduler {
             last_gate_in: 0.0,
             last_reset_in: 0.0,
             playing: Playing::new(),
-            inputs: InputPorts::new(&INPUTS),
-            outputs: OutputPorts::new(&OUTPUTS, [-1.0]),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([-1.0]),
         }
     }
 
@@ -369,7 +369,7 @@ impl Module for ControlScheduler {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -381,7 +381,7 @@ impl Module for ControlScheduler {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     /// The targets its controls record. A graph compiles its process order

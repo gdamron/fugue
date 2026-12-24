@@ -170,8 +170,8 @@ impl CellSequencer {
             voice: StepVoice::new(sample_rate),
             last_next_cell_in: 0.0,
             last_previous_cell_in: 0.0,
-            inputs: InputPorts::new(&INPUTS),
-            outputs: OutputPorts::new(&OUTPUTS, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         };
         // The selection is the start cell, not a request.
         apply_held(&mut seq, &[SELECT_CELL]);
@@ -278,7 +278,7 @@ impl Module for CellSequencer {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -299,7 +299,7 @@ impl Module for CellSequencer {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

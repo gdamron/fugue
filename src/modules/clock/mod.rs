@@ -219,7 +219,7 @@ impl Clock {
             latch: None,
             meter: Meter::default(),
             tempo_changes: 0,
-            outputs: OutputPorts::new(&OUTPUTS, [0.0; OUTPUTS.len()]),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
         };
         let _ = apply_declared(&mut clock, BPM, RtValue::F32(bpm as f32));
@@ -328,7 +328,7 @@ impl Module for Clock {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

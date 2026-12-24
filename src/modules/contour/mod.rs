@@ -211,8 +211,8 @@ impl Contour {
             voice: Voice::new(tables::tables(), rate, modes),
             clock: ClockFollower::default(),
             trigger_high: false,
-            inputs: InputPorts::new(&INPUTS),
-            outputs: OutputPorts::new(&OUTPUTS, [0.0; CHANNELS]),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; CHANNELS]),
         };
         apply_held(&mut module, &[]);
         module
@@ -344,11 +344,11 @@ impl Module for Contour {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
