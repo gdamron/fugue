@@ -227,7 +227,9 @@ impl FmVoice {
         self.fade_to(1.0, CHOKE_SECONDS);
     }
 
-    /// Adds one block to `out`.
+    /// Adds one block to `out`. Runs once a block for each voice; inlined
+    /// into the one loop that calls it.
+    #[inline]
     pub fn render(&mut self, patches: &[Patch], play: &Play, out: &mut EngineBlock) {
         let size = out.len();
         let seconds = size as f32 * play.sample_period;

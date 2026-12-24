@@ -123,7 +123,9 @@ impl Voice {
         self.shares[model] = 1.0;
     }
 
-    /// Renders one block into `audio` and `aux`.
+    /// Renders one block into `audio` and `aux`. Runs once a block; never
+    /// inlined, so the module's sample loop keeps its registers.
+    #[inline(never)]
     pub fn render(&mut self, block: &Block, audio: &mut EngineBlock, aux: &mut EngineBlock) {
         audio.fill(0.0);
         aux.fill(0.0);

@@ -392,7 +392,9 @@ impl Module for SampleInstrument {
 
     /// Note offs take the release in force, and notes the zone audio in
     /// force: a swap at a note's instant reaches it, whichever was written
-    /// first.
+    /// first. Runs once a block, and after late events; always inlined, so
+    /// a block without a fresh note makes no call.
+    #[inline(always)]
     fn finish_events(&mut self) {
         if std::mem::take(&mut self.fresh_notes) {
             for voice in self.voices.iter_mut() {
