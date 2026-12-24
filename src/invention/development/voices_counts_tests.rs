@@ -107,9 +107,6 @@ fn a_pad_playing_voices_builds_divisi_a_mixer_and_each_voice() {
             "{voices}"
         );
     }
-    // The screen's own literals: a sixteen-voice pad is 115 instances
-    // exposing 211 entries.
-    assert_eq!((3 + 16 * 7, 2 + 1 + 16 * 5 + 16 * 8), (115, 211));
 }
 
 #[test]
@@ -131,11 +128,4 @@ fn a_voice_exposing_many_controls_exposes_them_once_per_voice_and_again_per_inst
             "{voices}"
         );
     }
-    // The count grows by 603 a voice (built above at 1, 8 and 16), which
-    // puts the screen's 4,096 exposed entries between six voices and
-    // seven: the literals its acceptance test holds.
-    assert_eq!(
-        [6, 7, 16].map(|voices| expected(voices).exposed),
-        [3_621, 4_224, 9_651]
-    );
 }

@@ -23,6 +23,12 @@ use crate::{Invention, ModuleRegistry};
 /// replaces.
 type Derived = (String, ConfigKind, Vec<String>);
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has found a definition's config keys.
+    pub(super) static DERIVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The config keys of a development defined by `definition`, its inner
 /// module types read from `registry`: only those replacing others. Its
 /// factory finds them once (see `DevelopmentFactory::config_keys`): the
@@ -32,7 +38,9 @@ pub(super) fn config_keys(
     definition: &Invention,
     registry: &ModuleRegistry,
 ) -> &'static [ConfigKey] {
-    // The first module of each id, as the scan by id found it.
+    #[cfg(test)]
+    DERIVED.with(|count| count.set(count.get() + 1));
+    // The first module of each id.
     let mut types: HashMap<&str, &str> = HashMap::new();
     for spec in &definition.modules {
         (types.entry(spec.id.as_str())).or_insert(spec.module_type.as_str());
