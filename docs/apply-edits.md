@@ -537,9 +537,9 @@ module after the batch was checked. The batch is refused as `internal` rather
 than undoing that change.
 
 When another change publishes while the batch is planned or prepared, the
-batch is planned and prepared again from the same edited document, up to
-three times in all, as a reload is. If the graph is still moving after the
-third attempt, the batch is refused as `internal` and nothing was applied.
+batch is planned and prepared again from the same edited document, a few
+times at most, as a reload is. If the graph is still moving after the last
+attempt, the batch is refused as `internal` and nothing was applied.
 
 ## What a commit does, in order
 

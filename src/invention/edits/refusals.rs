@@ -98,6 +98,8 @@ pub(crate) fn bounded(text: &str, max: usize) -> String {
     cut
 }
 
+/// `names` as a refusal shows them: the first [`LISTED_NAMES`], then how
+/// many more there are, or `none`.
 pub(crate) fn listing(names: &[String]) -> String {
     if names.is_empty() {
         return "none".to_string();

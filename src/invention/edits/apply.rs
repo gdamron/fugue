@@ -270,7 +270,7 @@ impl RunningInvention {
     /// the configs the runtime built its modules from (see
     /// `docs/apply-edits.md`). When another edit changes the graph while the
     /// batch is planned or prepared, it is planned and prepared again from
-    /// the same candidate, up to three times in all.
+    /// the same candidate, a few times at most.
     pub fn apply_edits(&mut self, edits: &[StructuralEdit]) -> Result<ApplyEditsReport, RpcError> {
         if only_presentation(edits) {
             return self.present_modules(edits);
