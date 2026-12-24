@@ -46,6 +46,7 @@ mod ramps;
 mod releases;
 mod requests;
 pub(crate) mod scc;
+pub(crate) mod schedule;
 mod staging;
 pub(crate) mod taps;
 mod unwind;

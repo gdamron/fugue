@@ -2,16 +2,14 @@
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
-use super::chunks::Chunks;
-use super::compile::CompiledTopology;
 use super::conditions::Segment;
-use super::{CompiledRoute, SignalGraph};
+use super::schedule::{hear, keep_last, keep_outputs, Pass, Played, Schedule, Span};
+use super::{ProcessGroup, SignalGraph};
 use crate::audio_thread::AudioThreadScope;
 use crate::control_request::{flush_staged, take_automation, FrameScope};
 use crate::flush_to_zero::FlushToZeroScope;
 use crate::invention::development::rest::budget::WarmBudgetScope;
 use crate::payload::RenderScope;
-use crate::Module;
 
 impl SignalGraph {
     /// Processes a block of `frames` frames (`frames == left.len() == right.len()`,
@@ -154,17 +152,7 @@ impl SignalGraph {
                         self.apply_conditions_on(self.topology.process_groups[g].members[m]);
                     }
                 }
-                let chunk = self.topology.process_groups[g]
-                    .chunks
-                    .as_ref()
-                    .map(|c| c.frames);
-                if chunk == Some(1) {
-                    self.process_unit_chunks(g, frames);
-                } else if chunk.is_some() {
-                    self.process_chunked_group(g, frames);
-                } else {
-                    self.process_feedback_group(g, frames);
-                }
+                self.run_loop(g, frames, true);
             } else {
                 let module_idx = self.topology.process_groups[g].members[0];
                 if !conditioned {
@@ -226,246 +214,78 @@ impl SignalGraph {
     /// segment (all of it but where a request splits it, see
     /// [`Self::process_conditioned`]), as a block of its own.
     pub(super) fn process_span(&mut self, module_idx: usize, from: usize, to: usize) {
-        let frames = to - from;
-        self.gather_inputs(module_idx, from, frames);
-        self.run_span(module_idx, from, frames, |module| {
-            module.process(frames);
-        });
+        // A span after the first starts at its own frame 0.
+        let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
+        self.step(module_idx, Span::new(from, to - from), Pass::Process);
     }
 
-    /// Runs a feedback group in chunks (see [`super::chunks`]): for each,
-    /// the cut members emit from their history, the rest process over the
-    /// chunk in order, and the cuts absorb what the rest wrote. Every route
-    /// inside the group reads the same chunk, so the loop is exactly as
-    /// long as its delays.
-    fn process_chunked_group(&mut self, group: usize, frames: usize) {
-        let plan = self.chunks(group);
-        let (chunk, cuts, rest) = (plan.frames, plan.cuts.len(), plan.rest.len());
-        let mut from = 0;
-        while from < frames {
-            let to = (from + chunk).min(frames);
-            let n = to - from;
-            for c in 0..cuts {
-                let cut = self.chunks(group).cuts[c];
-                if cut.emit_reads {
-                    self.gather_inputs(cut.module, from, n);
-                }
-                self.run_span(cut.module, from, n, |module| module.emit(n));
-            }
-            for r in 0..rest {
-                self.process_span(self.chunks(group).rest[r], from, to);
-            }
-            for c in 0..cuts {
-                let module_idx = self.chunks(group).cuts[c].module;
-                self.gather_inputs(module_idx, from, n);
-                if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                    inst.module_mut().absorb(n);
-                }
-            }
-            from = to;
-        }
-    }
-
-    /// The plan of `group`, one that runs in chunks.
-    #[inline]
-    fn chunks(&self, group: usize) -> &Chunks {
-        (self.topology.process_groups[group].chunks.as_ref()).expect("a group planned in chunks")
-    }
-
-    /// Fills module `module_idx`'s connected inputs with frames
-    /// `from..from + frames` of the routes feeding them, at its frame 0.
-    #[inline]
-    fn gather_inputs(&mut self, module_idx: usize, from: usize, frames: usize) {
+    /// Fills module `module_idx`'s connected inputs with what the routes
+    /// feeding them carry over `span`, then plays the cables ramping into
+    /// and out of them.
+    #[inline(always)]
+    fn gather_inputs(&mut self, module_idx: usize, span: Span) {
         let topology = &self.topology;
         let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
             return;
         };
         let module = inst.module_mut();
+        let played = Played {
+            block: &topology.out_bufs,
+            before: &topology.out_prev,
+            stride: topology.block_capacity,
+        };
         for route in &topology.compiled_routes[module_idx] {
-            let base = route.from_port * topology.block_capacity + from;
-            let src = &topology.out_bufs[route.from_module][base..base + frames];
-            let dst = &mut module.input_block_mut(route.to_port)[..frames];
-            if route.first {
-                for k in 0..frames {
-                    dst[k] = 0.0 + src[k];
-                }
-            } else {
-                for k in 0..frames {
-                    dst[k] += src[k];
-                }
-            }
+            let source = (route.from_module, route.from_port);
+            let carried = played.carried(source, route.delayed, span);
+            hear(module, route.to_port, route.first, carried);
         }
         if !self.onsets.is_empty() {
-            self.play_onsets(module_idx, from, frames);
+            self.play_onsets(module_idx, span.from, span.frames);
         }
         if !self.releases.is_empty() {
-            self.play_releases(module_idx, from, frames);
-        }
-    }
-
-    /// Has module `module_idx` `play` the `frames` frames its inputs hold,
-    /// and stores its outputs at frame `from` of its output buffers.
-    #[inline]
-    fn run_span(
-        &mut self,
-        module_idx: usize,
-        from: usize,
-        frames: usize,
-        play: impl FnOnce(&mut dyn Module),
-    ) {
-        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
-            return;
-        };
-        let module = inst.module_mut();
-        // Its requests' writes, then the automation written after them.
-        if let Some(drain) = &mut self.requests {
-            flush_staged(module, &mut drain.pending.outcomes);
-        }
-        {
-            // A span after the first starts at its own frame 0.
-            let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
-            take_automation(module);
-            play(module);
-        }
-
-        let topology = &mut self.topology;
-        let out = &mut topology.out_bufs[module_idx];
-        for p in 0..topology.out_counts[module_idx] {
-            let base = p * topology.block_capacity + from;
-            out[base..base + frames].copy_from_slice(&module.output_block(p)[..frames]);
-        }
-    }
-
-    /// Processes a feedback group sample-by-sample so back-edges observe a
-    /// one-sample delay, preserving feedback fidelity regardless of block size.
-    fn process_feedback_group(&mut self, group: usize, frames: usize) {
-        for s in 0..frames {
-            let _frame_zero = FrameScope::frame(s);
-            let member_count = self.topology.process_groups[group].members.len();
-            for mi in 0..member_count {
-                let module_idx = self.topology.process_groups[group].members[mi];
-                self.gather_frame(module_idx, s, CompiledTopology::frame_in_order);
-                self.run_frame(module_idx, s, |module| {
-                    module.process(1);
-                });
-            }
-        }
-    }
-
-    /// Runs a chunked group whose chunks are a single frame as
-    /// [`Self::process_chunked_group`] would, a frame at a time as
-    /// [`Self::process_feedback_group`] does, without its spans' overhead.
-    fn process_unit_chunks(&mut self, group: usize, frames: usize) {
-        let plan = self.chunks(group);
-        let (cuts, rest) = (plan.cuts.len(), plan.rest.len());
-        for s in 0..frames {
-            let _frame_zero = FrameScope::frame(s);
-            for c in 0..cuts {
-                let cut = self.chunks(group).cuts[c];
-                if cut.emit_reads {
-                    self.gather_frame(cut.module, s, CompiledTopology::frame);
-                }
-                self.run_frame(cut.module, s, |module| module.emit(1));
-            }
-            for r in 0..rest {
-                let module_idx = self.chunks(group).rest[r];
-                self.gather_frame(module_idx, s, CompiledTopology::frame);
-                self.run_frame(module_idx, s, |module| {
-                    module.process(1);
-                });
-            }
-            for c in 0..cuts {
-                let module_idx = self.chunks(group).cuts[c].module;
-                self.gather_frame(module_idx, s, CompiledTopology::frame);
-                if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                    inst.module_mut().absorb(1);
-                }
-            }
-        }
-    }
-
-    /// [`Self::gather_inputs`] for frame `s` of a group run a frame at a
-    /// time, `heard` reading what each route carries then.
-    #[inline]
-    fn gather_frame(
-        &mut self,
-        module_idx: usize,
-        s: usize,
-        heard: impl Fn(&CompiledTopology, &CompiledRoute, usize) -> f32,
-    ) {
-        let topology = &self.topology;
-        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
-            return;
-        };
-        let module = inst.module_mut();
-        for route in &topology.compiled_routes[module_idx] {
-            let value = heard(topology, route, s);
-            let input = &mut module.input_block_mut(route.to_port)[0];
-            if route.first {
-                *input = 0.0 + value;
-            } else {
-                *input += value;
-            }
-        }
-        if !self.onsets.is_empty() {
-            self.play_onsets(module_idx, s, 1);
-        }
-        if !self.releases.is_empty() {
-            self.play_releases(module_idx, s, 1);
-        }
-    }
-
-    /// [`Self::run_span`] for frame `s` of a group run a frame at a time.
-    #[inline]
-    fn run_frame(&mut self, module_idx: usize, s: usize, play: impl FnOnce(&mut dyn Module)) {
-        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
-            return;
-        };
-        let module = inst.module_mut();
-        if let Some(drain) = &mut self.requests {
-            flush_staged(module, &mut drain.pending.outcomes);
-        }
-        take_automation(module);
-        play(module);
-
-        let topology = &mut self.topology;
-        let out = &mut topology.out_bufs[module_idx];
-        for p in 0..topology.out_counts[module_idx] {
-            out[p * topology.block_capacity + s] = module.output_block(p)[0];
+            self.play_releases(module_idx, span.from, span.frames);
         }
     }
 
     /// Records the final sample of each module output port for the next block's
-    /// frame-0 delayed feedback reads.
+    /// frame-0 delayed feedback reads: every module's, since an edit can make
+    /// any of them the source of a back-edge.
     fn store_carry(&mut self, frames: usize) {
-        let n = self.modules.len();
-        for m in 0..n {
-            let n_out = self.topology.out_counts[m];
-            for p in 0..n_out {
-                self.topology.out_prev[m][p] =
-                    self.topology.out_bufs[m][p * self.topology.block_capacity + (frames - 1)];
-            }
+        let topology = &mut self.topology;
+        for (before, block) in topology.out_prev.iter_mut().zip(&topology.out_bufs) {
+            keep_last(before, block, topology.block_capacity, frames);
         }
     }
 }
 
-impl CompiledTopology {
-    /// What `route` carries at frame `s`.
+impl Schedule for SignalGraph {
     #[inline]
-    fn frame(&self, route: &CompiledRoute, s: usize) -> f32 {
-        self.out_bufs[route.from_module][route.from_port * self.block_capacity + s]
+    fn group(&self, group: usize) -> &ProcessGroup {
+        &self.topology.process_groups[group]
     }
 
-    /// What `route` carries as a loop's modules run in order for frame `s`:
-    /// a back-edge, the frame before.
-    #[inline]
-    fn frame_in_order(&self, route: &CompiledRoute, s: usize) -> f32 {
-        if !route.delayed {
-            self.frame(route, s)
-        } else if s == 0 {
-            self.out_prev[route.from_module][route.from_port]
-        } else {
-            self.frame(route, s - 1)
+    #[inline(always)]
+    fn step(&mut self, module_idx: usize, span: Span, pass: Pass) {
+        if pass.hears() {
+            self.gather_inputs(module_idx, span);
+        }
+        let Some((_, inst)) = self.modules.get_index_mut(module_idx) else {
+            return;
+        };
+        let module = inst.module_mut();
+        if pass != Pass::Absorb {
+            // Its requests' writes, then the automation written after them.
+            if let Some(drain) = &mut self.requests {
+                flush_staged(module, &mut drain.pending.outcomes);
+            }
+            take_automation(module);
+        }
+        pass.play(module, span.frames);
+        if pass != Pass::Absorb {
+            let topology = &mut self.topology;
+            let ports = topology.out_counts[module_idx];
+            let kept = &mut topology.out_bufs[module_idx];
+            keep_outputs(module, kept, ports, topology.block_capacity, span);
         }
     }
 }

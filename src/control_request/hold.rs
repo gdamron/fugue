@@ -140,9 +140,9 @@ pub(crate) fn frame_zero() -> Option<u64> {
 
 /// Marks frame 0 of the modules about to process on this thread as sample
 /// `sample` until dropped, restoring the previous mark, so scopes nest: a
-/// graph enters one per segment, and per sample where it processes a
-/// feedback group (or a development its inner graph) a sample at a time.
-/// Allocation-, free- and lock-free.
+/// graph enters one per segment, one per span of a module whose segment is
+/// split, and (as a development's inner graph does) one per chunk or sample
+/// of a feedback group. Allocation-, free- and lock-free.
 #[must_use = "the mark ends when this value is dropped"]
 pub(crate) struct FrameScope {
     outer: u64,

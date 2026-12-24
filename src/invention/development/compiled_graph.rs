@@ -35,7 +35,7 @@ pub(super) enum Source {
 }
 
 /// A route into an inner module's input port, as the main graph sums its
-/// routes (see `crate::invention::graph::process`).
+/// routes (see `crate::invention::graph::schedule::hear`).
 #[derive(Clone, Copy)]
 pub(super) struct InnerRoute {
     pub(super) source: Source,
