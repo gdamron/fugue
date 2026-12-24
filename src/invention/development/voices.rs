@@ -73,7 +73,7 @@ pub(super) fn requested(
     let exposes = |key: &str| definition.controls.iter().any(|alias| alias.name == key);
     let Some(count) = map.get(VOICE_COUNT) else {
         return match map.contains_key(REUSE_PITCH) && !exposes(REUSE_PITCH) {
-            // A development's own control of that name is set as before.
+            // A development's own control of that name is set as any other.
             false => Ok(None),
             true => Err(format!(
                 "{REUSE_PITCH} is taken only beside {VOICE_COUNT}: it says whether a voice \

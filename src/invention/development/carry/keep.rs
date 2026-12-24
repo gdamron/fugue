@@ -7,20 +7,16 @@
 //! instance is rebuilt in place, of the same type, by a reload, and the
 //! change is not to the voice count alone. [`keep_over`] then pairs the
 //! inner modules of the instance just built with those of the running one
-//! by id, and keeps each whose fingerprint is the same: its type, its
-//! config in the definition, what feeds it inside the instance and, for a
-//! development, every definition it plays, down through those inside it
-//! however declared (see [`Shape`]), and that holds the payload (a sample)
-//! the document gives it, which a value following the document cannot
-//! replace on the audio thread. The instance just
-//! built holds the running one's token and the pairs; as it installs, on
-//! the audio thread, it takes over only the instance holding that token
-//! (`Module::take_over`), swapping each kept module, its buffers and its
-//! feedback carry in for the one it built. An inner module the change did
-//! change is rebuilt as a top-level module is: one of the same type takes
-//! over the one it replaces as it can (`Module::take_over`: a mixer glides
-//! from the levels it was heard at), with its feedback carry and its
-//! inputs connected again, and any other starts fresh.
+//! by id, and keeps each with the same fingerprint (see [`print()`]) that
+//! holds the payload the document gives it (see [`payload_differs`]). The
+//! instance just built holds the running one's token and the pairs; as it
+//! installs, on the audio thread, it takes over only the instance holding
+//! that token (`Module::take_over`), swapping each kept module, its buffers
+//! and its feedback carry in for the one it built. An inner module the
+//! change did change is rebuilt as a top-level module is: one of the same
+//! type takes over the one it replaces as it can (`Module::take_over`: a
+//! mixer glides from the levels it was heard at), with its feedback carry
+//! and its inputs connected again, and any other starts fresh.
 //!
 //! Values follow the document: a kept module is given the values the one
 //! built in its place holds, those of the new config, and its holds are
@@ -36,9 +32,8 @@
 //! fade as the shrink fades a voice past its budget.
 //!
 //! An instance holding a module that writes controls, a sink or a beat
-//! table rebuilds fresh, as before: those reach outside their module
-//! through the instance's own directory, which a kept module would no
-//! longer share.
+//! table rebuilds fresh: those reach outside their module through the
+//! instance's own directory, which a kept module would no longer share.
 
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::AtomicBool;
@@ -47,7 +42,7 @@ use std::sync::Arc;
 use super::super::control_surface::{AliasedControl, DevelopmentControlSurface};
 use super::super::{DevelopmentFactory, DevelopmentModule};
 use super::leaving::Leaving;
-use super::{development, development_mut, next_token, voice};
+use super::{development, development_mut, next_token, surface_mut, surface_of, voice};
 use crate::control_request::{ControlIndex, DeclKind};
 use crate::factory::{GraphModule, ModuleBuildResult};
 use crate::invention::runtime::ControlSurfaceInstance;
@@ -99,11 +94,7 @@ pub(in crate::invention::development) fn mark_inner(
     let Some(module) = development_mut(module.as_mut()) else {
         return;
     };
-    let surface = (built.control_surface.as_mut())
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    let Some(surface) = surface else {
+    let Some(surface) = built.control_surface.as_mut().and_then(surface_mut) else {
         return;
     };
     let token = next_token();
@@ -135,8 +126,9 @@ pub(in crate::invention::development) fn mark_inner(
 }
 
 /// The fingerprint of inner module `id` in `factory`'s definition, built
-/// as `module` with a surface among `surface`'s. A nested development is
-/// fingerprinted by what it plays, as its own [`Shape`] says.
+/// as `module` with a surface among `surface`'s: its type, its config in
+/// the definition, what feeds it inside the instance and, for a nested
+/// development, every definition it plays, as its own [`Shape`] says.
 fn print(
     factory: &DevelopmentFactory,
     surface: &DevelopmentControlSurface,
@@ -178,11 +170,7 @@ fn print(
 
 /// The [`Shape`] of a nested development's `surface`, if it was marked.
 fn shape_of(surface: Option<&ControlSurfaceInstance>) -> Option<&Shape> {
-    let surface = surface?.as_any()?;
-    surface
-        .downcast_ref::<DevelopmentControlSurface>()?
-        .shape
-        .as_ref()
+    surface_of(surface?)?.shape.as_ref()
 }
 
 fn hash(value: &impl Hash) -> u64 {
@@ -202,14 +190,12 @@ pub(crate) fn keep_over(
     surface: &mut Option<ControlSurfaceInstance>,
     running: &ControlSurfaceInstance,
 ) -> bool {
-    let running = running
-        .as_any()
-        .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
-    let built = (surface.as_mut())
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    match (development_mut(instance.module_mut()), built, running) {
+    let built = surface.as_mut().and_then(surface_mut);
+    match (
+        development_mut(instance.module_mut()),
+        built,
+        surface_of(running),
+    ) {
         (Some(module), Some(built), Some(running)) => keep_in(module, built, running),
         _ => false,
     }
@@ -227,12 +213,7 @@ fn keep_in(
     built: &mut DevelopmentControlSurface,
     running: &DevelopmentControlSurface,
 ) -> bool {
-    let reaches_out = |m: &GraphModule| {
-        matches!(m, GraphModule::Sink(_))
-            || !m.module().control_targets().is_empty()
-            || m.module().beat_table().is_some()
-    };
-    if module.graph.modules.iter().any(reaches_out) {
+    if module.graph.reaches_outside() {
         return false;
     }
     let voiced = match (&module.carry.voiced, &running.voiced) {
@@ -255,16 +236,11 @@ fn keep_in(
         .filter_map(|(at, id)| Some((at, ids.iter().position(|theirs| theirs == id)?)))
         .filter(|&(at, from)| mine.types.get(at) == theirs.types.get(from))
         .collect();
-    // Kept as it is, a module plays on with the payloads it holds (a
-    // sample written to it), which a value following the document cannot
-    // replace on the audio thread: one holding another than the
-    // document's is rebuilt.
     let same = |&(at, from): &(usize, usize)| {
         mine.prints.get(at) == theirs.prints.get(from)
             && !payload_differs(module, built, running, (at, from))
     };
-    let moves: Box<[(usize, usize)]> = pairs.iter().copied().filter(same).collect();
-    let takes: Box<[(usize, usize)]> = pairs.iter().copied().filter(|pair| !same(pair)).collect();
+    let (moves, takes): (Vec<_>, Vec<_>) = pairs.into_iter().partition(same);
     let from = theirs.token;
     // The voices a definition edit touched keep what they can, each of
     // the voice it replaces; the voices ringing out, built from the old
@@ -301,8 +277,8 @@ fn keep_in(
     }
     module.carry.keep = Some(Keep {
         from,
-        moves,
-        takes,
+        moves: moves.into(),
+        takes: takes.into(),
         fades,
         waiting,
     });
@@ -313,12 +289,14 @@ fn keep_in(
 /// `built`, holds a payload (a sample) other than the one the module at
 /// `from` in the running instance, whose surface is `running`, plays: as
 /// its own surface says, or a name of the instance reaching it, through
-/// which a write records it. One a name shares with other payloads, at
-/// this level or in a development nested in it, counts as differing.
-/// Read as the change is planned: a sample written in the moment between
-/// the plan and the install is kept with the module, as the reply and the
-/// surface then report it, until the next edit (accepted: rare, and heard
-/// as written).
+/// which a write records it. A kept module plays on with the payloads it
+/// holds, which a value following the document cannot replace on the audio
+/// thread, so one that differs is rebuilt. One a name shares with other
+/// payloads, at this level or in a development nested in it, counts as
+/// differing. Read as the change is planned: a sample written in the moment
+/// between the plan and the install is kept with the module, as the reply
+/// and the surface then report it, until the next edit (accepted: rare, and
+/// heard as written).
 fn payload_differs(
     module: &DevelopmentModule,
     built: &DevelopmentControlSurface,
@@ -371,12 +349,11 @@ fn payload_differs(
 /// or of one nested in it, reaches several payloads: one value is recorded
 /// for all, so what each holds cannot be told from it.
 fn fans_out(module: &dyn Module, surface: Option<&ControlSurfaceInstance>) -> bool {
-    let surface = surface
-        .and_then(|surface| surface.as_any())
-        .and_then(|surface| surface.downcast_ref::<DevelopmentControlSurface>());
-    let (Some(inner), Some(surface), Some((table, _))) =
-        (development(module), surface, module.declared())
-    else {
+    let (Some(inner), Some(surface), Some((table, _))) = (
+        development(module),
+        surface.and_then(surface_of),
+        module.declared(),
+    ) else {
         return false;
     };
     let shared = (0..table.len()).any(|index| {
@@ -410,35 +387,30 @@ fn keep_nested(
     running: &DevelopmentControlSurface,
     at: usize,
     from: usize,
-) -> bool {
+) {
     let (Some(id), Some(theirs)) = (
         built.order.ids.get(at).cloned(),
         running.order.ids.get(from),
     ) else {
-        return false;
+        return;
     };
-    let theirs = (running.surfaces.get(theirs))
-        .and_then(|surface| surface.as_any())
-        .and_then(|any| any.downcast_ref::<DevelopmentControlSurface>());
     let (Some(theirs), Some(nested)) = (
-        theirs,
+        running.surfaces.get(theirs).and_then(surface_of),
         development_mut(module.graph.modules[at].module_mut()),
     ) else {
-        return false;
+        return;
     };
     let directory = built.directory.clone();
     let mut directory = directory.lock().unwrap();
     let Some((index, key, lent)) = directory.shift_remove_full(&id) else {
-        return false;
+        return;
     };
     drop(lent);
-    let mine = (built.surfaces.get_mut(&id))
-        .and_then(Arc::get_mut)
-        .and_then(|surface| surface.as_any_mut())
-        .and_then(|any| any.downcast_mut::<DevelopmentControlSurface>());
-    let kept = mine.is_some_and(|mine| keep_in(nested, mine, theirs));
+    let mine = built.surfaces.get_mut(&id).and_then(surface_mut);
+    if let Some(mine) = mine {
+        keep_in(nested, mine, theirs);
+    }
     if let Some(surface) = built.surfaces.get(&id) {
         directory.shift_insert(index, key, surface.clone());
     }
-    kept
 }

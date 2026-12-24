@@ -50,7 +50,6 @@ use retire::Tails;
 pub(super) use warming::{warming, WarmingScope};
 
 use super::compiled_graph::{CompiledDevelopmentGraph, ExternalOutputRoute, Source};
-use crate::factory::GraphModule;
 use crate::traits::rest::{InputBounds, Ports, Skip};
 use crate::MAX_BLOCK;
 
@@ -135,11 +134,7 @@ impl Resting {
         let never = outputs == 0
             || inputs > 64
             || graph.groups.iter().any(|group| group.feedback)
-            || graph.modules.iter().any(|m| {
-                matches!(m, GraphModule::Sink(_))
-                    || !m.module().control_targets().is_empty()
-                    || m.module().beat_table().is_some()
-            });
+            || graph.reaches_outside();
         let n = graph.modules.len();
         Self {
             never,

@@ -150,6 +150,25 @@ pub(super) fn module_indexes_slice(modules: &[(String, GraphModule)]) -> HashMap
 }
 
 impl CompiledDevelopmentGraph {
+    /// Whether an inner module reaches outside itself: a sink, one that
+    /// writes other modules' controls, or one with a beat table.
+    pub(super) fn reaches_outside(&self) -> bool {
+        self.modules.iter().any(|module| {
+            matches!(module, GraphModule::Sink(_))
+                || !module.module().control_targets().is_empty()
+                || module.module().beat_table().is_some()
+        })
+    }
+
+    /// Swaps module `at`, with its outputs and what a back-edge reads of
+    /// them, for `other`'s module `from`. Audio thread: allocates and frees
+    /// nothing.
+    pub(super) fn swap_module(&mut self, at: usize, other: &mut Self, from: usize) {
+        std::mem::swap(&mut self.modules[at], &mut other.modules[from]);
+        std::mem::swap(&mut self.out_bufs[at], &mut other.out_bufs[from]);
+        std::mem::swap(&mut self.out_prev[at], &mut other.out_prev[from]);
+    }
+
     /// `input_routes` are the inner ports each development input feeds,
     /// by input index.
     pub(super) fn from_modules(
@@ -343,7 +362,7 @@ pub(super) fn written_within(
 /// close a loop is left out rather than folded into a feedback group, so
 /// only routing groups the modules (see [`Grouping`]): a scheduler writing
 /// a module upstream of it (its own clock, say) lands its write a block
-/// later, as before, and a payload retargeting it can reorder the groups
+/// later, and a payload retargeting it can reorder the groups
 /// without regrouping them on the audio thread.
 pub(super) fn process_order(
     n: usize,

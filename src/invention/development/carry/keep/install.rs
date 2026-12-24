@@ -37,9 +37,7 @@ impl DevelopmentModule {
         }
         let (graph, old) = (&mut self.graph, &mut previous.graph);
         for &(at, from) in keep.moves.iter() {
-            std::mem::swap(&mut graph.modules[at], &mut old.modules[from]);
-            std::mem::swap(&mut graph.out_bufs[at], &mut old.out_bufs[from]);
-            std::mem::swap(&mut graph.out_prev[at], &mut old.out_prev[from]);
+            graph.swap_module(at, old, from);
             let built = old.modules[from].module();
             follow_document(graph.modules[at].module_mut(), built);
         }
