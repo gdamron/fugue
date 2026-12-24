@@ -8,9 +8,7 @@
 
 use std::f32::consts::PI;
 
-/// A state smaller than this is flushed to zero, so that silence does not
-/// leave the filter running on slow subnormal numbers.
-const SUBNORMAL_FLUSH: f32 = 1.0e-20;
+use super::flush;
 
 /// A one-pole lowpass and highpass. The cutoff's coefficient (a `tan`) is
 /// recomputed only when the cutoff changes.
@@ -74,10 +72,7 @@ impl OnePole {
     pub fn process(&mut self, input: f32) -> OnePoleOutput {
         let v = (input - self.state) * self.coefficient;
         let lowpass = v + self.state;
-        self.state = lowpass + v;
-        if self.state.abs() < SUBNORMAL_FLUSH {
-            self.state = 0.0;
-        }
+        self.state = flush(lowpass + v);
         OnePoleOutput {
             lowpass,
             highpass: input - lowpass,
@@ -134,5 +129,15 @@ mod tests {
         filter.process(0.5);
         filter.reset();
         assert_eq!(filter.lowpass(0.0), 0.0);
+    }
+
+    #[test]
+    fn it_recovers_from_an_input_that_is_not_a_finite_number() {
+        for wild in [f32::NAN, f32::INFINITY] {
+            let mut filter = OnePole::new(RATE, 1_000.0);
+            filter.process(wild);
+            filter.process(0.0);
+            assert_eq!(filter.lowpass(0.0), 0.0, "after {wild}");
+        }
     }
 }

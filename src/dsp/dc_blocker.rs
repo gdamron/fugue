@@ -9,15 +9,12 @@
 
 use std::f32::consts::TAU;
 
+use super::flush;
+
 /// The default corner, in hertz: low enough that a 20 Hz fundamental
 /// loses under 2 dB, high enough that an offset settles (to 1/500 of its
 /// size) within 70 ms.
 pub const DC_BLOCKER_CUTOFF_HZ: f32 = 15.0;
-
-/// A decaying state smaller than this is flushed to zero: after silence it
-/// would otherwise settle into subnormal numbers, which are slow on some
-/// processors.
-const SUBNORMAL_FLUSH: f32 = 1.0e-20;
 
 /// A highpass that removes DC and leaves the audible band alone.
 #[derive(Clone, Copy, Debug)]
@@ -60,10 +57,7 @@ impl DcBlocker {
     /// Filters one sample.
     #[inline]
     pub fn process(&mut self, input: f32) -> f32 {
-        let mut output = input - self.input + self.pole * self.output;
-        if output.abs() < SUBNORMAL_FLUSH {
-            output = 0.0;
-        }
+        let output = flush(input - self.input + self.pole * self.output);
         self.input = input;
         self.output = output;
         output
@@ -113,5 +107,16 @@ mod tests {
         blocker.process(0.5);
         blocker.reset();
         assert_eq!(blocker.process(0.0), 0.0);
+    }
+
+    #[test]
+    fn it_recovers_from_an_input_that_is_not_a_finite_number() {
+        for wild in [f32::NAN, f32::INFINITY] {
+            let mut blocker = DcBlocker::new(48_000);
+            blocker.process(wild);
+            blocker.process(0.0);
+            blocker.process(0.0);
+            assert_eq!(blocker.process(0.5), 0.5, "after {wild}");
+        }
     }
 }

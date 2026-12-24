@@ -7,8 +7,8 @@
 //! slowly swaying delay: a short, dense smear that turns sparse clicks
 //! into a wash.
 
-use super::super::filters::{flush, Rate};
-use crate::dsp::{cosine, BlockGlide, Phase, PhaseStep};
+use super::super::filters::Rate;
+use crate::dsp::{cosine, flush, BlockGlide, Phase, PhaseStep};
 
 /// The allpasses' coefficient.
 const ALLPASS: f32 = 0.625;

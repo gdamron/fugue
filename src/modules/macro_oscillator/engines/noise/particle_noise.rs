@@ -7,9 +7,10 @@
 //! 0.5 smears the particles in a diffuser, above it narrows the bands
 //! toward pitched pings. `audio` is the ringing, `aux` the bare impulses.
 
-use super::super::filters::{flush, tan_dirty, ModeFilter, Rate};
+use super::super::filters::{tan_dirty, ModeFilter, Rate};
 use super::diffuser::Diffuser;
 use super::particle::{Burst, Particle};
+use crate::dsp::flush;
 use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineParameters};
 
 const PARTICLES: usize = 6;

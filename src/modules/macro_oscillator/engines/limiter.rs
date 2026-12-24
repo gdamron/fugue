@@ -3,6 +3,7 @@
 //! See THIRD_PARTY_NOTICES.md.
 
 use super::filters::Rate;
+use crate::dsp::flush;
 
 /// The limiter's attack and release per sample at 48 kHz, and its output
 /// trim: peaks are held to the trim.
@@ -39,11 +40,6 @@ impl Limiter {
                 } else {
                     self.release
                 };
-            // A long silence settles at 0 rather than releasing through
-            // subnormals.
-            if self.peak < 1.0e-20 {
-                self.peak = 0.0;
-            }
             let gain = if self.peak <= 1.0 {
                 1.0
             } else {
@@ -51,5 +47,7 @@ impl Limiter {
             };
             *o = s * gain * TRIM;
         }
+        // Once a block will do: only a peak above 1 is heard.
+        self.peak = flush(self.peak);
     }
 }
