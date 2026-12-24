@@ -8,6 +8,7 @@
 //! - [`NullBackend`] - Device-free backend for headless hosts
 //! - [`default_sample_rate`] - Get the system's audio sample rate
 
+mod backend;
 #[cfg(not(target_arch = "wasm32"))]
 mod device;
 mod diagnostics;
@@ -22,13 +23,14 @@ mod output_stage;
 #[cfg(not(target_arch = "wasm32"))]
 mod supervisor;
 
+pub use backend::{AudioBackend, BlockRenderFn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use device::OUTPUT_DEVICE_ENV;
 pub use diagnostics::{AudioDiagnostics, AudioDiagnosticsSnapshot, StreamErrorKind};
 #[cfg(not(target_arch = "wasm32"))]
-pub use driver::{default_sample_rate, AudioBackend, AudioDriver, BlockRenderFn};
+pub use driver::{default_sample_rate, AudioDriver};
 #[cfg(target_arch = "wasm32")]
-pub use driver_wasm::{default_sample_rate, AudioBackend, AudioDriver, BlockRenderFn};
+pub use driver_wasm::{default_sample_rate, AudioDriver};
 pub(crate) use forced_slow::ForcedSlowCell;
 pub use forced_slow::{ForcedSlow, FORCED_SLOW_ENV};
 pub use module::{DacFactory, DacModule};
