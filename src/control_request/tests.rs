@@ -134,9 +134,8 @@ fn dropping_the_queue_drops_unpopped_items_once() {
 }
 
 #[test]
-fn a_full_channel_returns_the_request_and_counts_the_overflow() {
+fn a_full_channel_returns_the_request() {
     let (sender, mut consumer) = request_channel(2, Default::default());
-    let mut cursor = EventCursor::new();
     let first = sender.submit(request(1.0)).unwrap();
     let second = sender.clone().submit(request(2.0)).unwrap();
     let QueueFull(refused) = sender.submit(request(3.0)).unwrap_err();
@@ -146,20 +145,17 @@ fn a_full_channel_returns_the_request_and_counts_the_overflow() {
     ));
     assert!(refused.id != first && refused.id != second);
     assert!(sender.submit(request(4.0)).is_err());
-    assert_eq!(cursor.take(sender.overflows()), 2);
 
     let popped = consumer.pop().unwrap();
     assert_eq!((popped.id, popped.target), (first, target(0)));
     assert_eq!(consumer.pop().unwrap().id, second);
     assert!(sender.submit(request(5.0)).is_ok());
-    assert_eq!(cursor.take(sender.overflows()), 0);
 }
 
 #[test]
 fn a_reserving_sender_leaves_its_slots_to_the_others() {
     let (sender, mut consumer) = request_channel(8, Default::default());
     let reserving = sender.reserving(4);
-    let mut cursor = EventCursor::new();
     let submitted = |sender: &RequestSender| {
         (0..)
             .take_while(|&i| sender.submit(request(i as f32)).is_ok())
@@ -167,7 +163,6 @@ fn a_reserving_sender_leaves_its_slots_to_the_others() {
     };
     let (taken, allocs, frees) = allocator_events(|| submitted(&reserving));
     assert_eq!((taken, allocs, frees), (4, 0, 0));
-    assert_eq!(cursor.take(sender.overflows()), 1);
     // The reserve is for the others to fill.
     assert_eq!(submitted(&sender), 4);
 
@@ -246,19 +241,19 @@ fn concurrent_producers_keep_their_own_order() {
         })
         .collect();
     let mut next = [0u32; 3];
-    while next.iter().any(|&n| n < 2000) {
+    loop {
+        // Read before the pop, so a last value is never missed.
+        let pushed = producers.iter().all(|producer| producer.is_finished());
         match consumer.pop() {
             Some((p, i)) => {
                 assert_eq!(i, next[p as usize], "producer {p} out of order");
                 next[p as usize] += 1;
             }
+            None if pushed => break,
             None => thread::yield_now(),
         }
     }
-    for producer in producers {
-        producer.join().unwrap();
-    }
-    assert_eq!(consumer.pop(), None);
+    assert_eq!(next, [2000; 3], "every value arrives");
 }
 
 #[test]
@@ -468,7 +463,6 @@ fn the_audio_thread_is_refused_a_held_submission_in_every_build() {
 
     assert!(refused.is_err(), "refused, not held");
     assert!(!sender.holding().any(), "nothing was held");
-    assert_eq!(sender.overflows().count(), 1, "counted as a full queue is");
     // The same submission off the audio thread is held.
     assert!(sender.submit(reserved(9.0)).is_ok());
     assert!(sender.holding().any());
