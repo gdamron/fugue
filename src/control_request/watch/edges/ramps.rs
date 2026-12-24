@@ -24,6 +24,16 @@ struct EdgeRamp {
     begun: u64,
 }
 
+impl EdgeRamp {
+    /// The entry that started it, unless it is gone from `table` or a newer
+    /// one began on its control: the ramp then ends.
+    #[inline]
+    fn entry_in<'a>(&self, table: &'a dyn BeatTable) -> Option<&'a TableEntry> {
+        let entry = table.entry(self.entry)?;
+        (entry.target.begun() <= self.begun).then_some(entry)
+    }
+}
+
 /// The ramps of every table played on edges. Single-threaded (the audio
 /// thread), allocated on a control thread and never grown in place: more
 /// room is handed over (see [`Self::take_room`]).
@@ -86,12 +96,9 @@ impl EdgeRamps {
             if ramp.table != id || !mine(ramp.target) {
                 return true;
             }
-            let Some(entry) = table.entry(ramp.entry) else {
+            let Some(entry) = ramp.entry_in(table) else {
                 return false;
             };
-            if entry.target.begun() > ramp.begun {
-                return false;
-            }
             ramp.done += 1;
             if ramp.done >= ramp.total {
                 entry.target.write(TableValue::Number(ramp.to));
@@ -116,9 +123,9 @@ impl EdgeRamps {
     }
 
     /// Starts entry `index` of table `id`'s ramp (on module `target`), from
-    /// where its control stands. Returns false for an entry with none: it
-    /// jumps to its value. A control holding no number is skipped; with
-    /// no room the entry jumps to its value, counted in `beat_ramps`.
+    /// where its control stands. Returns false when the entry must jump to
+    /// its value: it has no ramp, or there is no room (counted in
+    /// `beat_ramps`). A control holding no number is skipped.
     pub(super) fn start(
         &mut self,
         id: usize,
@@ -138,8 +145,7 @@ impl EdgeRamps {
         };
         if self.0.len() >= self.0.capacity() {
             beat_ramps.crowded().record();
-            entry.target.write(entry.value);
-            return true;
+            return false;
         }
         self.0.push(EdgeRamp {
             table: id,
@@ -172,12 +178,9 @@ impl EdgeRamps {
             if ramp.table != id || !mine(ramp.target) {
                 return true;
             }
-            let Some(entry) = table.entry(ramp.entry) else {
+            let Some(entry) = ramp.entry_in(table) else {
                 return false;
             };
-            if entry.target.begun() > ramp.begun {
-                return false;
-            }
             // Estimated in `f32`, as the scheduler estimates it, but never
             // past the next boundary, which is exact in `f64`.
             let progress = ((ramp.done as f32 + frac) / ramp.total as f32).min(1.0);
