@@ -2,6 +2,10 @@
 //!
 //! A port is addressed by its index in that list. An index past the end is
 //! the last port, so no caller can make the audio thread panic.
+//!
+//! The names stay out of these structs: a reference beside the blocks makes
+//! the compiler lay them out ahead of a module's own state, which it then
+//! stores and reloads around every frame written.
 
 use crate::MAX_BLOCK;
 
@@ -20,25 +24,23 @@ pub(crate) fn rises(now: f32, before: f32) -> bool {
 
 /// A module's input blocks, and which of them something is connected to.
 pub(crate) struct InputPorts<const N: usize> {
-    names: &'static [&'static str; N],
     blocks: Blocks<N>,
     connected: [bool; N],
 }
 
 impl<const N: usize> InputPorts<N> {
-    /// Silent, unconnected inputs named `names`.
-    pub fn new(names: &'static [&'static str; N]) -> Self {
+    /// Silent, unconnected inputs.
+    pub fn new() -> Self {
         Self {
-            names,
             blocks: [[0.0; MAX_BLOCK]; N],
             connected: [false; N],
         }
     }
 
-    /// Fills `port`'s block with `value` and marks it connected.
-    pub fn set(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index =
-            position(self.names, port).ok_or_else(|| format!("Unknown input port: {port}"))?;
+    /// Fills the block of `port`, one of `names`, with `value` and marks it
+    /// connected.
+    pub fn set(&mut self, names: &[&str; N], port: &str, value: f32) -> Result<(), String> {
+        let index = position(names, port).ok_or_else(|| format!("Unknown input port: {port}"))?;
         self.blocks[index].fill(value);
         self.connected[index] = true;
         Ok(())
@@ -72,25 +74,41 @@ impl<const N: usize> InputPorts<N> {
 
 /// A module's output blocks.
 pub(crate) struct OutputPorts<const N: usize> {
-    names: &'static [&'static str; N],
     blocks: Blocks<N>,
 }
 
 impl<const N: usize> OutputPorts<N> {
-    /// Outputs named `names`, each reading its value in `initial` until a
-    /// frame is written.
-    pub fn new(names: &'static [&'static str; N], initial: [f32; N]) -> Self {
+    /// Outputs that each read their value in `initial` until a frame is
+    /// written.
+    pub fn new(initial: [f32; N]) -> Self {
         Self {
-            names,
             blocks: initial.map(|value| [value; MAX_BLOCK]),
         }
     }
 
-    /// Writes frame `i` of every port, in the order of their names.
+    /// Writes frame `i` of every port, in the order of their names. Up to four
+    /// are written by constant index, which shows the compiler that the writes
+    /// miss the module's own state, so it can stay in registers. For more, the
+    /// loop is faster.
     #[inline]
     pub fn set(&mut self, i: usize, frame: [f32; N]) {
-        for (block, value) in self.blocks.iter_mut().zip(frame) {
-            block[i] = value;
+        if N > 4 {
+            for (block, value) in self.blocks.iter_mut().zip(frame) {
+                block[i] = value;
+            }
+            return;
+        }
+        if N > 0 {
+            self.blocks[0][i] = frame[0];
+        }
+        if N > 1 {
+            self.blocks[1][i] = frame[1];
+        }
+        if N > 2 {
+            self.blocks[2][i] = frame[2];
+        }
+        if N > 3 {
+            self.blocks[3][i] = frame[3];
         }
     }
 
@@ -100,9 +118,9 @@ impl<const N: usize> OutputPorts<N> {
         &self.blocks[index.min(N - 1)]
     }
 
-    /// The first frame of `port`.
-    pub fn get(&self, port: &str) -> Result<f32, String> {
-        position(self.names, port)
+    /// The first frame of `port`, one of `names`.
+    pub fn get(&self, names: &[&str; N], port: &str) -> Result<f32, String> {
+        position(names, port)
             .map(|index| self.blocks[index][0])
             .ok_or_else(|| format!("Unknown output port: {port}"))
     }
@@ -112,18 +130,21 @@ impl<const N: usize> OutputPorts<N> {
 mod tests {
     use super::*;
 
+    const IN: [&str; 2] = ["clock", "reset"];
+    const OUT: [&str; 2] = ["gate", "velocity"];
+
     #[test]
     fn inputs_are_found_by_name_and_index_and_remember_their_connection() {
-        let mut inputs = InputPorts::new(&["clock", "reset"]);
+        let mut inputs = InputPorts::new();
         assert!(!inputs.connected(1));
-        inputs.set("reset", 0.5).unwrap();
+        inputs.set(&IN, "reset", 0.5).unwrap();
         assert_eq!((inputs.at(0, 3), inputs.at(1, 3)), (0.0, 0.5));
         assert!(!inputs.connected(0) && inputs.connected(1));
         inputs.set_connected(1, false);
         assert!(!inputs.connected(1));
         inputs.block_mut(9)[3] = 2.0;
         assert_eq!(inputs.at(1, 3), 2.0, "past the end is the last port");
-        let error = inputs.set("gate", 1.0).unwrap_err();
+        let error = inputs.set(&IN, "gate", 1.0).unwrap_err();
         assert_eq!(error, "Unknown input port: gate");
     }
 
@@ -136,12 +157,15 @@ mod tests {
 
     #[test]
     fn outputs_read_their_initial_values_until_a_frame_is_written() {
-        let mut outputs = OutputPorts::new(&["gate", "velocity"], [0.0, 1.0]);
-        assert_eq!(outputs.get("velocity"), Ok(1.0));
+        let mut outputs = OutputPorts::new([0.0, 1.0]);
+        assert_eq!(outputs.get(&OUT, "velocity"), Ok(1.0));
         outputs.set(0, [1.0, 0.25]);
-        assert_eq!((outputs.get("gate"), outputs.block(1)[0]), (Ok(1.0), 0.25));
+        assert_eq!(
+            (outputs.get(&OUT, "gate"), outputs.block(1)[0]),
+            (Ok(1.0), 0.25)
+        );
         assert_eq!(outputs.block(9), outputs.block(1));
-        let error = outputs.get("step").unwrap_err();
+        let error = outputs.get(&OUT, "step").unwrap_err();
         assert_eq!(error, "Unknown output port: step");
     }
 }

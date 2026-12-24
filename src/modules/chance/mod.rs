@@ -182,8 +182,8 @@ impl Chance {
             last_clock: 0.0,
             last_reset: 0.0,
             cells,
-            inputs: InputPorts::new(&INPUTS),
-            outputs: OutputPorts::new(&OUTPUTS, [0.0; OUTPUTS.len()]),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
         apply_held(&mut chance, &[SEED]);
         let shape = &chance.shape;
@@ -304,11 +304,11 @@ impl Module for Chance {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]
