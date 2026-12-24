@@ -6,23 +6,26 @@
 //! move of the piece's own modules: nothing is built, published or heard,
 //! and it all runs on the calling control thread.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::invention::authored_document;
 use crate::invention::development_file::{self, NotWritten, Staged};
+use crate::invention::edits::refusals::{unknown_module, Refusal};
 use crate::invention::layout::{Layout, Position};
 use crate::invention::layout_overrides;
 use crate::invention::reload::{DevelopmentDefinitions, DevelopmentHome, LoadedDevelopments};
 use crate::invention::runtime::RunningInvention;
 use crate::rpc::{
-    DevelopmentSavedIn, EditFailure, EditFailureReason, EditOp, RpcError, RpcErrorCode,
-    StructuralEdit,
+    check_edit_batch, ApplyEditsReport, DevelopmentSavedIn, EditFailure, EditFailureReason, EditOp,
+    RpcError, RpcErrorCode, StructuralEdit,
 };
 use crate::Invention;
 
 /// The moves a batch makes inside one development, with what it starts
 /// from: its layout as loaded.
-pub(super) struct Arrangement {
+struct Arrangement {
     /// The batch index of the first edit that moves inside it.
     index: usize,
     /// The path that names it, which keys its overrides.
@@ -161,12 +164,114 @@ pub(crate) fn saved_in(home: &DevelopmentHome, piece: Option<&Path>) -> Developm
 }
 
 impl RunningInvention {
+    /// A batch of `move_modules` and `name_modules` edits alone: written
+    /// straight into the retained document's layout and names under the
+    /// publisher, all or nothing. It publishes nothing, cancels no timed
+    /// edit waiting (whose adoption keeps the layout as moved and the names
+    /// as given, see `Invention::carry_presentation`), builds nothing and
+    /// announces nothing, so a drag on the canvas or a rename is never
+    /// heard. Refused as any batch is: by size, by a bad name or position,
+    /// or by a module that does not exist (`unknown_module` at its edit).
+    ///
+    /// A move inside a development (its `development`) is saved in that
+    /// development's own document: the piece's, or the one file it writes
+    /// (see the module docs), refused with nothing changed when it
+    /// cannot be.
+    pub(super) fn present_modules(
+        &mut self,
+        edits: &[StructuralEdit],
+    ) -> Result<ApplyEditsReport, RpcError> {
+        check_edit_batch(edits)?;
+        for (index, edit) in edits.iter().enumerate() {
+            edit.check_names(index).map_err(RpcError::invalid_edit)?;
+        }
+        // Checked against the definitions of what is playing: a timed reload
+        // already landed is adopted first, and one that lands as the lock is
+        // taken changes them, so the moves are checked again once.
+        self.live.adopt_landed();
+        for _ in 0..2 {
+            let arranged = self.arrangements(edits)?;
+            if let Some(report) = self.present_arranged(edits, arranged)? {
+                return Ok(report);
+            }
+        }
+        Err(RpcError::new(
+            RpcErrorCode::InvalidRequest,
+            "the piece's developments changed while this move inside one was made; read \
+             the development again, then move it again; nothing was applied",
+        ))
+    }
+
+    /// [`Self::present_modules`] with its development moves checked:
+    /// `None`, with nothing applied, when the definitions they were checked
+    /// against changed before the lock was taken.
+    fn present_arranged(
+        &self,
+        edits: &[StructuralEdit],
+        arranged: Arranged,
+    ) -> Result<Option<ApplyEditsReport>, RpcError> {
+        self.live.edit_document(|state| {
+            if !arranged.checked_against(&state.developments) {
+                return Ok(None);
+            }
+            let untouched = state.modules.len();
+            let document = state.document.as_mut().ok_or_else(|| {
+                RpcError::new(
+                    RpcErrorCode::Unsupported,
+                    "the running invention keeps no authored document to edit; \
+                     nothing was applied",
+                )
+            })?;
+            let ids: HashSet<&str> = (document.modules.iter())
+                .map(|spec| spec.id.as_str())
+                .collect();
+            let mut edited = document.clone();
+            for (index, edit) in edits.iter().enumerate() {
+                let unknown = |id: &str| {
+                    let Refusal(reason, message) = unknown_module(id);
+                    RpcError::invalid_edit(EditFailure::new(index, edit.op(), reason, message))
+                };
+                match edit {
+                    StructuralEdit::MoveModules {
+                        development: Some(_),
+                        ..
+                    } => {}
+                    StructuralEdit::MoveModules { positions, .. } => {
+                        for (id, position) in positions {
+                            if !ids.contains(id.as_str()) {
+                                return Err(unknown(id));
+                            }
+                            authored_document::place_module(&mut edited, id, *position);
+                        }
+                    }
+                    StructuralEdit::NameModules { names } => {
+                        for (id, name) in names {
+                            if !ids.contains(id.as_str()) {
+                                return Err(unknown(id));
+                            }
+                            authored_document::name_module(&mut edited, id, name.clone());
+                        }
+                    }
+                    _ => unreachable!("only moves and names take this path"),
+                }
+            }
+            arrange(&mut state.developments, &mut edited, arranged)?;
+            let document = state.document.as_mut().expect("checked above");
+            *document = edited;
+            Ok(Some(ApplyEditsReport {
+                edit_count: edits.len(),
+                untouched,
+                ..ApplyEditsReport::default()
+            }))
+        })
+    }
+
     /// The development moves in `edits`, one arrangement per development,
     /// each checked: the development exists and is saved somewhere it may
     /// be written, and each id is one of its own modules. At most one file
     /// is written per batch, and its new text is staged here, before any
     /// lock is taken (see [`development_file::stage_layout`]).
-    pub(super) fn arrangements(&self, edits: &[StructuralEdit]) -> Result<Arranged, RpcError> {
+    fn arrangements(&self, edits: &[StructuralEdit]) -> Result<Arranged, RpcError> {
         let (definitions, piece) = self.definitions_and_source();
         let loaded = definitions.loaded();
         let mut found: Vec<Arrangement> = Vec::new();
@@ -260,7 +365,7 @@ impl RunningInvention {
 
 /// A batch's arrangements, with the definitions they were checked against
 /// and the one file's new text, staged.
-pub(super) struct Arranged {
+struct Arranged {
     definitions: DevelopmentDefinitions,
     found: Vec<Arrangement>,
     staged: Option<(usize, Staged)>,
@@ -270,7 +375,7 @@ impl Arranged {
     /// Whether `definitions` (the running piece's, under the lock) are the
     /// ones these arrangements were checked against: not, when a timed
     /// reload landed as the lock was taken.
-    pub(super) fn checked_against(&self, definitions: &DevelopmentDefinitions) -> bool {
+    fn checked_against(&self, definitions: &DevelopmentDefinitions) -> bool {
         self.found.is_empty() || Arc::ptr_eq(definitions.loaded(), self.definitions.loaded())
     }
 }
@@ -294,7 +399,7 @@ fn not_written(index: usize, why: NotWritten) -> RpcError {
 /// moves were checked against ([`Arranged::checked_against`]). The file is
 /// renamed into place last: on any refusal nothing changed, and the staged
 /// file is removed.
-pub(super) fn arrange(
+fn arrange(
     definitions: &mut DevelopmentDefinitions,
     document: &mut Invention,
     arranged: Arranged,
