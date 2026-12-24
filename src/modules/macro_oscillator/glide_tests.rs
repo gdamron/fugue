@@ -1,6 +1,8 @@
 //! Macro writes glide rather than step, in every model.
 
 use super::*;
+use crate::factory::apply_control_keys;
+use crate::invention::declared::DeclaredSurface;
 use serde_json::json;
 
 const SR: u32 = 48_000;
@@ -17,7 +19,7 @@ pub(super) fn render(module: &mut dyn Module, frames: usize, block: usize) -> Ve
 
 /// A macro oscillator built from `config`, as its concrete type.
 pub(super) fn concrete(config: serde_json::Value) -> MacroOscillator {
-    let cells = Arc::new(ControlCells::new(controls::defaults()));
+    let cells = Arc::new(ControlCells::new(TABLE.defaults()));
     let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
     apply_control_keys(&surface, &config, |key| TABLE.resolve(key).is_some()).expect("config");
     MacroOscillator::with_cells(SR, cells)

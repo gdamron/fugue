@@ -1,17 +1,11 @@
 //! The wavetable model and the chords wavetable half, through the module.
 
+use super::glide_tests::concrete;
 use super::*;
 use serde_json::json;
 
 const SR: u32 = 48_000;
 const HOST_BLOCK: usize = 64;
-
-fn module(config: serde_json::Value) -> MacroOscillator {
-    let cells = Arc::new(ControlCells::new(controls::defaults()));
-    let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-    apply_control_keys(&surface, &config, |key| TABLE.resolve(key).is_some()).expect("config");
-    MacroOscillator::with_cells(SR, cells)
-}
 
 /// `frames` of `audio` and `aux`, with `write` called before each host
 /// block with the block's index.
@@ -64,7 +58,7 @@ fn fast_wavetable_sweeps_do_not_step_at_block_edges() {
                     "harmonics": other, "timbre": other, "morph": other,
                 });
                 config[key] = json!(0.0);
-                let mut m = module(config);
+                let mut m = concrete(config);
                 render(&mut m, SR as usize / 10, |_, _| {});
                 let (x, _) = render(&mut m, 2 * sweep, |m, block| {
                     let t = (block as f32 / blocks as f32).min(2.0);
@@ -87,7 +81,7 @@ fn a_fast_chords_morph_sweep_does_not_step_at_block_edges() {
     let sweep = SR as usize / 20;
     let blocks = sweep / HOST_BLOCK;
     for hz in [110.0, 440.0] {
-        let mut m = module(json!({ "model": "chords", "frequency": hz, "morph": 0.0 }));
+        let mut m = concrete(json!({ "model": "chords", "frequency": hz, "morph": 0.0 }));
         render(&mut m, SR as usize / 10, |_, _| {});
         let (x, _) = render(&mut m, 2 * sweep, |m, block| {
             let t = (block as f32 / blocks as f32).min(2.0);
@@ -104,7 +98,7 @@ fn a_fast_chords_morph_sweep_does_not_step_at_block_edges() {
 
 #[test]
 fn wavetable_aux_is_five_bit() {
-    let mut m = module(json!({ "model": "wavetable", "frequency": 220.0, "timbre": 0.7 }));
+    let mut m = concrete(json!({ "model": "wavetable", "frequency": 220.0, "timbre": 0.7 }));
     let (_, aux) = render(&mut m, SR as usize / 2, |_, _| {});
     let mut levels: Vec<i32> = aux[SR as usize / 10..]
         .iter()
@@ -118,7 +112,7 @@ fn wavetable_aux_is_five_bit() {
 
 #[test]
 fn wavetable_stays_bounded_under_wild_modulation() {
-    let mut m = module(json!({ "model": "wavetable" }));
+    let mut m = concrete(json!({ "model": "wavetable" }));
     let mut seed = 0x2545_f491_u32;
     let mut next = move || {
         seed ^= seed << 13;
@@ -144,7 +138,7 @@ fn wavetable_stays_bounded_under_wild_modulation() {
 #[ignore]
 fn wavetable_cost() {
     for (what, harmonics) in [("gliding banks", 0.2), ("quantized", 0.8)] {
-        let mut m = module(json!({
+        let mut m = concrete(json!({
             "model": "wavetable", "frequency": 220.0,
             "harmonics": harmonics, "timbre": 0.4, "morph": 0.6,
         }));

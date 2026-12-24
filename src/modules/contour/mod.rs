@@ -14,9 +14,7 @@ use crate::control_request::{
     apply_held, choice, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
-use crate::module_config::ConfigKey;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::{Module, MAX_BLOCK};
 
 use super::ports::{InputPorts, OutputPorts};
@@ -100,10 +98,6 @@ impl ModuleFactory for ContourFactory {
         }
     }
 
-    fn config_keys(&self) -> &'static [ConfigKey] {
-        &[]
-    }
-
     fn build(
         &self,
         sample_rate: u32,
@@ -111,17 +105,8 @@ impl ModuleFactory for ContourFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         // The curve tables are built here, off the audio thread.
         tables::force();
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Every config key is a control's starting value; the registry
-        // refuses any other key.
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let module = Contour::with_cells(sample_rate, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(module)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            Contour::with_cells(sample_rate, cells)
         })
     }
 }

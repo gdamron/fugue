@@ -2,6 +2,7 @@
 //! cut and its rest.
 
 use super::*;
+use crate::factory::GraphModule;
 use crate::traits::rest::{Skip, Unbounded};
 use crate::traits::ControlKind;
 

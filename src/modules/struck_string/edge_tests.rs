@@ -4,11 +4,13 @@
 
 use super::tests::{gate, hold, play, strings, BLOCK, RATE};
 use super::*;
+use crate::factory::{apply_control_keys, GraphModule};
+use crate::invention::declared::DeclaredSurface;
 use crate::traits::rest::{Skip, Unbounded};
 
 /// A struck string held directly, to run its loop cut by hand.
 fn concrete(config: serde_json::Value) -> StruckString {
-    let cells = Arc::new(ControlCells::new(controls::defaults()));
+    let cells = Arc::new(ControlCells::new(TABLE.defaults()));
     let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
     apply_control_keys(&surface, &config, |key| TABLE.resolve(key).is_some()).unwrap();
     StruckString::with_cells(RATE, cells)

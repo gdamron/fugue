@@ -27,8 +27,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::{Module, MAX_BLOCK};
 
 use super::ports::rises;
@@ -91,15 +90,8 @@ impl ModuleFactory for DrumMapFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let map = DrumMap::with_cells(sample_rate, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(map)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            DrumMap::with_cells(sample_rate, cells)
         })
     }
 }

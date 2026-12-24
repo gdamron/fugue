@@ -1,5 +1,6 @@
 use self::controls::MODES;
 use super::*;
+use crate::factory::GraphModule;
 use crate::test_support::largest_step;
 use crate::ModuleRegistry;
 
@@ -56,7 +57,7 @@ fn full_feedback_on_a_full_scale_input_stays_within_unity() {
         SR,
         DEFAULT_BUFFER_LENGTH,
         0,
-        Arc::new(ControlCells::new(controls::defaults())),
+        Arc::new(ControlCells::new(TABLE.defaults())),
     );
     for (key, value) in [("feedback", 1.0), ("density", 0.95), ("texture", 0.9)] {
         module.set_control(key, value).unwrap();

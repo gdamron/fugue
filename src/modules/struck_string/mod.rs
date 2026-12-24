@@ -18,9 +18,7 @@ use crate::control_request::{
 };
 use crate::dsp::physical::{Losses, Stringing, Unison, MAX_STRINGS};
 use crate::dsp::{DcBlocker, LinearRamp};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
-use crate::module_config::ConfigKey;
+use crate::factory::{build_declared, ModuleBuildResult, ModuleFactory};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::{FeedbackCut, Module, MAX_BLOCK};
 
@@ -86,26 +84,13 @@ impl ModuleFactory for StruckStringFactory {
         TYPE_ID
     }
 
-    fn config_keys(&self) -> &'static [ConfigKey] {
-        &[]
-    }
-
     fn build(
         &self,
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Every config key is a control's starting value; the registry
-        // refuses any other key.
-        apply_control_keys(&surface, config, |key| TABLE.resolve(key).is_some())?;
-        let module = StruckString::with_cells(sample_rate, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(module)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
+        build_declared(&TABLE, config, |cells| {
+            StruckString::with_cells(sample_rate, cells)
         })
     }
 }

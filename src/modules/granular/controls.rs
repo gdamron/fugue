@@ -118,11 +118,6 @@ const DECLS: &[ControlDecl] = &[
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 
-/// Each control's starting value, in table order.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}
-
 /// Grains per clock pulse, as `density` moves away from its silent middle.
 const DIVISIONS: [u32; 6] = [1, 2, 3, 4, 6, 8];
 

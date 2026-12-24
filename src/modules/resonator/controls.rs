@@ -86,11 +86,6 @@ const DECLS: &[ControlDecl] = &[
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 
-/// Each control's starting value, in table order.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}
-
 impl Resonator {
     /// Moves a shape control: at once before anything is heard, gliding after.
     pub(super) fn shape(&mut self, control: ControlIndex, value: f32) -> f32 {
