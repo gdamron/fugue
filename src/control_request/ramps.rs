@@ -80,7 +80,12 @@ enum RampOn {
     /// A table entry's ([`TableEntry`](super::table::TableEntry)): it
     /// writes through the entry's own target while its table plays the
     /// plan it started in and its writes are let through.
-    Entry(EntryKey),
+    Entry {
+        key: EntryKey,
+        /// When its entry began (see [`TableTarget::begun`]): one begun on
+        /// its control since, by any player, replaced it.
+        begun: u64,
+    },
 }
 
 /// A table's entry, as a ramp finds it on the graph.
@@ -105,19 +110,15 @@ struct Running {
     ramp: BeatRamp,
     /// Another write replaced it: removed at the next step.
     ended: bool,
-    /// A table's: when its entry began (see [`TableTarget::begun`]); one
-    /// begun on its control since, by any player, replaced it.
-    begun: u64,
 }
 
 impl Running {
-    fn new(on: RampOn, clock: usize, ramp: BeatRamp, begun: u64) -> Self {
+    fn new(on: RampOn, clock: usize, ramp: BeatRamp) -> Self {
         Self {
             on,
             clock,
             ramp,
             ended: false,
-            begun,
         }
     }
 
@@ -126,12 +127,12 @@ impl Running {
     fn installed(&self, installed: u64) -> bool {
         match self.on {
             RampOn::Request { target, .. } => target.generation == installed,
-            RampOn::Entry(_) => true,
+            RampOn::Entry { .. } => true,
         }
     }
 
     fn is_entry(&self) -> bool {
-        matches!(self.on, RampOn::Entry(_))
+        matches!(self.on, RampOn::Entry { .. })
     }
 }
 
@@ -245,7 +246,7 @@ impl Ramps {
         debug_assert!(self.count(false) < self.limit, "a ramp's room is taken");
         if self.count(false) < self.limit {
             let on = RampOn::Request { target, standing };
-            self.push(on, clock, ramp);
+            self.entries.push(Running::new(on, clock, ramp));
         }
     }
 
@@ -265,7 +266,7 @@ impl Ramps {
             self.supersede_entry(target, host);
         }
         let begun = target.map_or(0, TableTarget::begun);
-        let running = Running::new(RampOn::Entry(key), clock, ramp, begun);
+        let running = Running::new(RampOn::Entry { key, begun }, clock, ramp);
         // An ended ramp of a table's (one just replaced) gives up its room.
         let ended = |running: &&mut Running| running.ended && running.is_entry();
         if let Some(slot) = self.entries.iter_mut().find(ended) {
@@ -278,10 +279,6 @@ impl Ramps {
         }
         self.entries.push(running);
         true
-    }
-
-    fn push(&mut self, on: RampOn, clock: usize, ramp: BeatRamp) {
-        self.entries.push(Running::new(on, clock, ramp, 0));
     }
 
     /// Whether a request's ramp still runs on a control `target` reaches.
@@ -316,7 +313,7 @@ impl Ramps {
     /// the entry frees its hold.) Allocation- and free-free.
     pub(crate) fn supersede_entry(&mut self, target: &TableTarget, host: &impl BeatHost) {
         for running in &mut self.entries {
-            let RampOn::Entry(key) = running.on else {
+            let RampOn::Entry { key, .. } = running.on else {
                 continue;
             };
             let Some(own) = entry_target(host, key).filter(|own| own.same(target)) else {
@@ -336,7 +333,7 @@ impl Ramps {
     /// step, another plan, or went away. Allocation- and free-free.
     pub(crate) fn end_table(&mut self, table: usize) {
         for running in &mut self.entries {
-            if matches!(running.on, RampOn::Entry(key) if key.table == table) {
+            if matches!(running.on, RampOn::Entry { key, .. } if key.table == table) {
                 running.ended = true;
             }
         }
@@ -347,7 +344,7 @@ impl Ramps {
     /// modules changed order. Allocation- and free-free.
     pub(crate) fn retable(&mut self, table: usize, module: usize, clock: usize) {
         for running in &mut self.entries {
-            if let RampOn::Entry(key) = &mut running.on {
+            if let RampOn::Entry { key, .. } = &mut running.on {
                 if key.table == table {
                     key.module = module;
                     running.clock = clock;
@@ -406,7 +403,7 @@ impl Ramps {
             }
             // A kept table's writes after the install instead, as its
             // entries do, so its last reaches a target it rebuilds.
-            if matches!(running.on, RampOn::Entry(key) if !running.ended && host.defers(key.module))
+            if matches!(running.on, RampOn::Entry { key, .. } if !running.ended && host.defers(key.module))
             {
                 i += 1;
                 continue;
@@ -416,13 +413,12 @@ impl Ramps {
                 clock,
                 ramp,
                 ended,
-                begun,
             } = running;
             let kept = match on {
                 RampOn::Request { target, standing } => host.kept(&target, standing),
                 // Another entry on its control since, played by any table
                 // or by a scheduler itself, replaced it.
-                RampOn::Entry(key) => {
+                RampOn::Entry { key, begun } => {
                     entry_target(&*host, key).is_some_and(|target| target.begun() <= begun)
                 }
             };
@@ -443,7 +439,7 @@ impl Ramps {
                 }
                 // Dropped while a higher tier holds the control: it ends,
                 // and the table's next entry on the control takes it back.
-                RampOn::Entry(key) => entry_target(&*host, key)
+                RampOn::Entry { key, .. } => entry_target(&*host, key)
                     .is_some_and(|target| target.write(TableValue::Number(value))),
             };
             if !written || last {
