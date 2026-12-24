@@ -3,7 +3,7 @@
 
 use super::{BeatHost, Watches};
 use crate::control_request::hold::Standing;
-use crate::control_request::outcome::{Outcome, Outcomes, Refusal};
+use crate::control_request::outcome::{Outcomes, Refusal};
 use crate::control_request::ramps::BeatRamp;
 use crate::control_request::request::{RequestValue, RtValue, When};
 
@@ -42,20 +42,19 @@ impl Watches {
         };
         let target = watch.request.target;
         let from = host.current(&target).filter(|from| from.is_finite());
-        let started = from.zip(Standing::of(&watch.request, due));
+        let Some((from, standing)) = from.zip(Standing::of(&watch.request, due)) else {
+            let latched = (due == now).then_some(now);
+            return outcomes.settle_on_beat(watch.request, Refusal::Unsupported.into(), latched);
+        };
         let applying = super::on_beat(watch.request.id, due, now);
-        let outcome = match started {
-            Some((from, standing)) => outcomes.apply(applying, |outcomes| {
-                let value = RequestValue::Value(RtValue::F32(from));
-                host.apply(&target, Some(standing), value, outcomes)
-            }),
-            None => Outcome::Refused(Refusal::Unsupported),
-        };
-        let latched = super::latched(applying, outcome);
-        outcomes.record_on_beat(applying.id, false, outcome, latched, true);
-        let Some((from, standing)) = started.filter(|_| outcome.applied_at().is_some()) else {
+        let report = outcomes.apply(applying, |outcomes| {
+            let value = RequestValue::Value(RtValue::F32(from));
+            host.apply(&target, Some(standing), value, outcomes)
+        });
+        outcomes.record(report, false, report.latched());
+        if report.outcome.applied_at().is_none() {
             return;
-        };
+        }
         let begun = host
             .timeline(watch.clock)
             .map_or(0, |timeline| timeline.beats_before());

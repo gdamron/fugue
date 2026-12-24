@@ -4,7 +4,8 @@
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::{
-    outcome_channel_reserving, ControlIndex, OutcomeReceiver, RequestId, RtValue, When,
+    outcome_channel_reserving, ControlIndex, OutcomeReceiver, RequestId, RequestValue, RtValue,
+    When,
 };
 use crate::test_support::requests::{self, log};
 

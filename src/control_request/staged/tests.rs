@@ -54,11 +54,17 @@ fn contend(
     (id, standing): (u64, Standing),
     at: u64,
 ) -> Result<bool, Outcome> {
-    outcomes.applying(applying(id, at));
-    let staged = stage_write(module, control, value, standing, applying(id, at), outcomes);
-    let outcome = staged.map_or_else(|lost| lost, |_| Outcome::Applied { at });
-    outcomes.record(RequestId(id), false, outcome, false);
-    staged
+    let applying = applying(id, at);
+    let mut staged = false;
+    let report = outcomes.apply(applying, |outcomes| {
+        staged = stage_write(module, control, value, standing, applying, outcomes)?;
+        Ok(())
+    });
+    outcomes.record(report, false, None);
+    match report.outcome.applied_at() {
+        Some(_) => Ok(staged),
+        None => Err(report.outcome),
+    }
 }
 
 fn script(due: u64) -> Standing {

@@ -17,7 +17,7 @@
 
 use super::conditions::{limit, WAITING_RESERVE};
 use super::hold::Standing;
-use super::outcome::{Outcome, Outcomes, Refusal};
+use super::outcome::{Done, Outcome, Outcomes, Refusal};
 use super::pending::expired;
 use super::ramps::{Ramps, RAMP_CAPACITY};
 use super::request::{BeatSpec, ControlTarget, Request, RequestId, RequestValue, RtValue, When};
@@ -40,6 +40,8 @@ use goal::{Due, Goal, Watch};
 /// What watches need of the graph: its modules' timelines, and applying a
 /// request as a sample-timed one is applied.
 pub(crate) trait BeatHost {
+    /// The beat timeline of the module at `module_idx`, if it keeps one (a
+    /// clock).
     fn timeline(&self, module_idx: usize) -> Option<&dyn Timeline>;
 
     /// Holds the next sample of the clock at `module_idx` at the position
@@ -89,7 +91,7 @@ pub(crate) trait BeatHost {
     /// Applies `value` as the pending store's `apply` does, of `standing`
     /// (none for an event), weighed against the write standing on its
     /// control at the sample when `outcomes` names it applying (see
-    /// [`Outcomes::applying`]): `Err` is what it reports instead.
+    /// [`Outcomes::take_applying`]): `Err` is what it reports instead.
     fn apply(
         &mut self,
         target: &ControlTarget,
@@ -372,18 +374,11 @@ impl Watches {
         outcomes: &mut Outcomes,
     ) {
         let request = self.entries.remove(i).request;
-        let standing = Standing::of(&request, due);
-        let fires = request.fires();
-        let Request {
-            target, value, id, ..
-        } = request;
-        let payload = value.is_payload();
-        let applying = on_beat(id, due, now);
-        let outcome = outcomes.apply(applying, |outcomes| {
-            host.apply(&target, standing, value, outcomes)
-        });
-        self.follow(&target, fires, outcome, host);
-        outcomes.record_on_beat(id, payload, outcome, latched(applying, outcome), true);
+        let apply = |target: &_, standing, value, outcomes: &mut _| {
+            host.apply(target, standing, value, outcomes)
+        };
+        let done = outcomes.apply_request(request, due, now, apply);
+        self.follow(&done, host);
     }
 
     /// Applies `value` for watch `i`, a repeat due at `due`, at `now`.
@@ -402,10 +397,11 @@ impl Watches {
         let standing = Standing::of(&watch.request, due);
         let (target, fires) = (watch.request.target, watch.request.fires());
         let applying = on_beat(watch.request.id, due, now);
-        let outcome = outcomes.apply(applying, |outcomes| {
+        let report = outcomes.apply(applying, |outcomes| {
             host.apply(&target, standing, RequestValue::Value(value), outcomes)
         });
-        watch.latched = latched(applying, outcome).or(watch.latched);
+        let outcome = report.outcome;
+        watch.latched = report.latched().or(watch.latched);
         if let Outcome::Refused(_) = outcome {
             self.end(i, outcomes, outcome);
             return false;
@@ -418,37 +414,29 @@ impl Watches {
         if let Goal::Grid { next, .. } = &mut watch.goal {
             *next = None;
         }
-        self.follow(&target, fires, outcome, host);
         if settles {
-            outcomes.record(applying.id, false, outcome, true);
+            outcomes.record(report, false, None);
         }
+        let finishes = outcome.finishes(fires);
+        let done = Done {
+            target,
+            outcome,
+            finishes,
+        };
+        self.follow(&done, host);
         true
     }
 
-    /// Once a request to `target` settled `outcome` on its beat: if it
-    /// applied, ends the ramps on what it reaches, and finishes a late
-    /// event (one that `fires`), as the pending store's caller does.
-    fn follow(
-        &mut self,
-        target: &ControlTarget,
-        fires: bool,
-        outcome: Outcome,
-        host: &mut impl BeatHost,
-    ) {
-        if outcome.applied_at().is_some() {
-            self.ramps.supersede(target, &*host);
+    /// Once a request settled on its beat: if it applied, ends the ramps on
+    /// what it reaches, and finishes a late event.
+    fn follow(&mut self, done: &Done, host: &mut impl BeatHost) {
+        if done.outcome.applied_at().is_some() {
+            self.ramps.supersede(&done.target, &*host);
         }
-        if fires && matches!(outcome, Outcome::AppliedLate { .. }) {
+        if done.finishes {
             host.finish_events();
         }
     }
-}
-
-/// The sample a request latched its clock on and did not apply: refused or
-/// overridden on its beat, the latch holds there all the same.
-fn latched(applying: Applying, outcome: Outcome) -> Option<u64> {
-    let lost = applying.due == applying.at && outcome.applied_at().is_none();
-    lost.then_some(applying.at)
 }
 
 /// Request `id`, due on its beat at `due`, applying at `now`.
