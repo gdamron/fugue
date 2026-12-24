@@ -115,7 +115,7 @@ const DECLS: &[ControlDecl] = &[
     unit(
         "decay",
         0.5,
-        "How long the strings ring, 0 to 1 (not seconds): a quarter as long at 0, four times as long at 1. Moves a ringing note",
+        "How long the strings ring, 0 to 1 (not seconds): a fifth as long at 0, five times as long at 1. Moves a ringing note",
     ),
     unit(
         "brightness",
