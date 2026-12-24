@@ -33,6 +33,8 @@ use crate::invention::declared::DeclaredSurface;
 use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
+use super::ports::rises;
+
 use self::controls::{
     CHAOS, HAT_DENSITY, KICK_DENSITY, MODE, RESOLUTION, SEED, SNARE_DENSITY, SWING, TABLE, X, Y,
 };
@@ -256,11 +258,11 @@ impl DrumMap {
 
     fn frame(&mut self, i: usize) {
         let (clock, reset) = (self.clock[i], self.reset[i]);
-        if reset > 0.5 && self.last_reset <= 0.5 {
+        if rises(reset, self.last_reset) {
             self.step = 0;
             self.bar = 0;
         }
-        if clock > 0.5 && self.last_clock <= 0.5 {
+        if rises(clock, self.last_clock) {
             // A gap far longer than the step is most likely the clock
             // pausing: keep the step it last ran at for this edge, and take
             // the next gap whatever it is (a real slowdown).

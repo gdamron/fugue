@@ -28,6 +28,7 @@ use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 mod rest;
@@ -92,8 +93,8 @@ pub struct GainCurve {
     /// `1 / ratio - 1`: how much of each dB over the threshold is taken off.
     slope: LinearRamp,
     knee: LinearRamp,
-    input: [f32; MAX_BLOCK],
-    output: [f32; MAX_BLOCK],
+    inputs: InputPorts<1>,
+    outputs: OutputPorts<1>,
 }
 
 impl GainCurve {
@@ -111,8 +112,8 @@ impl GainCurve {
             threshold: LinearRamp::new(0.0, glide),
             slope: LinearRamp::new(0.0, glide),
             knee: LinearRamp::new(0.0, glide),
-            input: [0.0; MAX_BLOCK],
-            output: [0.0; MAX_BLOCK],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
         };
         apply_held(&mut curve, &[]);
         curve.threshold.settle();
@@ -144,7 +145,8 @@ impl Module for GainCurve {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        for (out, &level) in self.output[..frames].iter_mut().zip(&self.input[..frames]) {
+        let levels = &self.inputs.block(0)[..frames];
+        for (out, &level) in self.outputs.block_mut(0)[..frames].iter_mut().zip(levels) {
             let (t, s) = (self.threshold.next_value(), self.slope.next_value());
             let w = self.knee.next_value();
             *out = gain_change(level_to_decibels(level), t, s, w);
@@ -168,29 +170,20 @@ impl Module for GainCurve {
         &OUTPUTS
     }
 
-    fn input_block_mut(&mut self, _index: usize) -> &mut [f32] {
-        &mut self.input
+    fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
+        self.inputs.block_mut(index)
     }
 
-    fn output_block(&self, _index: usize) -> &[f32] {
-        &self.output
+    fn output_block(&self, index: usize) -> &[f32] {
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        match port {
-            "level" => {
-                self.input.fill(value);
-                Ok(())
-            }
-            _ => Err(format!("Unknown input port: {port}")),
-        }
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "decibels" => Ok(self.output[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

@@ -17,9 +17,10 @@ use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::traits::ControlMeta;
-use crate::{Module, MAX_BLOCK};
+use crate::Module;
 
 use self::controls::{LEVEL, TABLE};
+use super::ports::OutputPorts;
 
 mod controls;
 #[cfg(test)]
@@ -83,8 +84,7 @@ pub struct Noise {
     pink: PinkFilter,
     level: LinearRamp,
     cells: Arc<ControlCells>,
-    white_out: [f32; MAX_BLOCK],
-    pink_out: [f32; MAX_BLOCK],
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl Noise {
@@ -98,8 +98,7 @@ impl Noise {
             pink: PinkFilter::new(sample_rate),
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
             cells: Arc::new(ControlCells::new(controls::defaults())),
-            white_out: [0.0; MAX_BLOCK],
-            pink_out: [0.0; MAX_BLOCK],
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
         let _ = apply_declared(&mut noise, LEVEL, RtValue::F32(level));
         // The configured level is where it starts, not a glide.
@@ -120,8 +119,7 @@ impl Module for Noise {
             // The filter runs at full scale whatever the level, so a fade
             // in starts from noise already shaped, not from silence.
             let pink = self.pink.process(white);
-            self.white_out[i] = white * level;
-            self.pink_out[i] = pink * level;
+            self.outputs.set(i, [white * level, pink * level]);
         }
         true
     }
@@ -140,10 +138,7 @@ impl Module for Noise {
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        match index {
-            0 => &self.white_out,
-            _ => &self.pink_out,
-        }
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, _value: f32) -> Result<(), String> {
@@ -151,11 +146,7 @@ impl Module for Noise {
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        match port {
-            "white" => Ok(self.white_out[0]),
-            "pink" => Ok(self.pink_out[0]),
-            _ => Err(format!("Unknown output port: {port}")),
-        }
+        self.outputs.get(&OUTPUTS, port)
     }
 
     #[allow(private_interfaces)]

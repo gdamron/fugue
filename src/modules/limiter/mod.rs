@@ -24,6 +24,7 @@ use crate::traits::ControlMeta;
 use crate::{Module, MAX_BLOCK};
 
 use self::controls::*;
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
 #[cfg(test)]
@@ -118,8 +119,8 @@ fn lookahead_frames(sample_rate: u32, seconds: f32) -> usize {
 pub struct Limiter {
     limiter: LookaheadLimiter,
     cells: Arc<ControlCells>,
-    inputs: [[f32; MAX_BLOCK]; 2],
-    outputs: [[f32; MAX_BLOCK]; 2],
+    inputs: InputPorts<{ PORTS.len() }>,
+    outputs: OutputPorts<{ PORTS.len() }>,
 }
 
 impl Limiter {
@@ -142,8 +143,8 @@ impl Limiter {
         let mut module = Self {
             limiter,
             cells,
-            inputs: [[0.0; MAX_BLOCK]; 2],
-            outputs: [[0.0; MAX_BLOCK]; 2],
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; PORTS.len()]),
         };
         apply_held(&mut module, &[]);
         module.limiter.settle();
@@ -168,13 +169,12 @@ impl Module for Limiter {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        let [in_left, in_right] = &self.inputs;
-        let [out_left, out_right] = &mut self.outputs;
         let mut least = 1.0f32;
         for i in 0..frames {
-            let (left, right, gain) = self.limiter.process(in_left[i], in_right[i]);
-            out_left[i] = left;
-            out_right[i] = right;
+            let (left, right, gain) = self
+                .limiter
+                .process(self.inputs.at(0, i), self.inputs.at(1, i));
+            self.outputs.set(i, [left, right]);
             least = least.min(gain);
         }
         let reduction = if least < 1.0 {
@@ -195,24 +195,19 @@ impl Module for Limiter {
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
-        &mut self.inputs[index.min(1)]
+        self.inputs.block_mut(index)
     }
 
     fn output_block(&self, index: usize) -> &[f32] {
-        &self.outputs[index.min(1)]
+        self.outputs.block(index)
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        let index = PORTS.iter().position(|p| *p == port);
-        let index = index.ok_or_else(|| format!("Unknown input port: {port}"))?;
-        self.inputs[index].fill(value);
-        Ok(())
+        self.inputs.set(&PORTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        let index = PORTS.iter().position(|p| *p == port);
-        let index = index.ok_or_else(|| format!("Unknown output port: {port}"))?;
-        Ok(self.outputs[index][0])
+        self.outputs.get(&PORTS, port)
     }
 
     #[allow(private_interfaces)]

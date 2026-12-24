@@ -1,4 +1,5 @@
 use super::*;
+use crate::MAX_BLOCK;
 
 const RATE: u32 = 48_000;
 /// 16ths at 120 BPM.
@@ -18,7 +19,7 @@ fn run(
         between(map, step);
         for block in 0..STEP / 500 {
             let block_start = step * STEP + block * 500;
-            for (i, sample) in map.clock[..500].iter_mut().enumerate() {
+            for (i, sample) in map.input_block_mut(0)[..500].iter_mut().enumerate() {
                 let into_step = block * 500 + i;
                 *sample = if into_step < STEP / 4 { 1.0 } else { 0.0 };
             }
@@ -183,7 +184,8 @@ fn running_never_allocates() {
     let ((), allocs, frees) = allocator_events(|| {
         let _audio = AudioThreadScope::enter();
         for block in 0..96 {
-            map.clock.fill(if block % 3 == 0 { 1.0 } else { 0.0 });
+            map.input_block_mut(0)
+                .fill(if block % 3 == 0 { 1.0 } else { 0.0 });
             map.process(MAX_BLOCK);
         }
     });
@@ -194,9 +196,9 @@ fn running_never_allocates() {
 fn a_paused_clock_keeps_its_step_and_a_real_slowdown_is_taken() {
     let mut map = DrumMap::new(RATE);
     let edge = |map: &mut DrumMap, gap: usize| {
-        map.clock[0] = 1.0;
+        map.input_block_mut(0)[0] = 1.0;
         map.process(1);
-        map.clock[0] = 0.0;
+        map.input_block_mut(0)[0] = 0.0;
         for _ in 0..gap - 1 {
             map.process(1);
         }

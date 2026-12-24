@@ -71,6 +71,12 @@ impl<const N: usize> InputPorts<N> {
         self.connected[index].then(|| self.blocks[index][i])
     }
 
+    /// The block of the port at `index`.
+    #[inline]
+    pub fn block(&self, index: usize) -> &[f32; MAX_BLOCK] {
+        &self.blocks[index.min(N - 1)]
+    }
+
     /// The block of the port at `index`, for its source to fill.
     #[inline]
     pub fn block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -122,6 +128,12 @@ impl<const N: usize> OutputPorts<N> {
     #[inline]
     pub fn block(&self, index: usize) -> &[f32] {
         &self.blocks[index.min(N - 1)]
+    }
+
+    /// The block of the port at `index`, to write a run of frames at once.
+    #[inline]
+    pub fn block_mut(&mut self, index: usize) -> &mut [f32; MAX_BLOCK] {
+        &mut self.blocks[index.min(N - 1)]
     }
 
     /// The first frame of `port`, one of `names`.

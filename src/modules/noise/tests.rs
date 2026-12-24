@@ -1,6 +1,7 @@
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
+use crate::MAX_BLOCK;
 
 const RATE: u32 = 48_000;
 
