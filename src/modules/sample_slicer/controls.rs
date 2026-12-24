@@ -5,13 +5,10 @@
 //! so slices can be tempo-fit without chipmunking.
 
 use crate::control_request::{ControlDecl, ControlIndex, ControlTable, DeclKind, RtValue};
+use crate::modules::sample_loading::elastic::MIN_RATIO;
 
 pub(super) const TIME_RATIO: ControlIndex = ControlIndex(0);
 pub(super) const PITCH_RATIO: ControlIndex = ControlIndex(1);
-
-/// The smallest ratio a write holds: a zero or negative ratio would stall
-/// playback, so the read head always advances forward.
-pub(super) const MIN_RATIO: f32 = 1e-4;
 
 const DECLS: &[ControlDecl] = &[
     ControlDecl::new(

@@ -33,7 +33,7 @@
 //!
 //! Split of work across threads:
 //! - [`ElasticAnalysis::analyze`] allocates and is called off the audio
-//!   thread (module build / `set_source`); the result is cached per asset on
+//!   thread (module build or an asset write); the result is cached per asset on
 //!   [`SampleData`].
 //! - [`ElasticReader`] methods called from `process()` are allocation-free
 //!   and lock-free: every buffer is sized at construction.
@@ -58,7 +58,7 @@ const SEEK_PENALTY: f32 = 0.1;
 
 /// Floor for both ratios so the read head always moves forward; zero or
 /// negative ratios would stall the reader.
-const MIN_RATIO: f32 = 1e-4;
+pub(crate) const MIN_RATIO: f32 = 1e-4;
 
 /// Per-asset analysis backing the alignment search: the full-rate mono mix,
 /// precomputed so the audio thread never averages channels per candidate.

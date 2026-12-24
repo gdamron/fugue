@@ -14,13 +14,15 @@ use crate::control_request::{
 };
 use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
-use crate::modules::sample_loading::elastic::ElasticReader;
-use crate::modules::sample_loading::{elastic_mode_from_config, AssetLoader, SampleData};
+use crate::modules::sample_loading::elastic::{ElasticReader, MIN_RATIO};
+use crate::modules::sample_loading::{
+    asset_from_config, elastic_mode_from_config, AssetLoader, SampleData,
+};
 use crate::payload::{Payload, Retired, Shared};
 use crate::traits::ControlMeta;
 use crate::Module;
 
-use self::table::{ASSET, LOOP, MIN_RATIO, PITCH_RATIO, PLAY, PLAYING, TIME_RATIO};
+use self::table::{ASSET, LOOP, PITCH_RATIO, PLAY, PLAYING, TIME_RATIO};
 use super::ports::{rises, InputPorts, OutputPorts};
 
 mod rest;
@@ -111,25 +113,6 @@ fn start_from_config(config: &serde_json::Value, key: &str) -> Result<Option<boo
         Some(serde_json::Value::String(text)) if text.trim() == "false" => Ok(Some(false)),
         Some(other) => Err(format!("config '{key}' must be a boolean, got {other}")),
     }
-}
-
-/// Reads the shared `asset` config key used by sample-backed modules.
-/// Invention loads resolve `asset` before factories run; live module
-/// additions may still supply a package ref here.
-pub(crate) fn asset_from_config(config: &serde_json::Value) -> Result<Option<String>, String> {
-    config
-        .get("asset")
-        .map(|value| {
-            serde_json::from_value::<crate::pkg::AudioAssetRef>(value.clone())
-                .map_err(|err| format!("invalid asset reference {}: {}", value, err))
-        })
-        .transpose()
-        .map(|asset| {
-            asset.map(|asset| match asset {
-                crate::pkg::AudioAssetRef::Text(text) => text,
-                crate::pkg::AudioAssetRef::Local { path } => path,
-            })
-        })
 }
 
 /// Plays one sample, from its start, on a `play` request or a rising

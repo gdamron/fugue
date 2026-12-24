@@ -14,7 +14,11 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use serde::Deserialize;
+
+use crate::audio_thread::ControlLock;
 
 mod asset;
 mod decode;
@@ -25,7 +29,6 @@ mod store;
 
 #[cfg(test)]
 pub(crate) use asset::LOADS;
-#[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use asset::{AssetLoader, SAMPLE_ASSET};
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
@@ -138,7 +141,7 @@ impl SampleData {
 
     /// Per-asset elastic analysis, computed on first request and then shared
     /// by every reader of this buffer. Allocates: call from module build /
-    /// `set_source` (off the audio thread), never from `process()`.
+    /// asset load (off the audio thread), never from `process()`.
     pub(crate) fn elastic_analysis(&self) -> Arc<elastic::ElasticAnalysis> {
         Arc::clone(
             self.elastic
@@ -200,6 +203,24 @@ pub(crate) fn elastic_mode_from_config(
             )),
         },
     }
+}
+
+/// Reads the shared `asset` config key. Invention loads resolve it before
+/// factories run; live module additions may still supply a package ref here.
+pub(crate) fn asset_from_config(config: &serde_json::Value) -> Result<Option<String>, String> {
+    let read = |value| {
+        asset_source(value).map_err(|err| format!("invalid asset reference {value}: {err}"))
+    };
+    config.get("asset").map(read).transpose()
+}
+
+/// The source an asset reference names: a package ref, a path or a URL.
+pub(crate) fn asset_source(value: &serde_json::Value) -> Result<String, serde_json::Error> {
+    use crate::pkg::AudioAssetRef;
+    Ok(match AudioAssetRef::deserialize(value)? {
+        AudioAssetRef::Text(text) => text,
+        AudioAssetRef::Local { path } => path,
+    })
 }
 
 /// Refuses a field of one multi-sample entry (a kit slot, an instrument
@@ -287,24 +308,17 @@ pub(crate) fn load_sample_source(
 }
 
 /// Process-wide cache of decoded buffers, keyed by the resolved
-/// source string, the target (engine) sample rate and, for a file inside a
-/// package's source checkout, the SHA-256 of its bytes. Decoding happens
-/// off the audio thread, so a `Mutex` here is fine; the audio thread only ever
-/// touches the resulting `Arc<SampleData>`. Deduplicates work and memory when
-/// several players reference the same asset at the same rate.
-//
-// Keyed by the *resolved* source path (`resolve_source`), so a package ref
-// and the direct path to the same installed file share one buffer, and a hit
-// is a map lookup. A sample inside a package's source checkout, which is
-// edited in place, is also keyed by the digest of its bytes (`local`), so an
-// edit decodes afresh instead of replaying the first decode; its older
-// revisions are reclaimed by `cache_loaded` once nothing else holds them.
+/// source ([`resolve_source`]), so a package ref and the direct path to the
+/// same installed file share one buffer, and by the engine sample rate. A
+/// file inside a package's source checkout, which is edited in place, is also
+/// keyed by the SHA-256 of its bytes ([`local`]), so an edit decodes afresh;
+/// [`cache_loaded`] reclaims its older revisions once nothing else holds them.
 type SampleKey = (String, u32, Option<String>);
-type SampleCache = Mutex<HashMap<SampleKey, Arc<SampleData>>>;
+type SampleCache = ControlLock<HashMap<SampleKey, Arc<SampleData>>>;
 
 fn sample_cache() -> &'static SampleCache {
     static CACHE: OnceLock<SampleCache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    CACHE.get_or_init(|| ControlLock::new(HashMap::new()))
 }
 
 /// Takes the sample cache's lock, as a load does, holding it while the
