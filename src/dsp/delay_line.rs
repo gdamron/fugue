@@ -170,7 +170,8 @@ impl DelayLine {
 
     /// The `count` newest samples, oldest first, as the two runs of the
     /// buffer they lie in (the second empty unless they wrap). `count` is
-    /// at most the line's length.
+    /// at most the line's length and, in an emptied line, the samples
+    /// written since.
     pub fn newest(&self, count: usize) -> (&[f32], &[f32]) {
         let count = count.min(self.buffer.len());
         match self.index.checked_sub(count) {

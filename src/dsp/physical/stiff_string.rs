@@ -37,8 +37,7 @@ pub(crate) mod tests;
 /// The most allpasses a string's stiffness runs through.
 pub(crate) const MAX_STRETCH: usize = 8;
 
-/// The highest allpass count, and how many samples of the loop each
-/// allpass must leave room for before another is added.
+/// How many samples of the loop's room each allpass takes.
 const SAMPLES_PER_STRETCH: f32 = 6.0;
 
 /// The stiffest an allpass in the chain may be.
@@ -51,8 +50,8 @@ const STRONGEST_STRETCH: f32 = -0.995;
 const MATCHED_PARTIAL: usize = 8;
 const MATCHED_CENTS: f32 = 250.0;
 
-/// The fraction allpass's delay is kept between these, in samples, where
-/// it is gentle.
+/// The least delay the fraction allpass takes, in samples; the most is a
+/// sample more. It is gentle between them.
 const FRACTION_LOW: f32 = 0.5;
 
 /// How a string's stiffness bends its partials: `count` equal first-order

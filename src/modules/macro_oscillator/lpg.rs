@@ -27,6 +27,7 @@ pub(super) struct LpgEnvelope {
 }
 
 impl LpgEnvelope {
+    /// A closed gate's envelope.
     pub fn new() -> Self {
         Self {
             vactrol_state: 0.0,
@@ -101,6 +102,7 @@ impl LpgEnvelope {
         self.hf_bleed = (tail_2 + (1.0 - tail_2) * hf) * hf * hf;
     }
 
+    /// The gate's level, 0 to 1.
     pub fn gain(&self) -> f32 {
         self.gain
     }
@@ -110,6 +112,7 @@ impl LpgEnvelope {
         self.frequency * TUNED_RATE
     }
 
+    /// How much of the unfiltered sound passes, 0 to 1.
     pub fn hf_bleed(&self) -> f32 {
         self.hf_bleed
     }

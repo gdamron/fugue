@@ -8,6 +8,7 @@
 //! - [`ClockDivider`] / [`RisingEdge`] - Onsets read from gate inputs
 //! - [`Damper`] - One-pole lowpass filter
 //! - [`Allpass`] - Schroeder allpass diffuser
+//! - [`FirstOrderAllpass`] - Turns the phase around a corner, leaving the level
 //! - [`LinearRamp`] - A value that glides to each new target
 //! - [`Phase`] / [`PhaseStep`] - A phase that keeps exact time however long it runs
 //! - [`BlockRamp`] - A once-per-block value spread across the block
@@ -20,6 +21,7 @@
 //! - [`LookaheadLimiter`] - A stereo-linked lookahead brickwall limiter
 //! - [`Oversampler`] - Runs a process at 2× or 4× the sample rate
 //! - [`BandLimitedOscillator`] - Saw, pulse, triangle and sine without aliasing, with hard sync
+//! - [`tan_quarter_turn`] - The `tan` a filter's cutoff needs
 //! - [`sine`] / [`cosine`] - Sine and cosine from a table built at compile time
 //! - [`Curve`] / [`Waveshaper`] - Distortion curves, anti-aliased where
 //!   they have corners
@@ -27,6 +29,7 @@
 //! - [`Tilt`] - Leans the spectrum dark or bright around a pivot
 //! - [`quantize`] / [`SampleHold`] - Bit and sample-rate reduction
 //! - `declick_gain` - The curved fade that ends a sound without a click
+//! - `physical` - Strings, modes and the felt hammer that strikes them
 //! - `RealFft` - Radix-2 power spectrum for off-thread analysis (feature
 //!   `spectrogram`)
 
