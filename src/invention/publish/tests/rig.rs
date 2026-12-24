@@ -5,7 +5,10 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::thread;
 
+use crate::alloc_counter::allocator_events;
+use crate::audio_thread::AudioThreadScope;
 use crate::invention::graph::{MasterObservers, SignalGraph};
 use crate::invention::publish::*;
 use crate::invention::runtime::module_ports;
@@ -158,6 +161,26 @@ impl Rig {
             .unwrap();
         change.prepare().unwrap()
     }
+}
+
+/// Renders one block on a thread standing in for the audio thread, inside
+/// its scope (where a payload dropping panics in debug builds), counting
+/// its allocations and frees.
+pub(super) fn audio_block(rig: &mut Rig) -> (usize, usize) {
+    let graph = &mut rig.graph;
+    thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+                let ((), allocs, frees) = allocator_events(|| {
+                    let _audio = AudioThreadScope::enter();
+                    graph.process_block(&mut left, &mut right);
+                });
+                (allocs, frees)
+            })
+            .join()
+            .unwrap()
+    })
 }
 
 /// Writes a mono WAV at the engine rate, a second of `level`, into `dir` as

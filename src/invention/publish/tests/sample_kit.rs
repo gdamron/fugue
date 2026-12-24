@@ -4,13 +4,9 @@
 //! block renders while another thread holds everything a write to the kit
 //! takes.
 
-use std::thread;
-
 use super::held_locks::block_while_held;
 use super::requests::outcomes;
 use super::*;
-use crate::alloc_counter::allocator_events;
-use crate::audio_thread::AudioThreadScope;
 use crate::control_request::Outcome;
 use crate::invention::declared::DeclaredSurface;
 use crate::modules::sample_loading::{hold_sample_cache, load_cached_sample};
@@ -60,25 +56,6 @@ fn set(rig: &Rig, key: &str, value: ControlValue) -> Result<(), String> {
 /// The kit's left output at the first frame of the block just rendered.
 fn heard(rig: &Rig) -> f32 {
     rig.graph.modules["kit"].module().output_block(0)[0]
-}
-
-/// One block rendered inside an audio-thread scope (where a payload
-/// dropping panics in debug builds), counting its allocations and frees.
-fn audio_block(rig: &mut Rig) -> (usize, usize) {
-    let graph = &mut rig.graph;
-    thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
-                let ((), allocs, frees) = allocator_events(|| {
-                    let _audio = AudioThreadScope::enter();
-                    graph.process_block(&mut left, &mut right);
-                });
-                (allocs, frees)
-            })
-            .join()
-            .unwrap()
-    })
 }
 
 fn all_applied(rig: &mut Rig, count: usize) {

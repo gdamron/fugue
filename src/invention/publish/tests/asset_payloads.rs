@@ -4,12 +4,8 @@
 //! sample cache keeps the buffer), and a load that fails refuses the write
 //! with its reason, sending nothing.
 
-use std::thread;
-
 use super::requests::outcomes;
 use super::*;
-use crate::alloc_counter::allocator_events;
-use crate::audio_thread::AudioThreadScope;
 use crate::modules::sample_loading::load_cached_sample;
 use crate::test_support::sampler::{wav, SamplerFactory, SAMPLER};
 use crate::ControlValue;
@@ -40,26 +36,6 @@ fn rig(samples: [&str; 2]) -> Rig {
 /// Slot `slot`'s sample length, in engine-rate frames.
 fn frames(rig: &Rig, slot: usize) -> f32 {
     rig.graph.modules["kit"].module().output_block(slot)[0]
-}
-
-/// Renders one block on a thread standing in for the audio thread, inside
-/// its scope (where a payload dropping panics in debug builds), counting
-/// its allocations and frees.
-fn audio_block(rig: &mut Rig) -> (usize, usize) {
-    let graph = &mut rig.graph;
-    thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
-                let ((), allocs, frees) = allocator_events(|| {
-                    let _audio = AudioThreadScope::enter();
-                    graph.process_block(&mut left, &mut right);
-                });
-                (allocs, frees)
-            })
-            .join()
-            .unwrap()
-    })
 }
 
 #[test]
