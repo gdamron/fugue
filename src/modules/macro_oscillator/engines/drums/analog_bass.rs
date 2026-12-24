@@ -6,6 +6,7 @@
 //! Un-triggered, a sine stands in for the resonator.
 
 use super::super::filters::{one_pole, tan_dirty, ModeFilter, Rate};
+use super::trigger_pulse::TriggerPulse;
 use crate::dsp::{flush, sine, BlockGlide, Phase, PhaseStep};
 use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
@@ -26,16 +27,12 @@ pub(super) struct AnalogBassSettings {
 
 pub(super) struct AnalogBassDrum {
     rate: Rate,
-    trigger_pulse: usize,
     fm_pulse: usize,
-    pulse_decay: f32,
     pulse_filter: f32,
     retrig_decay: f32,
 
-    pulse_remaining: usize,
+    pulse: TriggerPulse,
     fm_pulse_remaining: usize,
-    pulse: f32,
-    pulse_height: f32,
     pulse_lp: f32,
     fm_pulse_lp: f32,
     retrig_pulse: f32,
@@ -65,15 +62,11 @@ impl AnalogBassDrum {
         let rate = Rate::new(sample_rate);
         Self {
             rate,
-            trigger_pulse: rate.samples(1.0e-3),
             fm_pulse: rate.samples(6.0e-3),
-            pulse_decay: 1.0 - rate.per_second(0.2e-3),
             pulse_filter: rate.lag(1.0 / (0.1e-3 * 48_000.0)),
             retrig_decay: 1.0 - rate.per_second(0.05),
-            pulse_remaining: 0,
+            pulse: TriggerPulse::new(rate, 0.2e-3),
             fm_pulse_remaining: 0,
-            pulse: 0.0,
-            pulse_height: 0.0,
             pulse_lp: 0.0,
             fm_pulse_lp: 0.0,
             retrig_pulse: 0.0,
@@ -98,27 +91,15 @@ impl AnalogBassDrum {
         self.leak.start(0.08 * (s.tone + 0.25), size);
 
         if s.trigger {
-            self.pulse_remaining = self.trigger_pulse;
+            self.pulse.strike(s.accent);
             self.fm_pulse_remaining = self.fm_pulse;
-            self.pulse_height = 3.0 + 7.0 * s.accent;
             self.lp_out = 0.0;
         }
         self.sustain_gain.start(s.accent * s.decay, size);
         let to_48k = self.rate.at_48k(1.0);
 
         for o in out.iter_mut() {
-            let mut pulse = if self.pulse_remaining > 0 {
-                self.pulse_remaining -= 1;
-                self.pulse = if self.pulse_remaining > 0 {
-                    self.pulse_height
-                } else {
-                    self.pulse_height - 1.0
-                };
-                self.pulse
-            } else {
-                self.pulse = flush(self.pulse * self.pulse_decay);
-                self.pulse
-            };
+            let mut pulse = self.pulse.next();
             if s.sustain {
                 pulse = 0.0;
             }
