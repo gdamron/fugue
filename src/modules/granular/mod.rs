@@ -36,8 +36,8 @@ use crate::control_request::{
     Refusal, RtValue,
 };
 use crate::dsp::{
-    share_per_frame, ClockDivider, Diffuser, GrainShape, LinearRamp, OnePole, Onsets, Recording,
-    RisingEdge,
+    finite_or_zero, share_per_frame, ClockDivider, Diffuser, GrainShape, LinearRamp, OnePole,
+    Onsets, Recording, RisingEdge,
 };
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
@@ -286,9 +286,9 @@ impl Granular {
         self.playback.begin_block();
         self.was_frozen = self.freeze;
         for i in 0..frames {
-            let left = finite(self.inputs[0][i]);
+            let left = finite_or_zero(self.inputs[0][i]);
             let right = if self.connected[RIGHT_IN] {
-                finite(self.inputs[RIGHT_IN][i])
+                finite_or_zero(self.inputs[RIGHT_IN][i])
             } else {
                 left
             };
@@ -322,16 +322,6 @@ impl Granular {
             self.out[0][i] = soft_clip(left).clamp(-1.0, 1.0);
             self.out[1][i] = soft_clip(right).clamp(-1.0, 1.0);
         }
-    }
-}
-
-/// `x`, or silence if it is not a finite number.
-#[inline]
-fn finite(x: f32) -> f32 {
-    if x.is_finite() {
-        x
-    } else {
-        0.0
     }
 }
 
