@@ -208,9 +208,7 @@ impl InventionBuilder {
         // A build nested in a development's reports through the module it
         // builds (see `load_warnings`); the outermost one says them.
         if !super::load_warnings::collecting() {
-            for warning in &warnings {
-                eprintln!("Warning: {warning}");
-            }
+            warnings.iter().for_each(super::load_warnings::say);
         }
 
         // Share the control-surface directory now so control schedulers can

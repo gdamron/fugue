@@ -3,8 +3,10 @@
 
 use serde_json::json;
 
+use super::declared_tests::factory;
 use super::ranges::Ranges;
 use super::*;
+use crate::invention::load_warnings::SAID;
 use crate::test_support::dial::DialFactory;
 
 fn registry() -> ModuleRegistry {
@@ -261,4 +263,23 @@ fn a_development_coerces_a_written_value_to_the_kind_its_entry_lists() {
     );
     // A key the development does not list passes through untouched.
     assert_eq!(kit.coerce_value("missing", text.clone()), text);
+}
+
+#[test]
+fn a_ranged_definition_built_outside_a_document_says_its_warnings_once() {
+    // `attack` starts outside its range, so the definition is built once
+    // more to find where, and each build finds the layout entry unplaced.
+    let definition = json!({
+        "version": "1.0.0",
+        "modules": [{ "id": "env", "type": "adsr", "config": { "attack": 0.3 } }],
+        "connections": [],
+        "controls": [{ "name": "attack", "module": "env", "control": "attack",
+                       "range": { "min": 0.0, "max": 0.2 } }],
+        "layout": { "modules": { "gone": { "x": 1.0, "y": 2.0 } } }
+    });
+    let before = SAID.with(|count| count.get());
+    let built = factory("swell", definition).build(48_000, &json!({}));
+    let surface = built.unwrap().control_surface.unwrap();
+    assert_eq!(surface.get_control("attack"), Ok(ControlValue::Number(0.2)));
+    assert_eq!(SAID.with(|count| count.get()) - before, 1);
 }
