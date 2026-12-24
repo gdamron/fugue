@@ -163,6 +163,7 @@ impl RingModNoise {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
+    use crate::test_support::signal::rms;
 
     #[test]
     fn the_squares_sum_to_seven_levels_in_range() {
@@ -204,7 +205,7 @@ mod tests {
         for block in out.as_chunks_mut().0 {
             noise.render(2.0 * 414.0 / 48_000.0, &mut a, &mut b, block);
         }
-        let rms = (out.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt();
+        let rms = rms(&out);
         assert!(rms > 0.5, "{rms}");
         assert!(out.iter().all(|s| s.abs() <= 3.1));
     }

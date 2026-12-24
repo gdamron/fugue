@@ -7,15 +7,14 @@
 use super::catalog_voice_count::playing;
 use super::catalog_voices::VOICED;
 use super::*;
-use crate::test_support::signal::largest_step;
+use crate::test_support::signal::{largest_step, rms};
 
 /// Blocks rendered after the change: half a second at 48 kHz.
 const AFTER: usize = 375;
 
 /// The level of the last tenth of `out`.
 fn tail_level(out: &[f32]) -> f32 {
-    let tail = &out[out.len() - out.len() / 10..];
-    (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt()
+    rms(&out[out.len() - out.len() / 10..])
 }
 
 /// Changes `pad` to `count` voices taking over the running instance, and

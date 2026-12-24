@@ -3,6 +3,7 @@
 
 use super::tests::resonator;
 use super::*;
+use crate::test_support::signal::peak;
 
 const RATE: usize = 48_000;
 const HOST: usize = 256;
@@ -83,7 +84,6 @@ fn dropping_the_input_damps_a_ringing_string() {
         blocks,
         Some(&|frame| if frame < drop { 0.8 } else { 0.0 }),
     );
-    let peak = |range: &[f32]| range.iter().fold(0.0f32, |p, s| p.max(s.abs()));
     let before = peak(&x[drop - RATE / 50..drop]);
     let after = peak(&x[drop + RATE * 15 / 100..drop + RATE * 15 / 100 + RATE / 50]);
     assert!(before > 1e-2, "the string rings before the drop: {before}");

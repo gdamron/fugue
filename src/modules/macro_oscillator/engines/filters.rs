@@ -213,6 +213,7 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::signal::peak;
 
     #[test]
     fn the_tan_approximations_follow_tan_in_the_audio_range() {
@@ -251,8 +252,8 @@ mod tests {
             x.push(mode.process(if i == 0 { 1.0 } else { 0.0 }).bandpass);
         }
         // After a second it still rings, at about 100 crossings per second.
-        let late = x[24_000..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        assert!(late > 1e-3 * x[..480].iter().fold(0.0f32, |m, s| m.max(s.abs())));
+        let late = peak(&x[24_000..]);
+        assert!(late > 1e-3 * peak(&x[..480]));
         let crossings = x[24_000..]
             .windows(2)
             .filter(|w| w[0] < 0.0 && w[1] >= 0.0)

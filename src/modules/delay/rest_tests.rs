@@ -5,6 +5,7 @@
 use super::tests::{run, RATE};
 use super::*;
 use crate::modules::note_division::DIVISIONS;
+use crate::test_support::signal::peak;
 use crate::traits::rest::{Skip, Unbounded};
 
 /// A delay of `max_time` seconds at `time` with `feedback`, its controls
@@ -136,9 +137,7 @@ fn a_long_line_waits_its_length_after_the_repeats_fall_away() {
     assert!(quiet_for < hold, "so it has not retired yet");
     // Raised to 3 s, it plays the strike its line still holds.
     d.set_control("time", 3.0).unwrap();
-    let replay = run(&mut d, &silence(0.5))
-        .iter()
-        .fold(0.0f32, |m, x| m.max(x.abs()));
+    let replay = peak(&run(&mut d, &silence(0.5)));
     assert!(replay > 0.01, "the line still held the strike: {replay}");
 }
 

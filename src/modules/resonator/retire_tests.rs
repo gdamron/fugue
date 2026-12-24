@@ -4,6 +4,7 @@
 
 use super::tests::resonator;
 use super::*;
+use crate::test_support::signal::{peak, rms};
 use crate::traits::rest::{Skip, Unbounded};
 
 const HOST: usize = 128;
@@ -388,9 +389,8 @@ fn sympathetic_strings_struck_at_a_new_pitch_after_a_retire_play_as_after_sleep(
         let both = rs[soon].audio[..HOST].iter().zip(&rs[kept].audio[..HOST]);
         let less = both.zip(&rs[tail].audio[..HOST]);
         difference.extend(less.map(|((x, y), t)| x - (y - t)));
-        note = (rs[kept].audio[..HOST].iter()).fold(note, |m, x| m.max(x.abs()));
+        note = note.max(peak(&rs[kept].audio[..HOST]));
     }
-    let rms = |w: &[f32]| (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt();
     let worst = (difference.windows(2_400).step_by(HOST)).fold(0.0f32, |m, w| m.max(rms(w)));
     assert!(worst > 0.0, "a still-ringing string glides into the strike");
     assert!(

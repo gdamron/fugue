@@ -6,6 +6,7 @@ use super::tests::{gate, hold, play, strings, BLOCK, RATE};
 use super::*;
 use crate::factory::{apply_control_keys, GraphModule};
 use crate::invention::declared::DeclaredSurface;
+use crate::test_support::signal::peak;
 use crate::traits::rest::{Skip, Unbounded};
 
 /// A struck string held directly, to run its loop cut by hand.
@@ -153,7 +154,6 @@ fn silent_after_one_knock() -> usize {
 
 #[test]
 fn a_knock_just_after_the_strings_fall_silent_rings_like_the_first() {
-    let peak = |x: &[f32]| x.iter().fold(0.0f32, |most, v| most.max(v.abs()));
     let silent_from = silent_after_one_knock();
     // A knock on the frame they fall silent goes with them; one on any
     // frame after rings.
@@ -175,7 +175,6 @@ fn a_second_knock_after_silence_rings_like_the_first() {
     let whole = knocked_at(&[480, 12_480], 3);
     assert_eq!(knocked_at(&[480, 12_480], 1), whole);
     assert_eq!(knocked_at(&[480, 12_480], 2), whole);
-    let peak = |x: &[f32]| x.iter().fold(0.0f32, |most, v| most.max(v.abs()));
     let (first, second) = (peak(&whole[480..2_880]), peak(&whole[12_480..14_880]));
     assert!(first > 1.0e-3, "it rings");
     assert!((second / first - 1.0).abs() < 0.1, "{second} after {first}");
@@ -217,7 +216,7 @@ fn a_pitch_too_high_for_the_rate_plays_the_same_whatever_came_before() {
     };
     let from_low = after(261.63);
     assert!(from_low.iter().any(|x| x.abs() > 1.0e-4), "it sounds");
-    let peak = from_low.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    let peak = peak(&from_low);
     let apart =
         (after(2_093.0).iter().zip(&from_low)).fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
     assert!(apart <= 1.0e-4 * peak, "{apart} apart, peak {peak}");

@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use super::shape::EqDesign;
 use super::*;
-use crate::test_support::signal::largest_step;
+use crate::test_support::signal::{largest_step, rms};
 
 const RATE: u32 = 48_000;
 
@@ -20,10 +20,6 @@ fn run(filter: &mut Filter, from: usize, frames: usize, hz: f32) -> Vec<f32> {
             filter.get_output("audio").unwrap()
         })
         .collect()
-}
-
-fn rms(signal: &[f32]) -> f32 {
-    (signal.iter().map(|v| v * v).sum::<f32>() / signal.len() as f32).sqrt()
 }
 
 fn eq(filter_type: FilterType, cutoff: f32, boost: f32, q: f32) -> Filter {

@@ -119,6 +119,7 @@ mod tests {
     use super::super::algorithms::ALGORITHMS;
     use super::*;
     use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
+    use crate::test_support::signal::peak;
 
     /// A block of `n` frames of `algorithm` with the given levels.
     fn play(algorithm: usize, level: [f32; 6], feedback: f32, n: usize) -> Vec<f32> {
@@ -135,7 +136,7 @@ mod tests {
     fn a_lone_carrier_is_a_sine_at_its_level() {
         // Algorithm 32 has six carriers; only operator 1 is raised.
         let out = play(31, [0.5, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 4_800);
-        let peak = out[2_400..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let peak = peak(&out[2_400..]);
         assert!((peak - 0.5).abs() < 1e-3, "{peak}");
         // 440 Hz at 48 kHz: one cycle every 109.09 samples.
         let crossings = out[2_400..]
@@ -153,7 +154,7 @@ mod tests {
         assert!(only_modulator.iter().all(|s| *s == 0.0));
         assert!(carrier != modulated);
         // Phase modulation leaves a carrier's peak level alone.
-        let peak = modulated.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let peak = peak(&modulated);
         assert!(peak <= 0.5 + 1e-3);
     }
 

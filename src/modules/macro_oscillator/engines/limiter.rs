@@ -55,6 +55,7 @@ impl Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::signal::peak;
 
     #[test]
     fn a_sample_that_is_not_a_number_is_forgotten_by_the_next_block() {
@@ -73,7 +74,7 @@ mod tests {
             *x = if i % 2 == 0 { level } else { -level };
         }
         limiter.process(drive, &mut block);
-        block[4_000..].iter().fold(0.0, |m, x| m.max(x.abs()))
+        peak(&block[4_000..])
     }
 
     #[test]

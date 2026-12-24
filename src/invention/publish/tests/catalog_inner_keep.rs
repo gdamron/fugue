@@ -11,6 +11,7 @@ use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::When;
 use crate::invention::development::rest::RestingScope;
+use crate::test_support::signal::peak;
 use serde_json::json;
 
 /// The pad voice, as declared, or with one more inner module, an lfo
@@ -95,7 +96,6 @@ pub(super) fn keep(
     (module_type, config): (&str, serde_json::Value),
     timed: bool,
 ) -> Result<(), String> {
-    let peak = |block: Vec<f32>| block.iter().fold(0.0f32, |peak, x| peak.max(x.abs()));
     let built = self::rig(edited).build("pad", module_type, config);
     let before = if timed {
         let mut publisher = rig.live.publisher().lock().unwrap();
@@ -108,12 +108,12 @@ pub(super) fn keep(
         drop(publisher);
         published.map_err(|_| "the timed change was refused".to_string())?;
         clean_block(rig, "waiting")?;
-        let before = peak(rig.render(1));
+        let before = peak(&rig.render(1));
         clean_block(rig, "landing")?;
         rig.live.adopt_landed();
         before
     } else {
-        let before = peak(rig.render(1));
+        let before = peak(&rig.render(1));
         let committed = rig
             .live
             .edit(|change| {
@@ -131,7 +131,7 @@ pub(super) fn keep(
         before
     };
     // The note plays on: a fresh instance would start it again from silence.
-    let after = peak(rig.render(1));
+    let after = peak(&rig.render(1));
     if after < 0.5 * before {
         return Err(format!("the note fell from {before} to {after}"));
     }

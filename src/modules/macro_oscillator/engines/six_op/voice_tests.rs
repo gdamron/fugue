@@ -2,6 +2,7 @@
 
 use super::patches::PATCHES;
 use super::voice::{FmVoice, Play};
+use crate::test_support::signal::rms;
 
 const SR: f32 = 48_000.0;
 const BLOCK: usize = 12;
@@ -25,10 +26,6 @@ fn render(voice: &mut FmVoice, play: &Play, seconds: f32) -> Vec<f32> {
         all.extend_from_slice(&out);
     }
     all
-}
-
-fn rms(x: &[f32]) -> f32 {
-    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
 #[test]

@@ -60,9 +60,10 @@ impl SnareDrumEngine {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engines::testing::{
-        assert_rate_independent, assert_struck_rings_out, loudness_over_time, params, peak, play,
-        strike, RATE,
+        assert_rate_independent, assert_struck_rings_out, loudness_over_time, params, play, strike,
+        RATE,
     };
+    use crate::test_support::signal::peak;
 
     fn engine() -> SnareDrumEngine {
         SnareDrumEngine::new(RATE)

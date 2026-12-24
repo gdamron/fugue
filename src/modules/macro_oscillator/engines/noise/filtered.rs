@@ -96,7 +96,8 @@ impl FilteredNoiseEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::engines::testing::{params, peak, play};
+    use crate::modules::macro_oscillator::engines::testing::{params, play};
+    use crate::test_support::signal::{peak, power_db};
 
     fn loudness(rate: u32, timbre: f32) -> (f32, f32) {
         let mut noise = FilteredNoiseEngine::new(rate);
@@ -110,8 +111,7 @@ mod tests {
         let blocks = rate as usize / ENGINE_BLOCK;
         play(|p, o, a| noise.render(p, o, a), &p, blocks / 4);
         let (out, aux) = play(|p, o, a| noise.render(p, o, a), &p, 4 * blocks);
-        let db = |x: &[f32]| 10.0 * (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).log10();
-        (db(&out), db(&aux))
+        (power_db(&out), power_db(&aux))
     }
 
     #[test]
