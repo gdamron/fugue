@@ -250,54 +250,32 @@ impl Module for SampleSlicer {
     fn process(&mut self, frames: usize) -> bool {
         for i in 0..frames {
             let play = self.inputs.at(PLAY_IN, i);
-            let rising = rises(play, self.last_play);
-            let mut start_gate = 0.0;
-            let mut end_gate = 0.0;
-
-            if rising && self.trigger_slice(self.inputs.at(SLICE_IN, i)) {
-                start_gate = 1.0;
+            let mut start = 0.0;
+            if rises(play, self.last_play) && self.trigger_slice(self.inputs.at(SLICE_IN, i)) {
+                start = 1.0;
             }
-
-            let (left, right) = if self.playing {
-                if let Some(voice) = self.elastic.as_mut() {
-                    let time = voice.time_ratio;
-                    let pitch = voice.pitch_ratio;
-                    let mut frame = (0.0, 0.0);
-                    if let Some(analysis) = self.sample.cached_elastic_analysis() {
-                        if let Some(value) = voice.reader.next(
-                            &self.sample,
-                            analysis,
-                            voice.start,
-                            voice.end,
-                            time,
-                            pitch,
-                        ) {
-                            frame = value;
-                        }
-                    }
-                    // The nominal head advances by time_ratio per output
-                    // frame, so the gate fires when the *source* region end
-                    // is reached and a slice occupies len/time_ratio frames.
-                    if voice.reader.source_position() >= voice.end {
-                        self.playing = false;
-                        end_gate = 1.0;
-                    }
-                    frame
-                } else {
-                    let frame = self.sample.sample_at(self.position as f64);
-                    self.position += 1;
-                    if self.position >= self.active_end {
-                        self.playing = false;
-                        end_gate = 1.0;
-                    }
-                    frame
-                }
-            } else {
-                (0.0, 0.0)
-            };
-
-            self.outputs.set(i, [left, right, start_gate, end_gate]);
             self.last_play = play;
+
+            let (mut left, mut right, mut end) = (0.0, 0.0, 0.0);
+            if self.playing {
+                let ended = if let Some(voice) = self.elastic.as_mut() {
+                    // The head moves by `time_ratio` a frame, so a slice
+                    // lasts its length over `time_ratio`.
+                    let (time, pitch) = (voice.time_ratio, voice.pitch_ratio);
+                    (left, right) =
+                        (voice.reader).read(&self.sample, voice.start, voice.end, time, pitch);
+                    voice.reader.source_position() >= voice.end
+                } else {
+                    (left, right) = self.sample.frame_at(self.position);
+                    self.position += 1;
+                    self.position >= self.active_end
+                };
+                if ended {
+                    self.playing = false;
+                    end = 1.0;
+                }
+            }
+            self.outputs.set(i, [left, right, start, end]);
         }
         if frames > 0 {
             self.last_frame = frames - 1;
