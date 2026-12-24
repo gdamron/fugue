@@ -48,7 +48,8 @@ impl MixerInputs {
     }
 
     /// Fills an input port's buffer with a constant value (control thread / tests).
-    pub fn set(&mut self, channels: usize, port: &str, value: f32) -> Result<(), String> {
+    pub fn set(&mut self, port: &str, value: f32) -> Result<(), String> {
+        let channels = self.channels;
         if let Some(idx) = AUDIO_NAMES.index_of(port, channels) {
             self.audio[idx].fill(value);
             return Ok(());

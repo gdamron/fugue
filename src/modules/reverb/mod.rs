@@ -48,13 +48,18 @@ use self::controls::{DAMPING, DECAY, DRY, FREEZE, ROOM_SIZE, TABLE, WET, WIDTH};
 use self::network::{tap, Diffuser, FeedbackNetwork, Frame};
 use self::rest::Ringing;
 use self::tuning::{Retuning, Tuning};
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
 mod network;
-mod outputs;
 mod rest;
 mod tuning;
+
+const INPUTS: [&str; 2] = ["audio_left", "audio_right"];
+const LEFT_IN: usize = 0;
+/// Unpatched, the right input plays the left.
+const RIGHT_IN: usize = 1;
+const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 
 /// How strongly `damping` filters the input before it enters the reverb,
 /// as a fraction of the one-pole coefficient.
@@ -137,8 +142,8 @@ pub struct Reverb {
     retuning: Retuning,
     cells: Arc<ControlCells>,
 
-    inputs: inputs::ReverbInputs,
-    outputs: outputs::ReverbOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 
     // Signal path.
     input_filters: [Damper; 2],
@@ -188,8 +193,8 @@ impl Reverb {
             listening: LinearRamp::new(1.0, fade),
             retuning: Retuning::settled(Tuning::new(sample_rate, 0.5, 0.5, false), sample_rate),
             cells,
-            inputs: inputs::ReverbInputs::new(),
-            outputs: outputs::ReverbOutputs::new(),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             input_filters: [Damper::new(), Damper::new()],
             diffuser: Diffuser::new(&diffusion),
             network: FeedbackNetwork::new(&lines),
@@ -229,12 +234,8 @@ impl Reverb {
     /// into its network.
     #[inline]
     fn process_sample<const EMPTIED: bool>(&mut self, i: usize) -> (f32, f32) {
-        let left = self.inputs.left(i);
-        let right = if self.inputs.right_active() {
-            self.inputs.right(i)
-        } else {
-            left
-        };
+        let left = self.inputs.at(LEFT_IN, i);
+        let right = self.inputs.patched(RIGHT_IN, i).unwrap_or(left);
 
         let s = self.retuning.next_weight();
         let (from, to) = (self.retuning.from(), self.retuning.to());
@@ -275,7 +276,7 @@ impl Reverb {
         let out_left = dry * left + same * wet_left + cross * wet_right;
         let out_right = dry * right + same * wet_right + cross * wet_left;
         let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
-        self.outputs.set(i, finite(out_left), finite(out_right));
+        self.outputs.set(i, [out_left, out_right].map(finite));
         (feed_left.abs().max(feed_right.abs()), wrote)
     }
 }
@@ -302,11 +303,11 @@ impl Module for Reverb {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -318,11 +319,11 @@ impl Module for Reverb {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -357,7 +358,7 @@ impl Module for Reverb {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // An unpatched right input falls back to the left.
-        (index != 1).then_some(0.0)
+        (index != RIGHT_IN).then_some(0.0)
     }
 
     #[allow(private_interfaces)]

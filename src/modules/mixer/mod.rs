@@ -62,11 +62,11 @@ use self::controls::{
     level_index, pan_index, Channel, DEFAULT_LEVEL, DEFAULT_PAN, MASTER as MASTER_CONTROL,
     MAX_LEVEL, TABLE,
 };
+use super::ports::OutputPorts;
 
 mod controls;
 mod factory;
 mod inputs;
-mod outputs;
 mod skip;
 mod tail;
 mod voices;
@@ -89,6 +89,8 @@ pub const GAIN_RAMP_MS: f32 = 10.0;
 /// The sample rate a mixer assumes until told otherwise
 /// ([`Mixer::with_sample_rate`]).
 pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 48_000;
+
+const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 
 const MS_PER_SECOND: f32 = 1_000.0;
 
@@ -170,7 +172,7 @@ pub struct Mixer {
     /// Channels that stopped being heard, playing out.
     tails: tail::Tails,
     input_state: inputs::MixerInputs,
-    outputs: outputs::MixerOutputs,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 }
 
 impl Mixer {
@@ -195,7 +197,7 @@ impl Mixer {
             heard: 0,
             tails: tail::Tails::new(frames),
             input_state: inputs::MixerInputs::new(channels),
-            outputs: outputs::MixerOutputs::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         }
     }
 
@@ -410,12 +412,12 @@ impl Module for Mixer {
             for i in 0..frames {
                 let tail = self.tails.next_frame();
                 let (left, right) = self.mix(i, tail);
-                self.outputs.set(i, left, right);
+                self.outputs.set(i, [left, right]);
             }
         } else {
             for i in 0..frames {
                 let (left, right) = self.mix(i, (0.0, 0.0));
-                self.outputs.set(i, left, right);
+                self.outputs.set(i, [left, right]);
             }
         }
         let inputs = &self.input_state;
@@ -438,7 +440,7 @@ impl Module for Mixer {
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -450,11 +452,11 @@ impl Module for Mixer {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.input_state.set(self.channels, port, value)
+        self.input_state.set(port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     /// An audio input that loses its connection leaves a tail (see

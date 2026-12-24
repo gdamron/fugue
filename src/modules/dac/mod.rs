@@ -16,11 +16,9 @@ mod driver;
 #[cfg(target_arch = "wasm32")]
 mod driver_wasm;
 mod forced_slow;
-mod inputs;
 mod module;
 mod null;
 mod output_stage;
-mod outputs;
 #[cfg(not(target_arch = "wasm32"))]
 mod supervisor;
 

@@ -23,8 +23,7 @@
 //! (see [`crate::dsp::DelayLine::clear_lazily`]), and its dampers zeroed; nothing
 //! else changes.
 
-use super::inputs::INPUTS;
-use super::Reverb;
+use super::{Reverb, INPUTS, LEFT_IN, RIGHT_IN};
 use crate::traits::rest::{Cleared, Ports, Skip, Tail};
 
 /// Both inputs, by bit: sound at either enters the network (an unpatched
@@ -102,9 +101,9 @@ impl Reverb {
     /// After a block of `frames`: notes how loud it rang, and starts a
     /// fresh tail once its lines hold only zeros.
     pub(super) fn ring(&mut self, frames: usize, feed: f32, held: f32) {
-        let (left, right) = self.inputs.blocks();
+        let (left, right) = (self.inputs.block(LEFT_IN), self.inputs.block(RIGHT_IN));
         let sounds = |block: &[f32]| block[..frames].iter().any(|&x| x != 0.0);
-        let fed = sounds(left) || (self.inputs.right_active() && sounds(right));
+        let fed = sounds(left) || (self.inputs.connected(RIGHT_IN) && sounds(right));
         let outputs = [
             &self.outputs.block(0)[..frames],
             &self.outputs.block(1)[..frames],
@@ -139,7 +138,7 @@ impl Reverb {
     /// plays from now on depends only on what its lines hold.
     fn still(&self) -> bool {
         let i = self.last_frame;
-        let (left, right) = self.inputs.blocks();
+        let (left, right) = (self.inputs.block(LEFT_IN), self.inputs.block(RIGHT_IN));
         !self.freeze
             && !self.listening.is_gliding()
             && self.retuning.is_settled()
@@ -147,16 +146,13 @@ impl Reverb {
             && !self.dry.is_gliding()
             && !self.width.is_gliding()
             && left[i] == 0.0
-            && (!self.inputs.right_active() || right[i] == 0.0)
+            && (!self.inputs.connected(RIGHT_IN) || right[i] == 0.0)
     }
 
     /// Whether it plays zeros and keeps nothing moving.
     fn at_rest(&self) -> bool {
         let i = self.last_frame;
-        self.still()
-            && self.silent()
-            && self.outputs.block(0)[i] == 0.0
-            && self.outputs.block(1)[i] == 0.0
+        self.still() && self.silent() && self.outputs.silent_at(i)
     }
 
     /// Still while at rest and both inputs hold; never while it sounds.
