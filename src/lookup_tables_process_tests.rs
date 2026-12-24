@@ -13,6 +13,9 @@ use crate::{Module, MAX_BLOCK};
 /// Set in the process the check runs alone in.
 const ALONE: &str = "FUGUE_LOOKUP_TABLES_ALONE";
 
+/// What that process prints once the check has run to its end.
+const CHECKED: &str = "every module's tables checked";
+
 #[test]
 fn no_module_process_builds_a_table_when_none_was_readied() {
     let output = Command::new(std::env::current_exe().unwrap())
@@ -32,7 +35,10 @@ fn no_module_process_builds_a_table_when_none_was_readied() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.status.success(), "{printed}");
-    assert!(printed.contains("1 passed"), "{printed}");
+    assert!(
+        printed.contains(CHECKED),
+        "the check did not run: is `alone` still where this looks for it?\n{printed}"
+    );
 }
 
 /// Every table's reads so far.
@@ -127,6 +133,13 @@ fn alone() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+    // A host readies the tables in `ALL` so no module builds one later: a
+    // table built here but left out of `ALL` would be.
+    assert_eq!(
+        super::tests::builds(),
+        ALL.iter().filter(|table| table.is_built()).count(),
+        "a module reads a table missing from ALL"
+    );
     // The run reaches the frequency readers' process paths.
     for reader in ["step_sequencer", "cell_sequencer", "chance"] {
         assert!(
@@ -139,4 +152,5 @@ fn alone() {
         not_built.iter().all(|t| t == "wasm_module"),
         "not built: {not_built:?}"
     );
+    println!("{CHECKED}");
 }
