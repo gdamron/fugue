@@ -230,7 +230,7 @@ into a request. A [`Payload`](../src/payload.rs) carries one by pointer:
 3. On the audio side it either becomes the module's value (`Shared<T>`) or
    is retired. The value it replaces is retired too.
 4. Retired values go on a wait-free SPSC ring
-   ([`spsc.rs`](../src/spsc.rs)) to the `Reclaimer`, which drops them on a
+   ([`ring.rs`](../src/spsc/ring.rs)) to the `Reclaimer`, which drops them on a
    control thread every few tens of milliseconds.
 
 So the last owner of a heavy value always drops it off the audio thread;
