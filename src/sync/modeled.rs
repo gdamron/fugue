@@ -1,4 +1,4 @@
-//! [`super`]'s items as loom models them, for the queues' loom tests.
+//! [`super`]'s items as loom models them, for the crate's loom tests.
 //!
 //! The atomics close a gap in loom's partial-order reduction: loom
 //! remembers only the *last* access to an atomic, so when thread A loads
@@ -12,7 +12,7 @@
 pub(crate) use loom::cell::UnsafeCell;
 pub(crate) use loom::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub(crate) use loom::sync::{Arc, Mutex};
-pub(crate) use loom::thread::yield_now as spin_loop;
+pub(crate) use loom::thread::{yield_now, yield_now as spin_loop};
 
 /// The audio-thread scope is not modeled.
 pub(crate) fn debug_assert_control_thread(_what: &str) {}
@@ -24,6 +24,7 @@ pub(crate) fn debug_assert_control_thread(_what: &str) {}
 /// this adds schedules without hiding any race.
 macro_rules! shadowed {
     ($name:ident, $int:ty) => {
+        #[derive(Default)]
         pub(crate) struct $name {
             value: loom::sync::atomic::$name,
             shadow: loom::sync::atomic::AtomicU64,
@@ -58,6 +59,16 @@ shadowed!(AtomicU64, u64);
 shadowed!(AtomicUsize, usize);
 
 impl AtomicU64 {
+    pub(crate) fn fetch_add(&self, value: u64, order: Ordering) -> u64 {
+        self.conflict();
+        self.value.fetch_add(value, order)
+    }
+
+    pub(crate) fn fetch_xor(&self, value: u64, order: Ordering) -> u64 {
+        self.conflict();
+        self.value.fetch_xor(value, order)
+    }
+
     pub(crate) fn compare_exchange(
         &self,
         current: u64,

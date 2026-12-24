@@ -1,10 +1,11 @@
-//! The atomics, cell and locks the crate's lock-free queues are built on:
-//! `std`'s, behind loom's API. The loom models compile the same queue
-//! source files against `modeled` instead.
+//! The atomics, cell and locks the crate's lock-free code (its queues, the
+//! level meter) is built on: `std`'s, behind loom's API. The loom models
+//! compile the same source files against `modeled` instead.
 
 pub(crate) use std::hint::spin_loop;
 pub(crate) use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 pub(crate) use std::sync::{Arc, Mutex};
+pub(crate) use std::thread::yield_now;
 
 pub(crate) use crate::audio_thread::debug_assert_control_thread;
 
