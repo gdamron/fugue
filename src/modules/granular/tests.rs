@@ -1,7 +1,7 @@
 use self::controls::MODES;
 use super::*;
 use crate::factory::GraphModule;
-use crate::test_support::signal::largest_step;
+use crate::test_support::signal::{largest_step, peak, rms};
 use crate::ModuleRegistry;
 
 const SR: u32 = 48_000;
@@ -211,12 +211,11 @@ fn grains_reading_one_delay_are_scaled_by_power_alone() {
         None,
     );
     let tail = &left[SR as usize * 2..];
-    let rms = (tail.iter().map(|x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
-    let gain = rms / (level / 2f32.sqrt());
+    let gain = rms(tail) / (level / 2f32.sqrt());
     // Corrected for likeness the gain would be about one; scaled by power
     // alone it is several times that.
     assert!((3.0..8.0).contains(&gain), "a gain of {gain}");
-    let peak = tail.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let peak = peak(tail);
     assert!(peak < 0.75, "below the soft clip, at {peak}");
 }
 

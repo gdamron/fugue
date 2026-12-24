@@ -1,6 +1,7 @@
 use super::*;
 use crate::dsp::BlockRamp;
 use crate::modules::macro_oscillator::engines::wave_shapes::{wave_index, BANKS};
+use crate::test_support::signal::{peak, rms};
 
 /// The power of harmonic `n` of one cycle of `table`.
 fn harmonic_power(table: &[f32], n: usize) -> f64 {
@@ -71,16 +72,13 @@ fn every_wave_is_normalised_and_wraps() {
     let tables = wavetables();
     for wave in 0..WAVES {
         let table = tables.table(wave, 0);
-        let peak = table.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-        let rms = (table.iter().map(|v| v * v).sum::<f32>() / table.len() as f32).sqrt();
-        assert!(peak <= PEAK as f32 + 1e-4, "wave {wave}: peak {peak}");
+        let loudest = peak(table);
+        let rms = rms(table);
+        assert!(loudest <= PEAK as f32 + 1e-4, "wave {wave}: peak {loudest}");
         assert!(rms <= RMS as f32 + 1e-4, "wave {wave}: rms {rms}");
         assert!(rms > 0.1, "wave {wave}: rms {rms}");
         for level in 1..LEVELS {
-            let peak = tables
-                .table(wave, level)
-                .iter()
-                .fold(0.0f32, |m, v| m.max(v.abs()));
+            let peak = peak(tables.table(wave, level));
             assert!(
                 peak <= PEAK as f32 + 1e-4,
                 "wave {wave} level {level}: peak {peak}"

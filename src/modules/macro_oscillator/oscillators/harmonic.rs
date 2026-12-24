@@ -81,6 +81,7 @@ impl HarmonicOscillator {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
+    use crate::test_support::signal::peak;
 
     /// Rising zero crossings of harmonic `n` alone, over 4800 samples at
     /// 0.01 cycles per sample.
@@ -98,7 +99,7 @@ mod tests {
             block.fill(0.0);
             oscillator.render(0.01, &amplitudes, block);
         }
-        let peak = out[480..].iter().fold(0.0f32, |p, v| p.max(v.abs()));
+        let peak = peak(&out[480..]);
         assert!(peak > 0.5 && peak < 1.01, "harmonic {n} peak {peak}");
         out[480..]
             .windows(2)

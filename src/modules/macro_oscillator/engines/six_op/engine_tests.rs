@@ -6,6 +6,7 @@ use super::patches::{PATCHES, PATCH_COUNT};
 use super::voice::scrub_length;
 use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::engines::testing;
+use crate::test_support::signal::rms;
 
 const SR: f32 = 48_000.0;
 
@@ -35,10 +36,6 @@ fn run(
         all.extend_from_slice(&out);
     }
     all
-}
-
-fn rms(x: &[f32]) -> f32 {
-    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
 fn blocks(seconds: f32) -> usize {

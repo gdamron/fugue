@@ -4,6 +4,7 @@
 
 use super::requests::counted_block;
 use super::*;
+use crate::test_support::signal::peak;
 use crate::ControlValue;
 
 const PATCH: &str = r#"{
@@ -34,10 +35,7 @@ fn vca_writes_apply_on_the_audio_thread_and_read_back() {
     assert_eq!(read(&rig, "vca", "level"), 0.25.into());
     // The level glides there over the mixer's gain ramp.
     rig.render(GLIDE_BLOCKS);
-    let peak = rig
-        .render(4)
-        .iter()
-        .fold(0.0f32, |peak, v| peak.max(v.abs()));
+    let peak = peak(&rig.render(4));
     assert!(peak > 0.2 && peak < 0.2501, "{peak}");
 
     write(&rig, "vca", "level", (-1.0).into());

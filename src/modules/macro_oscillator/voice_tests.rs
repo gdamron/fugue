@@ -1,5 +1,6 @@
 use super::*;
 use crate::modules::macro_oscillator::engines::testing::params;
+use crate::test_support::signal;
 
 fn block(model: usize, gate: Gate) -> Block {
     Block {
@@ -59,7 +60,7 @@ fn a_ping_sounds_then_fades() {
             &mut audio,
             &mut aux,
         );
-        early = audio.iter().fold(early, |m, s| m.max(s.abs()));
+        early = early.max(signal::peak(&audio));
     }
     for _ in 0..8_000 {
         voice.render(
@@ -68,7 +69,7 @@ fn a_ping_sounds_then_fades() {
             &mut aux,
         );
     }
-    let late = audio.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let late = signal::peak(&audio);
     assert!(early > 0.1, "sounds at {early}");
     assert!(late < 1e-3, "fades to {late}");
 }
@@ -76,7 +77,7 @@ fn a_ping_sounds_then_fades() {
 fn peak(voice: &mut Voice, gate: Gate) -> f32 {
     let (mut audio, mut aux) = ([0.0; 12], [0.0; 12]);
     voice.render(&block(0, gate), &mut audio, &mut aux);
-    audio.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+    signal::peak(&audio)
 }
 
 /// The RMS of `blocks` blocks of 12 (eight is 2 ms).

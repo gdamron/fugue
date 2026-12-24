@@ -1,7 +1,7 @@
 //! Tests for the phaser.
 
 use super::*;
-use crate::test_support::signal::largest_step;
+use crate::test_support::signal::{largest_step, peak};
 
 const RATE_HZ: u32 = 48_000;
 
@@ -55,7 +55,7 @@ fn six_stages_notch_a_sine_at_the_centre() {
     }
     let (left, _) = render(&mut phaser, 24_000, 128, |n| tone(n, 700.0, 0.5), |_, _| {});
     let tail = &left[12_000..];
-    let peak = tail.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let peak = peak(tail);
     assert!(peak < 0.01, "notch leaves {peak}");
 }
 

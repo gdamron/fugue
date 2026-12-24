@@ -12,6 +12,7 @@ use crate::invention::declared::add_offline;
 use crate::invention::graph::{MasterObservers, SignalGraph};
 use crate::modules::SampleInstrumentFactory;
 use crate::test_support::sampler::wav;
+use crate::test_support::signal::peak;
 
 /// Two instruments, `p` and `q`, each with one zone over every key holding
 /// `a`, with `sample` reaching both zones' `asset.0` and `note` both
@@ -89,9 +90,7 @@ fn sounding(graph: &Arc<Mutex<SignalGraph>>) -> (usize, usize) {
         module.process(64);
         let count = |output: usize| {
             let block = &module.output_block(output)[..64];
-            let loudest = block
-                .iter()
-                .fold(0.0f32, |most, level| most.max(level.abs()));
+            let loudest = peak(block);
             assert!(loudest < ONE_NOTE + 0.01, "one note at a time: {loudest}");
             block
                 .iter()

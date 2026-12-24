@@ -82,7 +82,8 @@ impl ParticleNoiseEngine {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engine::ENGINE_BLOCK;
-    use crate::modules::macro_oscillator::engines::testing::{params, peak, play};
+    use crate::modules::macro_oscillator::engines::testing::{params, play};
+    use crate::test_support::signal::{peak, power_db};
 
     fn render(rate: u32, p: EngineParameters, seconds: f32) -> (Vec<f32>, Vec<f32>) {
         let mut engine = ParticleNoiseEngine::new(rate);
@@ -92,10 +93,6 @@ mod tests {
         };
         let blocks = (seconds * rate as f32) as usize / ENGINE_BLOCK;
         play(|p, o, a| engine.render(p, o, a), &p, blocks)
-    }
-
-    fn db(x: &[f32]) -> f32 {
-        10.0 * (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).log10()
     }
 
     #[test]
@@ -139,7 +136,7 @@ mod tests {
             let measure = |rate: u32| {
                 let (out, aux) = render(rate, p, 3.0);
                 let count = aux.iter().filter(|s| **s != 0.0).count();
-                (db(&out[rate as usize..]), count)
+                (power_db(&out[rate as usize..]), count)
             };
             let (want, want_count) = measure(48_000);
             for rate in [44_100, 96_000] {

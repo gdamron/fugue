@@ -1,5 +1,6 @@
 use super::*;
 use crate::factory::GraphModule;
+use crate::test_support::signal::peak;
 use crate::ModuleRegistry;
 use serde_json::json;
 
@@ -98,7 +99,7 @@ fn inputs_that_are_not_numbers_pass_without_sticking() {
     module.input_block_mut(LEVEL_IN)[..64].fill(1.0);
     let x = render(module.as_mut(), 9_600, 64);
     assert!(x.iter().all(|s| s.is_finite()));
-    let peak = x[4_800..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let peak = peak(&x[4_800..]);
     assert!(peak > 0.1, "recovers to {peak}");
 }
 
@@ -141,7 +142,6 @@ fn decay_keeps_its_time_at_other_sample_rates() {
         module.input_block_mut(TRIGGER_IN)[..64].fill(0.0);
         let at = |seconds: f32| (seconds * rate as f32) as usize;
         let x = render(module.as_mut(), at(0.6), 64);
-        let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         let early = peak(&x[..at(0.05)]);
         assert!(
             peak(&x[at(0.4)..at(0.45)]) > early * 2e-3,
@@ -162,7 +162,6 @@ fn a_trigger_pings_the_gate() {
     // 60 dB down by its decay time (0.05 s already passed).
     let held = render(module.as_mut(), 19_200, 64);
     let late = render(module.as_mut(), 4_800, 64);
-    let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     assert!(peak(&early) > 0.1, "sounds at {}", peak(&early));
     assert!(
         peak(&held[..2_400]) > 0.01,
@@ -186,7 +185,7 @@ fn every_model_stays_bounded_at_every_macro_corner() {
                     "model": model, "frequency": hz, "harmonics": h, "timbre": t, "morph": m,
                 }));
                 let x = render(module.as_mut(), SR as usize / 10, 256);
-                let peak = x.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+                let peak = peak(&x);
                 assert!(
                     peak.is_finite() && peak < 1.5,
                     "{model} {hz} Hz {h}/{t}/{m}: {peak}"

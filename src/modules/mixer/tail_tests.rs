@@ -3,7 +3,7 @@
 
 use super::tests::{ramp_frames, BLOCK};
 use super::*;
-use crate::test_support::signal::largest_step;
+use crate::test_support::signal::{largest_step, peak};
 
 /// A tone slow enough that its own frame-to-frame change is small.
 const TONE_HZ: f32 = 220.0;
@@ -146,12 +146,10 @@ fn a_quiet_bright_channel_leaves_no_louder_tail() {
         *sample = AMPLITUDE * (i as f32 * std::f32::consts::FRAC_PI_2).sin();
     }
     mixer.process(BLOCK);
-    let before = mixer.output_block(0)[..BLOCK]
-        .iter()
-        .fold(0.0, |m: f32, v| m.max(v.abs()));
+    let before = peak(&mixer.output_block(0)[..BLOCK]);
     disconnect(&mut mixer, 0);
     let after = play(&mut mixer, 0, 0, 8, false);
-    let tail = after.iter().fold(0.0, |m: f32, v| m.max(v.abs()));
+    let tail = peak(&after);
     assert!(tail <= before, "tail {tail} over the tone's {before}");
 }
 

@@ -1,6 +1,7 @@
 //! What the engines' tests play them with.
 
 use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
+use crate::test_support::signal::{peak, power_db};
 
 pub const RATE: u32 = 48_000;
 
@@ -76,11 +77,6 @@ pub fn assert_struck_rings_out(
     }
 }
 
-/// The loudest sample of `x`.
-pub fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0f32, |m, s| m.max(s.abs()))
-}
-
 /// A strike at `note` rendered at `rate` by `engine`, as the loudness
 /// (dB RMS, `audio` and `aux`) of 25 ms windows across its first second.
 pub fn loudness_over_time<E>(
@@ -108,13 +104,12 @@ pub fn loudness_over_time<E>(
         aux.extend_from_slice(&a);
     }
     let window = rate as usize / 40;
-    let db = |x: &[f32]| 10.0 * (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).log10();
     [0.0f32, 0.05, 0.1, 0.2, 0.4]
         .iter()
         .map(|t| {
             let start = (t * rate as f32) as usize;
             let span = start..start + window;
-            (db(&out[span.clone()]), db(&aux[span]))
+            (power_db(&out[span.clone()]), power_db(&aux[span]))
         })
         .collect()
 }

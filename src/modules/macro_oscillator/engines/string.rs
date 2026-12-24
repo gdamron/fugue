@@ -199,6 +199,7 @@ impl StringEngine {
 mod tests {
     use super::*;
     use crate::modules::macro_oscillator::engines::testing::{params, RATE};
+    use crate::test_support::signal::rms;
     use crate::test_support::tone::{cents_from, offset};
 
     fn play(engine: &mut StringEngine, p: &EngineParameters, blocks: usize) -> Vec<f32> {
@@ -219,7 +220,7 @@ mod tests {
         play(&mut engine, &p, 8_000);
         let x = play(&mut engine, &p, 8_000);
         let mean = x.iter().sum::<f32>() / x.len() as f32;
-        let rms = (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+        let rms = rms(&x);
         assert!(rms > 1e-3, "sounds at {rms}");
         assert!(mean.abs() < 0.02 * rms, "mean {mean} against rms {rms}");
     }
