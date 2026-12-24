@@ -2,11 +2,11 @@
 //! samples after it, immediate or on the next downbeat, and the same
 //! document. A voice the swap does not touch plays on without a gap.
 
+use super::timed::downbeat;
 use super::*;
-use crate::control_request::Timeline;
 use crate::invention::manual_backend::{start_pumped, Pump};
-use crate::modules::Clock;
-use crate::rpc::{EditWhen, RequestState, StructuralEdit};
+use crate::rpc::{RequestState, StructuralEdit};
+use crate::test_support::edits::next_bar;
 
 /// A saw through a filter on the right channel, its cutoff swept by an
 /// LFO, beside a sustained sine voice on the left; a clock keeps bars.
@@ -57,24 +57,6 @@ fn swap_edit(module_type: &str, config: &serde_json::Value) -> StructuralEdit {
         module_type: module_type.into(),
         config: config.clone(),
     }
-}
-
-fn next_bar() -> EditWhen {
-    EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
-    }
-}
-
-/// The sample the clock reaches beat 4 on: the second bar's downbeat.
-fn downbeat() -> usize {
-    let mut clock = Clock::new(48_000, 480.0);
-    (0..)
-        .find(|_| {
-            clock.tick();
-            clock.position() >= 4.0
-        })
-        .unwrap()
 }
 
 #[test]
@@ -128,7 +110,7 @@ fn a_swap_on_the_next_downbeat_renders_sample_identical_to_a_timed_swap_module()
         let first = (0..right.len()).find(|&i| right[i] != twin_right[i]);
         assert_eq!(
             first.map(|i| INTO_THE_BAR * 64 + i),
-            Some(downbeat()),
+            Some(downbeat(480.0, 4.0)),
             "{module_type}"
         );
         assert_eq!(left, twin_left, "{module_type}: the untouched voice");

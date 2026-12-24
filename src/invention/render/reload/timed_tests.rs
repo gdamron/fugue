@@ -7,13 +7,13 @@
 use crate::alloc_counter::allocator_events;
 use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::invention::render::test_support::{
-    beat_sample, daemon, daemon_render, engine, next_bar, render, unnumbered, AFTER, BLOCK,
+    author, beat_sample, daemon, daemon_render, engine, next_bar, render, unnumbered, AFTER, BLOCK,
     CLOCKED_SINE, LEAD_IN,
 };
 use crate::invention::runtime::GraphCommandError;
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
 use crate::test_support::sampler::wav;
-use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, ReloadError, RenderEngine};
+use crate::{ControlWrite, Invention, ReloadError, RenderEngine};
 
 /// The piece with `edit` made to its JSON.
 fn edited(edit: impl FnOnce(&mut serde_json::Value)) -> Invention {
@@ -44,13 +44,6 @@ fn rebuilt() -> Invention {
 /// The sine retuned alone: no structure changes.
 fn retuned() -> Invention {
     edited(|document| document["modules"][1]["config"]["frequency"] = 330.0.into())
-}
-
-fn author(module_id: &str, key: &str, value: f32) -> ControlWrite {
-    ControlWrite {
-        intent: ControlWriteIntent::Author,
-        ..ControlWrite::new(module_id, key, ControlValue::Number(value))
-    }
 }
 
 fn moved() -> Vec<StructuralEdit> {
@@ -188,10 +181,7 @@ fn a_relative_write_while_it_waited_names_the_same_file_where_it_lands() {
         let (mut engine, planner) = (load(), load());
         let change = planner.plan_reload(piece(landing, "out")).unwrap();
         let queued = engine.apply_reload_at(change, &next_bar(), None).unwrap();
-        let write = ControlWrite {
-            intent: ControlWriteIntent::Author,
-            ..ControlWrite::new("kit", "asset.0", ControlValue::String("new.wav".into()))
-        };
+        let write = author("kit", "asset.0", "new.wav");
         engine.write_controls(&[write]).unwrap();
         render(&mut engine, LEAD_IN + AFTER);
         let status = engine.request_status(&queued.id).unwrap();

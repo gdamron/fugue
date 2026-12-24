@@ -14,8 +14,8 @@ use super::*;
 use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::invention::publish::timed_write::{SAMPLE_TIMED_CAPACITY, TIMED_WRITE_CAPACITY};
 use crate::rpc::{
-    ControlRequestSettled, ControlRequestState, ControlTiming, ControlWhen, EditWhen,
-    PendingDetail, PendingWait, RequestSource,
+    ControlRequestSettled, ControlRequestState, ControlTiming, ControlWhen, PendingDetail,
+    PendingWait, RequestSource,
 };
 use crate::{ControlWrite, ControlWriteIntent, LoggedBeat, RpcEventPayload};
 
@@ -109,7 +109,7 @@ fn a_write_on_the_next_downbeat_is_listed_then_read_back_once_it_lands() {
     assert_eq!(item.landing.as_ref().unwrap().beat, Some(beat));
 
     // Just short of the downbeat, nothing has changed.
-    let downbeat = downbeat(4.0);
+    let downbeat = downbeat(480.0, 4.0);
     pump.render(downbeat / 64 - 100);
     running.announce_applied();
     assert_eq!(frequency(&running), 220.0.into());
@@ -184,10 +184,7 @@ fn a_write_after_a_timed_edit_lands_on_the_edit_s_sample() {
     let (running, pump, sink) = start();
     pump.render(100);
     let config = serde_json::json!({ "degrees": [0, 7] });
-    let edit_when = EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
-    };
+    let edit_when = crate::test_support::edits::next_bar();
     let edit = running
         .swap_module_at("tune", "melody", &config, true, &edit_when, None)
         .unwrap();
@@ -202,7 +199,7 @@ fn a_write_after_a_timed_edit_lands_on_the_edit_s_sample() {
     let [landed] = &settled(&sink)[..] else {
         panic!("settled once");
     };
-    assert_eq!(landed.landing.sample, Some(downbeat(4.0) as u64));
+    assert_eq!(landed.landing.sample, Some(downbeat(480.0, 4.0) as u64));
     assert_eq!(frequency(&running), 330.0.into());
 }
 

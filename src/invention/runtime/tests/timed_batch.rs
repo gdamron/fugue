@@ -3,12 +3,11 @@
 //! included, and nothing before; what cannot land whole is refused with
 //! nothing queued; an authored write to a control it writes yields to it.
 
+use super::timed::downbeat;
 use super::*;
-use crate::control_request::Timeline;
 use crate::invention::manual_backend::{start_pumped, start_pumped_with, Pump};
-use crate::modules::Clock;
-use crate::rpc::{EditWhen, RequestState, RpcErrorCode, StructuralEdit};
-use crate::test_support::edits::{add, connect, remove, set};
+use crate::rpc::{RequestState, RpcErrorCode, StructuralEdit};
+use crate::test_support::edits::{add, connect, next_bar, remove, set};
 use crate::test_support::host_dial::HostDialFactory;
 
 const DOCUMENT: &str = r#"{
@@ -32,24 +31,6 @@ const INTO_THE_BAR: usize = 100;
 
 fn start() -> (RunningInvention, Pump) {
     start_pumped(Invention::from_json(DOCUMENT).unwrap())
-}
-
-/// The sample the clock reaches beat 4 on: the second bar's downbeat.
-fn downbeat() -> usize {
-    let mut clock = Clock::new(48_000, 480.0);
-    (0..)
-        .find(|_| {
-            clock.tick();
-            clock.position() >= 4.0
-        })
-        .unwrap()
-}
-
-fn next_bar() -> EditWhen {
-    EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
-    }
 }
 
 /// Swaps the filter for a highpass one and retunes the oscillator.
@@ -94,7 +75,7 @@ fn an_edit_batch_on_the_next_downbeat_lands_whole_on_it() {
     let queued = (running.apply_edits_at(&swap_and_retune(), &next_bar(), None)).unwrap();
     assert_eq!(queued.state, RequestState::Queued);
     assert_eq!(frequency_of(&running), (220.0, 220.0), "nothing yet");
-    assert_eq!(first_heard(&audio, &twin), Some(downbeat()));
+    assert_eq!(first_heard(&audio, &twin), Some(downbeat(480.0, 4.0)));
 
     let adopted = running.request_status(&queued.id).unwrap();
     assert_eq!(adopted.state, RequestState::Adopted);
@@ -119,7 +100,7 @@ fn a_reload_on_the_next_downbeat_lands_whole_on_it() {
     let reloaded = Invention::from_json(&reloaded).unwrap();
     let queued = (running.reload_at(reloaded, &next_bar(), None)).unwrap();
     assert_eq!(queued.state, RequestState::Queued);
-    assert_eq!(first_heard(&audio, &twin), Some(downbeat()));
+    assert_eq!(first_heard(&audio, &twin), Some(downbeat(480.0, 4.0)));
 
     let adopted = running.request_status(&queued.id).unwrap();
     assert_eq!(adopted.state, RequestState::Adopted);

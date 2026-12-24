@@ -9,8 +9,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::test_support::{
-    self, beat_sample, daemon_render, edits, engine, first_difference, recorded, render, AFTER,
-    BLOCK, LEAD_IN,
+    self, author, beat_sample, daemon_render, edits, engine, first_difference, recorded, render,
+    AFTER, BLOCK, LEAD_IN,
 };
 use super::timed_writes::Latest;
 use super::RenderEngine;
@@ -311,10 +311,7 @@ fn rendering_takes_and_applies_timed_writes_without_allocating() {
 #[test]
 fn an_authored_timed_write_is_recorded_before_one_made_after_it_applied() {
     let set_440 = r#"[{"op":"set_control","module_id":"osc","key":"frequency","value":440.0}]"#;
-    let author_440 = ControlWrite {
-        intent: ControlWriteIntent::Author,
-        ..ControlWrite::new("osc", "frequency", ControlValue::Number(440.0))
-    };
+    let author_440 = author("osc", "frequency", 440.0);
     let rebuild_440 = serde_json::json!({ "frequency": 440.0 });
     let later: [&dyn Fn(&RenderEngine); 3] = [
         &|engine| drop(engine.apply_edits(&edits(set_440)).unwrap()),

@@ -9,6 +9,7 @@ use crate::control_request::Timeline;
 use crate::invention::manual_backend::{start_pumped, Pump};
 use crate::modules::Clock;
 use crate::rpc::{EditWhen, RequestState, RequestStatus};
+use crate::test_support::edits::next_bar;
 use crate::LoggedBeat;
 
 /// 480 BPM at 48 kHz: a beat every 6000 samples, a bar of four every 24000.
@@ -35,9 +36,10 @@ fn start() -> (RunningInvention, Pump) {
     start_pumped(Invention::from_json(DOCUMENT).unwrap())
 }
 
-/// The sample the clock reaches beat `beat` on.
-pub(super) fn downbeat(beat: f64) -> usize {
-    let mut clock = Clock::new(48_000, BPM);
+/// The sample a clock at `bpm` reaches beat `beat` on: beat 4 is the second
+/// bar's downbeat.
+pub(super) fn downbeat(bpm: f64, beat: f64) -> usize {
+    let mut clock = Clock::new(48_000, bpm);
     let mut sample = 0;
     loop {
         clock.tick();
@@ -45,13 +47,6 @@ pub(super) fn downbeat(beat: f64) -> usize {
             return sample;
         }
         sample += 1;
-    }
-}
-
-fn next_bar() -> EditWhen {
-    EditWhen::NextBar {
-        beats_per_bar: Some(4.0),
-        clock: None,
     }
 }
 
@@ -90,7 +85,7 @@ fn an_effect_swapped_on_the_next_downbeat_lands_on_it() {
     let out = audio.render(PAST_TWO_BARS);
     let untouched = twin_audio.render(PAST_TWO_BARS);
     let heard = 100 * 64 + (0..out.len()).find(|&i| out[i] != untouched[i]).unwrap();
-    let downbeat = downbeat(4.0);
+    let downbeat = downbeat(BPM, 4.0);
     assert_eq!(heard, downbeat, "the swap is heard from the downbeat");
 
     let changes = running.take_request_changes();
