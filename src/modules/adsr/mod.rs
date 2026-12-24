@@ -14,16 +14,22 @@ use crate::Module;
 
 use self::controls::{ATTACK as ATTACK_CONTROL, DECAY as DECAY_CONTROL};
 use self::controls::{RELEASE as RELEASE_CONTROL, SUSTAIN as SUSTAIN_CONTROL, TABLE};
+use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
-mod outputs;
 mod rest;
 
 /// Factory for constructing ADSR modules from configuration.
 pub struct AdsrFactory;
 
 const TYPE_ID: &str = "adsr";
+const INPUTS: [&str; 5] = ["gate", "attack", "decay", "sustain", "release"];
+const OUTPUTS: [&str; 1] = ["envelope"];
+const GATE_IN: usize = 0;
+const ATTACK_IN: usize = 1;
+const DECAY_IN: usize = 2;
+const SUSTAIN_IN: usize = 3;
+const RELEASE_IN: usize = 4;
 const ATTACK: ConfigKey = ConfigKey::float("attack");
 const DECAY: ConfigKey = ConfigKey::float("decay");
 const SUSTAIN: ConfigKey = ConfigKey::float("sustain");
@@ -43,7 +49,6 @@ impl ModuleFactory for AdsrFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        // Parse config values with defaults
         let reader = ConfigReader::new(TYPE_ID, config);
         let attack = reader.float(&ATTACK)?.unwrap_or(0.01);
         let decay = reader.float(&DECAY)?.unwrap_or(0.1);
@@ -110,10 +115,10 @@ pub struct Adsr {
     cells: Arc<ControlCells>,
 
     // Signal inputs (set each block when connected)
-    inputs: inputs::AdsrInputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
 
     // Cached output block
-    outputs: outputs::AdsrOutputs,
+    outputs: OutputPorts<1>,
 
     // State
     envelope_value: f32,
@@ -148,20 +153,14 @@ impl Adsr {
             sustain: 0.0,
             release: 0.0,
             cells,
-            inputs: inputs::AdsrInputs::new(),
-            outputs: outputs::AdsrOutputs::new(),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0]),
             envelope_value: 0.0,
             last_gate_high: false,
             phase: EnvelopePhase::Idle,
         };
         apply_held(&mut adsr, &[]);
         adsr
-    }
-
-    /// Returns the effective attack time (signal or control) at frame `i`.
-    #[cfg(test)]
-    fn effective_attack(&self, i: usize) -> f32 {
-        self.inputs.attack(i, self.attack)
     }
 
     /// Computes rate of change per sample for a given time duration.
@@ -172,70 +171,48 @@ impl Adsr {
         1.0 / (time_seconds * self.sample_rate as f32)
     }
 
-    /// Processes one sample using scalar controls captured for this process
-    /// call. Gate and connected parameter inputs remain audio-rate.
+    /// Plays frame `i`. A patched stage input stands in for its control.
     #[inline(always)]
-    fn process_envelope_with(
-        &mut self,
-        i: usize,
-        control_attack: f32,
-        control_decay: f32,
-        control_sustain: f32,
-        control_release: f32,
-    ) {
-        let gate_high = self.inputs.gate(i) > 0.0;
-        let gate_triggered = gate_high && !self.last_gate_high;
-        let gate_released = !gate_high && self.last_gate_high;
-
-        // State transitions
-        if gate_triggered {
+    fn play_frame(&mut self, i: usize) {
+        let gate_high = self.inputs.at(GATE_IN, i) > 0.0;
+        if gate_high && !self.last_gate_high {
             self.phase = EnvelopePhase::Attack;
-        } else if gate_released {
+        } else if !gate_high && self.last_gate_high {
             self.phase = EnvelopePhase::Release;
         }
+        self.last_gate_high = gate_high;
 
-        // Get effective values
-        let attack = self.inputs.attack(i, control_attack);
-        let decay = self.inputs.decay(i, control_decay);
-        let sustain = self.inputs.sustain(i, control_sustain);
-        let release = self.inputs.release(i, control_release);
-
-        // Process based on phase
+        let seconds =
+            |port, control: f32| self.inputs.patched(port, i).map_or(control, |s| s.max(0.0));
+        let sustain = (self.inputs.patched(SUSTAIN_IN, i))
+            .map_or(self.sustain, |level| level.clamp(0.0, 1.0));
         match self.phase {
-            EnvelopePhase::Idle => {
-                self.envelope_value = 0.0;
-            }
+            EnvelopePhase::Idle => self.envelope_value = 0.0,
             EnvelopePhase::Attack => {
-                let rate = self.rate_per_sample(attack);
-                self.envelope_value += rate;
+                self.envelope_value += self.rate_per_sample(seconds(ATTACK_IN, self.attack));
                 if self.envelope_value >= 1.0 {
                     self.envelope_value = 1.0;
                     self.phase = EnvelopePhase::Decay;
                 }
             }
             EnvelopePhase::Decay => {
-                let rate = self.rate_per_sample(decay);
-                self.envelope_value -= rate;
+                self.envelope_value -= self.rate_per_sample(seconds(DECAY_IN, self.decay));
                 if self.envelope_value <= sustain {
                     self.envelope_value = sustain;
                     self.phase = EnvelopePhase::Sustain;
                 }
             }
-            EnvelopePhase::Sustain => {
-                self.envelope_value = sustain;
-            }
+            EnvelopePhase::Sustain => self.envelope_value = sustain,
             EnvelopePhase::Release => {
-                let rate = self.rate_per_sample(release);
-                self.envelope_value -= rate;
+                self.envelope_value -= self.rate_per_sample(seconds(RELEASE_IN, self.release));
                 if self.envelope_value <= 0.0 {
                     self.envelope_value = 0.0;
                     self.phase = EnvelopePhase::Idle;
                 }
             }
         }
-
-        self.last_gate_high = gate_high;
-        self.outputs.set(i, self.envelope_value);
+        // A NaN sustain never ends the decay, which then falls below 0.
+        self.outputs.set(i, [self.envelope_value.clamp(0.0, 1.0)]);
     }
 }
 
@@ -245,37 +222,8 @@ impl Module for Adsr {
     }
 
     fn process(&mut self, frames: usize) -> bool {
-        let control_attack = if self.inputs.attack_connected() {
-            0.0
-        } else {
-            self.attack
-        };
-        let control_decay = if self.inputs.decay_connected() {
-            0.0
-        } else {
-            self.decay
-        };
-        let control_sustain = if self.inputs.sustain_connected() {
-            0.0
-        } else {
-            self.sustain
-        };
-        let control_release = if self.inputs.release_connected() {
-            0.0
-        } else {
-            self.release
-        };
-
-        let mut i = 0;
-        while i < frames {
-            self.process_envelope_with(
-                i,
-                control_attack,
-                control_decay,
-                control_sustain,
-                control_release,
-            );
-            i += 1;
+        for i in 0..frames {
+            self.play_frame(i);
         }
         true
     }
@@ -289,11 +237,11 @@ impl Module for Adsr {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -305,11 +253,11 @@ impl Module for Adsr {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -319,10 +267,10 @@ impl Module for Adsr {
     fn input_rest(&self, index: usize) -> Option<f32> {
         // Each unpatched stage input gives way to its control.
         Some(match index {
-            1 => self.attack,
-            2 => self.decay,
-            3 => self.sustain,
-            4 => self.release,
+            ATTACK_IN => self.attack,
+            DECAY_IN => self.decay,
+            SUSTAIN_IN => self.sustain,
+            RELEASE_IN => self.release,
             _ => 0.0,
         })
     }
@@ -365,151 +313,4 @@ impl Module for Adsr {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_adsr_idle() {
-        let mut adsr = Adsr::new(44100);
-        adsr.process(1);
-        assert_eq!(adsr.get_output("envelope").unwrap(), 0.0);
-    }
-
-    #[test]
-    fn test_adsr_gate_triggers_attack() {
-        let mut adsr = Adsr::new(44100);
-        adsr.set_input("gate", 1.0).unwrap();
-        adsr.process(1);
-        assert!(adsr.get_output("envelope").unwrap() > 0.0);
-    }
-
-    #[test]
-    fn test_adsr_instant_attack() {
-        let mut adsr = Adsr::new(44100);
-        adsr.set_control("attack", 0.0).unwrap();
-        adsr.set_input("gate", 1.0).unwrap();
-        adsr.process(1);
-        assert_eq!(adsr.get_output("envelope").unwrap(), 1.0);
-    }
-
-    #[test]
-    fn test_adsr_sustain_level() {
-        let mut adsr = Adsr::new(44100);
-
-        // Set very short attack and decay via controls
-        adsr.set_control("attack", 0.0).unwrap();
-        adsr.set_control("decay", 0.0).unwrap();
-        adsr.set_control("sustain", 0.5).unwrap();
-        adsr.set_input("gate", 1.0).unwrap();
-
-        // Process through attack and decay to reach sustain
-        for _ in 0..10 {
-            adsr.process(1);
-        }
-
-        let envelope = adsr.get_output("envelope").unwrap();
-        assert!((envelope - 0.5).abs() < 0.1);
-    }
-
-    #[test]
-    fn test_adsr_release() {
-        let mut adsr = Adsr::new(44100);
-
-        // Get to sustain phase via controls
-        adsr.set_control("attack", 0.0).unwrap();
-        adsr.set_control("decay", 0.0).unwrap();
-        adsr.set_control("sustain", 0.7).unwrap();
-        adsr.set_control("release", 0.01).unwrap();
-        adsr.set_input("gate", 1.0).unwrap();
-
-        for _ in 0..10 {
-            adsr.process(1);
-        }
-
-        // Now release
-        adsr.set_input("gate", 0.0).unwrap();
-
-        // Process release phase
-        let release_samples = (0.01 * 44100.0) as usize + 10;
-        for _ in 0..release_samples {
-            adsr.process(1);
-        }
-
-        let envelope = adsr.get_output("envelope").unwrap();
-        assert_eq!(envelope, 0.0);
-    }
-
-    #[test]
-    fn test_adsr_invalid_ports() {
-        let mut adsr = Adsr::new(44100);
-        assert!(adsr.set_input("invalid", 0.5).is_err());
-        assert!(adsr.get_output("invalid").is_err());
-    }
-
-    #[test]
-    fn test_adsr_signal_overrides_control() {
-        let mut adsr = Adsr::new(44100);
-
-        // Set control to 0.5
-        adsr.set_control("attack", 0.5).unwrap();
-
-        // Signal input should override
-        adsr.set_input("attack", 0.1).unwrap();
-        assert_eq!(adsr.effective_attack(0), 0.1);
-
-        // After disconnecting the attack port, should use control again
-        adsr.set_input_connected(1, false);
-        assert_eq!(adsr.effective_attack(0), 0.5);
-    }
-
-    /// Renders `frames` with the gate held at `gate`, a block at a time.
-    fn render(adsr: &mut Adsr, gate: f32, frames: usize) {
-        for _ in 0..frames {
-            adsr.input_block_mut(0)[0] = gate;
-            adsr.process(1);
-        }
-    }
-
-    #[test]
-    fn test_changing_attack_mid_stage_keeps_the_level_and_changes_the_rate() {
-        let mut adsr = Adsr::new(1000);
-        adsr.set_control("attack", 1.0).unwrap();
-        render(&mut adsr, 1.0, 100);
-        let level = adsr.get_output("envelope").unwrap();
-        assert!((level - 0.1).abs() < 1e-4, "{level}");
-
-        // Twice as fast from here: the level carries on from where it was.
-        adsr.set_control("attack", 0.5).unwrap();
-        render(&mut adsr, 1.0, 1);
-        let level = adsr.get_output("envelope").unwrap();
-        assert!((level - 0.102).abs() < 1e-4, "{level}");
-    }
-
-    #[test]
-    fn test_changing_release_mid_stage_keeps_the_level_and_changes_the_rate() {
-        let mut adsr = Adsr::new(1000);
-        adsr.set_control("attack", 0.0).unwrap();
-        adsr.set_control("decay", 0.0).unwrap();
-        adsr.set_control("sustain", 1.0).unwrap();
-        adsr.set_control("release", 1.0).unwrap();
-        render(&mut adsr, 1.0, 10);
-        render(&mut adsr, 0.0, 100);
-        let level = adsr.get_output("envelope").unwrap();
-        assert!((level - 0.9).abs() < 1e-4, "{level}");
-
-        adsr.set_control("release", 0.5).unwrap();
-        render(&mut adsr, 0.0, 1);
-        let level = adsr.get_output("envelope").unwrap();
-        assert!((level - 0.898).abs() < 1e-4, "{level}");
-    }
-
-    #[test]
-    fn test_controls_are_clamped_as_they_always_were() {
-        let mut adsr = Adsr::new(44100);
-        adsr.set_control("attack", -1.0).unwrap();
-        adsr.set_control("sustain", 2.0).unwrap();
-        assert_eq!(adsr.get_control("attack").unwrap(), 0.0);
-        assert_eq!(adsr.get_control("sustain").unwrap(), 1.0);
-        assert!(adsr.set_control("attack", f32::NAN).is_err());
-    }
-}
+mod tests;
