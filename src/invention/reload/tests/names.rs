@@ -31,8 +31,7 @@ fn a_name_only_reload_rebuilds_nothing_and_keeps_the_new_name() {
     assert_eq!(report.unchanged, 3);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     assert_eq!(running.live.generation(), generation);
-    let (fresh, _) = InventionBuilder::new(48_000).build(doc(BASE)).unwrap();
-    let fresh = Settled::start(fresh);
+    let fresh = start(BASE);
     let mut expected = fresh.pump.render(8);
     assert_eq!(&expected[..before.len()], &before[..]);
     let rest = expected.split_off(before.len());

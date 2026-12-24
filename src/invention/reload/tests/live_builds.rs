@@ -24,10 +24,7 @@ fn reload_never_rebuilds_a_running_recorder_over_its_file() {
         )
         .replace("440.0", frequency)
     };
-    let (runtime, _) = InventionBuilder::new(crate::invention::manual_backend::SAMPLE_RATE)
-        .build(doc(&with_recorder("440.0")))
-        .unwrap();
-    let (mut running, pump) = crate::invention::manual_backend::start_manual(runtime);
+    let (mut running, pump) = start_pumped(doc(&with_recorder("440.0")));
     pump.render(2);
     // Its writer thread opens the file once audio reaches it.
     assert!(crate::test_support::wait_until(|| path.exists()));

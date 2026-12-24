@@ -4,9 +4,8 @@
 
 use serde_json::json;
 
-use super::mixer_rebuild::{document, start, steepest, BLOCKS_AFTER, BLOCKS_BEFORE, SLOPE_MARGIN};
+use super::mixer_rebuild::{document, steepest, BLOCKS_AFTER, BLOCKS_BEFORE, SLOPE_MARGIN};
 use super::*;
-use crate::invention::manual_backend::SAMPLE_RATE;
 use crate::modules::mixer::gain_ramp_frames;
 
 /// `document` without the tone feeding the mixer's second channel, or its
@@ -34,7 +33,7 @@ fn a_removal_does_not_step(from: Invention, to: Invention) -> Vec<String> {
 /// before the next block, so they install together. Returns the modules
 /// the last one rebuilt.
 fn removals_do_not_step(from: Invention, to: &[Invention]) -> Vec<String> {
-    let (mut running, pump) = start(from);
+    let (mut running, pump) = start_pumped(from);
     let before = pump.render(BLOCKS_BEFORE);
     let mut report = None;
     for to in to {

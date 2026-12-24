@@ -25,7 +25,7 @@ fn read(running: &RunningInvention, id: &str, key: &str) -> ControlValue {
 
 /// A whole scale, then a degree written within it.
 fn rescored(json: &str) -> (RunningInvention, Pump) {
-    let (running, pump) = start_pumped(json);
+    let (running, pump) = start_pumped(doc(json));
     running
         .set_control("tune", "degrees", ControlValue::String("[0, 5]".into()))
         .unwrap();
@@ -64,7 +64,7 @@ fn reloading_the_original_after_a_whole_scale_brings_back_what_it_replaced() {
 #[test]
 fn an_authored_count_within_a_loaded_scale_is_restored_by_reloading_it() {
     let loaded = MELODY.replace(r#" "degree_count": 3,"#, "");
-    let (mut running, pump) = start_pumped(&loaded);
+    let (mut running, pump) = start_pumped(doc(&loaded));
     running
         .set_control("tune", "degree_count", number(2.0))
         .unwrap();
@@ -81,7 +81,7 @@ fn an_authored_count_within_a_loaded_scale_is_restored_by_reloading_it() {
 #[test]
 fn a_reloaded_scale_replaying_a_degree_no_control_takes_rebuilds() {
     let held = MELODY.replace(r#""seed": 42"#, r#""seed": 42, "degree.130": 5"#);
-    let (mut running, pump) = start_pumped(&held);
+    let (mut running, pump) = start_pumped(doc(&held));
     let edited = held.replace("[0, 2, 4]", "[0, 7, 9]");
     let report = running.reload(doc(&edited)).expect("diff applies");
     pump.render(1);
@@ -120,7 +120,7 @@ fn assert_plays_as_built(running: &RunningInvention, json: &str) {
 
 #[test]
 fn a_reloaded_scale_applies_before_a_degree_written_within_it() {
-    let (mut running, pump) = start_pumped(MELODY);
+    let (mut running, pump) = start_pumped(doc(MELODY));
     let edited = MELODY.replace(
         r#""degrees": "[0, 2, 4]", "degree_count": 3,"#,
         r#""degrees": "[0, 7, 9, 11]", "degree_count": 3, "degree.1": 3,"#,
@@ -144,7 +144,7 @@ fn a_reloaded_scale_keeps_the_unchanged_values_written_within_it() {
     let after = before
         .replace("[0, 2, 4]", "[0, 7, 9, 11]")
         .replace("[1, 1, 1]", "[2, 2, 2]");
-    let (mut running, pump) = start_pumped(&before);
+    let (mut running, pump) = start_pumped(doc(&before));
     let report = running.reload(doc(&after)).expect("diff applies");
     pump.render(1);
     assert!(report.swapped.is_empty(), "{report:?}");
@@ -177,7 +177,7 @@ fn a_developments_scale_applies_before_a_degree_written_within_it() {
             { "from": "line", "from_port": "frequency", "to": "dac", "to_port": "audio" }
         ]
     }"#;
-    let (running, pump) = start_pumped(json);
+    let (running, pump) = start_pumped(doc(json));
     pump.render(1);
     assert_eq!(read(&running, "line", "a_step"), number(3.0));
 }
@@ -185,7 +185,7 @@ fn a_developments_scale_applies_before_a_degree_written_within_it() {
 /// The melody's seed after reloading `to` over `from`, with `seed` written
 /// first when given; nothing is rebuilt.
 fn seed_after_reload(from: &str, written: Option<f32>, to: &str) -> ControlValue {
-    let (mut running, pump) = start_pumped(from);
+    let (mut running, pump) = start_pumped(doc(from));
     if let Some(seed) = written {
         running.set_control("tune", "seed", number(seed)).unwrap();
     }

@@ -6,7 +6,6 @@
 
 use super::development_keeps::{largest_step, pad, peak, shrunk_then, spare, voiced};
 use super::*;
-use crate::invention::manual_backend::start_manual;
 use crate::ControlWriteIntent;
 use serde_json::{json, Value};
 
@@ -41,10 +40,7 @@ fn rises(heard: &[f32]) -> usize {
 
 #[test]
 fn an_edit_to_a_development_declared_inside_reaches_it() {
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&tone_inside(220.0), json!({})))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&tone_inside(220.0), json!({})));
     // A tenth of a second: 22 cycles.
     assert!((21..=23).contains(&rises(&pump.render(75))));
     let report = running
@@ -84,10 +80,7 @@ fn through_a_mixer(master: f64) -> Invention {
 
 #[test]
 fn a_lone_changed_mixer_glides_to_its_new_level() {
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(through_a_mixer(1.0))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(through_a_mixer(1.0));
     let before = pump.render(100);
     running.reload(through_a_mixer(0.5)).expect("reloads");
     let after = pump.render(40);
@@ -193,10 +186,7 @@ fn layered(spares: usize) -> Value {
 
 #[test]
 fn a_name_reaching_two_envelopes_returns_each_to_its_own_value() {
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&layered(1), json!({})))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&layered(1), json!({})));
     running.set_module_input("pad", "gate", 1.0).unwrap();
     pump.render(20);
     running

@@ -5,7 +5,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::start_manual;
 
 /// A dial whose `span` (a clamped whole number, 1 to 64) its config does
 /// not read, so a reload changing it writes the control.
@@ -22,10 +21,7 @@ fn dial(span: serde_json::Value) -> Invention {
 fn a_reload_refuses_a_fraction_an_f32_rounds_whole() {
     let mut registry = crate::ModuleRegistry::default();
     registry.register(crate::test_support::dial::DialFactory);
-    let (runtime, _) = InventionBuilder::with_registry(48_000, registry)
-        .build(dial(json!(4)))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped_with(registry, dial(json!(4)));
     for text in ["60.0000001", "16777214.5", "8388608.5"] {
         let number: serde_json::Value = serde_json::from_str(text).unwrap();
         for value in [number, json!(text)] {

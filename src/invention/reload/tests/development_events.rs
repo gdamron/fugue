@@ -2,7 +2,6 @@
 //! does: not as the development first runs, nor as a reload keeps it.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
 
 /// A development `seq` stepping a two-cell sequencer, exposing its
 /// `next_cell` as `advance` and its playing `cell` as `at`, its instance
@@ -44,10 +43,7 @@ fn at(running: &RunningInvention) -> ControlValue {
 
 #[test]
 fn a_saved_event_fires_neither_as_its_development_runs_nor_on_reload() {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
-        .build(sequence(r#"{ "advance": 1 }"#, true))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(sequence(r#"{ "advance": 1 }"#, true));
     pump.render(64);
     assert_eq!(at(&running), ControlValue::Number(0.0), "not fired");
 
@@ -73,20 +69,17 @@ fn a_saved_event_fires_neither_as_its_development_runs_nor_on_reload() {
 
 #[test]
 fn a_plain_modules_saved_event_does_not_fire_on_a_cold_load_either() {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
-        .build(doc(r#"{
-            "version": "1.0.0",
-            "modules": [
-                { "id": "seq", "type": "cell_sequencer",
-                  "config": { "cells": [[{ "note": 0 }], [{ "note": 7 }]], "next_cell": 1 } },
-                { "id": "dac", "type": "dac" }
-            ],
-            "connections": [
-                { "from": "seq", "from_port": "frequency", "to": "dac", "to_port": "audio" }
-            ]
-        }"#))
-        .unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(doc(r#"{
+        "version": "1.0.0",
+        "modules": [
+            { "id": "seq", "type": "cell_sequencer",
+              "config": { "cells": [[{ "note": 0 }], [{ "note": 7 }]], "next_cell": 1 } },
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": [
+            { "from": "seq", "from_port": "frequency", "to": "dac", "to_port": "audio" }
+        ]
+    }"#));
     pump.render(64);
     assert_eq!(
         running.get_control("seq", "cell").unwrap(),

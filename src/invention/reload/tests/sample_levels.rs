@@ -5,7 +5,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 
 /// A mono WAV holding `frames` frames at a constant `level`.
 pub(super) fn constant_wav(dir: &std::path::Path, level: f32, frames: usize) -> String {
@@ -42,11 +41,6 @@ pub(super) fn document(module: serde_json::Value) -> Invention {
         .to_string(),
     )
     .unwrap()
-}
-
-pub(super) fn start_pumped(document: Invention) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
-    start_manual(runtime)
 }
 
 /// Sounds the first slot or zone with `sound` and returns the loudest

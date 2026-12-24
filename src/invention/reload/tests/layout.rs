@@ -37,8 +37,7 @@ fn a_layout_only_reload_rebuilds_nothing_and_keeps_the_new_layout() {
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     assert_eq!(running.live.generation(), generation);
     // The oscillators kept their phase: the output carries on.
-    let (fresh, _) = InventionBuilder::new(48_000).build(doc(BASE)).unwrap();
-    let fresh = Settled::start(fresh);
+    let fresh = start(BASE);
     let mut expected = fresh.pump.render(8);
     assert_eq!(&expected[..before.len()], &before[..]);
     let rest = expected.split_off(before.len());
@@ -53,10 +52,7 @@ fn a_layout_only_reload_rebuilds_nothing_and_keeps_the_new_layout() {
 
 #[test]
 fn a_layout_never_changes_what_is_heard() {
-    let (placed, _) = InventionBuilder::new(48_000)
-        .build(placed(&["osc1", "dac"]))
-        .unwrap();
-    let placed = Settled::start(placed);
+    let placed = settled(placed(&["osc1", "dac"]));
     let plain = start(BASE);
     let bits = |(left, right): (Vec<f32>, Vec<f32>)| {
         assert!(left.iter().any(|sample| sample.abs() > 0.01), "silent");
@@ -114,8 +110,7 @@ fn an_example_without_a_layout_saves_as_it_did_before() {
     let path = "examples/lfo_vibrato.json";
     let parsed = Invention::from_file(path).unwrap();
     assert!(parsed.layout.is_empty());
-    let (runtime, _) = InventionBuilder::new(48_000).build(parsed.clone()).unwrap();
-    let running = Settled::start(runtime);
+    let running = settled(parsed.clone());
     running.pump.render(4);
 
     let dir = tempfile::tempdir().unwrap();
