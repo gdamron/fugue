@@ -177,3 +177,38 @@ fn a_cutoff_past_the_top_stays_finite_and_open() {
     let g = shape::classic_prewarp(20_000.0, 22_050.0);
     assert!(g.is_finite() && g > 10.0, "{g}");
 }
+
+/// A cutoff or resonance input past its range plays as the nearest limit,
+/// and one just inside it does not.
+#[test]
+fn inputs_past_their_range_play_as_its_ends() {
+    let render = |port: &str, value: f32, modulation: f32| {
+        let mut filter = Filter::new(48_000).with_resonance(0.5);
+        filter.set_input(port, value).unwrap();
+        filter.set_input("cutoff_mod", modulation).unwrap();
+        (0..200)
+            .map(|i| {
+                let audio = if i % 40 < 20 { 0.5 } else { -0.5 };
+                filter.set_input("audio", audio).unwrap();
+                filter.process(1);
+                filter.get_output("audio").unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    // The modulation moves the cutoff back into range, so the limit on the
+    // sum can't stand in for the input's own.
+    for (port, inside, limit, past, modulation) in [
+        ("cutoff", 19_000.0, 20_000.0, 30_000.0, -0.5),
+        ("cutoff", 25.0, 20.0, -500.0, 0.5),
+        ("resonance", 0.01, 0.0, -3.0, 0.0),
+        ("resonance", 0.98, 0.99, 5.0, 0.0),
+    ] {
+        let at_limit = render(port, limit, modulation);
+        assert_eq!(render(port, past, modulation), at_limit, "{port} {past}");
+        assert_ne!(
+            render(port, inside, modulation),
+            at_limit,
+            "{port} {inside}"
+        );
+    }
+}
