@@ -51,3 +51,36 @@ impl Limiter {
         self.peak = flush(self.peak);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_that_is_not_a_number_is_forgotten_by_the_next_block() {
+        let mut limiter = Limiter::new(48_000);
+        limiter.process(1.0, &mut [0.25, f32::NAN, 0.25]);
+        let mut block = [0.25; 12];
+        limiter.process(1.0, &mut block);
+        assert_eq!(block, [0.25 * TRIM; 12]);
+    }
+
+    /// The loudest sample a steady `level` settles to under `drive`.
+    fn settled(drive: f32, level: f32) -> f32 {
+        let mut limiter = Limiter::new(48_000);
+        let mut block = [0.0; 4_800];
+        for (i, x) in block.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { level } else { -level };
+        }
+        limiter.process(drive, &mut block);
+        block[4_000..].iter().fold(0.0, |m, x| m.max(x.abs()))
+    }
+
+    #[test]
+    fn it_trims_a_quiet_sound_and_holds_a_loud_one_to_the_trim() {
+        assert!((settled(1.0, 0.25) - 0.2).abs() < 1e-6);
+        assert!((settled(2.0, 0.25) - 0.4).abs() < 1e-6);
+        assert!((settled(1.0, 8.0) - TRIM).abs() < 1e-3);
+        assert!((settled(4.0, 2.0) - TRIM).abs() < 1e-3);
+    }
+}

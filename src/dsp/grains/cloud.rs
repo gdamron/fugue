@@ -309,3 +309,70 @@ impl GrainCloud {
         self.size_hint += 0.1 * (size - self.size_hint);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+    /// The shortest grain, in frames at [`RATE`].
+    const GRAIN: usize = 1_536;
+
+    /// `frames` of the left channel of a cloud of the shortest grains, over
+    /// a recording of a steady 0.5, with `onsets` and a trigger by frame.
+    fn play(
+        overlap: f32,
+        frames: usize,
+        onsets: impl Fn(usize) -> Onsets,
+        trigger: impl Fn(usize) -> bool,
+    ) -> Vec<f32> {
+        let mut recording = Recording::new(RATE, RATE as usize);
+        for _ in 0..2 * RATE {
+            recording.write(0.5, 0.5, true);
+        }
+        let mut cloud = GrainCloud::new(RATE, 1);
+        let shape = GrainShape {
+            ratio: 1.0,
+            ..GrainShape::default()
+        };
+        (0..frames)
+            .map(|n| {
+                cloud
+                    .tick(&recording, &shape, overlap, true, onsets(n), trigger(n))
+                    .0
+            })
+            .collect()
+    }
+
+    /// The frames where sound starts out of silence.
+    fn starts(out: &[f32]) -> Vec<usize> {
+        (1..out.len())
+            .filter(|&n| out[n - 1] == 0.0 && out[n] != 0.0)
+            .collect()
+    }
+
+    #[test]
+    fn a_trigger_plays_one_grain_and_with_no_overlap_nothing_else_does() {
+        let out = play(0.0, 3 * GRAIN, |_| Onsets::Density, |n| n == 0);
+        let peak = out[..GRAIN].iter().fold(0.0f32, |m, x| m.max(*x));
+        assert!((peak - 0.5).abs() < 1e-3, "the recording's level: {peak}");
+        assert!(out[GRAIN..].iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn regular_grains_are_evenly_spaced_and_clocked_ones_fall_on_the_clock() {
+        // An overlap of a quarter asks for half a grain at once: one, then
+        // as long again of silence.
+        let regular = starts(&play(0.25, 12 * GRAIN, |_| Onsets::Density, |_| false));
+        assert!(regular.len() >= 5, "{regular:?}");
+        let gaps: Vec<usize> = regular.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(
+            gaps.iter().all(|gap| gap.abs_diff(2 * GRAIN) <= 1),
+            "{gaps:?}"
+        );
+
+        let clock = |n: usize| Onsets::Clock(n.is_multiple_of(5_000));
+        let clocked = starts(&play(0.25, 15_000, clock, |_| false));
+        assert_eq!(clocked, [1, 5_001, 10_001]);
+    }
+}
