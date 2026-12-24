@@ -96,7 +96,7 @@ fn every_waveform_spelling_still_loads() {
 }
 
 #[test]
-fn controls_clamp_as_they_always_did() {
+fn controls_clamp_to_their_ranges() {
     let mut lfo = Lfo::new(1000);
     lfo.set_control("rate", 500.0).unwrap();
     assert_eq!(lfo.get_control("rate").unwrap(), 100.0);

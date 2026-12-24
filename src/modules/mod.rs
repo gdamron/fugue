@@ -1,30 +1,8 @@
-//! Modular synthesis components.
+//! The built-in modules: sound sources, processors, sequencers and outputs.
 //!
-//! This module contains all the building blocks for creating modular synthesis setups:
-//! - [`Clock`] - Timing and tempo control
-//! - [`Oscillator`] / [`OscillatorType`] - Waveform generation
-//! - [`Lfo`] - Low frequency oscillator for modulation
-//! - [`Filter`] / [`FilterType`] - Resonant filter for subtractive synthesis
-//! - [`Mixer`] - Multi-channel audio mixer
-//! - [`MelodyGenerator`] - Algorithmic melody generation
-//! - [`StepSequencer`] / [`Step`] - Deterministic step sequencer
-//! - [`Chance`] - Random rhythms and melodies in key, with a repetition loop
-//! - [`Adsr`] - Envelope generator
-//! - [`Contour`] - One shaped ramp: envelope, LFO or oscillator, with four related outputs
-//! - [`Vca`] - Voltage controlled amplifier
-//! - [`MacroOscillator`] - One voice with a choice of synthesis models
-//! - [`Resonator`] - Tuned bodies and strings that ring when struck
-//! - [`StruckString`] - A felt hammer and the strings of one note it strikes
-//! - [`Noise`] - White and pink noise source
-//! - [`Drive`] - Saturation, distortion and bit/rate reduction
-//! - [`DacModule`] - Audio output sink module
-//! - [`AudioFileSink`] - Audio file recording sink module
-//! - [`AudioDriver`] / [`AudioBackend`] - Audio output backends
-//! - [`NullBackend`] - Device-free backend for headless hosts
-//! - [`SampleSlicer`] - Indexed slice playback for loops and breakbeats
-//!
-//! Each module also provides a factory for self-contained construction:
-//! - [`ClockFactory`], [`OscillatorFactory`], [`LfoFactory`], [`FilterFactory`], [`MixerFactory`], [`AdsrFactory`], [`VcaFactory`], [`MelodyFactory`], [`StepSequencerFactory`], [`DacFactory`]
+//! Each module type has a factory that builds it from its config; the
+//! registry holds one of each. A module's own docs list its ports, controls
+//! and config.
 
 pub mod adsr;
 pub mod agent;
@@ -94,10 +72,8 @@ pub use control_scheduler::{
 
 pub use curve::{Curve, CurveFactory};
 
-// Deprecated type alias for backward compatibility
 #[cfg(not(target_arch = "wasm32"))]
 pub use dac::OUTPUT_DEVICE_ENV;
-#[allow(deprecated)]
 pub use dac::{
     default_sample_rate, AudioBackend, AudioDiagnostics, AudioDiagnosticsSnapshot, AudioDriver,
     DacModule, ForcedSlow, NullBackend, StreamErrorKind, FORCED_SLOW_ENV,

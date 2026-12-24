@@ -101,6 +101,7 @@ pub struct Sustain {
 }
 
 impl Sustain {
+    /// A pedal gate with no key down and nothing held.
     pub fn new() -> Self {
         Self {
             inputs: InputPorts::new(),

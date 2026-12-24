@@ -112,8 +112,7 @@ fn a_release_of_zero_written_by_automation_holds_the_steal_fade() {
 
 /// A rebuild hands the instrument the release it reads back. A stop at
 /// once reads back 0, so it still eases out along the curve, while a
-/// positive release of the declick's own length still fades straight down,
-/// as it always has.
+/// positive release of the declick's own length still fades straight down.
 #[test]
 fn a_rebuild_keeps_a_stop_at_once_apart_from_a_release_of_its_length() {
     let path = write_level_wav(0.4, 44_100);

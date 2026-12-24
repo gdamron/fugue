@@ -143,7 +143,7 @@ fn there_is_no_type_alias_for_the_filter_type() {
 }
 
 #[test]
-fn controls_clamp_as_they_always_did() {
+fn controls_clamp_to_their_ranges() {
     let mut filter = Filter::new(44100);
     filter.set_control("cutoff", 5.0).unwrap();
     assert_eq!(filter.get_control("cutoff").unwrap(), 20.0);

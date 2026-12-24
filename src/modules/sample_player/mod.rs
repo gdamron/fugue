@@ -34,6 +34,8 @@ const LOOP_IN: usize = 1;
 const PITCH_RATIO_IN: usize = 2;
 const OUTPUTS: [&str; 4] = ["audio_left", "audio_right", "start", "end"];
 
+/// The `sample_player` type. Building reads and decodes the sample; `mode`
+/// decides whether speed and pitch can move apart.
 pub struct SamplePlayerFactory;
 
 impl ModuleFactory for SamplePlayerFactory {

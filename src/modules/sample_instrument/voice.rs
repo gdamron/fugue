@@ -43,9 +43,9 @@ type ZoneRank = (i32, (f32, bool), i32);
 /// nearest it. Among those, the zone whose velocity range best fits the
 /// strike (see [`VelocityRange::fit`]), then the nearest root, then the
 /// first listed. One pass over the zones, at note-on only, never per
-/// frame; zones without a velocity range all fit alike, so they resolve
-/// as they did before ranges existed. A zone that cannot sound is passed
-/// over, unless `every` asks which zone the full instrument would play.
+/// frame. Zones without a velocity range all fit alike. A zone that cannot
+/// sound is passed over, unless `every` asks which zone the full instrument
+/// would play.
 pub(crate) fn resolve_zone(
     zones: &[ZoneRuntime],
     note: u8,
