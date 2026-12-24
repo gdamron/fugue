@@ -261,11 +261,11 @@ impl SignalGraph {
                 table.set_played(player);
             }
             if known {
-                cursors.sought(ramps);
+                cursors.prune(ramps);
                 edges.prune();
             }
         }
-        cursors.order();
+        cursors.sought(ramps);
         edges.sought(self);
     }
 

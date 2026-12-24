@@ -30,6 +30,7 @@ mod edges;
 mod goal;
 mod ramp;
 mod room;
+mod tables;
 
 pub(crate) use cursor::{Cursors, StepClock, CURSOR_CAPACITY};
 pub(crate) use edges::{EdgeCursors, EdgeHost, Ports};
