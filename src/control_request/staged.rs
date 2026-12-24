@@ -14,10 +14,8 @@
 //! A write applied at once runs after the weaker writes staged on its
 //! module and before the stronger ([`flush_staged_before`]).
 
-use std::sync::atomic::Ordering::Relaxed;
-
 use super::automation::take_automation;
-use super::cells::{apply_declared, encode, ControlCells};
+use super::cells::{apply_declared, ControlCells};
 use super::declare::{ControlDecl, ControlTable};
 use super::hold::{admits_hold, Rank, Standing};
 use super::outcome::{Outcome, Outcomes};
@@ -30,7 +28,7 @@ mod staging;
 pub(crate) use slots::Staged;
 pub(crate) use staging::{Applying, Staging};
 
-use slots::{Slot, EMPTY};
+use slots::{Slot, Turn};
 
 /// Where a write applied at once runs among the writes staged on its
 /// module at its sample ([`flush_staged_before`]): after those weaker than
@@ -53,7 +51,7 @@ impl Before {
     /// For an event, which holds nothing: after every write staged at its
     /// sample due no later than it, before those due after it, so it reads
     /// the values in force at its own due sample: one a write due after it
-    /// replaced there runs before it (`Slot::earlier`).
+    /// replaced there runs before it (`Slot::take_earlier`).
     pub(crate) fn event(applying: Applying) -> Self {
         let key = (applying.due, Rank::MAX, u64::MAX);
         let (at, event) = (applying.at, true);
@@ -78,18 +76,11 @@ pub(crate) fn contest<M: Module + ?Sized>(
     applying: Applying,
     outcomes: &mut Outcomes,
 ) -> Result<bool, Outcome> {
-    let Some(slot) = module
-        .declared()
-        .and_then(|(_, cells)| cells.staged.slots.get(usize::from(control.0)))
-    else {
+    let Some(slot) = (module.declared()).and_then(|(_, cells)| cells.staged.slot(control)) else {
         return Ok(false);
     };
     let mine = (standing.due, standing.rank, applying.id.0);
-    let since = outcomes
-        .staging
-        .since
-        .unwrap_or(applying.at)
-        .min(applying.at);
+    let since = outcomes.weighed_since(applying.at);
     if let Some(theirs) = slot
         .standing(|at| at >= since)
         .filter(|theirs| mine < *theirs)
@@ -111,8 +102,7 @@ pub(crate) fn stand<M: Module + ?Sized>(
     applying: Applying,
 ) {
     let mut stand = |_: &ControlTable, cells: &ControlCells, index: ControlIndex| {
-        let slot = cells.staged.slots.get(usize::from(index.0));
-        if let Some(slot) = slot.filter(|slot| slot.held.load(Relaxed) == EMPTY) {
+        if let Some(slot) = cells.staged.slot(index).filter(|slot| !slot.is_staged()) {
             slot.stand(standing, applying);
         }
     };
@@ -129,7 +119,7 @@ fn slot_of<M: Module + ?Sized>(
     control: ControlIndex,
 ) -> Option<(&ControlDecl, &ControlCells, &Slot)> {
     let (table, cells) = module.declared()?;
-    let slot = cells.staged.slots.get(usize::from(control.0))?;
+    let slot = cells.staged.slot(control)?;
     Some((table.decl(control)?.0, cells, slot))
 }
 
@@ -148,7 +138,7 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
     let Some((decl, _, slot)) = slot_of(module, control) else {
         return Ok(false);
     };
-    let earlier = slot.held.load(Relaxed) != EMPTY && slot.at.load(Relaxed) != applying.at;
+    let earlier = slot.is_staged_off(applying.at);
     let mut rewrites = false;
     module.for_each_alias(control, &mut |_, _, _| rewrites = true);
     if rewrites || decl.event {
@@ -167,20 +157,12 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
     let Some((decl, cells, slot)) = slot_of(module, control) else {
         return Ok(false);
     };
-    let prev = cells.holds.swap(control, standing);
-    // In the place of one that gave way, as if neither had applied.
-    let prev = if listed {
-        slot.prev.load(Relaxed)
-    } else {
-        // Only a write given way at this sample is read in its place.
-        slot.earlier.store(EMPTY, Relaxed);
-        prev
-    };
-    slot.value.store(encode(value), Relaxed);
-    slot.held.store(encode(decl.held(value)), Relaxed);
-    slot.stand(standing, applying);
-    slot.timed.store(applying.timed, Relaxed);
-    slot.prev.store(prev, Relaxed);
+    let replaced = cells.holds.swap(control, standing);
+    slot.stage(
+        (value, decl.held(value)),
+        (standing, applying),
+        (!listed).then_some(replaced),
+    );
     // One that gave way here keeps its place in the order.
     if !listed {
         cells.staged.push(control);
@@ -222,7 +204,7 @@ pub(crate) fn flush_staged_before<M: Module + ?Sized>(
         return;
     }
     let len = match module.declared() {
-        Some((_, cells)) if !cells.staged.is_empty() => cells.staged.len.load(Relaxed),
+        Some((_, cells)) if !cells.staged.is_empty() => cells.staged.len(),
         _ => return,
     };
     let mut kept = 0;
@@ -230,26 +212,25 @@ pub(crate) fn flush_staged_before<M: Module + ?Sized>(
         let Some((_, cells)) = module.declared() else {
             return;
         };
-        if cells.staged.keeps(position, kept, than) {
-            let earlier = than.filter(|than| than.event);
-            let earlier = earlier.and_then(|than| cells.staged.earlier_by(kept, than.key.0));
-            if let Some((control, value)) = earlier {
-                // Reported already, as it gave way; only its value is read.
-                let _ = apply_declared(module, control, value);
+        let write = match cells.staged.turn(position, kept, than) {
+            Turn::Run(write) => write,
+            Turn::Wait(earlier) => {
+                kept += 1;
+                if let Some((control, value)) = earlier {
+                    // Reported already, as it gave way; only its value is read.
+                    let _ = apply_declared(module, control, value);
+                }
+                continue;
             }
-            kept += 1;
-            continue;
-        }
-        let Some(write) = cells.staged.take(position) else {
-            continue;
+            Turn::Gone => continue,
         };
         let outcome = match apply_declared(module, write.control, write.value) {
             Ok(()) => write.outcome,
             Err(refusal) => {
                 if let Some((_, cells)) = module.declared() {
                     cells.holds.restore(write.control, write.hold, write.prev);
-                    if let Some(slot) = cells.staged.slots.get(usize::from(write.control.0)) {
-                        slot.hold.store(0, Relaxed);
+                    if let Some(slot) = cells.staged.slot(write.control) {
+                        slot.free();
                     }
                 }
                 Outcome::Refused(refusal)
@@ -258,7 +239,7 @@ pub(crate) fn flush_staged_before<M: Module + ?Sized>(
         outcomes.flushed(write.id, outcome, write.timed);
     }
     if let Some((_, cells)) = module.declared() {
-        cells.staged.len.store(kept, Relaxed);
+        cells.staged.keep(kept);
     }
 }
 

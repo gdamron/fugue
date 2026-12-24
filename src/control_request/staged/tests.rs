@@ -181,7 +181,7 @@ fn one_write_stands_on_a_control_at_a_sample_whatever_order_they_arrive_in() {
             let _ = contend(&mut *dial, outcomes, level(late.2), (late.0, late.1), 10);
             assert_eq!(outcomes.staged(), 1);
             // The winner takes the loser's place in the order.
-            assert_eq!(cells(&*dial).staged.len.load(Relaxed), 1);
+            assert_eq!(cells(&*dial).staged.len(), 1);
             // The loser settled before anything applied.
             assert_eq!(cells(&*dial).load(LEVEL), Some(RtValue::F32(0.25)));
             let (winner, loser) = (second, first);
