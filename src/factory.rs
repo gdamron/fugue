@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// # Example
 ///
 /// ```
-/// use fugue::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+/// use fugue::factory::{ModuleBuildResult, ModuleFactory};
 /// use fugue::modules::Mixer;
 ///
 /// struct PairMixerFactory;
@@ -28,12 +28,7 @@ use std::sync::Arc;
 ///         _sample_rate: u32,
 ///         _config: &serde_json::Value,
 ///     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-///         Ok(ModuleBuildResult {
-///             module: GraphModule::Module(Box::new(Mixer::new(2))),
-///             handles: vec![],
-///             control_surface: None,
-///             sink: None,
-///         })
+///         Ok(ModuleBuildResult::module(Mixer::new(2)))
 ///     }
 /// }
 ///
@@ -320,6 +315,41 @@ pub struct ModuleBuildResult {
     pub sink: Option<()>,
 }
 
+impl ModuleBuildResult {
+    /// A module only other modules hear, with no handles and no controls.
+    pub fn module(module: impl Module + 'static) -> Self {
+        Self {
+            module: GraphModule::Module(Box::new(module)),
+            handles: Vec::new(),
+            control_surface: None,
+            sink: None,
+        }
+    }
+
+    /// A sink, with no handles and no controls.
+    pub fn sink(sink: impl SinkModule + 'static) -> Self {
+        Self {
+            module: GraphModule::Sink(Box::new(sink)),
+            handles: Vec::new(),
+            control_surface: None,
+            sink: Some(()),
+        }
+    }
+
+    /// Exposes the module's controls through `surface`.
+    pub fn with_controls(mut self, surface: impl ControlSurface + 'static) -> Self {
+        self.control_surface = Some(Arc::new(surface));
+        self
+    }
+
+    /// Adds `handle`, which this wraps in an `Arc`, under `name`, for clients to
+    /// downcast to its own type (see [`Self::handles`]).
+    pub fn with_handle(mut self, name: &str, handle: impl Any + Send + Sync) -> Self {
+        self.handles.push((name.to_string(), Arc::new(handle)));
+        self
+    }
+}
+
 /// Inert representation of a sink whose ports are independent of config.
 /// Only inspection builds may use it; it never activates an output backend.
 pub(crate) fn inspection_sink(
@@ -327,10 +357,8 @@ pub(crate) fn inspection_sink(
     outputs: &'static [&'static str],
 ) -> ModuleBuildResult {
     ModuleBuildResult {
-        module: GraphModule::Module(Box::new(InspectionSink { inputs, outputs })),
-        handles: Vec::new(),
-        control_surface: None,
         sink: Some(()),
+        ..ModuleBuildResult::module(InspectionSink { inputs, outputs })
     }
 }
 

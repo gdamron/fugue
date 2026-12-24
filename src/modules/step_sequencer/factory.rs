@@ -87,11 +87,6 @@ impl ModuleFactory for StepSequencerFactory {
         surface.show_payload("pattern", controls::pattern_json(&pattern).into());
         let seq = StepSequencer::with_parts(sample_rate, cells, Shared::new(pattern));
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(seq)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(seq).with_controls(surface))
     }
 }

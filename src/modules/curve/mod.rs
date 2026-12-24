@@ -20,7 +20,7 @@
 //!     "axis": "pitch", "points": [[36, 400], [96, 4000]] } }
 //! ```
 
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader, NumberRefusal};
 use crate::{Module, MAX_BLOCK};
 
@@ -87,12 +87,7 @@ impl ModuleFactory for CurveFactory {
             },
         };
         let curve = Curve::new(read_line(&reader)?, axis);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(curve)),
-            handles: Vec::new(),
-            control_surface: None,
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(curve))
     }
 }
 

@@ -1,7 +1,7 @@
 //! Builds a cell sequencer from its config.
 
 use super::*;
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{or_warn, ConfigKey, ConfigReader};
 use crate::modules::step_sequencer::voice_controls::{
@@ -106,11 +106,6 @@ impl ModuleFactory for CellSequencerFactory {
         surface.show_payload("cells", table::bank_json(&bank).into());
         let seq = CellSequencer::with_parts(sample_rate, controls, Shared::new(bank), start_cell);
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(seq)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(seq).with_controls(surface))
     }
 }

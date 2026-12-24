@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::Module;
@@ -61,12 +61,7 @@ impl ModuleFactory for AdsrFactory {
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         let adsr = Adsr::with_cells(sample_rate, cells);
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(adsr)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(adsr).with_controls(surface))
     }
 }
 

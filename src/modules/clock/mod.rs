@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue, Timeline,
 };
-use crate::factory::{GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::{ControlValue, Module};
@@ -101,12 +101,7 @@ impl ModuleFactory for ClockFactory {
             .map_err(|refusal| format!("{TYPE_ID} beats_per_bar refused: {refusal:?}"))?;
         let surface = DeclaredSurface::new(TABLE.clone(), clock.cells.clone());
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(clock)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(clock).with_controls(surface))
     }
 }
 
