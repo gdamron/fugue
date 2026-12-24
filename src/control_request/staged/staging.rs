@@ -16,15 +16,14 @@ pub(crate) struct Applying {
     pub(crate) due: u64,
 }
 
-/// The request applying, whether its write was just staged, how many wait,
-/// and since when an edit held to a later block waited.
+/// See the module docs.
 #[derive(Debug, Default)]
 pub(crate) struct Staging {
     applying: Option<Applying>,
     parked: bool,
     staged: usize,
     held: Option<u64>,
-    pub(super) since: Option<u64>,
+    since: Option<u64>,
 }
 
 impl Staging {
@@ -46,6 +45,23 @@ impl Outcomes {
         self.staging.applying.take()
     }
 
+    /// Notes that the write applying was staged.
+    pub(super) fn park(&mut self) {
+        self.staging.parked = true;
+        self.staging.staged += 1;
+    }
+
+    /// Reports a staged write, as it runs or gives way.
+    pub(super) fn flushed(&mut self, id: RequestId, outcome: Outcome, timed: bool) {
+        self.staging.staged -= 1;
+        self.send(id, false, outcome, None, timed);
+    }
+
+    /// How many writes are staged, across the graph.
+    pub(crate) fn staged(&self) -> usize {
+        self.staging.staged
+    }
+
     /// Notes that an edit due at `now` waits to install, from the first
     /// such sample: an edit held behind ones installing now (past the
     /// installs a block takes) waits from when the first did.
@@ -56,8 +72,8 @@ impl Outcomes {
 
     /// As the edit installs: until [`Self::weighed`], the requests queued
     /// behind it are weighed as if it had installed when first due, against
-    /// the writes standing since ([`super::contest`]). Only the first edit to
-    /// install was held; one installing behind it keeps that sample.
+    /// the writes standing since ([`super::contest`]). Only the first edit
+    /// to install was held; one installing behind it keeps that sample.
     pub(crate) fn edit_installs(&mut self) {
         if let Some(held) = self.staging.held.take() {
             self.staging.since = Some(held);
@@ -69,18 +85,9 @@ impl Outcomes {
         self.staging.since = None;
     }
 
-    /// How many writes are staged, across the graph.
-    pub(crate) fn staged(&self) -> usize {
-        self.staging.staged
-    }
-
-    pub(super) fn park(&mut self) {
-        self.staging.parked = true;
-        self.staging.staged += 1;
-    }
-
-    pub(super) fn flushed(&mut self, id: RequestId, outcome: Outcome, timed: bool) {
-        self.staging.staged -= 1;
-        self.send(id, false, outcome, None, timed);
+    /// The first sample whose standing writes one applying at `at` is
+    /// weighed against: `at`, or when an edit installing now was first due.
+    pub(super) fn weighed_since(&self, at: u64) -> u64 {
+        self.staging.since.unwrap_or(at).min(at)
     }
 }

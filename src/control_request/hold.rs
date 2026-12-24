@@ -206,7 +206,7 @@ impl Standing {
 }
 
 /// No hold.
-const FREE: u64 = 0;
+pub(super) const FREE: u64 = 0;
 /// The sample a hold's write was due at, kept to 45 bits (about 5.8
 /// years at 192 kHz), past which comparisons wrap.
 const SAMPLE_BITS: u32 = 45;
