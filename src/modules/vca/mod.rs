@@ -7,11 +7,10 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
+    apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::LinearRamp;
-use crate::factory::{ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::Module;
@@ -49,11 +48,9 @@ impl ModuleFactory for VcaFactory {
         sample_rate: u32,
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-        let level = ConfigReader::new(TYPE_ID, config)
-            .float(&LEVEL_KEY)?
-            .unwrap_or(1.0);
-        let vca = Vca::with_level_at(level, sample_rate);
-        let surface = DeclaredSurface::new(TABLE.clone(), vca.cells.clone());
+        let reader = ConfigReader::new(TYPE_ID, config);
+        let (cells, surface) = start_floats(&TABLE, &reader, &[LEVEL_KEY])?;
+        let vca = Vca::with_cells(sample_rate, cells);
 
         Ok(ModuleBuildResult::module(vca).with_controls(surface))
     }
@@ -96,7 +93,7 @@ pub struct Vca {
 impl Vca {
     /// Creates a new VCA with level 1.0 (unity gain/passthrough).
     pub fn new() -> Self {
-        Self::with_level(1.0)
+        Self::with_cells(DEFAULT_RATE, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     /// Creates a new VCA at `level` (clamped to 0 to 1), its level writes
@@ -108,20 +105,24 @@ impl Vca {
     /// Creates a new VCA at `level` (clamped to 0 to 1) running at
     /// `sample_rate`.
     pub fn with_level_at(level: f32, sample_rate: u32) -> Self {
+        let cells = Arc::new(ControlCells::new([RtValue::F32(level)]));
+        Self::with_cells(sample_rate, cells)
+    }
+
+    /// A VCA at the level `cells` hold, applied (so clamped).
+    fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
         // Connected but not yet written, the level lets the audio through.
         let mut inputs = InputPorts::new();
         inputs.block_mut(LEVEL_IN).fill(1.0);
         let mut vca = Self {
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
-            cells: Arc::new(ControlCells::new([RtValue::F32(1.0)])),
+            cells,
             inputs,
             outputs: OutputPorts::new([0.0]),
         };
-        let _ = apply_declared(&mut vca, LEVEL, RtValue::F32(level));
+        apply_held(&mut vca, &[]);
         // The configured level is where it starts, not a glide.
-        if let Some(RtValue::F32(level)) = vca.cells.load(LEVEL) {
-            vca.level.snap(level);
-        }
+        vca.level.settle();
         vca
     }
 }
@@ -251,6 +252,14 @@ mod tests {
         vca.set_input("level", 0.0).unwrap();
         vca.process(1);
         assert_eq!(vca.get_output("audio").unwrap(), 0.0);
+    }
+
+    #[test]
+    fn a_new_vca_starts_where_an_empty_config_does() {
+        let built = VcaFactory.build(48_000, &serde_json::json!({})).unwrap();
+        let level = built.module.module().get_control("level");
+        assert_eq!(Vca::new().get_control("level"), level);
+        assert_eq!(Vca::with_level(1.0).get_control("level"), level);
     }
 
     #[test]

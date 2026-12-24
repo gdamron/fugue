@@ -8,11 +8,10 @@
 use std::sync::Arc;
 
 use crate::control_request::{
-    apply_declared, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
+    apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{LinearRamp, PinkFilter, Rng};
-use crate::factory::{ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::mixer::gain_ramp_frames;
 use crate::Module;
@@ -50,9 +49,8 @@ impl ModuleFactory for NoiseFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let seed = reader.int::<u64>(&SEED_KEY)?;
-        let level = reader.float(&LEVEL_KEY)?.unwrap_or(1.0);
-        let noise = Noise::new(sample_rate, seed, level);
-        let surface = DeclaredSurface::new(TABLE.clone(), noise.cells.clone());
+        let (cells, surface) = start_floats(&TABLE, &reader, &[LEVEL_KEY])?;
+        let noise = Noise::with_cells(sample_rate, seed, cells);
         Ok(ModuleBuildResult::module(noise).with_controls(surface))
     }
 }
@@ -84,16 +82,22 @@ impl Noise {
     /// A noise source at `sample_rate`, its stream fixed by `seed` (or
     /// drawn from entropy), at `level` (clamped to 0 to 1).
     pub fn new(sample_rate: u32, seed: Option<u64>, level: f32) -> Self {
+        let cells = Arc::new(ControlCells::new([RtValue::F32(level)]));
+        Self::with_cells(sample_rate, seed, cells)
+    }
+
+    /// A noise source at the level `cells` hold, applied (so clamped).
+    fn with_cells(sample_rate: u32, seed: Option<u64>, cells: Arc<ControlCells>) -> Self {
         // Entropy, or the invention seed's stream for this module.
         let seed = seed.unwrap_or_else(crate::invention::seeding::entropy);
         let mut noise = Self {
             rng: Rng::new(seed),
             pink: PinkFilter::new(sample_rate),
             level: LinearRamp::new(1.0, gain_ramp_frames(sample_rate)),
-            cells: Arc::new(ControlCells::new(TABLE.defaults())),
+            cells,
             outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
         };
-        let _ = apply_declared(&mut noise, LEVEL, RtValue::F32(level));
+        apply_held(&mut noise, &[]);
         // The configured level is where it starts, not a glide.
         noise.level.settle();
         noise
