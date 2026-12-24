@@ -2,7 +2,7 @@
 
 use super::tests::{run, sine_437, RATE};
 use super::*;
-use crate::test_support::largest_step;
+use crate::test_support::signal::largest_step;
 
 #[test]
 fn every_held_pass_after_the_first_is_bit_identical() {

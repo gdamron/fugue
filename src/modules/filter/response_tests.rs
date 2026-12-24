@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use super::*;
-use crate::test_support::largest_step;
+use crate::test_support::signal::largest_step;
 
 const RATE: u32 = 48_000;
 
