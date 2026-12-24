@@ -140,4 +140,31 @@ mod tests {
             assert_eq!(filter.lowpass(0.0), 0.0, "after {wild}");
         }
     }
+
+    /// The peak each output reaches for a steady sine at `hz`, the cutoff
+    /// at 1 kHz.
+    fn peaks(hz: f32) -> (f32, f32) {
+        let mut filter = OnePole::new(RATE, 1_000.0);
+        let mut peaks = (0.0f32, 0.0f32);
+        for i in 0..RATE {
+            let x = (std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin();
+            let out = filter.process(x);
+            assert!((out.lowpass + out.highpass - x).abs() < 1e-6);
+            if i > RATE / 2 {
+                peaks.0 = peaks.0.max(out.lowpass.abs());
+                peaks.1 = peaks.1.max(out.highpass.abs());
+            }
+        }
+        peaks
+    }
+
+    #[test]
+    fn it_halves_the_power_at_the_cutoff_and_falls_away_past_it() {
+        let (low, high) = peaks(1_000.0);
+        assert!((low - 0.707).abs() < 5e-3 && (high - 0.707).abs() < 5e-3);
+        let (low, high) = peaks(50.0);
+        assert!(low > 0.99 && high < 0.06, "{low} {high}");
+        let (low, high) = peaks(15_000.0);
+        assert!(low < 0.06 && high > 0.99, "{low} {high}");
+    }
 }
