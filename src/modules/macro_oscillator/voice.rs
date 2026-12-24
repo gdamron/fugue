@@ -7,7 +7,7 @@
 //! Fugue's own. See THIRD_PARTY_NOTICES.md.
 
 use super::engine::{semitones_to_ratio, EngineParameters, ENGINE_BLOCK};
-use super::engines::{Engines, ENVELOPED, MODEL_COUNT};
+use super::engines::{is_enveloped, Engines, MODEL_COUNT};
 use super::lpg::{LowPassGate, LpgEnvelope, TUNED_RATE};
 use crate::dsp::BlockRamp;
 
@@ -131,7 +131,7 @@ impl Voice {
         audio.fill(0.0);
         aux.fill(0.0);
 
-        let gate = engine_gate(block.gate, ENVELOPED[block.model]);
+        let gate = engine_gate(block.gate, is_enveloped(block.model));
         let accent = match gate {
             Gate::Level(level) => level,
             _ => 0.8,

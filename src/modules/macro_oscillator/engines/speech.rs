@@ -1,8 +1,6 @@
 //! Ported from Mutable Instruments' `plaits/dsp/speech/naive_speech_synth.cc`
-//! (MIT, Copyright 2016 Emilie Gillet), `plaits/dsp/engine/speech_engine.cc`
-//! (MIT, Copyright 2016 Emilie Gillet) and `stmlib/dsp/limiter.h` (MIT,
-//! Copyright 2015 Emilie Gillet), adapted to Fugue's block processing.
-//! See THIRD_PARTY_NOTICES.md.
+//! and `plaits/dsp/engine/speech_engine.cc` (MIT, Copyright 2016 Emilie
+//! Gillet), adapted to Fugue's block processing. See THIRD_PARTY_NOTICES.md.
 //!
 //! Vowels from synthesizer parts: a glottal pulse through five resonant
 //! band-pass formants. `morph` moves through the vowels, `timbre` through
@@ -63,14 +61,6 @@ const FORMANT_Q: f32 = 20.0;
 const CLICK_SECONDS: f32 = 0.05;
 /// The formant shift `harmonics` reaches at either end, in semitones.
 const SHIFT_RANGE: f32 = 12.0;
-/// The limiter's gain into it, its attack and release per sample at
-/// 48 kHz, and its output trim. The drive is four times the original's,
-/// so the voice sits at the other models' loudness; the limiter holds its
-/// peaks to the trim.
-const LIMITER_DRIVE: f32 = 2.8;
-const LIMITER_ATTACK: f32 = 0.05;
-const LIMITER_RELEASE: f32 = 0.000_02;
-const LIMITER_TRIM: f32 = 0.8;
 /// How far `harmonics`, `timbre` and `morph` glide toward their target
 /// per block at 48 kHz, as a one-pole coefficient, so a jump in a control
 /// moves the formants rather than stepping them.
@@ -94,16 +84,11 @@ pub(in crate::modules::macro_oscillator) struct SpeechEngine {
     setting: Option<Setting>,
     click_frames: usize,
     click_length: usize,
-    peak: f32,
-    attack: f32,
-    release: f32,
 }
 
 impl SpeechEngine {
     pub fn new(sample_rate: u32) -> Self {
         let rate = sample_rate.max(1) as f32;
-        // The per-sample coefficients, moved to this rate.
-        let per_sample = |c: f32| 1.0 - (1.0 - c).powf(48_000.0 / rate);
         Self {
             pulse: ImpulseTrainOscillator::new(),
             coloration: Svf::new(sample_rate, 800.0, 0.5),
@@ -114,9 +99,6 @@ impl SpeechEngine {
             setting: None,
             click_frames: 0,
             click_length: (CLICK_SECONDS * rate) as usize,
-            peak: 0.5,
-            attack: per_sample(LIMITER_ATTACK),
-            release: per_sample(LIMITER_RELEASE),
         }
     }
 
@@ -168,23 +150,6 @@ impl SpeechEngine {
             *previous = level;
         }
         aux.copy_from_slice(pulse);
-
-        for o in out.iter_mut() {
-            let s = *o * LIMITER_DRIVE;
-            let error = s.abs() - self.peak;
-            self.peak += error
-                * if error > 0.0 {
-                    self.attack
-                } else {
-                    self.release
-                };
-            let gain = if self.peak <= 1.0 {
-                1.0
-            } else {
-                1.0 / self.peak
-            };
-            *o = s * gain * LIMITER_TRIM;
-        }
     }
 
     /// Tunes the formants for a vowel and register (0 to 1 each) and a
