@@ -128,11 +128,7 @@ impl Resonator {
     fn clearable(&self) -> bool {
         !self.rising
             && self.inputs[AUDIO_IN][self.last_frame] == 0.0
-            && !self.level.is_gliding()
-            && !self.structure.is_gliding()
-            && !self.brightness.is_gliding()
-            && !self.damping.is_gliding()
-            && !self.position.is_gliding()
+            && !self.is_gliding()
             && self.voices.clearable(!self.connected[AUDIO_IN])
     }
 
