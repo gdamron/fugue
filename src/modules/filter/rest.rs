@@ -8,13 +8,8 @@
 
 use super::response::SECOND_STAGE_DAMPING;
 use super::shape::classic_prewarp;
-use super::Filter;
+use super::{Filter, CUTOFF_IN, CUTOFF_MOD_IN, RESONANCE_IN};
 use crate::traits::rest::{InputBounds, Skip};
-
-/// Input ports by index.
-const CUTOFF: usize = 1;
-const CUTOFF_MOD: usize = 2;
-const RESONANCE: usize = 3;
 
 /// How far stale state must decay, relative to what it held: -120 dB, still
 /// 20 dB under the -80 dBFS a difference may reach with a resonant state
@@ -65,14 +60,14 @@ impl Filter {
     fn extremes(&self, bounds: &dyn InputBounds) -> Option<(f32, f32, f32)> {
         // As `process` does: a patched cutoff is put in range before the
         // modulation is added, and the sum again after.
-        let (base_low, base_high) = match self.inputs.cutoff_connected() {
+        let (base_low, base_high) = match self.inputs.connected(CUTOFF_IN) {
             true => {
-                let (low, high) = bounds.bounds(CUTOFF)?;
+                let (low, high) = bounds.bounds(CUTOFF_IN)?;
                 (low.clamp(20.0, 20_000.0), high.clamp(20.0, 20_000.0))
             }
             false => (self.cutoff, self.cutoff),
         };
-        let (low, high) = bounds.bounds(CUTOFF_MOD)?;
+        let (low, high) = bounds.bounds(CUTOFF_MOD_IN)?;
         let depth = self.cutoff_mod_depth;
         let (down, up) = (
             (low * depth).min(high * depth),
@@ -80,8 +75,8 @@ impl Filter {
         );
         let lowest = (base_low + down).clamp(20.0, 20_000.0);
         let highest = (base_high + up).clamp(20.0, 20_000.0);
-        let resonance = match self.inputs.resonance_connected() {
-            true => bounds.bounds(RESONANCE)?.1.clamp(0.0, 1.0),
+        let resonance = match self.inputs.connected(RESONANCE_IN) {
+            true => bounds.bounds(RESONANCE_IN)?.1.clamp(0.0, 1.0),
             false => self.resonance,
         };
         Some((lowest, highest, resonance.clamp(0.0, 0.99)))
@@ -171,15 +166,15 @@ mod tests {
         impl InputBounds for Held {
             fn bounds(&self, port: usize) -> Option<(f32, f32)> {
                 Some(match port {
-                    CUTOFF => (25_000.0, 25_000.0),
-                    CUTOFF_MOD => (-1.0, -1.0),
+                    CUTOFF_IN => (25_000.0, 25_000.0),
+                    CUTOFF_MOD_IN => (-1.0, -1.0),
                     _ => (0.0, 0.0),
                 })
             }
         }
         let mut filter = Filter::new(48_000);
         crate::Module::set_control(&mut filter, "cutoff_mod_depth", 19_980.0).unwrap();
-        crate::Module::set_input_connected(&mut filter, CUTOFF, true);
+        crate::Module::set_input_connected(&mut filter, CUTOFF_IN, true);
         let (lowest, highest, _) = filter.extremes(&Held).unwrap();
         assert_eq!((lowest, highest), (20.0, 20.0));
     }

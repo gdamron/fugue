@@ -47,6 +47,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
+use crate::modules::ports::{InputPorts, OutputPorts};
 use crate::Module;
 
 use self::controls::{
@@ -61,8 +62,6 @@ mod controls;
 mod factory;
 mod fade;
 mod glide;
-mod inputs;
-mod outputs;
 mod response;
 mod rest;
 mod shape;
@@ -72,6 +71,16 @@ pub use self::factory::FilterFactory;
 pub use self::fade::FADE_MS;
 pub use self::glide::GLIDE_MS;
 pub use self::types::FilterType;
+
+/// Input port names, in `input_block_mut` order.
+const INPUTS: [&str; 4] = ["audio", "cutoff", "cutoff_mod", "resonance"];
+const AUDIO_IN: usize = 0;
+const CUTOFF_IN: usize = 1;
+const CUTOFF_MOD_IN: usize = 2;
+const RESONANCE_IN: usize = 3;
+
+/// Output port names, in `output_block` order.
+const OUTPUTS: [&str; 1] = ["audio"];
 
 /// A resonant filter for subtractive synthesis, and the bands of an EQ.
 ///
@@ -127,11 +136,8 @@ pub struct Filter {
     outgoing: Response,
     type_fade: Crossfade,
 
-    // Signal inputs
-    inputs: inputs::FilterInputs,
-
-    // Cached output
-    outputs: outputs::FilterOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
 
     // Cached lowpass/highpass/bandpass coefficients, recomputed only when
     // the effective cutoff or resonance changes. Sentinel -1.0 forces
@@ -166,22 +172,14 @@ impl Filter {
             playing: Response::new(sample_rate),
             outgoing: Response::new(sample_rate),
             type_fade: Crossfade::new(sample_rate, true),
-            inputs: inputs::FilterInputs::new(),
-            outputs: outputs::FilterOutputs::new(),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             coeff_cutoff: -1.0,
             coeff_resonance: -1.0,
             classic: Classic::default(),
         };
         apply_held(&mut filter, &[]);
         filter
-    }
-
-    /// The effective cutoff for frame `i`: the control or input, plus the
-    /// modulation, in range.
-    #[inline(always)]
-    fn cutoff_at(&self, i: usize, control_cutoff: f32, cutoff_mod_depth: f32) -> f32 {
-        let base_cutoff = self.inputs.cutoff(i, control_cutoff);
-        (base_cutoff + self.inputs.cutoff_mod(i) * cutoff_mod_depth).clamp(20.0, 20000.0)
     }
 
     /// Redesigns the lowpass, highpass and bandpass coefficients, only
@@ -226,10 +224,8 @@ impl Filter {
             return;
         }
         for i in 0..frames {
-            let mixed = self
-                .engaged
-                .mix(self.inputs.audio(i), self.outputs.value(i));
-            self.outputs.set(i, mixed);
+            let (dry, wet) = (self.inputs.at(AUDIO_IN, i), self.outputs.block(0)[i]);
+            self.outputs.set(i, [self.engaged.mix(dry, wet)]);
         }
     }
 
@@ -249,8 +245,8 @@ impl Module for Filter {
         // Cutoff and resonance controls hold still except while a write
         // glides in (see `glide`). Cutoff, cutoff CV, and resonance signal
         // inputs remain audio-rate, and feedback groups call process(1).
-        let cutoff_connected = self.inputs.cutoff_connected();
-        let resonance_connected = self.inputs.resonance_connected();
+        let cutoff_connected = self.inputs.connected(CUTOFF_IN);
+        let resonance_connected = self.inputs.connected(RESONANCE_IN);
         let cutoff_mod_depth = self.cutoff_mod_depth;
         // A switch made while another is fading waits for it to finish.
         if self.playing.filter_type != self.filter_type && !self.type_fade.is_fading() {
@@ -264,8 +260,13 @@ impl Module for Filter {
 
         for i in 0..frames {
             let cutoff = self.glide.next_cutoff(self.cutoff);
-            let cutoff = if cutoff_connected { 0.0 } else { cutoff };
-            let cutoff = self.cutoff_at(i, cutoff, cutoff_mod_depth);
+            let cutoff = if cutoff_connected {
+                self.inputs.at(CUTOFF_IN, i).clamp(20.0, 20000.0)
+            } else {
+                cutoff
+            };
+            let modulation = self.inputs.at(CUTOFF_MOD_IN, i) * cutoff_mod_depth;
+            let cutoff = (cutoff + modulation).clamp(20.0, 20000.0);
             let (boost, q) = if any_eq {
                 (self.glide.next_boost(self.boost), self.glide.next_q(self.q))
             } else {
@@ -273,12 +274,15 @@ impl Module for Filter {
             };
             if any_classic {
                 let resonance = self.glide.next_resonance(self.resonance);
-                let resonance = if resonance_connected { 0.0 } else { resonance };
-                let resonance = self.inputs.resonance(i, resonance).clamp(0.0, 0.99);
-                self.design_classic(cutoff, resonance, steep);
+                let resonance = if resonance_connected {
+                    self.inputs.at(RESONANCE_IN, i)
+                } else {
+                    resonance
+                };
+                self.design_classic(cutoff, resonance.clamp(0.0, 0.99), steep);
             }
             let frame = Frame {
-                input: self.inputs.audio(i),
+                input: self.inputs.at(AUDIO_IN, i),
                 cutoff,
                 boost,
                 q,
@@ -288,7 +292,7 @@ impl Module for Filter {
                 let old = self.outgoing.sample(&frame, &self.classic);
                 audio = self.type_fade.mix(old, audio);
             }
-            self.outputs.set(i, audio);
+            self.outputs.set(i, [audio]);
         }
         self.apply_bypass(frames);
         if frames > 0 {
@@ -302,11 +306,11 @@ impl Module for Filter {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -318,11 +322,11 @@ impl Module for Filter {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -332,8 +336,8 @@ impl Module for Filter {
     fn input_rest(&self, index: usize) -> Option<f32> {
         // Unpatched, `cutoff` and `resonance` give way to their controls.
         Some(match index {
-            1 => self.cutoff,
-            3 => self.resonance,
+            CUTOFF_IN => self.cutoff,
+            RESONANCE_IN => self.resonance,
             _ => 0.0,
         })
     }

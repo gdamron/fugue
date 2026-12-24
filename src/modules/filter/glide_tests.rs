@@ -124,10 +124,8 @@ fn a_resting_glide_returns_the_control_value_exactly() {
 fn the_cutoff_input_still_moves_the_filter_at_once() {
     // An input-driven jump is not smoothed: the same jump through the input
     // steps the output far more than the glided control write does.
-    let cutoff = inputs::INPUTS.iter().position(|&port| port == "cutoff");
-    let cutoff = cutoff.expect("a cutoff input");
     let mut filter = Filter::new(RATE);
-    filter.set_input_connected(cutoff, true);
+    filter.set_input_connected(CUTOFF_IN, true);
     let mut heard = Vec::new();
     for n in 0..9_600 {
         let hz = if n < PEAK { 20.0 } else { 20_000.0 };
