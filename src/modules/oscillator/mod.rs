@@ -130,7 +130,7 @@ impl Oscillator {
             phase: 0.0,
             sample_period: 1.0 / f64::from(sample_rate.max(1)),
             last_frame: 0,
-            frequency: 440.0,
+            frequency: 0.0,
             waveform: OscillatorType::Sine,
             fm_amount: 0.0,
             am_amount: 0.0,

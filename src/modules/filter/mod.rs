@@ -51,8 +51,8 @@ use crate::modules::ports::{InputPorts, OutputPorts};
 use crate::Module;
 
 use self::controls::{
-    BOOST, BYPASS, CUTOFF, CUTOFF_MOD_DEPTH, DEFAULT_Q, FILTER_TYPE, MAX_BOOST, MAX_Q, MIN_Q, Q,
-    RESONANCE, SLOPE, TABLE,
+    BOOST, BYPASS, CUTOFF, CUTOFF_MOD_DEPTH, FILTER_TYPE, MAX_BOOST, MAX_Q, MIN_Q, Q, RESONANCE,
+    SLOPE, TABLE,
 };
 use self::fade::Crossfade;
 use self::response::{Classic, Frame, Response, SECOND_STAGE_DAMPING};
@@ -153,18 +153,19 @@ impl Filter {
         Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
-    /// A filter holding what `cells` hold, applied (so clamped).
+    /// A filter holding what `cells` hold, applied (so clamped) over the
+    /// placeholders it is made with.
     fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
         let mut filter = Self {
             sample_rate,
-            cutoff: 1000.0,
+            cutoff: 0.0,
             resonance: 0.0,
             filter_type: FilterType::LowPass,
-            cutoff_mod_depth: 5000.0,
+            cutoff_mod_depth: 0.0,
             boost: 0.0,
-            q: DEFAULT_Q,
+            q: 0.0,
             cells,
-            glide: glide::ControlGlide::new(sample_rate, 1000.0, 0.0),
+            glide: glide::ControlGlide::new(sample_rate, 1.0, 0.0),
             engaged: Crossfade::new(sample_rate, true),
             playing: Response::new(sample_rate),
             outgoing: Response::new(sample_rate),
