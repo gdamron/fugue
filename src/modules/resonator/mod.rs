@@ -12,7 +12,7 @@ use crate::control_request::{
     apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::LinearRamp;
+use crate::dsp::{LinearRamp, StrikeEdge};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
@@ -63,10 +63,6 @@ const DAMPING_IN: usize = 3;
 
 /// Output port names, in `output_block` order.
 const OUTPUTS: [&str; 3] = ["odd", "even", "audio"];
-
-/// A strum is a rise above `STRUM_HIGH`, re-armed below `STRUM_LOW`.
-const STRUM_HIGH: f32 = 0.3;
-const STRUM_LOW: f32 = 0.1;
 
 /// How long a `structure`, `brightness`, `damping` or `position` write
 /// takes to arrive. Landing at once would step the sound at the next
@@ -165,7 +161,7 @@ pub struct Resonator {
     /// Frames whose `damping` input was unpatched or not finite: they read
     /// as the control.
     damping_unread: usize,
-    strum_high: bool,
+    strum: StrikeEdge,
     rising: bool,
     excitation: [f32; ENGINE_BLOCK],
     /// The last engine block, played out while the next one gathers.
@@ -212,7 +208,7 @@ impl Resonator {
             frequency_frames: 0,
             damping_sum: 0.0,
             damping_unread: 0,
-            strum_high: false,
+            strum: StrikeEdge::default(),
             rising: false,
             excitation: [0.0; ENGINE_BLOCK],
             ready_odd: [0.0; ENGINE_BLOCK],
@@ -236,14 +232,10 @@ impl Resonator {
         } else {
             self.frequency
         };
-        let strum = self.inputs[STRUM_IN][i];
-        if !self.strum_high && strum > STRUM_HIGH {
-            self.strum_high = true;
+        if self.strum.struck(self.inputs[STRUM_IN][i]) {
             self.rising = true;
             self.frequency_sum = 0.0;
             self.frequency_frames = 0;
-        } else if self.strum_high && strum < STRUM_LOW {
-            self.strum_high = false;
         }
         // Bounded, so a wild sample can't overflow the block's sum; one
         // that is not a number counts as the control.

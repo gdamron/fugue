@@ -8,6 +8,8 @@ pub struct RisingEdge {
 }
 
 impl RisingEdge {
+    /// Whether `gate`, the next frame, is a rising edge. There is no
+    /// hysteresis: a gate that wavers across 0.5 rises each time.
     #[inline]
     pub fn rose(&mut self, gate: f32) -> bool {
         let high = gate > 0.5;

@@ -22,10 +22,6 @@ const LPG_COLOUR: f32 = 0.5;
 /// between the gated and the ungated sound, in seconds.
 const BYPASS_SECONDS: f32 = 0.005;
 
-/// A trigger is high above this and low again below [`TRIGGER_LOW`].
-const TRIGGER_HIGH: f32 = 0.3;
-const TRIGGER_LOW: f32 = 0.1;
-
 /// What drives the low-pass gate this block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Gate {
@@ -86,7 +82,6 @@ pub(super) struct Voice {
     decay: f32,
     short_decay: f32,
     decay_tail: f32,
-    trigger_high: bool,
     out: [f32; ENGINE_BLOCK],
     aux: [f32; ENGINE_BLOCK],
     dry: [f32; ENGINE_BLOCK],
@@ -114,7 +109,6 @@ impl Voice {
             decay: f32::NAN,
             short_decay: 0.0,
             decay_tail: 0.0,
-            trigger_high: false,
             out: [0.0; ENGINE_BLOCK],
             aux: [0.0; ENGINE_BLOCK],
             dry: [0.0; ENGINE_BLOCK],
@@ -127,25 +121,6 @@ impl Voice {
     pub fn start_on(&mut self, model: usize) {
         self.shares = [0.0; MODEL_COUNT];
         self.shares[model] = 1.0;
-    }
-
-    /// Whether the trigger is high (above its hysteresis).
-    pub fn trigger_is_high(&self) -> bool {
-        self.trigger_high
-    }
-
-    /// Whether `value` is a trigger's rising edge, with hysteresis so a
-    /// slow or noisy edge counts once.
-    pub fn trigger_edge(&mut self, value: f32) -> bool {
-        if !self.trigger_high && value > TRIGGER_HIGH {
-            self.trigger_high = true;
-            true
-        } else {
-            if self.trigger_high && value < TRIGGER_LOW {
-                self.trigger_high = false;
-            }
-            false
-        }
     }
 
     /// Renders up to [`ENGINE_BLOCK`] frames into `audio` and `aux`.

@@ -12,7 +12,7 @@ use crate::control_request::{
     apply_held, local_controls, local_get, local_set, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue,
 };
-use crate::dsp::LinearRamp;
+use crate::dsp::{LinearRamp, StrikeEdge};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::ConfigKey;
@@ -172,6 +172,7 @@ pub struct MacroOscillator {
     frequency_sum: f32,
     level_sum: f32,
     rising: bool,
+    trigger: StrikeEdge,
     /// The last engine block, played out while the next one gathers.
     ready_audio: [f32; ENGINE_BLOCK],
     ready_aux: [f32; ENGINE_BLOCK],
@@ -207,6 +208,7 @@ impl MacroOscillator {
             frequency_sum: 0.0,
             level_sum: 0.0,
             rising: false,
+            trigger: StrikeEdge::default(),
             ready_audio: [0.0; ENGINE_BLOCK],
             ready_aux: [0.0; ENGINE_BLOCK],
             inputs: [[0.0; MAX_BLOCK]; 4],
@@ -258,7 +260,7 @@ impl MacroOscillator {
         };
         // Edges are tracked even while `level` rules, so unpatching it
         // doesn't fire a stale trigger.
-        self.rising |= self.voice.trigger_edge(self.inputs[TRIGGER_IN][i]);
+        self.rising |= self.trigger.struck(self.inputs[TRIGGER_IN][i]);
         self.gathered += 1;
     }
 
@@ -285,7 +287,7 @@ impl MacroOscillator {
             decay: self.decay,
             trigger: self.rising,
             untriggered: !self.connected[TRIGGER_IN],
-            trigger_held: self.connected[TRIGGER_IN] && self.voice.trigger_is_high(),
+            trigger_held: self.connected[TRIGGER_IN] && self.trigger.is_held(),
             key: self.key,
             scale: self.scale,
         };
