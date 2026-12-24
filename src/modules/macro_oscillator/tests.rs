@@ -46,13 +46,14 @@ fn virtual_analog_plays_at_its_frequency() {
     }
 }
 
-/// Plays a trigger every 0.1 s with a vibrato on `frequency_mod`, in
-/// host blocks of `block` frames.
-fn play_patched(block: usize, frames: usize) -> Vec<f32> {
-    let mut module = build(json!({ "frequency": 330.0, "frequency_mod_depth": 20.0 }));
+/// Both outputs of `model`, with a trigger every 0.1 s and a vibrato on
+/// `frequency_mod`, in host blocks of `block` frames.
+fn play_patched(model: &str, block: usize, frames: usize) -> [Vec<f32>; 2] {
+    let mut module =
+        build(json!({ "model": model, "frequency": 330.0, "frequency_mod_depth": 20.0 }));
     module.set_input_connected(FREQUENCY_MOD_IN, true);
     module.set_input_connected(TRIGGER_IN, true);
-    let mut out = Vec::with_capacity(frames);
+    let [mut out, mut aux] = [Vec::new(), Vec::new()];
     while out.len() < frames {
         let n = block.min(frames - out.len());
         for i in 0..n {
@@ -62,18 +63,20 @@ fn play_patched(block: usize, frames: usize) -> Vec<f32> {
         }
         module.process(n);
         out.extend_from_slice(&module.output_block(0)[..n]);
+        aux.extend_from_slice(&module.output_block(1)[..n]);
     }
-    out
+    [out, aux]
 }
 
 #[test]
-fn block_size_does_not_change_the_sound() {
-    let reference = play_patched(64, 24_000);
-    for block in [1, 7, 12, 100, 1024] {
-        assert!(
-            play_patched(block, 24_000) == reference,
-            "blocks of {block}"
-        );
+fn block_size_does_not_change_the_sound_of_any_model() {
+    for model in engines::MODELS {
+        let reference = play_patched(model, 64, 12_000);
+        assert!(reference[0].iter().any(|x| x.abs() > 0.01), "{model}");
+        for block in [1, 7, 12, 100, MAX_BLOCK] {
+            let played = play_patched(model, block, 12_000);
+            assert!(played == reference, "{model} in blocks of {block}");
+        }
     }
 }
 
