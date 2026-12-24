@@ -1,7 +1,8 @@
 //! Ported from Mutable Instruments' `rings/dsp/limiter.h` (MIT, Copyright
-//! 2015 Emilie Gillet), with `SoftLimit` from `stmlib/dsp/dsp.h` (MIT,
-//! Copyright 2012 Emilie Gillet), adapted to Fugue's sample rates. See
+//! 2015 Emilie Gillet), adapted to Fugue's sample rates. See
 //! THIRD_PARTY_NOTICES.md.
+
+use crate::dsp::soft_clip;
 
 /// A peak under this has released: only whether the peak passes full scale
 /// matters, so a long silence is not left releasing through subnormals.
@@ -95,15 +96,8 @@ impl Limiter {
         } else {
             0.8 / self.peak
         };
-        (soft_limit(left * gain), soft_limit(right * gain))
+        (soft_clip(left * gain), soft_clip(right * gain))
     }
-}
-
-/// A gentle saturating curve, near-linear for small values.
-#[inline]
-fn soft_limit(x: f32) -> f32 {
-    let x = x.clamp(-3.0, 3.0);
-    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
 }
 
 #[cfg(test)]

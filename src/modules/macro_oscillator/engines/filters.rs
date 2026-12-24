@@ -1,8 +1,7 @@
 //! Ported from Mutable Instruments' `stmlib/dsp/filter.h` (`Svf`, `OnePole`
 //! and their `tan` approximations; MIT, Copyright 2014 Emilie Gillet) and
-//! `stmlib/dsp/dsp.h` (`SoftLimit`, `SoftClip` and the `ONE_POLE` and
-//! `SLOPE` macros; MIT, Copyright 2012 Emilie Gillet). See
-//! THIRD_PARTY_NOTICES.md.
+//! `stmlib/dsp/dsp.h` (the `ONE_POLE` and `SLOPE` macros; MIT, Copyright
+//! 2012 Emilie Gillet). See THIRD_PARTY_NOTICES.md.
 //!
 //! The filters the drum and noise engines are built from. A drum's modes
 //! ring for seconds at Q in the thousands, past what `dsp::Svf` allows,
@@ -53,24 +52,6 @@ pub(super) fn tan_accurate(f: f32) -> f32 {
     let (d, e) = (2.900_525e-3 * P9, 9.516_809e-3 * P11);
     let f2 = f * f;
     f * (PI + f2 * (a + f2 * (b + f2 * (c + f2 * (d + f2 * e)))))
-}
-
-/// A gentle saturation, exact near zero and reaching ±1 at ±3.
-#[inline]
-pub(super) fn soft_limit(x: f32) -> f32 {
-    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
-}
-
-/// [`soft_limit`], held at ±1 beyond ±3.
-#[inline]
-pub(super) fn soft_clip(x: f32) -> f32 {
-    if x < -3.0 {
-        -1.0
-    } else if x > 3.0 {
-        1.0
-    } else {
-        soft_limit(x)
-    }
 }
 
 /// One sample of a [`ModeFilter`]: every response at once.
@@ -258,14 +239,6 @@ mod tests {
                 "{hz}: accurate"
             );
         }
-    }
-
-    #[test]
-    fn soft_clip_is_continuous_and_bounded() {
-        assert_eq!(soft_clip(3.0), 1.0);
-        assert!((soft_limit(3.0) - 1.0).abs() < 1e-6);
-        assert_eq!(soft_clip(-10.0), -1.0);
-        assert!((soft_clip(0.01) - 0.01).abs() < 1e-4);
     }
 
     #[test]
