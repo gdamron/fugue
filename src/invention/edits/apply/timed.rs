@@ -4,7 +4,7 @@
 //! `publish::timed_chain`).
 
 use super::commit::{plan_builds, PreparedEdits};
-use super::{Batch, Refused, RELOAD_ATTEMPTS};
+use super::{Batch, Refused};
 use crate::control_request::RequestId;
 use crate::invention::audio_assets;
 use crate::invention::publish::EditTime;
@@ -43,23 +43,10 @@ impl RunningInvention {
         super::arrange::refuse_mixed(edits, true)?;
         let time = edit_time(when, None)?;
         let ttl = self.ttl_samples(ttl_ms);
-        let mut batch = self.live.graph_policy().run(|| self.batch(edits, true))?;
-        let mut attempt = 1;
-        loop {
-            self.rebatch(edits, &mut batch, true)?;
-            let base = self.live.generation();
-            // Built under the running graph's policy, read after `base`.
-            let policy = self.live.graph_policy();
-            let result = policy
-                .run(|| self.prepare_edits(base, &batch, true))
-                .and_then(|prepared| self.queue_edits(prepared, &batch, time, ttl));
-            match result {
-                Ok(id) => return Ok(self.status_of(id)),
-                Err(Refused::Moved) if attempt < RELOAD_ATTEMPTS => attempt += 1,
-                Err(Refused::Moved) => return Err(GraphCommandError::TopologyMoved.into()),
-                Err(Refused::Batch(error)) => return Err(error),
-            }
-        }
+        let queued = self.attempt_edits(edits, true, |prepared, batch| {
+            self.queue_edits(prepared, batch, time, ttl)
+        })?;
+        Ok(self.status_of(queued))
     }
 
     /// Queues a prepared batch at `time`, refused after `ttl` samples.

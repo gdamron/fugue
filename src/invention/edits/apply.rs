@@ -52,6 +52,7 @@ use crate::rpc::{
     EditOp, RpcError, RpcErrorCode, StructuralEdit, MODULE_ERROR_BYTES,
 };
 use crate::traits::ControlSurfaceMap;
+use commit::PreparedEdits;
 use facts::LiveFacts;
 
 /// A batch that passed its checks and validation, ready to plan.
@@ -253,13 +254,12 @@ impl RunningInvention {
     /// to surviving modules are applied right after the publication is
     /// queued: a declared control's write is a request behind it, so it never
     /// leads the new topology; an undeclared control's may lead by up to one
-    /// block.
-    /// Added and rebuilt modules are built from their final configs, and the
-    /// batch's writes to them are made through their setters as soon as they
-    /// are built, before they are prepared: a control's key need not be the
-    /// config key its module is built from. After the commit,
-    /// one `ControlChanged` per control the batch wrote is announced to the
-    /// event sink. The caller announces the new topology after that.
+    /// block. Added and rebuilt modules are built from their final configs,
+    /// and the batch's writes to them are made through their setters as soon
+    /// as they are built, before they are prepared: a control's key need not
+    /// be the config key its module is built from. After the commit, one
+    /// `ControlChanged` per control the batch wrote is announced to the event
+    /// sink. The caller announces the new topology after that.
     ///
     /// A batch of `move_modules` and `name_modules` edits alone changes the
     /// retained document's layout and names and nothing else (see
@@ -294,25 +294,41 @@ impl RunningInvention {
             return self.present_modules(edits);
         }
         arrange::refuse_mixed(edits, false)?;
-        let mut batch = self.live.graph_policy().run(|| self.batch(edits, false))?;
-        let mut attempt = 1;
-        loop {
-            self.rebatch(edits, &mut batch, false)?;
-            // Read before planning, as reload does: a change landing after
-            // this read is caught when the prepared change publishes.
+        self.attempt_edits(edits, false, |prepared, batch| {
+            self.commit_edits(prepared, batch)
+        })
+    }
+
+    /// Checks `edits`, prepares them and hands them to `finish`, which
+    /// publishes or queues them, again from the same candidate while
+    /// another change publishes first, up to [`RELOAD_ATTEMPTS`] times.
+    ///
+    /// Each attempt, in this order: the batch is read again if the document
+    /// has recorded an authored write since; the generation is read, before
+    /// anything is planned, so a change landing after it is caught as the
+    /// prepared one publishes; the graph's policy is read after it, and the
+    /// modules are built under that policy; `finish` runs outside it.
+    fn attempt_edits<T>(
+        &self,
+        edits: &[StructuralEdit],
+        timed: bool,
+        finish: impl Fn(PreparedEdits, &Batch) -> Result<T, Refused>,
+    ) -> Result<T, RpcError> {
+        let mut batch = self.live.graph_policy().run(|| self.batch(edits, timed))?;
+        for _ in 0..RELOAD_ATTEMPTS {
+            self.rebatch(edits, &mut batch, timed)?;
             let base = self.live.generation();
-            // Built under the running graph's policy, read after `base`.
             let policy = self.live.graph_policy();
             let result = policy
-                .run(|| self.prepare_edits(base, &batch, false))
-                .and_then(|prepared| self.commit_edits(prepared, &batch));
+                .run(|| self.prepare_edits(base, &batch, timed))
+                .and_then(|prepared| finish(prepared, &batch));
             match result {
-                Ok(report) => return Ok(report),
-                Err(Refused::Moved) if attempt < RELOAD_ATTEMPTS => attempt += 1,
-                Err(Refused::Moved) => return Err(graph_refusal(GraphCommandError::TopologyMoved)),
+                Ok(done) => return Ok(done),
+                Err(Refused::Moved) => {}
                 Err(Refused::Batch(error)) => return Err(error),
             }
         }
+        Err(GraphCommandError::TopologyMoved.into())
     }
 
     /// Applies `edits` again, as [`Self::batch`] does, to the retained
