@@ -1,12 +1,14 @@
-//! A declared module's own `f32` control API (`Module::controls`,
-//! `get_control`, `set_control`), for using a module directly, outside any
-//! graph: tests, and code embedding one module. A choice is its position,
-//! a boolean is 0 or 1.
+//! What `Module::controls`, `get_control` and `set_control` answer unless a
+//! module says otherwise: its declared controls as `f32`s, for using a
+//! module directly, outside any graph (tests, and code embedding one
+//! module). A choice is its position, a boolean is 0 or 1.
 
 use super::cells::apply_declared;
 use super::declare::DeclKind;
 use super::request::RtValue;
 use crate::{ControlMeta, Module};
+
+const NONE_DECLARED: &str = "Module has no controls";
 
 /// The module's declared controls, each with what it holds now; not its
 /// payloads, which no number holds.
@@ -27,7 +29,7 @@ fn is_payload(table: &super::ControlTable, key: &str) -> bool {
 /// What `key` holds, as a number.
 pub(crate) fn local_get<M: Module + ?Sized>(module: &M, key: &str) -> Result<f32, String> {
     let unknown = || format!("Unknown control: {key}");
-    let (table, cells) = module.declared().ok_or_else(unknown)?;
+    let (table, cells) = module.declared().ok_or(NONE_DECLARED)?;
     if is_payload(table, key) {
         return Err(unknown());
     }
@@ -47,7 +49,7 @@ pub(crate) fn local_set<M: Module + ?Sized>(
     value: f32,
 ) -> Result<(), String> {
     let unknown = || format!("Unknown control: {key}");
-    let (table, cells) = module.declared().ok_or_else(unknown)?;
+    let (table, cells) = module.declared().ok_or(NONE_DECLARED)?;
     let index = table.resolve_present(key, |index| cells.load(index))?;
     let (decl, _) = table.decl(index).ok_or_else(unknown)?;
     // A number here is not what its module reads (a kit's `play` names a
