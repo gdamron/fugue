@@ -128,6 +128,14 @@ impl ModuleFactory for StruckStringFactory {
 /// # Outputs
 /// - `audio`: what the strings bring the bridge
 /// - `impact`: the hammer's force on the strings, never negative
+///
+/// # Controls
+/// - `frequency`, `velocity`, `hardness`, `weight`, `position`,
+///   `stiffness`, `string_count`, `detune`: the strike and its strings,
+///   read at each strike
+/// - `decay`, `brightness`, `mute`, `release`: how the strings lose their
+///   sound; a write glides over 10 ms, a ringing note's too
+/// - `level`: output level, 0 to 1
 pub struct StruckString {
     sample_rate: f32,
     cells: Arc<ControlCells>,

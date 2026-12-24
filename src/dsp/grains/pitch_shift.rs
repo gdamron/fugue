@@ -16,6 +16,7 @@ const WINDOW_SECONDS: f32 = 0.042_67;
 /// a detune of 1% at most, for at most a quarter window's travel.
 const SETTLE: f32 = 0.01;
 
+/// A stereo pitch shifter. See the module docs.
 pub struct PitchShifter {
     left: Vec<f32>,
     right: Vec<f32>,
@@ -26,6 +27,7 @@ pub struct PitchShifter {
 }
 
 impl PitchShifter {
+    /// A shifter at `sample_rate`, holding silence.
     pub fn new(sample_rate: u32) -> Self {
         let window = (WINDOW_SECONDS * sample_rate.max(1) as f32).max(16.0);
         let frames = (window as usize + 4).next_power_of_two();

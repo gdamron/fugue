@@ -121,6 +121,8 @@ pub fn share_per_frame(share_per_block: f32, sample_rate: f32) -> f32 {
 }
 
 impl GrainCloud {
+    /// A cloud at `sample_rate` playing no grain, its chances drawn from
+    /// `seed`.
     pub fn new(sample_rate: u32, seed: u64) -> Self {
         let rate = sample_rate.max(1) as f32;
         Self {

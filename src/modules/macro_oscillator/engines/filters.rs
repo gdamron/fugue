@@ -86,6 +86,7 @@ impl ModeFilter {
         self.h = 1.0 / (1.0 + self.r * g + g * g);
     }
 
+    /// Filters one sample.
     #[inline]
     pub fn process(&mut self, x: f32) -> Modes {
         let highpass = (x - self.r * self.first - self.g * self.first - self.second) * self.h;

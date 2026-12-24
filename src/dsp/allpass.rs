@@ -14,7 +14,9 @@ pub struct Allpass {
 }
 
 impl Allpass {
-    /// Creates a new allpass filter with the given delay size and feedback coefficient.
+    /// An allpass over a line of `size` frames, whose echoes come `size - 1`
+    /// frames apart. `coeff` is fed back at `-coeff` and forward at
+    /// `+coeff`: a source that feeds forward `-g` and back `+g` takes `-g`.
     pub fn new(size: usize, coeff: f32) -> Self {
         Self {
             delay: DelayLine::new(size.max(1)),

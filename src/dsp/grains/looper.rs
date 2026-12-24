@@ -100,6 +100,7 @@ impl Looper {
     /// The tape's inertia at its middle, where both glide stages are alike.
     pub const MIDDLE_INERTIA: f32 = 0.5;
 
+    /// A looper at `sample_rate`, at rest.
     pub fn new(sample_rate: u32) -> Self {
         let rate = sample_rate.max(1) as f32;
         Self {

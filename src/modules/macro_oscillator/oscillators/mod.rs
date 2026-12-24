@@ -64,8 +64,8 @@ mod tests {
     #[test]
     fn a_synced_oscillator_repeats_at_the_master_frequency() {
         let mut osc = VariableShapeOscillator::new();
-        // A slave a fifth up, reset by a 220 Hz master: one waveform
-        // period per master cycle, so its strongest repeat is 220 Hz.
+        // A slave a fifth up, reset by a 240 Hz master: one waveform
+        // period per master cycle, so its strongest repeat is 240 Hz.
         let mut out = vec![0.0; 48_000];
         for block in out.chunks_mut(12) {
             osc.render(true, 240.0 / 48_000.0, 360.0 / 48_000.0, 0.5, 1.0, block);

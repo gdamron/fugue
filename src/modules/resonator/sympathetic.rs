@@ -74,7 +74,7 @@ mod tests {
         let mut notes = [0.0; MAX_STRINGS];
         string_notes(60.0, 0.4, 8, &mut notes);
         assert_eq!(notes[0], 60.0);
-        // Eight strings: four tuned, the last three doubling 0..3, detuned.
+        // Eight strings: five tuned, the last three doubling 0..3, detuned.
         for i in 0..3 {
             let beat = notes[i + 5] - notes[i];
             assert!((beat - DETUNINGS[i]).abs() < 1e-4, "string {}", i + 5);
