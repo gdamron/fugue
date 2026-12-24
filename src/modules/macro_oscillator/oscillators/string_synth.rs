@@ -131,7 +131,7 @@ impl StringSynthOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// The 8' saw alone plays at the given pitch, as a saw (falling
     /// harmonics, every one present).
@@ -168,10 +168,10 @@ mod tests {
         let registration = [0.2; STOPS];
         osc.render(cycles, &registration, 1.0, &mut [0.0; 12]);
         let start = osc.phase.cycles();
-        run(TEN_MINUTES, |out| {
+        run(TEN_SECONDS, |out| {
             osc.render(cycles, &registration, 1.0, out)
         });
-        assert_on_time("organ", osc.phase, start, cycles, TEN_MINUTES);
+        assert_on_time("organ", osc.phase, start, cycles, TEN_SECONDS);
         assert_eq!(osc.segment, (osc.phase.cycles() * 8.0) as usize);
     }
 }

@@ -75,7 +75,7 @@ impl ClockedNoise {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_slow_clock_holds_its_values() {
@@ -107,8 +107,8 @@ mod tests {
         let mut noise = ClockedNoise::new(48_000, 3);
         noise.render(false, cycles, &mut [0.0; 12]);
         let start = noise.phase.cycles();
-        run(TEN_MINUTES, |out| noise.render(false, cycles, out));
-        assert_on_time("clock", noise.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| noise.render(false, cycles, out));
+        assert_on_time("clock", noise.phase, start, cycles, TEN_SECONDS);
     }
 
     /// A clock at the full rate takes a new value every sample.

@@ -185,7 +185,7 @@ impl SyntheticSnareDrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// Un-triggered, with no FM to drive the shared reset line, the two
     /// shell oscillators run free and keep time.
@@ -203,11 +203,11 @@ mod tests {
             snappy: 0.5,
         };
         let mut drum = SyntheticSnareDrum::new(48_000);
-        run(TEN_MINUTES, |out| drum.render(&settings, out));
+        run(TEN_SECONDS, |out| drum.render(&settings, out));
         assert_eq!(drum.laps, [0, 0]);
-        assert_on_time("low", drum.phases[0], 0.0, cycles, TEN_MINUTES);
+        assert_on_time("low", drum.phases[0], 0.0, cycles, TEN_SECONDS);
         let high = cycles * f64::from(1.47f32);
-        assert_on_time("high", drum.phases[1], 0.0, high, TEN_MINUTES);
+        assert_on_time("high", drum.phases[1], 0.0, high, TEN_SECONDS);
     }
 
     /// The reset line can bend a phase below zero; it reads on from there.

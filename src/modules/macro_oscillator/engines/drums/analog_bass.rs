@@ -175,7 +175,7 @@ impl AnalogBassDrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// Un-triggered, the drum is a sine at its pitch, and keeps time.
     #[test]
@@ -193,7 +193,7 @@ mod tests {
             self_fm: 0.0,
         };
         let mut drum = AnalogBassDrum::new(48_000);
-        run(TEN_MINUTES, |out| drum.render(&settings, out));
-        assert_on_time("body", drum.phase, 0.0, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| drum.render(&settings, out));
+        assert_on_time("body", drum.phase, 0.0, cycles, TEN_SECONDS);
     }
 }

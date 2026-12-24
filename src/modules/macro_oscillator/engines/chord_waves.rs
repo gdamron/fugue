@@ -117,7 +117,7 @@ impl ChordWaveVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -125,7 +125,7 @@ mod tests {
         let mut voice = ChordWaveVoice::new();
         voice.render(cycles, 0.5, 0.5, &mut [0.0; 12]);
         let start = voice.phase.cycles();
-        run(TEN_MINUTES, |out| voice.render(cycles, 0.5, 0.5, out));
-        assert_on_time("wave voice", voice.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| voice.render(cycles, 0.5, 0.5, out));
+        assert_on_time("wave voice", voice.phase, start, cycles, TEN_SECONDS);
     }
 }

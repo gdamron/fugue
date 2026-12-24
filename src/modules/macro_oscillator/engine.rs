@@ -26,7 +26,6 @@ pub(super) struct EngineParameters {
     pub timbre: f32,
     pub morph: f32,
     /// How hard the note was played, 0 to 1.
-    #[allow(dead_code)]
     pub accent: f32,
     /// Whether a trigger rose during the block.
     pub trigger: bool,
@@ -107,23 +106,11 @@ pub(super) fn this_integrated_blep_sample(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::macro_oscillator::engines::testing::params;
 
     #[test]
     fn note_69_is_a_440() {
-        let p = EngineParameters {
-            note: 69.0,
-            sample_period: 1.0 / 48_000.0,
-            harmonics: 0.5,
-            harmonics_target: 0.5,
-            timbre: 0.5,
-            morph: 0.5,
-            accent: 0.8,
-            trigger: false,
-            untriggered: true,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
-        };
+        let p = params(69.0, false, true);
         assert!((p.note_to_frequency(69.0) * 48_000.0 - 440.0).abs() < 1e-3);
         assert!((p.note_to_frequency(81.0) * 48_000.0 - 880.0).abs() < 1e-2);
         assert_eq!(p.note_to_cycles(57.0), 220.0 / 48_000.0);

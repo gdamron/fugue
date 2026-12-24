@@ -5,24 +5,16 @@ use super::engine::SixOpEngine;
 use super::patches::{PATCHES, PATCH_COUNT};
 use super::voice::scrub_length;
 use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
+use crate::modules::macro_oscillator::engines::testing;
 
 const SR: f32 = 48_000.0;
 
 fn params(patch: usize) -> EngineParameters {
     let harmonics = (patch as f32 + 0.5) / PATCH_COUNT as f32;
     EngineParameters {
-        note: 60.0,
-        sample_period: 1.0 / SR,
         harmonics,
         harmonics_target: harmonics,
-        timbre: 0.5,
-        morph: 0.5,
-        accent: 0.8,
-        trigger: false,
-        untriggered: false,
-        trigger_held: false,
-        key: 0,
-        scale: 0,
+        ..testing::params(60.0, false, false)
     }
 }
 

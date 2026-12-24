@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::macro_oscillator::engines::testing::params;
 
 fn block(model: usize, gate: Gate) -> Block {
     Block {
@@ -151,20 +152,7 @@ fn an_unpatched_voice_is_the_engine_untouched() {
     let b = block(0, Gate::Open);
     for _ in 0..200 {
         voice.render(&b, &mut audio, &mut aux);
-        let p = EngineParameters {
-            note: b.note,
-            sample_period: 1.0 / 48_000.0,
-            harmonics: b.harmonics,
-            harmonics_target: b.harmonics_target,
-            timbre: b.timbre,
-            morph: b.morph,
-            accent: 0.8,
-            trigger: false,
-            untriggered: true,
-            trigger_held: false,
-            key: 0,
-            scale: 0,
-        };
+        let p = params(b.note, false, true);
         engines.render(0, &p, &mut out, &mut side);
         assert_eq!(audio, out);
         assert_eq!(aux, side);

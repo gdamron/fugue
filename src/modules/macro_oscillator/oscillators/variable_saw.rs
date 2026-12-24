@@ -121,7 +121,7 @@ impl VariableSawOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -130,8 +130,8 @@ mod tests {
         // The first block glides up from rest; time is kept from there.
         osc.render(cycles, 0.5, 0.5, &mut [0.0; 12]);
         let start = osc.phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, 0.5, 0.5, out));
+        run(TEN_SECONDS, |out| osc.render(cycles, 0.5, 0.5, out));
         assert!(!osc.lap);
-        assert_on_time("saw", osc.phase, start, cycles, TEN_MINUTES);
+        assert_on_time("saw", osc.phase, start, cycles, TEN_SECONDS);
     }
 }

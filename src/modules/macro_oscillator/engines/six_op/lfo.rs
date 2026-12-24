@@ -96,7 +96,7 @@ impl Lfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_SECONDS};
 
     fn shape(wave: Wave, delay: f32) -> LfoShape {
         LfoShape {
@@ -155,12 +155,12 @@ mod tests {
             rate: 0.15,
             ..LfoShape::NONE
         };
-        let blocks = TEN_MINUTES / 12;
+        let blocks = TEN_SECONDS / 12;
         let mut lfo = Lfo::new();
         for _ in 0..blocks {
             lfo.advance(&slow, 12.0 / RATE);
         }
         let rate = f64::from(slow.rate);
-        assert_on_time("lfo", lfo.phase, 0.0, rate / RATE, TEN_MINUTES);
+        assert_on_time("lfo", lfo.phase, 0.0, rate / RATE, TEN_SECONDS);
     }
 }

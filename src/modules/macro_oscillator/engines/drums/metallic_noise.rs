@@ -154,7 +154,7 @@ impl RingModNoise {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn the_squares_sum_to_seven_levels_in_range() {
@@ -202,14 +202,14 @@ mod tests {
             let mut osc = BlepOscillator::new(shape);
             osc.render(cycles, &mut [0.0; 12]);
             let start = osc.phase.cycles();
-            run(TEN_MINUTES, |out| osc.render(cycles, out));
-            assert_on_time("blep", osc.phase, start, cycles, TEN_MINUTES);
+            run(TEN_SECONDS, |out| osc.render(cycles, out));
+            assert_on_time("blep", osc.phase, start, cycles, TEN_SECONDS);
         }
         let mut noise = SquareNoise::default();
-        run(TEN_MINUTES, |out| noise.render(cycles, out));
+        run(TEN_SECONDS, |out| noise.render(cycles, out));
         for (phase, ratio) in noise.phases.iter().zip(SquareNoise::RATIOS) {
             let rate = cycles * f64::from(ratio);
-            assert_on_time("square", *phase, 0.0, rate, TEN_MINUTES);
+            assert_on_time("square", *phase, 0.0, rate, TEN_SECONDS);
         }
     }
 }

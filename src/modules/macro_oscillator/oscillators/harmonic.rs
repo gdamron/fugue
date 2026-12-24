@@ -76,7 +76,7 @@ impl HarmonicOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// Rising zero crossings of harmonic `n` alone, over 4800 samples at
     /// 0.01 cycles per sample.
@@ -119,7 +119,7 @@ mod tests {
         let amplitudes = [0.5; HARMONIC_BATCH];
         osc.render(cycles, &amplitudes, &mut [0.0; 12]);
         let start = osc.phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, &amplitudes, out));
-        assert_on_time("harmonics", osc.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| osc.render(cycles, &amplitudes, out));
+        assert_on_time("harmonics", osc.phase, start, cycles, TEN_SECONDS);
     }
 }

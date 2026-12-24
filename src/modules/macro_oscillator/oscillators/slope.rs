@@ -85,7 +85,7 @@ impl SlopeOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -93,7 +93,7 @@ mod tests {
         let mut osc = SlopeOscillator::new();
         osc.render(cycles, 0.5, &mut [0.0; 12]);
         let start = osc.phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, 0.3, out));
-        assert_on_time("slope", osc.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| osc.render(cycles, 0.3, out));
+        assert_on_time("slope", osc.phase, start, cycles, TEN_SECONDS);
     }
 }

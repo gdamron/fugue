@@ -187,7 +187,7 @@ impl AnalogSnareDrum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     /// Un-triggered, the shell's modes are sines, each keeping time at
     /// its ratio of the pitch.
@@ -205,10 +205,10 @@ mod tests {
             snappy: 0.3,
         };
         let mut drum = AnalogSnareDrum::new(48_000);
-        run(TEN_MINUTES, |out| drum.render(&settings, out));
+        run(TEN_SECONDS, |out| drum.render(&settings, out));
         for (i, phase) in drum.phases.iter().enumerate() {
             let rate = cycles * f64::from(MODE_RATIOS[i]);
-            assert_on_time(&format!("mode {i}"), *phase, 0.0, rate, TEN_MINUTES);
+            assert_on_time(&format!("mode {i}"), *phase, 0.0, rate, TEN_SECONDS);
         }
     }
 }

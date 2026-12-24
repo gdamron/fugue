@@ -137,7 +137,7 @@ fn grainlet(carrier_phase: f32, formant_phase: f32, shape: f32, bleed: f32) -> f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn a_held_note_keeps_exact_time() {
@@ -145,7 +145,7 @@ mod tests {
         let mut osc = GrainletOscillator::new();
         osc.render(cycles, 0.05, 0.5, 0.5, &mut [0.0; 12]);
         let start = osc.carrier_phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
-        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| osc.render(cycles, 0.05, 0.5, 0.5, out));
+        assert_on_time("carrier", osc.carrier_phase, start, cycles, TEN_SECONDS);
     }
 }

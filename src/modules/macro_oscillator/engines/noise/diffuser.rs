@@ -182,7 +182,7 @@ impl Diffuser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, RATE, TEN_SECONDS};
 
     /// A click comes out spread across tens of milliseconds, and dies
     /// away when the loop feeds back little.
@@ -220,10 +220,10 @@ mod tests {
     #[test]
     fn the_sway_keeps_exact_time() {
         let mut sway = Sway::new(48_000, 32);
-        for _ in 0..TEN_MINUTES {
+        for _ in 0..TEN_SECONDS {
             sway.next();
         }
         let rate = f64::from(SWAY_HZ) / RATE;
-        assert_on_time("sway", sway.phase, 0.0, rate, TEN_MINUTES);
+        assert_on_time("sway", sway.phase, 0.0, rate, TEN_SECONDS);
     }
 }

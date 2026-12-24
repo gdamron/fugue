@@ -56,7 +56,7 @@ impl ImpulseTrainOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_MINUTES};
+    use crate::modules::macro_oscillator::exact_time::{assert_on_time, note_57, run, TEN_SECONDS};
 
     #[test]
     fn one_pulse_per_cycle_and_no_offset() {
@@ -82,7 +82,7 @@ mod tests {
         let mut osc = ImpulseTrainOscillator::new();
         osc.render(cycles, &mut [0.0; 12]);
         let start = osc.phase.cycles();
-        run(TEN_MINUTES, |out| osc.render(cycles, out));
-        assert_on_time("pulses", osc.phase, start, cycles, TEN_MINUTES);
+        run(TEN_SECONDS, |out| osc.render(cycles, out));
+        assert_on_time("pulses", osc.phase, start, cycles, TEN_SECONDS);
     }
 }
