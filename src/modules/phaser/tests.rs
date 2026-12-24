@@ -1,6 +1,7 @@
 //! Tests for the phaser.
 
 use super::*;
+use crate::test_support::largest_step;
 
 const RATE_HZ: u32 = 48_000;
 
@@ -32,12 +33,6 @@ fn render(
         start += n;
     }
     (left, right)
-}
-
-fn largest_step(signal: &[f32]) -> f32 {
-    signal
-        .windows(2)
-        .fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
 }
 
 #[test]

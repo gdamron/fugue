@@ -4,7 +4,8 @@
 //! different samples inside one block are split there by the audio
 //! thread; the publish tests cover that path.)
 
-use super::{build_instrument, run, write_level_wav, TOL};
+use super::{build_instrument, run, TOL};
+use crate::test_support::wav::write_level_wav;
 
 /// A held note at 0.4, on an instrument whose release (1 ms) has run out
 /// within 64 frames.

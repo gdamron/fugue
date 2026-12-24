@@ -1,5 +1,6 @@
 use self::controls::MODES;
 use super::*;
+use crate::test_support::largest_step;
 use crate::ModuleRegistry;
 
 const SR: u32 = 48_000;
@@ -47,12 +48,6 @@ fn render(
 
 fn sine(n: usize, hz: f32) -> f32 {
     (std::f32::consts::TAU * hz * n as f32 / SR as f32).sin()
-}
-
-fn largest_step(x: &[f32]) -> f32 {
-    x.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
 }
 
 #[test]

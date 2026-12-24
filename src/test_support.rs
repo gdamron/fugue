@@ -1,4 +1,4 @@
-//! Helpers shared by tests that wait on background threads.
+//! Helpers shared by tests.
 
 pub(crate) mod dial;
 pub(crate) mod host_dial;
@@ -14,6 +14,7 @@ pub(crate) mod table;
 pub(crate) mod tabler;
 pub(crate) mod tape;
 pub(crate) mod tone;
+pub(crate) mod wav;
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,4 +40,13 @@ pub(crate) fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
         }
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The largest change between neighbouring samples of `signal`: a click is
+/// one far above what the signal itself makes.
+pub(crate) fn largest_step(signal: &[f32]) -> f32 {
+    signal
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max)
 }

@@ -1,7 +1,8 @@
 //! The damper pedal: a key that comes up while the pedal is down keeps its
 //! note, and the pedal coming up releases the notes whose keys are up.
 
-use super::{build_instrument, freq, run, write_level_wav, write_levels_wav, TOL};
+use super::{build_instrument, freq, run, TOL};
+use crate::test_support::wav::{write_level_wav, write_levels_wav};
 
 type Instrument = Box<dyn crate::Module + Send>;
 

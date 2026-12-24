@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::largest_step;
 
 #[test]
 fn the_curve_is_flat_below_bends_through_the_knee_and_slopes_above() {
@@ -62,10 +63,4 @@ fn run(curve: &mut GainCurve, frames: usize) -> Vec<f32> {
         out.extend_from_slice(&curve.output_block(0)[..n]);
     }
     out
-}
-
-fn largest_step(out: &[f32]) -> f32 {
-    out.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
 }
