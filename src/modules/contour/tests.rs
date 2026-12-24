@@ -4,6 +4,7 @@
 use super::*;
 use crate::control_request::apply_declared;
 use crate::factory::GraphModule;
+use crate::test_support::signal::largest_step;
 
 const SR: u32 = 48_000;
 
@@ -27,12 +28,6 @@ fn run(module: &mut dyn Module, frames: usize, block: usize) -> Vec<f32> {
     out
 }
 
-fn max_step(x: &[f32]) -> f32 {
-    x.windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max)
-}
-
 /// A sweep of `shift` writes, one per 64-frame block, glides: the level of
 /// a slow envelope output moves smoothly instead of in a staircase.
 #[test]
@@ -50,7 +45,7 @@ fn a_sweep_of_shift_writes_glides_instead_of_stepping() {
     }
     swept.extend(run(m.as_mut(), 960, 64));
     // Each write moves the output by about level / 10; gliding spreads it.
-    let worst = max_step(&swept);
+    let worst = largest_step(&swept);
     assert!(worst < level * 0.02, "step {worst} at level {level}");
 }
 
@@ -102,10 +97,7 @@ fn smoothness_rounds_below_the_middle_and_folds_above() {
         let mut m = contour(serde_json::json!({ "frequency": 10.0, "smoothness": smoothness }));
         let out = run(m.as_mut(), 9600, 64).split_off(4800);
         let slopes: Vec<f32> = out.windows(2).map(|w| w[1] - w[0]).collect();
-        let bend = slopes
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0, f32::max);
+        let bend = largest_step(&slopes);
         let turns = slopes.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
         (bend, turns)
     };
@@ -116,7 +108,10 @@ fn smoothness_rounds_below_the_middle_and_folds_above() {
 
 /// The largest step between samples on any of the outputs.
 fn worst_step(outputs: &[Vec<f32>; 4]) -> f32 {
-    outputs.iter().map(|out| max_step(out)).fold(0.0, f32::max)
+    outputs
+        .iter()
+        .map(|out| largest_step(out))
+        .fold(0.0, f32::max)
 }
 
 /// A change of any choice crossfades: no output steps further than the
@@ -170,7 +165,7 @@ fn a_change_during_a_crossfade_waits_for_it() {
     for (once, twice) in once.iter().zip(&twice) {
         let parted = once.iter().zip(twice).position(|(a, b)| a != b);
         assert!((512..520).contains(&parted.unwrap()), "{parted:?}");
-        assert!(max_step(twice) < 1.5 * max_step(&twice[1472..]));
+        assert!(largest_step(twice) < 1.5 * largest_step(&twice[1472..]));
     }
 }
 
@@ -205,7 +200,7 @@ fn retriggers_carry_on_from_the_current_level() {
         let out = run_triggered(m.as_mut(), 60_000, gate);
         let peak = out.iter().fold(0.0f32, |p, v| p.max(*v));
         assert!(peak > 0.3, "{mode}: the envelope moves, peak {peak}");
-        let worst = max_step(&out);
+        let worst = largest_step(&out);
         assert!(worst < 0.01, "{mode}: step {worst}");
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::signal::largest_step;
 
 const SR: u32 = 48_000;
 
@@ -63,10 +64,7 @@ fn invert_crossfades_to_the_negated_signal() {
     let mut gain = Gain::new(SR);
     gain.set_control("invert", 1.0).unwrap();
     let out = run(&mut gain, &[0.5; 2400], &[0.0; 2400]);
-    let step = out
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
+    let step = largest_step(&out);
     // A sign swing of 1.0 over 960 frames at 0.5: steps of 1/960.
     assert!(step < 0.0011, "largest step {step}");
     assert_eq!(out[960..], [-0.5; 1440]);
@@ -86,10 +84,7 @@ fn a_change_glides_when_run_a_frame_at_a_time() {
     let out: Vec<f32> = (0..400)
         .map(|_| run(&mut gain, &[1.0], &[0.0])[0])
         .collect();
-    let step = out
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
+    let step = largest_step(&out);
     assert!(step < 0.05, "largest step {step}");
     assert!((out[399] - 0.1).abs() < 1e-6);
 }
@@ -101,10 +96,7 @@ fn invert_toggled_back_mid_fade_turns_around_smoothly() {
     let mut out = run(&mut gain, &[0.5; 300], &[0.0; 300]);
     gain.set_control("invert", 0.0).unwrap();
     out.extend(run(&mut gain, &[0.5; 1200], &[0.0; 1200]));
-    let step = out
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
+    let step = largest_step(&out);
     assert!(step < 0.0011, "largest step {step}");
     assert_eq!(out[1499], 0.5);
 }

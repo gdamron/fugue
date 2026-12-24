@@ -2,6 +2,7 @@
 //! note, and the pedal coming up releases the notes whose keys are up.
 
 use super::{build_instrument, freq, run, TOL};
+use crate::test_support::signal::largest_step;
 use crate::test_support::wav::{write_level_wav, write_levels_wav};
 
 type Instrument = Box<dyn crate::Module + Send>;
@@ -211,12 +212,7 @@ fn the_pedal_release_fades_without_a_step_larger_than_the_note_makes() {
     play(&mut instrument, 1_050);
     pedal(&mut instrument, false);
     play(&mut instrument, 4_000);
-    let largest = |from: usize, to: usize| {
-        out[from..to]
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0_f32, f32::max)
-    };
+    let largest = |from: usize, to: usize| largest_step(&out[from..to]);
     let peak = |from: usize, to: usize| out[from..to].iter().fold(0.0_f32, |m, x| m.max(x.abs()));
     let lift = 1_550;
     assert!(

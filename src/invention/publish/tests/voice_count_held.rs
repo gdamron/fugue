@@ -7,6 +7,7 @@
 use super::catalog_voice_count::playing;
 use super::catalog_voices::VOICED;
 use super::*;
+use crate::test_support::signal::largest_step;
 
 /// Blocks rendered after the change: half a second at 48 kHz.
 const AFTER: usize = 375;
@@ -63,12 +64,7 @@ fn a_shrink_then_a_grow_before_a_block_take_over_and_sound_on() {
         "the held note sounds on: {level} against {heard}"
     );
     // No click: no step larger than the music itself takes, give or take.
-    let largest = |out: &[f32]| {
-        out.windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0, f32::max)
-    };
-    let (step, ungrown_step) = (largest(&out), largest(&ungrown));
+    let (step, ungrown_step) = (largest_step(&out), largest_step(&ungrown));
     assert!(
         step <= ungrown_step * 1.5 + 1e-3,
         "no click: largest step {step} against {ungrown_step} unchanged"

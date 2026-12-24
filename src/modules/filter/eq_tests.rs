@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 
 use super::shape::EqDesign;
 use super::*;
+use crate::test_support::signal::largest_step;
 
 const RATE: u32 = 48_000;
 
@@ -167,7 +168,7 @@ fn returning_from_an_eq_response_fades_the_second_stage_back_in() {
     // under a 100 Hz tone. The lowpass lags the tone, so the switch itself
     // steps a little; a cold second stage at full share would step by most
     // of the tone's height.
-    let largest_step = |slope: f32| {
+    let switch_step = |slope: f32| {
         let mut filter = Filter::new(RATE).with_cutoff(1000.0);
         filter.set_control("slope", slope).unwrap();
         run(&mut filter, 0, 2_000, 100.0);
@@ -176,12 +177,9 @@ fn returning_from_an_eq_response_fades_the_second_stage_back_in() {
         filter.set_filter_type(FilterType::LowPass);
         let after = run(&mut filter, 4_000, 2_000, 100.0);
         let step = (after[0] - before[before.len() - 1]).abs();
-        after
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(step, f32::max)
+        step.max(largest_step(&after))
     };
-    let gentle = largest_step(0.0);
-    let steep = largest_step(1.0);
+    let gentle = switch_step(0.0);
+    let steep = switch_step(1.0);
     assert!(steep < 1.5 * gentle, "{steep} against {gentle}");
 }

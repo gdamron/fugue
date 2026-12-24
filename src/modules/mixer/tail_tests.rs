@@ -3,6 +3,7 @@
 
 use super::tests::{ramp_frames, BLOCK};
 use super::*;
+use crate::test_support::signal::largest_step;
 
 /// A tone slow enough that its own frame-to-frame change is small.
 const TONE_HZ: f32 = 220.0;
@@ -31,14 +32,6 @@ fn disconnect(mixer: &mut Mixer, ch: usize) {
     mixer.set_input_connected(ch, false);
 }
 
-/// The largest change between two neighbouring frames.
-fn steepest(frames: &[f32]) -> f32 {
-    frames
-        .windows(2)
-        .map(|p| (p[1] - p[0]).abs())
-        .fold(0.0, f32::max)
-}
-
 /// The tone's own steepest frame-to-frame change, at the centre's gain.
 fn tone_slope() -> f32 {
     std::f32::consts::TAU * TONE_HZ / DEFAULT_SAMPLE_RATE as f32 * 2.0_f32.sqrt().recip()
@@ -50,9 +43,9 @@ fn fades_out(before: &[f32], after: &[f32]) {
     let mut across = before[before.len() - 1..].to_vec();
     across.extend_from_slice(after);
     assert!(
-        steepest(&across) <= tone_slope() * 1.05,
+        largest_step(&across) <= tone_slope() * 1.05,
         "{}",
-        steepest(&across)
+        largest_step(&across)
     );
     let fade = ramp_frames() as usize;
     assert!(after[..fade].iter().any(|&v| v != 0.0));
@@ -104,9 +97,9 @@ fn a_tail_carries_on_through_a_rebuild_as_it_fades() {
     let mut across = before[before.len() - 1..].to_vec();
     across.extend_from_slice(&during);
     assert!(
-        steepest(&across) <= tone_slope() * 1.05,
+        largest_step(&across) <= tone_slope() * 1.05,
         "{}",
-        steepest(&across)
+        largest_step(&across)
     );
     assert!(during[ramp_frames() as usize..].iter().all(|&v| v == 0.0));
 }
