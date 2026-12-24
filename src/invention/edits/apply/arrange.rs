@@ -6,13 +6,12 @@
 //! move of the piece's own modules: nothing is built, published or heard,
 //! and it all runs on the calling control thread.
 
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::invention::authored_document;
 use crate::invention::development_file::{self, NotWritten, Staged};
-use crate::invention::edits::refusals::{unknown_module, Refusal};
+use crate::invention::edits::candidate;
+use crate::invention::edits::refusals::Refusal;
 use crate::invention::layout::{Layout, Position};
 use crate::invention::layout_overrides;
 use crate::invention::reload::{DevelopmentDefinitions, DevelopmentHome, LoadedDevelopments};
@@ -110,14 +109,20 @@ pub(crate) fn refuse_development_moves(
         }
         Ok(_) => "this engine keeps no development's own document",
     };
-    Err(refused(
+    Err(never_written(index, &path.join("/"), reason))
+}
+
+/// The refusal of a move at edit `index` inside the development `named`,
+/// which is never written here for `reason`.
+fn never_written(index: usize, named: &str, reason: &str) -> RpcError {
+    refused(
         index,
         EditFailureReason::ReadOnlyDevelopment,
         format!(
-            "development '{}' is never written here: {reason}; its arrangement stays as it is",
-            path.join("/")
+            "development '{named}' is never written here: {reason}; its arrangement stays as \
+             it is"
         ),
-    ))
+    )
 }
 
 /// The refusal of a development move at edit `index`.
@@ -222,38 +227,24 @@ impl RunningInvention {
                      nothing was applied",
                 )
             })?;
-            let ids: HashSet<&str> = (document.modules.iter())
-                .map(|spec| spec.id.as_str())
-                .collect();
             let mut edited = document.clone();
             for (index, edit) in edits.iter().enumerate() {
-                let unknown = |id: &str| {
-                    let Refusal(reason, message) = unknown_module(id);
-                    RpcError::invalid_edit(EditFailure::new(index, edit.op(), reason, message))
-                };
                 match edit {
                     StructuralEdit::MoveModules {
                         development: Some(_),
                         ..
-                    } => {}
+                    } => Ok(()),
                     StructuralEdit::MoveModules { positions, .. } => {
-                        for (id, position) in positions {
-                            if !ids.contains(id.as_str()) {
-                                return Err(unknown(id));
-                            }
-                            authored_document::place_module(&mut edited, id, *position);
-                        }
+                        candidate::move_modules(&mut edited, positions)
                     }
                     StructuralEdit::NameModules { names } => {
-                        for (id, name) in names {
-                            if !ids.contains(id.as_str()) {
-                                return Err(unknown(id));
-                            }
-                            authored_document::name_module(&mut edited, id, name.clone());
-                        }
+                        candidate::name_modules(&mut edited, names)
                     }
                     _ => unreachable!("only moves and names take this path"),
                 }
+                .map_err(|Refusal(reason, message)| {
+                    RpcError::invalid_edit(EditFailure::new(index, edit.op(), reason, message))
+                })?;
             }
             arrange(&mut state.developments, &mut edited, arranged)?;
             let document = state.document.as_mut().expect("checked above");
@@ -287,14 +278,7 @@ impl RunningInvention {
             })?;
             let saved = saved_in(&entry.home, piece.as_deref());
             if let DevelopmentSavedIn::ReadOnly { reason } = saved {
-                return Err(refused(
-                    index,
-                    EditFailureReason::ReadOnlyDevelopment,
-                    format!(
-                        "development '{named}' is never written here: {reason}; its \
-                         arrangement stays as it is"
-                    ),
-                ));
+                return Err(never_written(index, &named, &reason));
             }
             let modules = &entry.definition.modules;
             if let Some(id) = (positions.keys()).find(|id| !modules.iter().any(|m| &m.id == *id)) {
