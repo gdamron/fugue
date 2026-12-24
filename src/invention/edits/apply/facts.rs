@@ -18,7 +18,7 @@ use crate::invention::runtime::{ControlSurfaceInstance, RunningInvention};
 use crate::module_config::ConfigKey;
 use crate::modules::control_scheduler::name_unattached_from_handles;
 use crate::traits::{ControlSurface, ControlSurfaceMap};
-use crate::{ControlKind, ControlValue, GraphModule, ModuleRegistry};
+use crate::{ControlKind, ControlValue, GraphModule, ModuleBuildResult, ModuleRegistry};
 
 /// The running invention's facts, read once when the batch starts, so every
 /// edit is checked against the same view of the graph, borrowing the
@@ -175,6 +175,24 @@ impl<'d> LiveFacts<'d> {
         (self.surfaces.get(id)).filter(|surface| surface.rules_fixed_at_build())
     }
 
+    /// A throwaway instance of module `id`, built from `config` with its
+    /// assets resolved, in validation mode: it activates no output (a
+    /// recording's file, say), so checking a batch never disturbs what is
+    /// playing.
+    fn build_copy(
+        &self,
+        id: &str,
+        module_type: &str,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, String> {
+        let config = self.resolve(id, module_type, config)?;
+        let built = (self.registry.for_validation())
+            .build(module_type, self.sample_rate, &config)
+            .map_err(|error| error.to_string())?;
+        name_unattached_from_handles(id, &built.handles);
+        Ok(built)
+    }
+
     /// The surface a write to `id` lands on at this point in the batch: the
     /// described instance of a module the batch added, or the throwaway copy
     /// of a running one whose rules a value can change, built on first use.
@@ -194,13 +212,7 @@ impl<'d> LiveFacts<'d> {
         if self.unbuildable.contains(id) {
             return Err("the module's authored config does not build".to_string());
         }
-        let built = self.resolve(id, module_type, config).and_then(|config| {
-            self.registry
-                .for_validation()
-                .build(module_type, self.sample_rate, &config)
-                .map_err(|error| error.to_string())
-        });
-        let built = match built {
+        let built = match self.build_copy(id, module_type, config) {
             Ok(built) => built,
             Err(error) => {
                 if self.surfaces.contains_key(id) {
@@ -209,7 +221,6 @@ impl<'d> LiveFacts<'d> {
                 return Err(error);
             }
         };
-        name_unattached_from_handles(id, &built.handles);
         let surface = built
             .control_surface
             .ok_or_else(|| "the module has no controls".to_string())?;
@@ -299,24 +310,16 @@ impl EditFacts for LiveFacts<'_> {
         self.registry.has_type(module_type)
     }
 
-    /// Builds a throwaway instance of the module, from its config with its
-    /// assets resolved, in validation mode: nothing it builds activates an
-    /// output (a recording's file, say), so checking a batch never disturbs
-    /// what is playing. Its surface is kept for [`Self::directory_after`];
-    /// the commit builds the module again for real.
+    /// Builds a throwaway instance of the module, whose surface is kept for
+    /// [`Self::directory_after`]; the commit builds the module again for
+    /// real.
     fn describe(
         &mut self,
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
     ) -> Result<ModuleFacts, String> {
-        let config = self.resolve(id, module_type, config)?;
-        let built = self
-            .registry
-            .for_validation()
-            .build(module_type, self.sample_rate, &config)
-            .map_err(|error| error.to_string())?;
-        name_unattached_from_handles(id, &built.handles);
+        let built = self.build_copy(id, module_type, config)?;
         let facts = ModuleFacts::from_instance(
             &built.module,
             built.control_surface.as_deref().map(|surface| surface as _),
