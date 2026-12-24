@@ -14,12 +14,14 @@ const RIGHT: [usize; 4] = [151, 205, 245, 405];
 /// writes the opposite sign, so it takes -0.625 for the same filter.
 const COEFFICIENT: f32 = -0.625;
 
+/// The smear, for a left and a right channel. See the module docs.
 pub struct Diffuser {
     left: [Allpass; 4],
     right: [Allpass; 4],
 }
 
 impl Diffuser {
+    /// A diffuser at `sample_rate`, holding silence.
     pub fn new(sample_rate: u32) -> Self {
         let scale = sample_rate as f32 / 32_000.0;
         let chain = |lengths: [usize; 4]| {
@@ -46,5 +48,32 @@ impl Diffuser {
             left + amount * (wet_left - left),
             right + amount * (wet_right - right),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A click through a diffuser at `amount`, a second of the left channel.
+    fn click(amount: f32) -> Vec<f32> {
+        let mut diffuser = Diffuser::new(32_000);
+        (0..32_000)
+            .map(|i| {
+                let x = if i == 0 { 1.0 } else { 0.0 };
+                diffuser.tick(x, x, amount).0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn it_leaves_the_sound_be_at_0_and_smears_all_its_energy_at_1() {
+        let dry = click(0.0);
+        assert_eq!(dry[0], 1.0);
+        assert!(dry[1..].iter().all(|x| *x == 0.0));
+        let wet = click(1.0);
+        let energy: f32 = wet.iter().map(|x| x * x).sum();
+        assert!((energy - 1.0).abs() < 1e-3, "{energy}");
+        assert!(wet.iter().all(|x| x.abs() < 0.5), "no echo stands out");
     }
 }

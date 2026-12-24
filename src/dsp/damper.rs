@@ -37,3 +37,25 @@ impl Damper {
         self.state
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_passes_everything_at_0_and_holds_at_1() {
+        let mut damper = Damper::new();
+        assert_eq!(damper.tick(0.8, 0.0), 0.8);
+        assert_eq!(damper.tick(-0.3, 1.0), 0.8);
+    }
+
+    #[test]
+    fn it_closes_on_a_steady_input_by_the_same_share_each_frame() {
+        let mut damper = Damper::new();
+        let out: Vec<f32> = (0..3).map(|_| damper.tick(1.0, 0.5)).collect();
+        assert_eq!(out, [0.5, 0.75, 0.875]);
+        assert_eq!(damper.state(), 0.875);
+        damper.reset();
+        assert_eq!(damper.tick(0.0, 0.5), 0.0);
+    }
+}

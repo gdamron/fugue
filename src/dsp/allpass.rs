@@ -33,3 +33,23 @@ impl Allpass {
         output
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An impulse comes out at once by `-(-c)`, then every three frames,
+    /// `1 - c²` at first and `-c` of the last each time: all its energy,
+    /// spread in time.
+    #[test]
+    fn an_impulse_keeps_its_energy_spread_in_time() {
+        let mut allpass = Allpass::new(4, 0.5);
+        let out: Vec<f32> = (0..400)
+            .map(|i| allpass.tick(if i == 0 { 1.0 } else { 0.0 }))
+            .collect();
+        assert_eq!(out[..5], [0.5, 0.0, 0.0, 0.75, 0.0]);
+        assert_eq!(out[6], -0.375);
+        let energy: f32 = out.iter().map(|x| x * x).sum();
+        assert!((energy - 1.0).abs() < 1e-5, "{energy}");
+    }
+}
