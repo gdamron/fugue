@@ -30,14 +30,12 @@
 
 pub(super) use self::ramps::EdgeRamps;
 use super::BeatHost;
+use crate::control_request::condition::GATE_LEVEL;
 use crate::control_request::hold::FrameScope;
 use crate::control_request::ramps::Ramps;
 use crate::control_request::table::{BeatTable, Counted};
 
 mod ramps;
-
-/// The level an input rises past at an edge, as its module counts it.
-pub(crate) const GATE_LEVEL: f32 = 0.5;
 
 /// The targets a cursor remembers: a table writing more modules is looked
 /// at for every module.
@@ -76,12 +74,19 @@ struct Count {
 }
 
 impl Count {
-    /// Counts one frame of the inputs, as the module does. Returns whether
-    /// the reset rose, and whether the gate did.
+    /// Whether the reset rises on a frame of the inputs, and whether the
+    /// gate does.
+    fn rises(&self, gate: f32, reset: f32) -> (bool, bool) {
+        let rises = |now, last| now > GATE_LEVEL && last <= GATE_LEVEL;
+        let last = &self.counted;
+        (rises(reset, last.reset), rises(gate, last.gate))
+    }
+
+    /// Counts one frame of the inputs, as the module does. Returns what
+    /// [`Self::rises`] on it.
     fn frame(&mut self, gate: f32, reset: f32) -> (bool, bool) {
+        let (restart, rise) = self.rises(gate, reset);
         let c = &mut self.counted;
-        let restart = reset > GATE_LEVEL && c.reset <= GATE_LEVEL;
-        let rise = gate > GATE_LEVEL && c.gate <= GATE_LEVEL;
         if restart {
             c.step = -1;
             c.measured = false;
@@ -101,7 +106,8 @@ impl Count {
         (restart, rise)
     }
 
-    /// The step a frame with `rise` (and `restart`) would count.
+    /// The step a frame on which the gate rises (and, if `restart`, the
+    /// reset) would count, and the next entry from there.
     fn peek(&self, restart: bool) -> (i64, usize) {
         match restart {
             true => (0, 0),
@@ -410,9 +416,7 @@ fn due(
 ) -> bool {
     let gate = host.input(cursor.module, Some(cursor.ports.clock), at);
     let reset = host.input(cursor.module, cursor.ports.reset, at);
-    let counted = &cursor.scan.counted;
-    let rise = gate > GATE_LEVEL && counted.gate <= GATE_LEVEL;
-    let restart = reset > GATE_LEVEL && counted.reset <= GATE_LEVEL;
+    let (restart, rise) = cursor.scan.rises(gate, reset);
     if (rise || restart) && ramps.any(cursor.table, mine) {
         return true;
     }
