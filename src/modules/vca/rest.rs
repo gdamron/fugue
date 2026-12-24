@@ -2,7 +2,7 @@
 //! `crate::traits::rest`): it keeps no state but its level, so while that
 //! level is not gliding it plays only what its inputs make it play.
 
-use super::Vca;
+use super::{Vca, LEVEL_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `audio` and `level`, by bit.
@@ -22,7 +22,7 @@ impl Vca {
     /// Silent while its level signal stays quiet; unpatched, while its
     /// audio stays quiet, or always at a level of zero.
     pub(super) fn rest_silent_while(&self) -> Option<Ports> {
-        if self.inputs.cv_connected() {
+        if self.inputs.connected(LEVEL_IN) {
             Some(LEVEL)
         } else if self.level.is_gliding() {
             None
