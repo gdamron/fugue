@@ -192,21 +192,23 @@ fn every_model_stays_bounded_at_every_macro_corner() {
     }
 }
 
-/// The levels of the first eight harmonics of `hz` in `x` (Hann
-/// windowed), summing to one: the waveform's shape, whatever its phase.
-fn harmonic_profile(x: &[f32], hz: f32) -> [f32; 8] {
+/// The level of `hz` in `x`, by a Hann-windowed single-bin DFT.
+fn level_at(x: &[f32], hz: f32) -> f32 {
     let n = x.len() as f32;
-    let mut levels = [0.0f32; 8];
-    for (k, level) in levels.iter_mut().enumerate() {
-        let w = std::f32::consts::TAU * hz * (k + 1) as f32 / SR as f32;
-        let (mut re, mut im) = (0.0f32, 0.0f32);
-        for (i, &v) in x.iter().enumerate() {
-            let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos();
-            re += v * hann * (w * i as f32).cos();
-            im += v * hann * (w * i as f32).sin();
-        }
-        *level = re.hypot(im);
+    let w = std::f32::consts::TAU * hz / SR as f32;
+    let (mut re, mut im) = (0.0f32, 0.0f32);
+    for (i, &v) in x.iter().enumerate() {
+        let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos();
+        re += v * hann * (w * i as f32).cos();
+        im += v * hann * (w * i as f32).sin();
     }
+    re.hypot(im) / n
+}
+
+/// The levels of the first eight harmonics of `hz` in `x`, summing to one:
+/// the waveform's shape, whatever its phase.
+fn harmonic_profile(x: &[f32], hz: f32) -> [f32; 8] {
+    let levels: [f32; 8] = std::array::from_fn(|k| level_at(x, hz * (k + 1) as f32));
     let total: f32 = levels.iter().sum::<f32>().max(1e-9);
     levels.map(|l| l / total)
 }
@@ -233,19 +235,6 @@ fn each_macro_changes_the_new_models_sound() {
             assert!(change > 0.05, "{model}: {key} does nothing ({change})");
         }
     }
-}
-
-/// The level of `hz` in `x`, by a Hann-windowed single-bin DFT.
-fn level_at(x: &[f32], hz: f32) -> f32 {
-    let n = x.len() as f32;
-    let w = std::f32::consts::TAU * hz / SR as f32;
-    let (mut re, mut im) = (0.0f32, 0.0f32);
-    for (i, &v) in x.iter().enumerate() {
-        let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos();
-        re += v * hann * (w * i as f32).cos();
-        im += v * hann * (w * i as f32).sin();
-    }
-    re.hypot(im) / n
 }
 
 #[test]

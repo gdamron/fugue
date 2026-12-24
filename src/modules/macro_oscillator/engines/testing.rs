@@ -59,6 +59,24 @@ pub fn strike(
     (out, aux)
 }
 
+/// Asserts that a drum waits in silence for a strike at `note`, sounds at
+/// it, and has rung out by 90 dB four seconds on.
+pub fn assert_struck_rings_out(
+    mut render: impl FnMut(&EngineParameters, &mut [f32], &mut [f32]),
+    note: f32,
+) {
+    let p = params(note, false, false);
+    let (out, aux) = play(&mut render, &p, 400);
+    assert!(peak(&out) + peak(&aux) < 1e-9);
+    let (out, aux) = strike(&mut render, p, 4.0);
+    for x in [&out, &aux] {
+        assert!(peak(&x[..4_800]) > 0.1, "struck at {}", peak(&x[..4_800]));
+        let tail = peak(&x[x.len() - 4_800..]);
+        assert!(tail < 10f32.powf(-90.0 / 20.0), "rings at {tail}");
+    }
+}
+
+/// The loudest sample of `x`.
 pub fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
