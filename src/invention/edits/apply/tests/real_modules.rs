@@ -422,3 +422,17 @@ fn a_batch_clamps_a_step_sequencers_whole_numbers_and_refuses_fractions() {
     // Nothing applied.
     assert_eq!(read(&running, "seq", "root_note"), number(127.0));
 }
+
+#[test]
+fn a_batch_removes_and_adds_again_a_module_wired_to_one_it_does_not_name() {
+    let (mut running, _pump) = start(BASE);
+    let report = running
+        .apply_edits(&[
+            remove("osc1"),
+            add("osc1", "oscillator", json!({ "frequency": 220.0 })),
+        ])
+        .expect("the wire to the dac goes with the module removed");
+    assert_eq!(report.rebuilt, ["osc1"]);
+    assert_eq!(report.connections_removed, 1);
+    assert_eq!(running.document().unwrap().connections.len(), 1);
+}

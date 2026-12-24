@@ -300,7 +300,7 @@ A committed batch answers with `kind: "edits_applied"`:
 | `controls_written` | `{ module_id, key }` for each distinct control the `set_control` edits wrote, once, in first-written order. Only modules that exist after the commit are listed (survivors, added and rebuilt modules): a write to a module that a later edit removed or replaced goes with that module. |
 | `controls_failed` | Present only when a write failed at commit; see below. |
 | `swapped` | Present only when the batch swapped a module: `{ edit_index, module_id, connections_removed }` for each `swap_module` edit, in batch order, with `{ from, from_port, to, to_port }` for each connection that swap removed. |
-| `connections_added`, `connections_removed` | Connection counts, against the piece before the batch: a swap's removed connections are counted, a connection the batch both made and removed is not, and neither are connections that go with a removed module. |
+| `connections_added`, `connections_removed` | Connection counts, against the piece before the batch: a swap's removed connections are counted, a connection the batch both made and removed is not, and neither are connections that go with a removed module, unless the batch adds that module again: then those it does not make again are counted. |
 | `untouched` | Surviving modules that were not rebuilt. They keep their instance, phase and state. A module whose only change is a `set_control` counts here: its value changes, its instance does not. |
 | `warnings` | Present only when building a module the batch added or rebuilt set something aside so the rest still plays, such as a starting value a development's control refuses. Each names its module. |
 
@@ -529,10 +529,12 @@ the configs the running modules were built from, which an authored
 change what reloading an older file sounds like.
 
 The plan may change only modules the batch names (as a module or as a
-connection endpoint), and may rebuild only modules the batch removes and adds
-again. A plan that reaches further means the invention changed underneath the
-batch, for example a script added or removed a module after the batch was
-checked. The batch is refused as `internal` rather than undoing that change.
+connection endpoint). It may also remove the connections that went with a
+module the batch removed, and it may rebuild only modules the batch removes
+and adds again. A plan that reaches further means the invention changed
+underneath the batch, for example a script added or removed a module after the
+batch was checked. The batch is refused as `internal` rather than undoing that
+change.
 
 When another change publishes while the batch is planned or prepared, the
 batch is planned and prepared again from the same edited document, up to
