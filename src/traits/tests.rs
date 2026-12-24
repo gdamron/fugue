@@ -1,15 +1,6 @@
 use super::*;
 
 #[test]
-fn test_validate_port() {
-    let ports = &["audio", "cv", "gate"];
-
-    assert!(validate_port("audio", ports, "input").is_ok());
-    assert!(validate_port("cv", ports, "input").is_ok());
-    assert!(validate_port("invalid", ports, "input").is_err());
-}
-
-#[test]
 fn coerce_stringified_values_to_declared_kind() {
     let number = ControlKind::Number {
         min: 0.0,

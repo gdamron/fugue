@@ -3,11 +3,6 @@
 use super::{ControlKind, ControlMeta, ControlScale, ControlValue, NumberHints};
 
 impl ControlMeta {
-    /// Legacy alias for creating a numeric control metadata entry.
-    pub fn new(key: impl Into<String>, description: impl Into<String>) -> Self {
-        Self::number(key, description)
-    }
-
     /// Creates a numeric control metadata entry.
     pub fn number(key: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
@@ -131,10 +126,5 @@ impl ControlMeta {
             self.default = ControlValue::String(default_option);
         }
         self
-    }
-
-    /// Legacy alias for enumerated controls.
-    pub fn with_variants(self, variants: Vec<String>) -> Self {
-        self.with_options(variants)
     }
 }
