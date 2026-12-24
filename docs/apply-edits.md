@@ -530,11 +530,11 @@ change what reloading an older file sounds like.
 
 The plan may change only modules the batch names (as a module or as a
 connection endpoint). It may also remove the connections that went with a
-module the batch removed, and it may rebuild only modules the batch removes
-and adds again. A plan that reaches further means the invention changed
-underneath the batch, for example a script added or removed a module after the
-batch was checked. The batch is refused as `internal` rather than undoing that
-change.
+module the batch removed or swapped, and it may rebuild only modules the batch
+swaps, or removes and adds again. A plan that reaches further means the
+invention changed underneath the batch, for example a script added or removed a
+module after the batch was checked. The batch is refused as `internal` rather
+than undoing that change.
 
 When another change publishes while the batch is planned or prepared, the
 batch is planned and prepared again from the same edited document, up to

@@ -3,8 +3,10 @@
 //! and reported by edit index; later edits see the new module; a bad swap
 //! refuses the batch with nothing changed.
 
+use super::scripted::Step;
 use super::*;
 use crate::invention::layout::Position;
+use crate::invention::publish::edge;
 use crate::rpc::{EditFailureReason, EditOp, RpcErrorCode, SwappedModule};
 
 /// A sine through a filter whose cutoff an LFO sweeps, beside a second
@@ -109,6 +111,27 @@ fn a_swap_keeps_the_connections_its_new_type_has_ports_for_and_reports_the_rest(
         .get("swapped")
         .is_none());
     pump.render(2);
+}
+
+#[test]
+fn a_wire_made_while_a_swap_drops_another_from_the_same_module_is_not_undone() {
+    let scripted = Scripted::default();
+    let (mut running, pump) = start_with(scripted.registry(), SWEPT);
+    let live = running.live.clone();
+    // Another edit lands as the batch is validated.
+    scripted.then(None).then(Some(Step::Run(Box::new(move || {
+        live.connect(edge("lfo", "bipolar", "fx", "audio")).unwrap();
+    }))));
+
+    let error = running
+        .apply_edits(&[add("t", SCRIPTED, json!({})), swap("fx", "vca", json!({}))])
+        .expect_err("the batch is refused");
+    assert_eq!(error.code, RpcErrorCode::Internal);
+    assert!(error.message.contains("'lfo'"), "{}", error.message);
+    let connections = running.state.lock().unwrap().connections.clone();
+    assert!(connections.contains(&wire("lfo", "bipolar", "fx", "audio")));
+    assert!(connections.contains(&wire("lfo", "bipolar", "fx", "cutoff_mod")));
+    pump.render(1);
 }
 
 #[test]
