@@ -3,27 +3,38 @@
 
 use super::declare::integer_domain;
 use super::{apply_declared, ControlIndex, DeclKind, RtValue, Writer};
+use crate::factory::ModuleBuildResult;
 use crate::module_config::tests::registry::{base_config, UNBUILDABLE};
-use crate::ControlValue;
+use crate::{ControlValue, Module};
 
-/// Every built-in type builds (from the registry harness's config) unless
-/// it cannot be built in a test at all, and every one with controls
-/// declares them.
-#[test]
-fn every_module_type_with_controls_declares_them() {
+/// Every built-in type but the sinks that a test can build, each built from
+/// the registry harness's config with `keys` (type, key, value) set in it.
+fn built_modules(keys: &[(&str, &str, serde_json::Value)]) -> Vec<(String, ModuleBuildResult)> {
     let registry = crate::ModuleRegistry::default();
-    let mut checked = Vec::new();
-    for type_id in registry.types() {
-        if registry.is_sink(type_id) || UNBUILDABLE.iter().any(|(id, _)| *id == type_id) {
-            continue;
-        }
+    let unbuildable = |type_id: &str| UNBUILDABLE.iter().any(|(id, _)| *id == type_id);
+    let buildable = |type_id: &&str| !registry.is_sink(type_id) && !unbuildable(type_id);
+    let build = |type_id: &str| {
         let mut config = base_config(type_id);
-        if type_id == "sample_slicer" {
-            // Its controls exist only in elastic mode.
-            config["mode"] = serde_json::json!("elastic");
+        for (_, key, value) in keys.iter().filter(|(id, ..)| *id == type_id) {
+            config[*key] = value.clone();
         }
         let built = registry.build(type_id, 48_000, &config);
-        let result = built.unwrap_or_else(|error| panic!("'{type_id}' did not build: {error}"));
+        let built = built.unwrap_or_else(|error| panic!("'{type_id}' did not build: {error}"));
+        (type_id.to_string(), built)
+    };
+    registry.types().filter(buildable).map(build).collect()
+}
+
+/// The config that gives the slicer its controls: only elastic mode has any.
+fn elastic_slicer() -> (&'static str, &'static str, serde_json::Value) {
+    ("sample_slicer", "mode", serde_json::json!("elastic"))
+}
+
+/// Every built-in type with controls declares them.
+#[test]
+fn every_module_type_with_controls_declares_them() {
+    let mut checked = Vec::new();
+    for (type_id, result) in built_modules(&[elastic_slicer()]) {
         if result.control_surface.is_none() {
             continue;
         }
@@ -33,7 +44,7 @@ fn every_module_type_with_controls_declares_them() {
     }
     for expected in ["oscillator", "vca", "sample_instrument", "mixer"] {
         assert!(
-            checked.contains(&expected),
+            checked.iter().any(|type_id| type_id == expected),
             "'{expected}' not checked: {checked:?}"
         );
     }
@@ -46,14 +57,8 @@ fn every_module_type_with_controls_declares_them() {
 /// different value.
 #[test]
 fn an_undeclared_write_leaves_every_declared_control_as_it_was() {
-    let registry = crate::ModuleRegistry::default();
     let mut checked = 0;
-    for type_id in registry.types() {
-        if registry.is_sink(type_id) || UNBUILDABLE.iter().any(|(id, _)| *id == type_id) {
-            continue;
-        }
-        let built = registry.build(type_id, 48_000, &base_config(type_id));
-        let built = built.unwrap_or_else(|error| panic!("'{type_id}' did not build: {error}"));
+    for (type_id, built) in built_modules(&[]) {
         let Some(surface) = built.control_surface else {
             continue;
         };
@@ -83,19 +88,10 @@ fn an_undeclared_write_leaves_every_declared_control_as_it_was() {
 /// it, before its module has played and while it does, and reads back so.
 #[test]
 fn a_control_that_declares_a_clamp_holds_its_limits() {
-    let registry = crate::ModuleRegistry::default();
     let (mut checked, mut misses) = (0, Vec::new());
-    for type_id in registry.types() {
-        if registry.is_sink(type_id) || UNBUILDABLE.iter().any(|(id, _)| *id == type_id) {
-            continue;
-        }
-        let mut config = base_config(type_id);
-        if type_id == "delay" {
-            // A shorter line narrows the times it takes.
-            config["max_time"] = serde_json::json!(60.0);
-        }
-        let built = registry.build(type_id, 48_000, &config);
-        let mut built = built.unwrap_or_else(|error| panic!("'{type_id}' did not build: {error}"));
+    // The longest line: a shorter one narrows the times a delay takes.
+    let long_delay = ("delay", "max_time", serde_json::json!(60.0));
+    for (type_id, mut built) in built_modules(&[long_delay]) {
         let module = built.module.module_mut();
         let Some((table, _)) = module.declared() else {
             continue;
@@ -145,4 +141,108 @@ fn a_control_that_declares_a_clamp_holds_its_limits() {
         misses.join("\n")
     );
     assert!(checked > 0);
+}
+
+/// What `module` answers for a key nobody declares, read and written.
+fn unknown_key_answers(module: &mut dyn Module) -> [Result<f32, String>; 2] {
+    let key = "no_such_control";
+    let read = module.get_control(key);
+    [read, module.set_control(key, 0.5).map(|()| 0.5)]
+}
+
+/// A module's own number API is its declarations: it lists every declared
+/// control but the payloads, reads what each holds, takes back a value it
+/// holds, refuses one only the module writes, and knows no other key, a
+/// payload's included.
+#[test]
+fn a_modules_number_api_answers_from_what_it_declares() {
+    let (mut checked, mut payloads) = (0, 0);
+    for (type_id, mut built) in built_modules(&[elastic_slicer()]) {
+        // A scheduler lists its schedule too, as text.
+        if type_id == "control_scheduler" {
+            continue;
+        }
+        let module = built.module.module_mut();
+        let Some((table, cells)) = module.declared() else {
+            continue;
+        };
+        let table = table.clone();
+        let mut metas = table.metas(|index| table.value(index, cells.load(index)?));
+        metas.retain(|meta| {
+            let (decl, _) = table.decl(table.resolve(&meta.key).unwrap()).unwrap();
+            decl.kind != DeclKind::Payload
+        });
+        assert_eq!(module.controls(), metas, "'{type_id}'");
+
+        for meta in &metas {
+            let name = format!("'{type_id}.{}'", meta.key);
+            let index = table.resolve(&meta.key).unwrap();
+            let (decl, _) = table.decl(index).unwrap();
+            let (_, cells) = module.declared().unwrap();
+            let held = match cells.load(index).unwrap() {
+                RtValue::F32(value) => value,
+                RtValue::I32(value) => value as f32,
+                RtValue::U32(value) => value as f32,
+                RtValue::Bool(value) => f32::from(u8::from(value)),
+            };
+            assert_eq!(module.get_control(&meta.key), Ok(held), "{name}");
+            if decl.event {
+                continue;
+            }
+            let written = module.set_control(&meta.key, held);
+            assert_eq!(written.is_err(), meta.read_only, "{name}: {written:?}");
+            assert_eq!(module.get_control(&meta.key), Ok(held), "{name}");
+            checked += 1;
+        }
+        for index in (0..table.len() as u16).map(ControlIndex) {
+            let (decl, _) = table.decl(index).unwrap();
+            if decl.kind != DeclKind::Payload {
+                continue;
+            }
+            let key = table.key(index).unwrap();
+            let refusal = format!("Unknown control: {key}");
+            assert_eq!(module.get_control(&key), Err(refusal), "'{type_id}'");
+            payloads += 1;
+        }
+        let unknown = Err("Unknown control: no_such_control".to_string());
+        assert_eq!(
+            unknown_key_answers(module),
+            [unknown.clone(), unknown],
+            "'{type_id}'"
+        );
+    }
+    assert!(checked > 100, "{checked} checked");
+    assert!(payloads > 0, "no payload was checked");
+}
+
+/// A module that declares nothing lists nothing and says it has no
+/// controls; a slicer that is not elastic says why it lacks its own.
+#[test]
+fn a_module_that_declares_nothing_has_no_number_api() {
+    let mut checked = Vec::new();
+    for (type_id, mut built) in built_modules(&[]) {
+        let module = built.module.module_mut();
+        if module.declared().is_some() {
+            continue;
+        }
+        assert_eq!(module.controls(), [], "'{type_id}'");
+        let refusal = if type_id == "sample_slicer" {
+            let why =
+                "sample_slicer has no 'time_ratio' control unless built with mode \"elastic\"";
+            assert_eq!(module.get_control("time_ratio"), Err(why.to_string()));
+            assert_eq!(module.set_control("time_ratio", 1.0), Err(why.to_string()));
+            "Unknown control: no_such_control"
+        } else {
+            "Module has no controls"
+        };
+        let refused = Err(refusal.to_string());
+        assert_eq!(
+            unknown_key_answers(module),
+            [refused.clone(), refused],
+            "'{type_id}'"
+        );
+        checked.push(type_id);
+    }
+    checked.sort_unstable();
+    assert_eq!(checked, ["curve", "divisi", "sample_slicer", "sustain"]);
 }
