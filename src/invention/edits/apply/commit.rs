@@ -6,13 +6,14 @@ use std::collections::{HashMap, HashSet};
 use super::{check_writes, refused_write, Batch, Refused};
 use crate::invention::audio_assets;
 use crate::invention::edits::EditedCandidate;
-use crate::invention::format::ModuleSpec;
-use crate::invention::publish::{BuiltModule, GraphChange, PreparedChange};
+use crate::invention::format::{Invention, ModuleSpec};
+use crate::invention::orchestration::RuntimeSnapshot;
+use crate::invention::publish::{BuiltModule, Contested, GraphChange, PreparedChange};
 use crate::invention::reload::ReloadPlan;
 use crate::invention::runtime::{GraphCommandError, RunningInvention};
 use crate::rpc::{
-    truncate_on_char_boundary, ApplyEditsReport, ControlWriteFailure, RpcError, WrittenControl,
-    MODULE_ERROR_BYTES,
+    truncate_on_char_boundary, ApplyEditsReport, ControlWrite, ControlWriteFailure, RpcError,
+    WrittenControl, MODULE_ERROR_BYTES,
 };
 
 /// A batch's change, prepared and checked, ready to publish.
@@ -166,51 +167,46 @@ impl RunningInvention {
         report.swapped = batch.candidate.swaps.clone();
         report.carried = committed.carried.clone();
         report.warnings = committed.warnings.clone();
-        // Every write, in batch order, so each lands on the module as the
-        // writes before it left it, as they were checked. Each control is
-        // then settled by its last write: an earlier failure a later write
-        // made good is not a failure.
-        let mut last: HashMap<(&str, &str), Option<String>> = HashMap::new();
-        for candidate in &batch.candidate.control_writes {
-            let write = &candidate.write;
-            if built.contains(write.module_id.as_str()) {
-                continue;
-            }
-            // Unrecorded, the retained document holding the value, unless
-            // a timed write contests it.
-            let written = snapshot.set_control_committed(
-                (&write.module_id, &write.key),
-                audio_assets::resolve_checked_asset_write(
-                    document.source_path.as_deref(),
-                    (&write.key, candidate.asset),
-                    &write.value,
-                ),
-                &committed.contested,
-            );
-            let outcome = written.err().map(|error| match error {
-                GraphCommandError::ControlError(message) => message,
-                other => other.to_string(),
-            });
-            last.insert((write.module_id.as_str(), write.key.as_str()), outcome);
-        }
+        let failures = write_survivors(&snapshot, &batch.candidate, &built, &committed.contested);
         drop(authoring);
-        // One report entry per control, and one event per control written,
-        // with its final value.
+        let written =
+            self.report_writes(&batch.candidate, failures, previous.as_ref(), &mut report);
+        // The old document drops here, off the publisher's lock.
+        drop(previous);
+
+        self.follow_up(committed);
+        // Writes that applied before the batch's are announced first.
+        snapshot.announce_applied();
+        for write in written {
+            // As written, not read back: a read can return a command's idle
+            // state (a trigger reads empty) or a value another writer
+            // performed since.
+            let value = write.value.clone();
+            snapshot.emit_control_changed(&write.module_id, &write.key, value, None);
+        }
+        Ok(report)
+    }
+
+    /// Lists in `report` each control the batch wrote, once, as written or
+    /// as failed, and returns the writes made. The retained document gets
+    /// back what `previous`, the one before the batch, authored for each
+    /// that failed.
+    fn report_writes<'b>(
+        &self,
+        candidate: &'b EditedCandidate,
+        mut failures: HashMap<(&'b str, &'b str), String>,
+        previous: Option<&Invention>,
+        report: &mut ApplyEditsReport,
+    ) -> Vec<&'b ControlWrite> {
         let mut actual = Vec::new();
-        let mut announced = Vec::new();
-        for candidate in batch.candidate.final_writes() {
+        let mut made = Vec::new();
+        for candidate in candidate.final_writes() {
             let write = &candidate.write;
-            let failure = last
-                .get(&(write.module_id.as_str(), write.key.as_str()))
-                .cloned()
-                .flatten();
-            let Some(mut error) = failure else {
+            let Some(mut error) = failures.remove(&(write.module_id.as_str(), write.key.as_str()))
+            else {
                 let written = WrittenControl::new(&write.module_id, &write.key);
                 (report.controls_written).push(written.clamped(candidate.clamped));
-                // Recorded and announced as written, not read back: a read
-                // can return a command's idle state (a trigger reads empty)
-                // or a value another writer performed since.
-                announced.push((write, write.value.clone()));
+                made.push(write);
                 continue;
             };
             if let Ok(value) = self.get_control(&write.module_id, &write.key) {
@@ -230,20 +226,45 @@ impl RunningInvention {
             let mut state = self.state.lock().unwrap();
             for (write, value) in &actual {
                 let control = (write.module_id.as_str(), write.key.as_str());
-                state.restore_authored_control(previous.as_ref(), control, value);
+                state.restore_authored_control(previous, control, value);
             }
         }
-        // The old document drops here, off the publisher's lock.
-        drop(previous);
-
-        self.follow_up(committed);
-        // Writes that applied before the batch's are announced first.
-        snapshot.announce_applied();
-        for (write, value) in announced {
-            snapshot.emit_control_changed(&write.module_id, &write.key, value, None);
-        }
-        Ok(report)
+        made
     }
+}
+
+/// Makes the batch's writes to every module but those in `built`, which
+/// took theirs as they were built. Returns why each control's last write
+/// failed, where it did.
+///
+/// Every write is made, in batch order, so each lands on the module as the
+/// writes before it left it, as they were checked. A control is settled by
+/// its last write: an earlier failure a later write made good is not one.
+/// Each is unrecorded, the retained document holding the value, unless a
+/// timed write contests it.
+fn write_survivors<'b>(
+    snapshot: &RuntimeSnapshot,
+    candidate: &'b EditedCandidate,
+    built: &HashSet<&str>,
+    contested: &Contested,
+) -> HashMap<(&'b str, &'b str), String> {
+    let source_path = candidate.document.source_path.as_deref();
+    let mut failures = HashMap::new();
+    for candidate in &candidate.control_writes {
+        let write = &candidate.write;
+        if built.contains(write.module_id.as_str()) {
+            continue;
+        }
+        let control = (write.module_id.as_str(), write.key.as_str());
+        let asset = (write.key.as_str(), candidate.asset);
+        let value = audio_assets::resolve_checked_asset_write(source_path, asset, &write.value);
+        match snapshot.set_control_committed(control, value, contested) {
+            Ok(_) => failures.remove(&control),
+            Err(GraphCommandError::ControlError(message)) => failures.insert(control, message),
+            Err(other) => failures.insert(control, other.to_string()),
+        };
+    }
+    failures
 }
 
 /// Makes the batch's final writes to a module it adds or rebuilds on the
