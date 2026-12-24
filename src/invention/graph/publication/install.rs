@@ -171,50 +171,43 @@ impl SignalGraph {
             && remap
                 .survivors()
                 .all(|(old, new)| self.same_module(&retired.modules, old, new));
-        if vouched {
-            // A share's source follows its module by id, rebuilt or not. A
-            // release or onset follows its module when it survives or takes
-            // over the running instance, inputs and all.
-            let (modules, retired_modules) = (&self.modules, &retired.modules);
-            let now_at = |old: usize| moved_to(retired_modules, modules, old);
-            let kept = |old: usize| {
-                (remap.get(old)).or_else(|| {
-                    now_at(old).filter(|&new| took_over(modules, retired, new) == Some(old))
-                })
-            };
-            self.releases.remap(kept, now_at);
-            // Their sources stay in the retired order until every input is
-            // reset, so what each lost cable was heard at is found by it.
-            self.onsets.remap_modules(kept);
-            let fresh = Fresh(&retired.arrivals);
-            self.settle_falling(&retired.topology.out_prev, Some(&retired.modules), fresh);
-        } else {
+        if !vouched {
             self.releases.clear();
             self.onsets.clear();
-        }
-        for mi in 0..self.modules.len() {
-            let kept = retired.survives(mi) || took_over(&self.modules, retired, mi).is_some();
-            if !(vouched && kept) {
-                self.reset_module_inputs(mi, None);
-            }
-        }
-        if vouched {
-            let fresh = Fresh(&retired.arrivals);
-            let was = |old| Previous::of(&retired.topology, old, Some(&retired.modules), fresh);
-            for (old, new) in remap.survivors() {
-                self.reset_module_inputs(new, was(old));
-            }
-            // A module rebuilt taking over the running instance keeps its
-            // inputs as a survivor does.
             for new in 0..self.modules.len() {
-                if let Some(old) = took_over(&self.modules, retired, new) {
-                    self.reset_module_inputs(new, was(old));
-                }
+                self.reset_module_inputs(new, None);
             }
-            let (modules, retired_modules) = (&self.modules, &retired.modules);
-            self.onsets
-                .remap_sources(|old| moved_to(retired_modules, modules, old));
+            return;
         }
+        // A share's source follows its module by id, rebuilt or not. A
+        // release or onset follows its module when it survives or takes
+        // over the running instance, inputs and all.
+        let (modules, retired_modules) = (&self.modules, &retired.modules);
+        let now_at = |old: usize| moved_to(retired_modules, modules, old);
+        let kept = |old: usize| {
+            (remap.get(old)).or_else(|| {
+                now_at(old).filter(|&new| took_over(modules, retired, new) == Some(old))
+            })
+        };
+        self.releases.remap(kept, now_at);
+        // Their sources stay in the retired order until every input is
+        // reset, so what each lost cable was heard at is found by it.
+        self.onsets.remap_modules(kept);
+        let fresh = Fresh(&retired.arrivals);
+        self.settle_falling(&retired.topology.out_prev, Some(&retired.modules), fresh);
+        let was = |old| Previous::of(&retired.topology, old, Some(&retired.modules), fresh);
+        for (old, new) in remap.survivors() {
+            self.reset_module_inputs(new, was(old));
+        }
+        // A module rebuilt taking over the running instance keeps its inputs
+        // as a survivor does; any other built one starts fresh.
+        for new in (0..self.modules.len()).filter(|&new| !retired.survives(new)) {
+            let old = took_over(&self.modules, retired, new);
+            self.reset_module_inputs(new, old.and_then(was));
+        }
+        let (modules, retired_modules) = (&self.modules, &retired.modules);
+        self.onsets
+            .remap_sources(|old| moved_to(retired_modules, modules, old));
     }
 
     /// Copies the previous-block outputs of each instance a rebuilt module
@@ -226,18 +219,8 @@ impl SignalGraph {
     fn carry_inherited(&mut self, retired: &Publication) {
         let inherited = |new: &usize| retired.arrivals[*new].inherited();
         for new in (0..retired.arrivals.len()).filter(inherited) {
-            let old = self
-                .modules
-                .get_index(new)
-                .and_then(|(id, _)| retired.modules.get_index_of(id.as_str()));
-            let (Some(src), Some(dst)) = (
-                old.and_then(|old| retired.topology.out_prev.get(old)),
-                self.topology.out_prev.get_mut(new),
-            ) else {
-                continue;
-            };
-            if src.len() == dst.len() {
-                dst.copy_from_slice(src);
+            if let Some(old) = moved_to(&self.modules, &retired.modules, new) {
+                self.copy_carry(retired, old, new);
             }
         }
     }
@@ -253,19 +236,24 @@ impl SignalGraph {
             return;
         }
         for (old, new) in retired.remap.survivors() {
-            if !self.same_module(&retired.modules, old, new) {
-                continue;
+            if self.same_module(&retired.modules, old, new) {
+                self.copy_carry(retired, old, new);
             }
-            let (Some(src), Some(dst)) = (
-                retired.topology.out_prev.get(old),
-                self.topology.out_prev.get_mut(new),
-            ) else {
-                continue;
-            };
-            // Each carry holds one value per output port.
-            if src.len() == dst.len() {
-                dst.copy_from_slice(src);
-            }
+        }
+    }
+
+    /// Copies the previous-block outputs of the retired module at `old`, one
+    /// value a port, to the installed one at `new`, unless their port counts
+    /// disagree.
+    fn copy_carry(&mut self, retired: &Publication, old: usize, new: usize) {
+        let (Some(src), Some(dst)) = (
+            retired.topology.out_prev.get(old),
+            self.topology.out_prev.get_mut(new),
+        ) else {
+            return;
+        };
+        if src.len() == dst.len() {
+            dst.copy_from_slice(src);
         }
     }
 }

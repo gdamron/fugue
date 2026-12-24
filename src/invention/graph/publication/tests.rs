@@ -14,6 +14,7 @@ use crate::payload::Payload;
 use crate::spsc::{Consumer, Producer, Ring};
 use crate::ModuleRegistry;
 
+mod inputs;
 mod landing;
 mod never_waits;
 
