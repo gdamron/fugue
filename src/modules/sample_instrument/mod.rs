@@ -140,12 +140,11 @@ use self::config::parse_config;
 use self::controls::{control_at, index_of, midi_note, InstrumentControl, ZoneAudio};
 use self::controls::{held_release, RELEASE_RANGE};
 use self::voice::{note_from_freq, Voice, ZoneRuntime};
+use super::ports::{rises, InputPorts, OutputPorts};
 
 mod config;
 mod controls;
-mod inputs;
 mod notes;
-mod outputs;
 mod recordings;
 mod rest;
 mod velocity;
@@ -157,6 +156,12 @@ const DEFAULT_RELEASE: f32 = 0.1;
 pub struct SampleInstrumentFactory;
 
 const TYPE_ID: &str = "sample_instrument";
+const INPUTS: [&str; 4] = ["frequency", "gate", "velocity", "pedal"];
+const FREQUENCY_IN: usize = 0;
+const GATE_IN: usize = 1;
+const VELOCITY_IN: usize = 2;
+const PEDAL_IN: usize = 3;
+const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
 const GROUPS: ConfigKey = ConfigKey::text("groups");
@@ -227,8 +232,8 @@ fn build(
 pub struct SampleInstrument {
     table: ControlTable,
     cells: Arc<ControlCells>,
-    inputs: inputs::SampleInstrumentInputs,
-    outputs: outputs::SampleInstrumentOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
     zones: Vec<ZoneRuntime>,
     /// Whether a group was named, leaving some zones unable to sound.
     grouped: bool,
@@ -257,6 +262,8 @@ pub struct SampleInstrument {
     /// release of 0), fixed at build.
     declick_step: f32,
     last_gate: f32,
+    /// The last frame of the last block, which a rest holds.
+    last_frame: usize,
     /// Whether the damper pedal was down on the last sample rendered.
     pedal_down: bool,
     /// Whether a note the pedal holds may still sound, to release as the
@@ -302,11 +309,14 @@ impl SampleInstrument {
             .collect();
         let release = number(InstrumentControl::Release, DEFAULT_RELEASE);
         let glide = gain_ramp_frames(sample_rate);
+        // Connected but not yet written, the velocity is a full strike.
+        let mut inputs = InputPorts::new();
+        inputs.block_mut(VELOCITY_IN).fill(1.0);
         Self {
             table,
             cells,
-            inputs: inputs::SampleInstrumentInputs::new(),
-            outputs: outputs::SampleInstrumentOutputs::new(),
+            inputs,
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             zones,
             grouped,
             voices: (0..voices.clamp(1, MAX_VOICES))
@@ -325,6 +335,7 @@ impl SampleInstrument {
             sample_rate: sample_rate as f32,
             declick_step: declick_step(sample_rate as f32),
             last_gate: 0.0,
+            last_frame: 0,
             pedal_down: false,
             pedal_holds: false,
         }
@@ -435,11 +446,12 @@ impl Module for SampleInstrument {
         for i in 0..frames {
             self.next_levels();
             let pedal = self.follow_pedal(i, release);
-            let gate = self.inputs.gate(i);
-            if gate > 0.5 && self.last_gate <= 0.5 {
-                self.note_on(self.inputs.frequency(i), self.inputs.velocity(i));
+            let gate = self.inputs.at(GATE_IN, i);
+            if rises(gate, self.last_gate) {
+                let velocity = self.inputs.patched(VELOCITY_IN, i).unwrap_or(1.0);
+                self.note_on(self.inputs.at(FREQUENCY_IN, i), velocity);
             } else if gate <= 0.5 && self.last_gate > 0.5 {
-                let note = note_from_freq(self.inputs.frequency(i));
+                let note = note_from_freq(self.inputs.at(FREQUENCY_IN, i));
                 self.note_off(note, release, true, pedal);
             }
             self.last_gate = gate;
@@ -463,7 +475,10 @@ impl Module for SampleInstrument {
                 right += fr;
                 voice.advance();
             }
-            self.outputs.set(i, left, right);
+            self.outputs.set(i, [left, right]);
+        }
+        if frames > 0 {
+            self.last_frame = frames - 1;
         }
         true
     }
@@ -477,11 +492,11 @@ impl Module for SampleInstrument {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -493,11 +508,11 @@ impl Module for SampleInstrument {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -506,7 +521,7 @@ impl Module for SampleInstrument {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // Unpatched, `velocity` is full and `pedal` up.
-        Some(if index == 2 { 1.0 } else { 0.0 })
+        Some(if index == VELOCITY_IN { 1.0 } else { 0.0 })
     }
 
     #[allow(private_interfaces)]

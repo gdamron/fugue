@@ -17,7 +17,7 @@ const PLAY: Ports = 0b1;
 impl SampleSlicer {
     /// No slice plays, and the last frame played ended silent.
     fn stopped(&self) -> bool {
-        !self.playing && self.outputs.ended_silent()
+        !self.playing && self.outputs.silent_at(self.last_frame)
     }
 
     /// Still while no slice plays and `play` holds.

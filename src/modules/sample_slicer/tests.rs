@@ -208,11 +208,11 @@ fn registry_exposes_sample_slicer_ports_without_loading_an_asset() {
     assert!(registry.has_type("sample_slicer"));
     assert_eq!(
         registry.factory_input_ports("sample_slicer"),
-        Some(inputs::INPUTS.as_slice())
+        Some(INPUTS.as_slice())
     );
     assert_eq!(
         registry.factory_output_ports("sample_slicer"),
-        Some(outputs::OUTPUTS.as_slice())
+        Some(OUTPUTS.as_slice())
     );
 }
 

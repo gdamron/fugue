@@ -36,16 +36,19 @@ use crate::{ControlMeta, Module};
 use self::controls::{control_at, KitControl};
 pub use self::controls::{SlotKey, SlotSpec};
 use self::voice::Voice;
+use super::ports::{rises, InputPorts, OutputPorts};
 
 mod controls;
-mod inputs;
-mod outputs;
 mod rest;
 mod voice;
 
 pub struct SampleKitFactory;
 
 const TYPE_ID: &str = "sample_kit";
+const INPUTS: [&str; 2] = ["play", "key"];
+const PLAY_IN: usize = 0;
+const KEY_IN: usize = 1;
+const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 
 /// The fields a `samples` entry takes.
 const SLOT_FIELDS: &[&str] = &["key", "asset", "level"];
@@ -183,13 +186,15 @@ fn parse_key(
 pub struct SampleKit {
     table: ControlTable,
     cells: Arc<ControlCells>,
-    inputs: inputs::SampleKitInputs,
-    outputs: outputs::SampleKitOutputs,
+    inputs: InputPorts<{ INPUTS.len() }>,
+    outputs: OutputPorts<{ OUTPUTS.len() }>,
     voices: Vec<Voice>,
     /// Slot keys mirrored as plain integers (`None` for named slots) so the
     /// per-frame play path never touches strings.
     numeric_keys: Vec<Option<i32>>,
     last_play_input: f32,
+    /// The last frame of the last block, which a rest holds.
+    last_frame: usize,
     /// Whether any voice is `fresh`.
     fresh_plays: bool,
 }
@@ -218,11 +223,12 @@ impl SampleKit {
         Self {
             table,
             cells,
-            inputs: inputs::SampleKitInputs::new(),
-            outputs: outputs::SampleKitOutputs::new(),
+            inputs: InputPorts::new(),
+            outputs: OutputPorts::new([0.0; OUTPUTS.len()]),
             voices,
             numeric_keys,
             last_play_input: 0.0,
+            last_frame: 0,
             fresh_plays: false,
         }
     }
@@ -239,10 +245,13 @@ impl Module for SampleKit {
 
     fn process(&mut self, frames: usize) -> bool {
         self.finish_events();
+        let mut last_play = self.last_play_input;
         for i in 0..frames {
-            let play = self.inputs.play(i);
-            if play > 0.5 && self.last_play_input <= 0.5 {
-                let key = self.inputs.key(i);
+            let play = self.inputs.at(PLAY_IN, i);
+            if rises(play, last_play) {
+                // With no key patched the pulse carries it: one of height 36
+                // plays the slot keyed 36.
+                let key = self.inputs.patched(KEY_IN, i).unwrap_or(play);
                 if key.is_finite() {
                     let key = key.round();
                     if (i32::MIN as f32..=i32::MAX as f32).contains(&key) {
@@ -253,7 +262,7 @@ impl Module for SampleKit {
                     }
                 }
             }
-            self.last_play_input = play;
+            last_play = play;
 
             let mut left = 0.0;
             let mut right = 0.0;
@@ -265,7 +274,11 @@ impl Module for SampleKit {
                 left += l;
                 right += r;
             }
-            self.outputs.set(i, left, right);
+            self.outputs.set(i, [left, right]);
+        }
+        self.last_play_input = last_play;
+        if frames > 0 {
+            self.last_frame = frames - 1;
         }
         true
     }
@@ -279,11 +292,11 @@ impl Module for SampleKit {
     }
 
     fn inputs(&self) -> &[&str] {
-        &inputs::INPUTS
+        &INPUTS
     }
 
     fn outputs(&self) -> &[&str] {
-        &outputs::OUTPUTS
+        &OUTPUTS
     }
 
     fn input_block_mut(&mut self, index: usize) -> &mut [f32] {
@@ -295,11 +308,11 @@ impl Module for SampleKit {
     }
 
     fn set_input(&mut self, port: &str, value: f32) -> Result<(), String> {
-        self.inputs.set(port, value)
+        self.inputs.set(&INPUTS, port, value)
     }
 
     fn get_output(&self, port: &str) -> Result<f32, String> {
-        self.outputs.get(port)
+        self.outputs.get(&OUTPUTS, port)
     }
 
     fn set_input_connected(&mut self, index: usize, connected: bool) {
@@ -308,7 +321,7 @@ impl Module for SampleKit {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // `key` selects a slot rather than sets a value.
-        (index != 1).then_some(0.0)
+        (index != KEY_IN).then_some(0.0)
     }
 
     #[allow(private_interfaces)]

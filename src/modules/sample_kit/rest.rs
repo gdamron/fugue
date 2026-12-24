@@ -19,7 +19,7 @@ impl SampleKit {
     fn quiet(&self) -> bool {
         !self.fresh_plays
             && !self.voices.iter().any(|voice| voice.audible())
-            && self.outputs.ended_silent()
+            && self.outputs.silent_at(self.last_frame)
     }
 
     /// Still while quiet and `play` holds; never while a slot sounds.

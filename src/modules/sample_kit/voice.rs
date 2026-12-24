@@ -124,7 +124,7 @@ impl Voice {
     /// holds within the loudest level among the fades it holds, which one
     /// fold of a sample within full scale never reaches.
     fn keep_residual(&mut self) {
-        let (l, r) = self.tail_frame();
+        let (l, r) = self.tail_frame().unwrap_or((0.0, 0.0));
         let gain = declick_gain(self.residual_gain);
         let held = if self.residual_gain > 0.0 {
             self.residual_amp
@@ -141,16 +141,17 @@ impl Voice {
         self.residual_gain = 1.0;
     }
 
-    /// The tail's next frame, without advancing it.
-    fn tail_frame(&self) -> (f32, f32) {
+    /// The tail's next frame, without advancing it, or `None` once it is over.
+    #[inline]
+    fn tail_frame(&self) -> Option<(f32, f32)> {
         let tail = &self.tail;
         let sample = self.handle(tail.source);
         if tail.gain <= 0.0 || tail.position >= sample.len() {
-            return (0.0, 0.0);
+            return None;
         }
         let (l, r) = sample.frame_at(tail.position);
         let amp = tail.amp * declick_gain(tail.gain);
-        (l * amp, r * amp)
+        Some((l * amp, r * amp))
     }
 
     fn handle(&self, source: Source) -> &SampleData {
@@ -207,11 +208,10 @@ impl Voice {
         if self.tail.gain <= 0.0 {
             return (left, right);
         }
-        if self.tail.position >= self.handle(self.tail.source).len() {
+        let Some((l, r)) = self.tail_frame() else {
             self.tail.gain = 0.0;
             return (left, right);
-        }
-        let (l, r) = self.tail_frame();
+        };
         self.tail.position += 1;
         self.tail.gain = (self.tail.gain - self.declick_step).max(0.0);
         (left + l, right + r)
