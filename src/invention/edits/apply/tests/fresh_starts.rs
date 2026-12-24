@@ -40,8 +40,7 @@ fn rms(samples: &[f32]) -> f32 {
 /// Holds a note on the pad, applies `batch`, and returns the carried ids
 /// and the level after the batch against the level before, in dB.
 fn edited(batch: &str) -> (Vec<String>, f32) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(piece()).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece());
     pump.render(2);
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();
@@ -76,8 +75,7 @@ fn one_count_only_swap_carries_the_ringing_voices() {
 
 #[test]
 fn a_count_only_swap_still_carries_after_a_reload_that_rebuilt_nothing() {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(piece()).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece());
     pump.render(2);
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();

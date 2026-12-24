@@ -4,9 +4,9 @@
 //! time the sequencer reaches the step, with nothing else in the output
 //! changing.
 
-use crate::invention::manual_backend::start_manual;
+use crate::invention::manual_backend::start_pumped;
 use crate::rpc::StructuralEdit;
-use crate::{Invention, InventionBuilder};
+use crate::Invention;
 
 const DOC: &str = include_str!("../../../../examples/step_sequencer.json");
 
@@ -30,9 +30,7 @@ fn loaded_with(pattern: &serde_json::Value) -> String {
 
 /// Plays `doc` for `blocks`, making `edit` (a pattern) after `at` blocks.
 fn session(doc: &str, blocks: usize, edit: Option<(usize, &serde_json::Value)>) -> Vec<f32> {
-    let invention = Invention::from_json(doc).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(Invention::from_json(doc).unwrap());
     let Some((at, pattern)) = edit else {
         let played = pump.render(blocks);
         running.stop();
@@ -135,9 +133,7 @@ fn a_pattern_read_from_a_score_file_is_replaced_in_the_document_only() {
     document["assets"] = serde_json::json!({ "score": { "path": score } });
     document["modules"][1]["config"]["pattern"] =
         serde_json::json!({ "$asset": "score", "path": "/cells/0" });
-    let invention = Invention::from_json(&document.to_string()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(Invention::from_json(&document.to_string()).unwrap());
     pump.render(4);
     let new = edited(0, 5);
     let edit = StructuralEdit::SetControl {
@@ -191,9 +187,7 @@ fn a_pattern_the_sequencer_cannot_hold_is_refused_and_nothing_changes() {
     ];
     let blocks = 18 * STEP_BLOCKS;
     let at = 4 * STEP_BLOCKS + INTO_STEP;
-    let invention = Invention::from_json(DOC).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(Invention::from_json(DOC).unwrap());
     let mut played = pump.render(at);
     let before = serde_json::to_value(running.document().unwrap()).unwrap();
     let shown = running.get_control("seq", "pattern").unwrap();
@@ -219,9 +213,7 @@ fn a_pattern_the_sequencer_cannot_hold_is_refused_and_nothing_changes() {
 
 #[test]
 fn a_running_step_sequencer_reads_back_the_controls_its_declaration_names() {
-    let invention = Invention::from_json(DOC).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, _pump) = start_manual(runtime);
+    let (running, _pump) = start_pumped(Invention::from_json(DOC).unwrap());
     let description = running
         .describe_module(&crate::DescribeModuleQuery {
             module_id: Some("seq".into()),

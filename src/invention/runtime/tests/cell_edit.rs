@@ -4,9 +4,9 @@
 //! performed cell writes made at once from several threads all land; and a
 //! cell write is made now, so one asked for at a later time is refused.
 
-use crate::invention::manual_backend::start_manual;
+use crate::invention::manual_backend::start_pumped;
 use crate::rpc::{ControlTiming, ControlWhen, StructuralEdit};
-use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention, InventionBuilder};
+use crate::{ControlValue, ControlWrite, ControlWriteIntent, Invention};
 use serde_json::{json, Value};
 
 const BANK: &str = r#"[[{"note":0},{"note":2},null,null],[{"note":7},null]]"#;
@@ -39,9 +39,7 @@ fn write(module: &str, key: &str, value: Value) -> StructuralEdit {
 /// Applies `edits` to the running piece; returns the bank `seq` reads back,
 /// the bank its document records, and the keys the report says were written.
 fn applied(edits: &[StructuralEdit], module: &str) -> (Value, Value, Vec<String>) {
-    let invention = Invention::from_json(&doc()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(Invention::from_json(&doc()).unwrap());
     let report = running.apply_edits(edits).expect("the batch commits");
     pump.render(2);
     let shown = match running.get_control(module, "cells").unwrap() {
@@ -117,9 +115,7 @@ fn rests(count: usize) -> Value {
 fn performed_cell_writes_made_at_once_all_land() {
     let mut document: Value = serde_json::from_str(&doc()).unwrap();
     document["modules"][1]["config"]["cells"] = rests(16);
-    let invention = Invention::from_json(&document.to_string()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(Invention::from_json(&document.to_string()).unwrap());
     std::thread::scope(|scope| {
         for cell in 0..16 {
             let snapshot = running.snapshot();
@@ -152,9 +148,7 @@ fn performed_cell_writes_made_at_once_all_land() {
 
 #[test]
 fn a_cell_write_at_a_later_time_is_refused() {
-    let invention = Invention::from_json(&doc()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(Invention::from_json(&doc()).unwrap());
     pump.render(10);
     for intent in [ControlWriteIntent::Perform, ControlWriteIntent::Author] {
         let value = ControlValue::String(json!([{ "note": 5 }, null]).to_string());
@@ -183,9 +177,7 @@ fn a_cell_write_at_a_later_time_is_refused() {
 
 #[test]
 fn a_cell_reads_as_its_place_in_the_bank_now_and_past_the_bank_is_refused() {
-    let invention = Invention::from_json(&doc()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(Invention::from_json(&doc()).unwrap());
     let read = |key: &str| match running.get_control("seq", key) {
         Ok(ControlValue::String(text)) => Ok(serde_json::from_str::<Value>(&text).unwrap()),
         other => Err(format!("{other:?}")),

@@ -364,7 +364,7 @@ fn a_move_inside_a_development_is_not_made_on_a_definition_changed_since_it_was_
         .to_string())
     };
     let osc = json!({ "id": "osc", "type": "oscillator" });
-    let (mut running, _pump) = start_doc(piece(json!([osc])));
+    let (mut running, _pump) = start_pumped(piece(json!([osc])));
     let inside = |id: &str| StructuralEdit::MoveModules {
         development: Some(vec!["voice".into()]),
         positions: [(id.to_string(), at(3.0, 4.0))].into(),

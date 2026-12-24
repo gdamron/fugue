@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::invention::builder::InventionBuilder;
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
+use crate::invention::manual_backend::{start_pumped, SAMPLE_RATE};
 use crate::invention::reload::DevelopmentDefinitions;
 
 fn development(range: serde_json::Value) -> serde_json::Value {
@@ -239,10 +239,7 @@ fn a_root_document_names_its_file_when_it_has_one() {
 
 #[test]
 fn a_reload_to_a_root_document_with_a_partial_range_is_refused() {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
-        .build(root_document(json!({ "min": 0, "max": 10 })))
-        .unwrap();
-    let (mut running, _pump) = start_manual(runtime);
+    let (mut running, _pump) = start_pumped(root_document(json!({ "min": 0, "max": 10 })));
     let error = running
         .reload(root_document(json!({ "max": 10 })))
         .expect_err("a partial range must not reload")

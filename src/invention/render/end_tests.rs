@@ -5,8 +5,8 @@
 
 use super::end_gate_tests::{render_until_end, ONE_SHOT_INVENTION};
 use crate::control_request::{RtValue, When};
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
-use crate::{Invention, InventionBuilder, LoggedRequest, LoggedValue, RenderEngine, RequestLog};
+use crate::invention::manual_backend::{start_pumped, SAMPLE_RATE};
+use crate::{Invention, LoggedRequest, LoggedValue, RenderEngine, RequestLog};
 
 /// The one-shot fixture's end frame, with no replay (see
 /// `scan_end_gate_finds_the_exact_end_frame`).
@@ -48,9 +48,7 @@ fn replayed_end(log: &RequestLog) -> [usize; 2] {
 fn a_live_sessions_write_inside_the_ending_block_keeps_its_end_frame() {
     // Live: the write applies at sample 480, inside the block [448, 512)
     // the one-shot ends in, and the session's `ended` gate rises in it.
-    let invention = Invention::from_json(ONE_SHOT_INVENTION).unwrap();
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(invention).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(Invention::from_json(ONE_SHOT_INVENTION).unwrap());
     running.live.submit_logged(
         ("osc", "frequency"),
         RtValue::F32(880.0),

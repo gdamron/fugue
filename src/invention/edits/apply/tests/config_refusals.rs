@@ -18,7 +18,7 @@ fn registry_with_probe() -> ModuleRegistry {
 }
 
 fn load(registry: ModuleRegistry, module: &str) -> Result<(), String> {
-    InventionBuilder::with_registry(SAMPLE_RATE, registry)
+    crate::InventionBuilder::with_registry(SAMPLE_RATE, registry)
         .build(doc(&base_with(module)))
         .map(drop)
         .map_err(|error| error.to_string())

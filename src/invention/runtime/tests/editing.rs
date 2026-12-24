@@ -2,7 +2,7 @@
 //! blocks in place of the audio thread.
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump};
+use crate::invention::manual_backend::{start_pumped_with, Pump};
 use crate::invention::publish::tests::probe::{DropProbeFactory, DROP_PROBE};
 use crate::ModuleRegistry;
 
@@ -20,11 +20,7 @@ const BASE: &str = r#"{
 }"#;
 
 fn start(registry: ModuleRegistry) -> (RunningInvention, Pump) {
-    let invention = Invention::from_json(BASE).unwrap();
-    let (runtime, _) = InventionBuilder::with_registry(48_000, registry)
-        .build(invention)
-        .unwrap();
-    start_manual(runtime)
+    start_pumped_with(registry, Invention::from_json(BASE).unwrap())
 }
 
 #[test]
