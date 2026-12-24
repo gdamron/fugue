@@ -153,6 +153,7 @@ mod voice;
 const DEFAULT_VOICE_COUNT: usize = 8;
 const DEFAULT_RELEASE: f32 = 0.1;
 
+/// Builds sample instruments from config.
 pub struct SampleInstrumentFactory;
 
 const TYPE_ID: &str = "sample_instrument";
@@ -229,6 +230,7 @@ fn build(
     })
 }
 
+/// Plays recorded notes across a keyboard, polyphonically. See the module docs.
 pub struct SampleInstrument {
     table: ControlTable,
     cells: Arc<ControlCells>,

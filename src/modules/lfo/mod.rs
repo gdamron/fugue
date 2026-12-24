@@ -368,8 +368,8 @@ impl ModuleFactory for LfoFactory {
         cells.publish(RATE, RtValue::F32(rate));
         cells.publish(RATE_MOD_DEPTH, RtValue::F32(rate_mod_depth));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Only text names a waveform; anything else leaves the default, as
-        // it always has.
+        // Only text names a waveform; anything else leaves the
+        // default.
         let named = config
             .get("waveform")
             .is_some_and(|value| value.is_string());

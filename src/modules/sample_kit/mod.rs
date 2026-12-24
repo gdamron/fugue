@@ -42,6 +42,7 @@ mod controls;
 mod rest;
 mod voice;
 
+/// The `sample_kit` type. Building reads and decodes every slot's sample.
 pub struct SampleKitFactory;
 
 const TYPE_ID: &str = "sample_kit";
@@ -179,6 +180,7 @@ fn parse_key(
     }
 }
 
+/// Plays one sample of several by key. See the module docs.
 pub struct SampleKit {
     table: ControlTable,
     cells: Arc<ControlCells>,

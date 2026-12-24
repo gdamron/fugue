@@ -7,7 +7,7 @@
 //! # Features
 //!
 //! - 4 input channels (default, configurable 1-64)
-//! - Per-channel level control (0.0 to 1.0)
+//! - Per-channel level control (0.0 to 2.0; 1.0 is unity)
 //! - Per-channel equal-power panning (-1.0 left to 1.0 right)
 //! - Master output level
 //! - CV inputs for dynamic level and pan control

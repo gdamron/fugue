@@ -44,8 +44,8 @@ impl ModuleFactory for FilterFactory {
         cells.publish(RESONANCE, RtValue::F32(resonance));
         cells.publish(CUTOFF_MOD_DEPTH, RtValue::F32(cutoff_mod_depth));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
-        // Only text names a filter type; anything else leaves the default,
-        // as it always has.
+        // Only text names a filter type; anything else leaves the
+        // default.
         let named = config
             .get("filter_type")
             .is_some_and(|value| value.is_string());

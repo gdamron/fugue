@@ -241,7 +241,7 @@ fn a_whole_float_channel_count_builds_that_many_channels() {
 
 #[test]
 fn levels_and_pans_refuse_a_non_number_rather_than_drop_it() {
-    // Dropping `"0.2"` used to shift 0.4 onto the second channel.
+    // Dropping `"0.2"` would shift 0.4 onto the second channel.
     for (config, refusal) in [
         (
             serde_json::json!({ "levels": [0.8, "0.2", 0.4] }),
