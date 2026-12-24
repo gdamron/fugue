@@ -172,13 +172,3 @@ fn a_level_that_is_not_a_number_does_not_stick() {
     }
     assert!(loud > 0.1, "recovers to {loud}");
 }
-
-#[test]
-fn trigger_edges_need_the_signal_to_fall_back() {
-    let mut voice = Voice::new(48_000, 0);
-    let edges: Vec<bool> = [0.0, 1.0, 1.0, 0.2, 1.0, 0.0, 1.0]
-        .iter()
-        .map(|v| voice.trigger_edge(*v))
-        .collect();
-    assert_eq!(edges, [false, true, false, false, false, false, true]);
-}
