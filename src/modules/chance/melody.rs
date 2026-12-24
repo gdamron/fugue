@@ -103,7 +103,9 @@ impl Channel {
     }
 
     /// Takes the value `value` (already shaped) and the pitch it plays,
-    /// gliding there over `glide` samples (at once for 0).
+    /// gliding there over `glide` samples (at once for 0). Out of line: it
+    /// runs once a step, inside a loop that runs every sample.
+    #[inline(never)]
     pub(super) fn take(&mut self, shape: &Shape, value: f32, glide: u32) {
         self.target_value = value;
         self.target_frequency = shape.frequency(value);
