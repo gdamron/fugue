@@ -127,10 +127,7 @@ fn start_gated() -> (RunningInvention, Pump, Gate) {
     let gate = Gate::default();
     let mut registry = crate::ModuleRegistry::default();
     registry.register(gate.clone());
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
-        .build(document("v1"))
-        .unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped_with(registry, document("v1"));
     (running, pump, gate)
 }
 

@@ -7,7 +7,6 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 use crate::test_support::tape::TapeFactory;
 
 fn registry() -> ModuleRegistry {
@@ -31,10 +30,7 @@ fn tape(config: Value) -> Invention {
 }
 
 fn start_tape(config: Value) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry())
-        .build(tape(config))
-        .unwrap();
-    start_manual(runtime)
+    start_pumped_with(registry(), tape(config))
 }
 
 /// Notes of `[2]` carrying `gain`, as JSON text.

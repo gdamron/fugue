@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::invention::builder::InventionBuilder;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
+use crate::invention::manual_backend::{start_pumped, start_pumped_with, Pump, SAMPLE_RATE};
 use crate::invention::orchestration::OrchestrationRuntime;
 use crate::invention::runtime::{GraphCommandError, RunningInvention};
 use crate::{ControlValue, Invention};
@@ -44,8 +43,7 @@ fn doc(json: &str) -> Invention {
 }
 
 fn start(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
+    start_pumped(doc(json))
 }
 
 /// Publications made, and publications the audio thread has installed.
@@ -299,10 +297,7 @@ fn start_with_flaky(config: serde_json::Value) -> (RunningInvention, Pump, Strin
     );
     let mut registry = crate::ModuleRegistry::default();
     registry.register(Flaky);
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
-        .build(doc(&base))
-        .unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped_with(registry, doc(&base));
     (running, pump, base)
 }
 

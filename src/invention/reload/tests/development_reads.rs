@@ -49,12 +49,6 @@ fn write(path: &std::path::Path, value: &Value) {
     std::fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
 }
 
-fn start_file(path: &std::path::Path) -> Settled {
-    let document = Invention::from_file(&path.to_string_lossy()).unwrap();
-    let (runtime, _) = InventionBuilder::new(48_000).build(document).unwrap();
-    Settled::start(runtime)
-}
-
 #[test]
 fn an_inline_development_reads_with_its_layout_and_interface() {
     let mut voice = tone("osc");

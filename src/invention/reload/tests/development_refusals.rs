@@ -4,7 +4,6 @@
 //! written to an instance the reload keeps is a live write, refused as one.)
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, SAMPLE_RATE};
 
 /// A development `seq` exposing a step sequencer's whole-number root note
 /// as `note`, its instance `lead` configured by `config`, and a `bass`
@@ -36,10 +35,7 @@ fn sequence(config: &str, bass: Option<&str>) -> Invention {
 
 #[test]
 fn a_reload_reports_a_starting_value_an_added_development_sets_aside() {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE)
-        .build(sequence(r#"{ "note": 60 }"#, None))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(sequence(r#"{ "note": 60 }"#, None));
     pump.render(2);
 
     let bass = Some(r#"{ "note": 60.5 }"#);

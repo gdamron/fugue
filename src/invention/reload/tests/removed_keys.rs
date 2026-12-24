@@ -24,7 +24,7 @@ fn single(module_type: &str, config: serde_json::Value, port: &str) -> String {
 
 /// Loads `from`, reloads `to`, and returns the report with `m.key` after it.
 fn reload(from: &str, to: &str, key: &str) -> (ReloadReport, ControlValue) {
-    let (mut running, pump) = start_pumped(from);
+    let (mut running, pump) = start_pumped(doc(from));
     pump.render(1);
     let report = running.reload(doc(to)).expect("diff applies");
     pump.render(1);
@@ -110,7 +110,7 @@ fn a_removed_key_of_a_development_instance_still_rebuilds() {
 
 /// What `key` of module `m` holds in a fresh build of `json`.
 fn fresh_control(json: &str, key: &str) -> ControlValue {
-    let (running, _pump) = start_pumped(json);
+    let (running, _pump) = start_pumped(doc(json));
     running.get_control("m", key).unwrap()
 }
 
@@ -147,7 +147,7 @@ fn a_removed_weight_returns_by_the_whole_weights_and_leaves_no_override() {
         }
         single("melody", config, "frequency")
     };
-    let (mut running, pump) = start_pumped(&tune("[0, 2, 4]", Some(9.0)));
+    let (mut running, pump) = start_pumped(doc(&tune("[0, 2, 4]", Some(9.0))));
     pump.render(1);
     let removed = tune("[0, 2, 4]", None);
     let report = running.reload(doc(&removed)).expect("diff applies");

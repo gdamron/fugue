@@ -55,8 +55,8 @@ fn an_authored_value_restored_by_reload_keeps_the_oscillators_phase() {
     // The reload restores osc1's value as a twin that never reloaded does
     // with a control write at the same point, sample for sample: the
     // instance was not rebuilt.
-    let (mut reloaded, reloaded_pump) = start_pumped(BASE);
-    let (twin, twin_pump) = start_pumped(BASE);
+    let (mut reloaded, reloaded_pump) = start_pumped(doc(BASE));
+    let (twin, twin_pump) = start_pumped(doc(BASE));
     for running in [&reloaded, &twin] {
         running
             .set_control("osc1", "frequency", number(330.0))
@@ -293,7 +293,7 @@ fn a_document_to_save_waits_a_bounded_time_for_authored_writes() {
         let osc1 = document.modules.iter().find(|spec| spec.id == "osc1");
         osc1.unwrap().config["frequency"].clone()
     };
-    let (running, pump) = start_pumped(BASE);
+    let (running, pump) = start_pumped(doc(BASE));
     running
         .set_control("osc1", "frequency", number(330.0))
         .unwrap();

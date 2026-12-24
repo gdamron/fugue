@@ -64,7 +64,7 @@ fn restores_by(
     restored: ControlValue,
     by: &str,
 ) {
-    let (mut running, pump) = start_pumped(original);
+    let (mut running, pump) = start_pumped(doc(original));
     assert_eq!(running.get_control(id, key).unwrap(), restored, "{key}");
     running.set_control(id, key, written).unwrap();
     pump.render(1);
@@ -148,8 +148,8 @@ fn restoring_an_implicit_key_keeps_the_oscillators_phase() {
     // reloaded does with a control write at the same point, sample for
     // sample: the instance was not rebuilt.
     let omitted = BASE.replace(r#", "frequency": 440.0"#, "");
-    let (mut reloaded, reloaded_pump) = start_pumped(&omitted);
-    let (twin, twin_pump) = start_pumped(&omitted);
+    let (mut reloaded, reloaded_pump) = start_pumped(doc(&omitted));
+    let (twin, twin_pump) = start_pumped(doc(&omitted));
     for running in [&reloaded, &twin] {
         running
             .set_control("osc1", "frequency", number(330.0))
@@ -174,8 +174,8 @@ fn restoring_an_implicit_key_keeps_the_oscillators_phase() {
 #[test]
 fn restoring_an_indexed_level_keeps_the_mixer_and_its_tone() {
     let mix = mixed(json!({ "channel_count": 2, "levels": [0.8, 0.6] }));
-    let (mut reloaded, reloaded_pump) = start_pumped(&mix);
-    let (twin, twin_pump) = start_pumped(&mix);
+    let (mut reloaded, reloaded_pump) = start_pumped(doc(&mix));
+    let (twin, twin_pump) = start_pumped(doc(&mix));
     for running in [&reloaded, &twin] {
         running.set_control("mix", "level.1", number(0.3)).unwrap();
     }
@@ -193,7 +193,7 @@ fn restoring_an_indexed_level_keeps_the_mixer_and_its_tone() {
 #[test]
 fn reloading_the_document_saved_after_implicit_writes_rebuilds_nothing() {
     let mix = mixed(json!({ "channel_count": 2, "levels": [0.8, 0.6] }));
-    let (mut running, pump) = start_pumped(&mix);
+    let (mut running, pump) = start_pumped(doc(&mix));
     running.set_control("mix", "level.1", number(0.3)).unwrap();
     running.set_control("mix", "master", number(0.5)).unwrap();
     running
@@ -221,7 +221,7 @@ fn reloading_the_document_saved_after_implicit_writes_rebuilds_nothing() {
 
 #[test]
 fn a_performed_write_to_an_implicit_key_survives_reloading_the_original() {
-    let (mut running, pump) = start_pumped(BASE);
+    let (mut running, pump) = start_pumped(doc(BASE));
     running
         .snapshot()
         .set_control_with_intent(
@@ -244,7 +244,7 @@ fn a_performed_write_to_an_implicit_key_survives_reloading_the_original() {
 
 #[test]
 fn reloading_the_original_restores_an_implicit_key_an_apply_edits_batch_wrote() {
-    let (mut running, pump) = start_pumped(BASE);
+    let (mut running, pump) = start_pumped(doc(BASE));
     running
         .apply_edits(&[StructuralEdit::SetControl {
             module_id: "osc1".into(),
@@ -269,7 +269,7 @@ fn reloading_the_original_restores_an_implicit_key_an_apply_edits_batch_wrote() 
 fn a_restored_key_is_restored_once() {
     // The reload adopts the original: its configs are the document's again,
     // so reloading it once more writes nothing.
-    let (mut running, pump) = start_pumped(BASE);
+    let (mut running, pump) = start_pumped(doc(BASE));
     running
         .set_control("osc1", "frequency_mod_depth", number(5.0))
         .unwrap();
@@ -310,7 +310,7 @@ fn a_developments_implicit_key_is_not_restored_by_one_write() {
     // One write cannot put back two inner values, and a development's
     // config applies after a validation build reads it: reloading keeps
     // what was written rather than restoring a value the file never plays.
-    let (mut running, pump) = start_pumped(PAIR);
+    let (mut running, pump) = start_pumped(doc(PAIR));
     running.set_control("pair", "pitch", number(110.0)).unwrap();
     pump.render(1);
 
@@ -328,7 +328,7 @@ fn a_position_under_a_null_whole_key_returns_as_built() {
     let at = ("tune", "note_weight.1");
     restores_by(&weights, at, number(9.0), number(1.0), "note_weights");
     let scale = melody(json!({ "degrees": null, "seed": 1 }));
-    let built = start_pumped(&scale)
+    let built = start_pumped(doc(&scale))
         .0
         .get_control("tune", "degree.1")
         .unwrap();
@@ -340,7 +340,7 @@ fn a_count_of_an_empty_scale_returns_by_the_scale() {
     // An empty scale builds a count of zero, below the one a count write
     // starts at: the whole scale written again restores it.
     let tune = melody(json!({ "degrees": [], "seed": 1 }));
-    let (mut running, pump) = start_pumped(&tune);
+    let (mut running, pump) = start_pumped(doc(&tune));
     running
         .set_control("tune", "degree_count", number(2.0))
         .unwrap();
@@ -367,10 +367,7 @@ fn a_fresh_value_no_write_reaches_is_not_restored() {
         "connections": []
     })
     .to_string();
-    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
-        .build(doc(&resting))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped_with(registry, doc(&resting));
     assert_eq!(running.get_control("d", "steps").unwrap(), number(0.0));
     running.set_control("d", "steps", number(2.0)).unwrap();
     pump.render(1);

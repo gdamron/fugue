@@ -4,11 +4,6 @@
 
 use super::*;
 
-/// The retained document, as saving writes it.
-fn saved(running: &RunningInvention) -> String {
-    running.document().unwrap().to_json().unwrap()
-}
-
 fn read(running: &RunningInvention, id: &str, key: &str) -> ControlValue {
     running.get_control(id, key).unwrap()
 }
@@ -50,7 +45,7 @@ fn a_developments_whole_scale_forgets_the_count_it_replaces_from_the_saved_docum
         "frequency",
         r#"{ "count": 5 }"#,
     );
-    let (running, pump) = start_pumped(&json);
+    let (running, pump) = start_pumped(doc(&json));
     running
         .set_control("line", "scale", ControlValue::String("[0, 7]".into()))
         .unwrap();
@@ -58,7 +53,7 @@ fn a_developments_whole_scale_forgets_the_count_it_replaces_from_the_saved_docum
     assert_eq!(read(&running, "line", "count"), number(2.0));
     // A cold build of the saved document plays what the live one does: the
     // scale applies before any count, so a count it replaced must be gone.
-    let (cold, pump) = start_pumped(&saved(&running));
+    let (cold, pump) = start_pumped(saved(&running));
     pump.render(1);
     assert_eq!(
         read(&cold, "line", "count"),
@@ -80,7 +75,7 @@ fn a_count_fanning_out_beyond_the_scales_melody_keeps_its_value_in_the_saved_doc
         "frequency",
         r#"{ "count": 5 }"#,
     );
-    let (running, pump) = start_pumped(&json);
+    let (running, pump) = start_pumped(doc(&json));
     running
         .set_control("line", "scale", ControlValue::String("[0, 7]".into()))
         .unwrap();
@@ -88,7 +83,7 @@ fn a_count_fanning_out_beyond_the_scales_melody_keeps_its_value_in_the_saved_doc
     // The scale splits the count's two melodies apart, which one value per
     // exposed key cannot hold: the document keeps the count, as the melody
     // it leaves untouched still plays it.
-    let document = doc(&saved(&running));
+    let document = saved(&running);
     let config = &document.modules[0].config;
     assert_eq!(config["count"], serde_json::json!(5), "{config}");
 }
@@ -107,7 +102,7 @@ fn a_development_of_two_voices_of_one_type_builds_with_both_keys_configured() {
         "audio",
         r#"{ "low": 220, "high": 330, "both": 110 }"#,
     );
-    let (running, pump) = start_pumped(&json);
+    let (running, pump) = start_pumped(doc(&json));
     pump.render(1);
     assert_eq!(read(&running, "line", "low"), number(220.0));
     assert_eq!(read(&running, "line", "high"), number(330.0));
@@ -125,12 +120,12 @@ fn a_key_a_scale_replaces_only_part_of_keeps_its_value_in_the_saved_document() {
         "frequency",
         r#"{ "shape": 5 }"#,
     );
-    let (running, pump) = start_pumped(&json);
+    let (running, pump) = start_pumped(doc(&json));
     running
         .set_control("line", "scale", ControlValue::String("[0, 7]".into()))
         .unwrap();
     pump.render(1);
-    let document = doc(&saved(&running));
+    let document = saved(&running);
     let config = &document.modules[0].config;
     assert_eq!(config["shape"], serde_json::json!(5), "{config}");
 }

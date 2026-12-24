@@ -7,7 +7,6 @@
 use super::development_keeps::{peak, voiced};
 use super::sample_levels::constant_wav;
 use super::*;
-use crate::invention::manual_backend::start_manual;
 use crate::ControlWriteIntent;
 use serde_json::{json, Value};
 
@@ -37,10 +36,7 @@ fn sampler(asset: &str, spares: usize) -> Value {
 fn a_sample_written_since_is_not_kept_past_an_edit() {
     let dir = tempfile::tempdir().unwrap();
     let (up, down) = up_and_down(&dir);
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&sampler(&up, 1), json!({})))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&sampler(&up, 1), json!({})));
     running.set_module_input("pad", "play", 1.0).unwrap();
     let mean = |heard: Vec<f32>| heard.iter().sum::<f32>() / heard.len() as f32;
     assert!(mean(pump.render(10)) > 0.25);
@@ -102,8 +98,7 @@ fn two_players(first: &str, second: &str, spares: usize) -> Value {
 /// Plays `piece` at `first`, writes `second` to its `asset` and plays
 /// that, then reloads `edited` and returns the mean of what follows.
 fn written_then_edited(piece: Invention, second: &str, edited: Invention) -> f32 {
-    let (runtime, _) = InventionBuilder::new(48_000).build(piece).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece);
     running.set_module_input("pad", "play", 1.0).unwrap();
     let mean = |heard: Vec<f32>| heard.iter().sum::<f32>() / heard.len() as f32;
     assert!(mean(pump.render(10)) > 0.25);
@@ -152,10 +147,7 @@ fn a_sample_name_shared_inside_a_nested_development_keeps_it_from_being_kept() {
 fn an_edit_keeping_nothing_starts_the_instance_fresh_inputs_and_all() {
     let dir = tempfile::tempdir().unwrap();
     let (up, down) = up_and_down(&dir);
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&sampler(&up, 0), json!({})))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&sampler(&up, 0), json!({})));
     running.set_module_input("pad", "play", 1.0).unwrap();
     assert!(peak(&pump.render(10)) > 0.25);
     // Its one module changed, and declines to take over: as today, the
@@ -179,8 +171,7 @@ fn two_names_for_one_player_keep_it_playing_through_an_edit() {
         }));
         voiced(&definition, json!({}))
     };
-    let (runtime, _) = InventionBuilder::new(48_000).build(named_twice(1)).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(named_twice(1));
     // A pulse starts the loop.
     running.set_module_input("pad", "play", 1.0).unwrap();
     pump.render(1);
@@ -199,10 +190,7 @@ fn voices_ringing_out_a_sample_written_since_fade_at_an_edit() {
     let mut voice = sampler(&up, 0);
     voice["inputs"] = json!([{ "name": "gate", "to": "player", "to_port": "play" }]);
     let pool = |config: Value| voiced(&voice, config);
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(pool(json!({ "voice_count": 2 })))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(pool(json!({ "voice_count": 2 })));
     running
         .snapshot()
         .set_control_with_intent(
@@ -257,10 +245,7 @@ fn an_instance_starting_fresh_reads_what_its_modules_hold() {
             ]
         })
     };
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&tone("sine"), json!({})))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&tone("sine"), json!({})));
     pump.render(4);
     running
         .reload(voiced(&tone("square"), json!({})))

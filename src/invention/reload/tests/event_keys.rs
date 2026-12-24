@@ -5,7 +5,6 @@
 //! write (see `clock.rs`).
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 use crate::rpc::StructuralEdit;
 
 /// A three-cell sequencer `seq` (playing cell 0 until its `next_cell`
@@ -27,8 +26,7 @@ fn sequencer(extra: &str) -> String {
 }
 
 fn started(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    let (running, pump) = start_manual(runtime);
+    let (running, pump) = start_pumped(doc(json));
     pump.render(2);
     (running, pump)
 }

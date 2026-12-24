@@ -5,9 +5,8 @@
 
 use serde_json::json;
 
-use super::sample_levels::{constant_wav, document, start_pumped};
+use super::sample_levels::{constant_wav, document};
 use super::*;
-use crate::invention::manual_backend::Pump;
 use crate::rpc::StructuralEdit;
 use crate::ControlWriteIntent;
 

@@ -3,7 +3,6 @@
 //! values return to the document's, and it is not reported carried.
 
 use super::*;
-use crate::invention::manual_backend::start_manual;
 
 /// The pad voice as `pad`, into the dac.
 fn piece(definition: &serde_json::Value) -> Invention {
@@ -51,8 +50,7 @@ pub(super) fn peak(block: &[f32]) -> f32 {
 
 #[test]
 fn a_definition_edit_keeps_the_held_note_and_the_documents_values() {
-    let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece(&pad()));
     pump.render(2);
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();
@@ -97,8 +95,7 @@ fn a_definition_edit_keeps_the_held_note_and_the_documents_values() {
 
 #[test]
 fn a_definition_edit_that_changes_every_inner_module_starts_fresh() {
-    let (runtime, _) = InventionBuilder::new(48_000).build(piece(&pad())).unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece(&pad()));
     pump.render(2);
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();
@@ -158,10 +155,7 @@ fn mixed(master: f64) -> serde_json::Value {
 /// A note held on the pad as `definition`, reloaded as `edited` after 400
 /// blocks when given: the 420 blocks heard.
 fn held(definition: &serde_json::Value, edited: Option<serde_json::Value>) -> Vec<f32> {
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(piece(definition))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(piece(definition));
     running.set_module_input("pad", "frequency", 220.0).unwrap();
     running.set_module_input("pad", "gate", 1.0).unwrap();
     let mut heard = pump.render(400);
@@ -202,10 +196,7 @@ fn a_changed_inner_mixer_glides_to_its_new_level_without_sounding_twice() {
 #[test]
 fn an_instance_playing_voices_keeps_its_notes_through_an_edit() {
     let eight = |reuse: bool| serde_json::json!({ "voice_count": 8, "reuse_pitch": reuse });
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&pad(), eight(false)))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&pad(), eight(false)));
     pump.render(2);
     // Two notes, the first released into its long release, the second
     // held.
@@ -250,10 +241,7 @@ pub(super) fn largest_step(heard: &[f32], span: std::ops::Range<usize>) -> f32 {
 pub(super) fn shrunk_then(then: &[(serde_json::Value, serde_json::Value)]) -> Vec<f32> {
     let four = serde_json::json!({ "voice_count": 4 });
     let two = serde_json::json!({ "voice_count": 2 });
-    let (runtime, _) = InventionBuilder::new(48_000)
-        .build(voiced(&pad(), four))
-        .unwrap();
-    let (mut running, pump) = start_manual(runtime);
+    let (mut running, pump) = start_pumped(voiced(&pad(), four));
     pump.render(2);
     for frequency in [220.0, 277.0, 330.0, 440.0] {
         running

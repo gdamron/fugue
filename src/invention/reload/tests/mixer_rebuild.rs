@@ -6,7 +6,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::invention::manual_backend::{start_manual, Pump, SAMPLE_RATE};
 
 /// A tone slow enough that its own slope is far below a gain step's.
 pub(super) const TONE_HZ: f32 = 110.0;
@@ -55,11 +54,6 @@ fn document_wired(mixer: serde_json::Value, extra: &[serde_json::Value]) -> Inve
     Invention::from_json(&document.to_string()).unwrap()
 }
 
-pub(super) fn start(document: Invention) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(document).unwrap();
-    start_manual(runtime)
-}
-
 /// The largest change between two neighbouring frames.
 pub(super) fn steepest(frames: &[f32]) -> f32 {
     frames
@@ -85,7 +79,7 @@ fn rebuilds_do_not_step(from: Invention, to: &[Invention]) {
 /// [`rebuilds_do_not_step`], with each of `writes`, a mixer control and a
 /// value, written live just before the reloads, in the same block.
 fn rebuilds_after_writes_do_not_step(from: Invention, writes: &[(&str, f32)], to: &[Invention]) {
-    let (mut running, pump) = start(from);
+    let (mut running, pump) = start_pumped(from);
     let before = pump.render(BLOCKS_BEFORE);
     for (key, value) in writes {
         running.set_control("mix", key, (*value).into()).unwrap();
@@ -158,7 +152,7 @@ fn a_rebuilt_mixer_in_a_feedback_loop_keeps_what_it_fed_back() {
 #[test]
 fn a_reload_that_leaves_the_mixer_alone_keeps_it() {
     let mixer = json!({ "channel_count": 2, "levels": [0.5, 0.5] });
-    let (mut running, pump) = start(document(mixer.clone()));
+    let (mut running, pump) = start_pumped(document(mixer.clone()));
     pump.render(BLOCKS_BEFORE);
     let mut edited = document(mixer);
     edited.modules[1].config["frequency"] = json!(TONE_HZ * 2.0);
@@ -189,7 +183,7 @@ fn built(document: &Invention, key: &str) -> ControlValue {
 #[test]
 fn a_level_written_live_over_a_levels_array_saves_as_one_value() {
     let mixer = json!({ "channel_count": 3, "levels": [0.5, 0.5, 0.5] });
-    let (mut running, pump) = start(document(mixer));
+    let (mut running, pump) = start_pumped(document(mixer));
     pump.render(1);
     running.set_control("mix", "level.2", 0.9.into()).unwrap();
     pump.render(1);
@@ -221,7 +215,7 @@ fn a_level_written_live_over_a_levels_array_saves_as_one_value() {
 #[test]
 fn a_levels_array_reloaded_over_a_live_level_replaces_it() {
     let mixer = json!({ "channel_count": 2, "levels": [0.5, 0.5] });
-    let (mut running, pump) = start(document(mixer));
+    let (mut running, pump) = start_pumped(document(mixer));
     pump.render(1);
     running.set_control("mix", "level.1", 0.9.into()).unwrap();
     pump.render(1);

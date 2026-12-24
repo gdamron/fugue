@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use super::runtime::{InventionRuntime, RunningInvention};
 use crate::modules::dac::BlockRenderFn;
 use crate::modules::AudioBackend;
+use crate::{Invention, InventionBuilder, ModuleRegistry};
 
 /// The sample rate the manual backend reports.
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
@@ -91,6 +92,23 @@ pub(crate) fn start_manual(runtime: InventionRuntime) -> (RunningInvention, Pump
         .start_with_backend(pump.backend())
         .expect("a manual backend starts");
     (running, pump)
+}
+
+/// Builds `document` from the built-in modules and starts it on a manual
+/// backend.
+pub(crate) fn start_pumped(document: Invention) -> (RunningInvention, Pump) {
+    start_pumped_with(ModuleRegistry::default(), document)
+}
+
+/// [`start_pumped`], built from the modules of `registry`.
+pub(crate) fn start_pumped_with(
+    registry: ModuleRegistry,
+    document: Invention,
+) -> (RunningInvention, Pump) {
+    let (runtime, _) = InventionBuilder::with_registry(SAMPLE_RATE, registry)
+        .build(document)
+        .unwrap();
+    start_manual(runtime)
 }
 
 /// A running invention on a manual backend whose control reads first

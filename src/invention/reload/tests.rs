@@ -3,7 +3,9 @@
 use super::*;
 use crate::invention::builder::InventionBuilder;
 use crate::invention::format::ModuleSpec;
-use crate::invention::manual_backend::{start_manual, Pump, Settled, SAMPLE_RATE};
+use crate::invention::manual_backend::{
+    start_pumped, start_pumped_with, Pump, Settled, SAMPLE_RATE,
+};
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo};
 use crate::modules::NullBackend;
 use crate::{ControlValue, ModuleRegistry};
@@ -46,12 +48,6 @@ fn number(value: f32) -> ControlValue {
     ControlValue::Number(value)
 }
 
-/// The invention `json` describes, its blocks rendered through the pump.
-fn start_pumped(json: &str) -> (RunningInvention, Pump) {
-    let (runtime, _) = InventionBuilder::new(SAMPLE_RATE).build(doc(json)).unwrap();
-    start_manual(runtime)
-}
-
 /// The retained document as saving writes it and loading reads it back.
 fn saved(running: &RunningInvention) -> Invention {
     doc(&running.document().unwrap().to_json().unwrap())
@@ -70,8 +66,17 @@ fn facts(has_control: &dyn Fn(&str, &str) -> bool) -> ModuleFacts<'_> {
 }
 
 fn start(json: &str) -> Settled {
-    let (runtime, _) = InventionBuilder::new(48_000).build(doc(json)).unwrap();
-    Settled::start(runtime)
+    settled(doc(json))
+}
+
+/// The invention the file at `path` holds.
+fn start_file(path: &std::path::Path) -> Settled {
+    settled(Invention::from_file(&path.to_string_lossy()).unwrap())
+}
+
+fn settled(document: Invention) -> Settled {
+    let (running, pump) = start_pumped(document);
+    Settled { running, pump }
 }
 
 const BASE: &str = r#"{
