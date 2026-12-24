@@ -64,9 +64,8 @@ fn through_zero_fm_keeps_every_waveform_in_range() {
     ] {
         // 1 kHz of FM depth around 220 Hz swings the frequency from
         // -780 Hz to 1220 Hz, through zero twice per modulator cycle.
-        let mut osc = Oscillator::new(sample_rate, osc_type)
-            .with_frequency(220.0)
-            .with_fm_amount(1_000.0);
+        let mut osc = Oscillator::new(sample_rate, osc_type).with_frequency(220.0);
+        osc.set_control("frequency_mod_depth", 1_000.0).unwrap();
         let mut modulator_phase = 0.0f32;
         for block in 0..200 {
             let fm = osc.input_block_mut(1);
@@ -90,9 +89,9 @@ fn through_zero_fm_keeps_every_waveform_in_range() {
 #[test]
 fn negative_frequency_runs_the_saw_backwards_in_range() {
     let sample_rate = 48_000;
-    let mut osc = Oscillator::new(sample_rate, OscillatorType::Sawtooth)
-        .with_frequency(0.0)
-        .with_fm_amount(sample_rate as f32 / 8.0);
+    let mut osc = Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(0.0);
+    osc.set_control("frequency_mod_depth", sample_rate as f32 / 8.0)
+        .unwrap();
     osc.input_block_mut(1)[..4].fill(-1.0);
 
     osc.process(4);
@@ -128,9 +127,8 @@ fn a_signal_steps_the_phase_as_the_control_does() {
         Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(330.0);
     let mut by_signal = Oscillator::new(sample_rate, OscillatorType::Sawtooth);
     by_signal.set_input_connected(0, true);
-    let mut by_fm = Oscillator::new(sample_rate, OscillatorType::Sawtooth)
-        .with_frequency(0.0)
-        .with_fm_amount(330.0);
+    let mut by_fm = Oscillator::new(sample_rate, OscillatorType::Sawtooth).with_frequency(0.0);
+    by_fm.set_control("frequency_mod_depth", 330.0).unwrap();
     for _ in 0..100 {
         by_signal.input_block_mut(0).fill(330.0);
         by_fm.input_block_mut(1).fill(1.0);

@@ -154,7 +154,7 @@ impl Oscillator {
             sample_rate,
             Arc::new(ControlCells::new(controls::defaults())),
         );
-        osc.set_type(osc_type);
+        let _ = apply_declared(&mut osc, WAVEFORM, RtValue::U32(osc_type.position()));
         osc
     }
 
@@ -188,42 +188,10 @@ impl Oscillator {
         self.inputs.frequency(0, self.frequency)
     }
 
-    /// Sets the oscillator frequency in Hz (legacy API).
+    /// This oscillator with its `frequency` control at `freq` Hz.
     pub fn with_frequency(mut self, freq: f32) -> Self {
-        self.set_frequency(freq);
+        let _ = apply_declared(&mut self, FREQUENCY, RtValue::F32(freq));
         self
-    }
-
-    /// Sets the frequency modulation depth in Hz (legacy API).
-    pub fn with_fm_amount(mut self, amount: f32) -> Self {
-        self.set_fm_amount(amount);
-        self
-    }
-
-    /// Sets the amplitude modulation depth (legacy API).
-    pub fn with_am_amount(mut self, amount: f32) -> Self {
-        self.set_am_amount(amount);
-        self
-    }
-
-    /// Sets the oscillator frequency in Hz (legacy API).
-    pub fn set_frequency(&mut self, freq: f32) {
-        let _ = apply_declared(self, FREQUENCY, RtValue::F32(freq));
-    }
-
-    /// Changes the waveform type (legacy API).
-    pub fn set_type(&mut self, osc_type: OscillatorType) {
-        let _ = apply_declared(self, WAVEFORM, RtValue::U32(osc_type.position()));
-    }
-
-    /// Sets the frequency modulation depth in Hz (legacy API).
-    pub fn set_fm_amount(&mut self, amount: f32) {
-        let _ = apply_declared(self, FREQUENCY_MOD_DEPTH, RtValue::F32(amount));
-    }
-
-    /// Sets the amplitude modulation depth (legacy API).
-    pub fn set_am_amount(&mut self, amount: f32) {
-        let _ = apply_declared(self, AMPLITUDE_MOD_DEPTH, RtValue::F32(amount));
     }
 
     /// The step `frequency` Hz takes each sample.
@@ -285,32 +253,10 @@ impl Oscillator {
         sample * amp_scale
     }
 
-    /// Generates the sample for frame `i`, reading per-sample modulation inputs.
-    pub(crate) fn generate_sample(&mut self, i: usize) -> f32 {
-        let control_frequency = if self.inputs.frequency_connected() {
-            0.0
-        } else {
-            self.frequency
-        };
-        self.generate_sample_with(
-            i,
-            control_frequency,
-            self.fm_amount,
-            self.am_amount,
-            self.waveform,
-            None,
-        )
-    }
-
     /// Resets the oscillator phase to zero.
     pub fn reset(&mut self) {
         self.exact = Phase::ZERO;
         self.phase = 0.0;
-    }
-
-    /// Generates the next sample (legacy API).
-    pub fn next_sample(&mut self) -> f32 {
-        self.generate_sample(0)
     }
 }
 
