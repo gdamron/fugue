@@ -1,24 +1,16 @@
 use super::*;
 use crate::modules::sample_loading::provided::{record, resolve};
 use crate::modules::sample_loading::{load_cached_sample, provide_package_sample};
+use crate::test_support::wav;
 
 /// A WAV of `frames` frames, `bits` deep, each sample different.
-fn wav(frames: usize, channels: u16, bits: u16) -> Vec<u8> {
+fn wav_of(frames: usize, channels: u16, bits: u16) -> Vec<u8> {
     let spec = hound::WavSpec {
-        channels,
-        sample_rate: 44_100,
         bits_per_sample: bits,
-        sample_format: hound::SampleFormat::Int,
+        ..wav::int16(channels, 44_100)
     };
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    let mut writer = hound::WavWriter::new(&mut cursor, spec).unwrap();
-    for sample in 0..frames * usize::from(channels) {
-        writer
-            .write_sample(sample as i32 * 37 % 20_000 - 10_000)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
-    cursor.into_inner()
+    let samples = 0..frames * usize::from(channels);
+    wav::bytes(spec, samples.map(|n| n as i32 * 37 % 20_000 - 10_000))
 }
 
 // Each test names its own packages: the provided files are process-wide.
@@ -75,7 +67,7 @@ fn a_file_taken_in_pieces_is_held_as_the_one_decoded_in_place() {
     ];
     for (name, channels, bits, format) in files {
         let id = format!("test.pieces.{name}");
-        let described = decoded(&id, wav(2_500, channels, bits));
+        let described = decoded(&id, wav_of(2_500, channels, bits));
         assert_eq!(described.format, format);
         let mut intake = Intake::default();
         assert!(intake.begin(&described).unwrap());
@@ -125,7 +117,7 @@ fn a_file_taken_in_pieces_is_held_as_the_one_decoded_in_place() {
 
 #[test]
 fn a_description_is_the_json_a_host_passes() {
-    let described = decoded("test.pieces.json", wav(100, 2, 16));
+    let described = decoded("test.pieces.json", wav_of(100, 2, 16));
     let json = serde_json::to_value(&described).unwrap();
     let fingerprint = json["fingerprint"].as_str().unwrap().to_string();
     assert_eq!(
@@ -151,7 +143,7 @@ fn a_description_is_the_json_a_host_passes() {
 #[test]
 fn the_fingerprint_rules_of_providing_hold() {
     let id = "test.pieces.rules";
-    let bytes = wav(64, 1, 16);
+    let bytes = wav_of(64, 1, 16);
     let described = decoded(id, bytes.clone());
     let mut intake = Intake::default();
     let taken = take(&mut intake, id, &described, 24);
@@ -166,7 +158,7 @@ fn the_fingerprint_rules_of_providing_hold() {
         ..described.clone()
     };
     let refused = intake.begin(&other).unwrap_err();
-    let as_bytes = record(&format!("{id}.taken"), "1.0.0", "a.wav", wav(63, 1, 16)).unwrap_err();
+    let as_bytes = record(&format!("{id}.taken"), "1.0.0", "a.wav", wav_of(63, 1, 16)).unwrap_err();
     assert!(
         refused.contains("already provided with other bytes"),
         "{refused}"
@@ -177,7 +169,7 @@ fn the_fingerprint_rules_of_providing_hold() {
 #[test]
 fn a_fill_that_is_not_the_files_is_refused_and_a_short_file_is_not_recorded() {
     let id = "test.pieces.refused";
-    let described = decoded(id, wav(100, 1, 16));
+    let described = decoded(id, wav_of(100, 1, 16));
     let mut intake = Intake::default();
     let none = intake.fill::<i16>(0, 0, |spare| spare.write_copy_of_slice(&[]));
     assert!(none.unwrap_err().contains("no sample is being taken"));
@@ -212,8 +204,8 @@ fn a_fill_that_is_not_the_files_is_refused_and_a_short_file_is_not_recorded() {
 #[test]
 fn a_second_begin_drops_the_file_not_finished() {
     let (first, second) = ("test.pieces.first", "test.pieces.second");
-    let dropped = decoded(first, wav(50, 1, 16));
-    let kept = decoded(second, wav(80, 1, 16));
+    let dropped = decoded(first, wav_of(50, 1, 16));
+    let kept = decoded(second, wav_of(80, 1, 16));
     let mut intake = Intake::default();
     assert!(intake.begin(&dropped).unwrap());
     pass(&mut intake, first, 0, 0, 50);
@@ -224,7 +216,7 @@ fn a_second_begin_drops_the_file_not_finished() {
 
 #[test]
 fn a_description_that_names_no_file_to_hold_is_refused() {
-    let described = decoded("test.pieces.described", wav(8, 1, 16));
+    let described = decoded("test.pieces.described", wav_of(8, 1, 16));
     let mut intake = Intake::default();
     let refused = |description: Description| Intake::default().begin(&description).unwrap_err();
     let unpinned = "test.pieces.described.taken@^1:a.wav".to_string();

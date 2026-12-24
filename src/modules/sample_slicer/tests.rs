@@ -1,23 +1,10 @@
 use super::*;
+use crate::test_support::wav;
 use std::path::Path;
 
 fn write_test_wav(path: &Path, sample_rate: u32, frames: &[[f32; 2]]) {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(path, spec).unwrap();
-    for frame in frames {
-        writer
-            .write_sample((frame[0].clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-            .unwrap();
-        writer
-            .write_sample((frame[1].clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
+    let samples = frames.as_flattened().iter().copied().map(wav::as_i16);
+    wav::write(path, wav::int16(2, sample_rate), samples);
 }
 
 fn explicit_config(path: &Path) -> serde_json::Value {

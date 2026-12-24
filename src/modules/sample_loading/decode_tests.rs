@@ -2,30 +2,15 @@ use std::io::Cursor;
 
 use super::{decode, reservation, split, Decoded, FLAC_MAX_EXPANSION};
 use crate::modules::sample_loading::store::{self, Channels, Frames};
+use crate::test_support::wav;
 
-/// A WAV file in memory holding `samples`, interleaved over `channels`.
-fn wav(channels: u16, bits: u16, float: bool, samples: &[i32]) -> Vec<u8> {
+/// A WAV of `samples`, each `bits` deep, interleaved over `channels`.
+fn wav_of(channels: u16, bits: u16, samples: &[i32]) -> Vec<u8> {
     let spec = hound::WavSpec {
-        channels,
-        sample_rate: 44_100,
         bits_per_sample: bits,
-        sample_format: if float {
-            hound::SampleFormat::Float
-        } else {
-            hound::SampleFormat::Int
-        },
+        ..wav::int16(channels, 44_100)
     };
-    let mut bytes = Cursor::new(Vec::new());
-    let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
-    for &sample in samples {
-        if float {
-            writer.write_sample(sample as f32 / 1000.0).unwrap();
-        } else {
-            writer.write_sample(sample).unwrap();
-        }
-    }
-    writer.finalize().unwrap();
-    bytes.into_inner()
+    wav::bytes(spec, samples.iter().copied())
 }
 
 fn decoded(name: &str, bytes: Vec<u8>) -> Decoded {
@@ -52,7 +37,7 @@ fn floats(frames: &Frames) -> &Channels<f32> {
 #[test]
 fn a_16_bit_stereo_wav_is_held_as_its_integers() {
     let samples: Vec<i32> = (0..2000).map(|i| (i * 13 % 6000) - 3000).collect();
-    let out = decoded("a.wav", wav(2, 16, false, &samples));
+    let out = decoded("a.wav", wav_of(2, 16, &samples));
     let held = ints(&out.frames);
     let right = held
         .right
@@ -72,7 +57,7 @@ fn a_16_bit_stereo_wav_is_held_as_its_integers() {
 #[test]
 fn a_mono_wav_is_held_once_and_reads_on_both_sides() {
     let samples: Vec<i32> = (0..500).map(|i| i * 7 - 1700).collect();
-    let out = decoded("a.wav", wav(1, 16, false, &samples));
+    let out = decoded("a.wav", wav_of(1, 16, &samples));
     assert!(ints(&out.frames).right.is_none());
     assert_eq!(out.frames.len(), 500);
     let value = samples[3] as f32 / 32768.0;
@@ -81,7 +66,7 @@ fn a_mono_wav_is_held_once_and_reads_on_both_sides() {
 
 #[test]
 fn an_8_bit_wav_is_held_widened_to_16_bits() {
-    let out = decoded("a.wav", wav(1, 8, false, &[127, -128, 1]));
+    let out = decoded("a.wav", wav_of(1, 8, &[127, -128, 1]));
     assert_eq!(*ints(&out.frames).left, [127 << 8, -128 << 8, 1 << 8]);
     assert_eq!(out.frames.frame(0).0, 127.0 / 128.0);
     assert_eq!(out.frames.frame(1).0, -1.0);
@@ -89,12 +74,12 @@ fn an_8_bit_wav_is_held_widened_to_16_bits() {
 
 #[test]
 fn other_depths_are_held_as_floats_with_their_scaling() {
-    let out = decoded("a.wav", wav(1, 24, false, &[8_388_607, -8_388_608, 1]));
+    let out = decoded("a.wav", wav_of(1, 24, &[8_388_607, -8_388_608, 1]));
     assert_eq!(
         *floats(&out.frames).left,
         [8_388_607.0 / 8_388_608.0, -1.0, 1.0 / 8_388_608.0]
     );
-    let out = decoded("a.wav", wav(1, 32, true, &[250, -1500]));
+    let out = decoded("a.wav", wav::bytes(wav::float(1, 44_100), [0.25, -1.5]));
     let held = floats(&out.frames);
     assert_eq!(
         *held.left,
@@ -105,7 +90,7 @@ fn other_depths_are_held_as_floats_with_their_scaling() {
 
 #[test]
 fn channels_past_the_second_are_not_kept() {
-    let out = decoded("a.wav", wav(3, 16, false, &[1, 2, 3, 4, 5, 6]));
+    let out = decoded("a.wav", wav_of(3, 16, &[1, 2, 3, 4, 5, 6]));
     let held = ints(&out.frames);
     assert_eq!(*held.left, [1, 4]);
     assert_eq!(**held.right.as_ref().unwrap(), [2, 5]);
@@ -113,7 +98,7 @@ fn channels_past_the_second_are_not_kept() {
 
 #[test]
 fn a_file_without_a_sample_rate_is_refused() {
-    let mut bytes = wav(1, 16, false, &[1, 2, 3]);
+    let mut bytes = wav_of(1, 16, &[1, 2, 3]);
     bytes[24..28].copy_from_slice(&0u32.to_le_bytes());
     assert!(decode("a.wav", Box::new(Cursor::new(bytes)), None).is_err());
 }
@@ -285,7 +270,7 @@ fn a_flac_length_past_32_bits_is_checked_in_full() {
 fn a_file_or_bytes_give_the_decoder_their_size() {
     use crate::modules::sample_loading::{open_source, Opened};
 
-    let bytes = wav(2, 16, false, &[1, 2, 3, 4]);
+    let bytes = wav_of(2, 16, &[1, 2, 3, 4]);
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), &bytes).unwrap();
     let opened = open_source(file.path().to_str().unwrap()).unwrap();

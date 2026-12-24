@@ -1,33 +1,10 @@
 use super::*;
 use crate::control_request::apply_declared;
+use crate::test_support::wav;
 use crate::{ControlSurface, ControlValue};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 mod audio_thread;
-
-/// Process-unique suffix so parallel tests never collide on a temp path.
-/// (The resample cache is keyed by path, so a reused path would otherwise
-/// serve a stale buffer.)
-fn unique_suffix() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{}-{}", nanos, seq)
-}
-
-fn temp_wav_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("fugue-{}-{}.wav", name, unique_suffix()))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn temp_flac_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("fugue-{}-{}.flac", name, unique_suffix()))
-}
 
 /// Encodes frames to a 16-bit FLAC bitstream for decode tests.
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,26 +30,12 @@ fn encode_test_flac(sample_rate: u32, channels: usize, frames: &[[f32; 2]]) -> V
     sink.as_slice().to_vec()
 }
 
+/// A 16-bit WAV of `frames`, the left of each alone when `channels` is one.
 fn write_test_wav(sample_rate: u32, channels: u16, frames: &[[f32; 2]]) -> PathBuf {
-    let path = temp_wav_path("sample-player");
-    let spec = hound::WavSpec {
-        channels,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-    for frame in frames {
-        writer
-            .write_sample((frame[0].clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-            .unwrap();
-        if channels > 1 {
-            writer
-                .write_sample((frame[1].clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-                .unwrap();
-        }
-    }
-    writer.finalize().unwrap();
+    let path = wav::unique_path("wav");
+    let samples = frames.iter().flat_map(|frame| &frame[..channels.into()]);
+    let samples = samples.copied().map(wav::as_i16);
+    wav::write(&path, wav::int16(channels, sample_rate), samples);
     path
 }
 
@@ -418,7 +381,7 @@ fn flac_test_frames() -> Vec<[f32; 2]> {
 #[test]
 fn test_sample_player_loads_flac() {
     let frames = flac_test_frames();
-    let path = temp_flac_path("load");
+    let path = wav::unique_path("flac");
     std::fs::write(&path, encode_test_flac(44_100, 2, &frames)).unwrap();
 
     let (player, _) = player(&path);
@@ -439,7 +402,7 @@ fn test_sample_player_detects_flac_by_header() {
     // FLAC bitstream behind a misleading `.wav` extension: the header magic
     // must win so the file still decodes.
     let frames = flac_test_frames();
-    let path = temp_wav_path("flac-as-wav");
+    let path = wav::unique_path("wav");
     std::fs::write(&path, encode_test_flac(44_100, 1, &frames)).unwrap();
 
     let (player, _) = player(&path);
