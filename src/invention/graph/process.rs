@@ -286,24 +286,21 @@ impl SignalGraph {
     /// Fills module `module_idx`'s connected inputs with frames
     /// `from..from + frames` of the routes feeding them, at its frame 0.
     fn gather_inputs(&mut self, module_idx: usize, from: usize, frames: usize) {
-        // Zero connected input ports, then sum every route feeding them.
-        let port_count = self.topology.connected_in_ports[module_idx].len();
-        for pi in 0..port_count {
-            let port = self.topology.connected_in_ports[module_idx][pi];
-            if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                inst.module_mut().input_block_mut(port)[..frames].fill(0.0);
-            }
-        }
-
         let route_count = self.topology.compiled_routes[module_idx].len();
         for r in 0..route_count {
             let route = self.topology.compiled_routes[module_idx][r];
             let base = route.from_port * self.topology.block_capacity + from;
             if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                let dst = inst.module_mut().input_block_mut(route.to_port);
+                let dst = &mut inst.module_mut().input_block_mut(route.to_port)[..frames];
                 let src = &self.topology.out_bufs[route.from_module][base..base + frames];
-                for k in 0..frames {
-                    dst[k] += src[k];
+                if route.first {
+                    for k in 0..frames {
+                        dst[k] = 0.0 + src[k];
+                    }
+                } else {
+                    for k in 0..frames {
+                        dst[k] += src[k];
+                    }
                 }
             }
         }
@@ -370,15 +367,6 @@ impl SignalGraph {
     /// reading the frame before when `delays`), then `step`.
     fn step(&mut self, module_idx: usize, s: usize, step: Step, delays: bool) {
         if !matches!(step, Step::Emit(false)) {
-            // Zero connected input ports at frame 0, then sum routes.
-            let port_count = self.topology.connected_in_ports[module_idx].len();
-            for pi in 0..port_count {
-                let port = self.topology.connected_in_ports[module_idx][pi];
-                if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                    inst.module_mut().input_block_mut(port)[0] = 0.0;
-                }
-            }
-
             let route_count = self.topology.compiled_routes[module_idx].len();
             for r in 0..route_count {
                 let route = self.topology.compiled_routes[module_idx][r];
@@ -394,7 +382,12 @@ impl SignalGraph {
                         [route.from_port * self.topology.block_capacity + s]
                 };
                 if let Some((_, inst)) = self.modules.get_index_mut(module_idx) {
-                    inst.module_mut().input_block_mut(route.to_port)[0] += value;
+                    let input = &mut inst.module_mut().input_block_mut(route.to_port)[0];
+                    if route.first {
+                        *input = 0.0 + value;
+                    } else {
+                        *input += value;
+                    }
                 }
             }
             if !self.onsets.is_empty() {

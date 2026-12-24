@@ -114,6 +114,9 @@ pub(crate) struct CompiledRoute {
     /// True if this edge is a feedback (back) edge within a strongly-connected
     /// component: the destination reads the source's *previous* sample.
     pub(crate) delayed: bool,
+    /// The first route into `to_port`: it writes `0.0 + value` over what the
+    /// input held, and the later ones add to it.
+    pub(crate) first: bool,
 }
 
 /// A group of modules processed together, in topological order of the

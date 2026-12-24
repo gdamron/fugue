@@ -122,7 +122,8 @@ pub trait Module: Send {
     /// Port names should be stable and descriptive (e.g., "audio", "trigger", "envelope").
     fn outputs(&self) -> &[&str];
 
-    /// Mutable access to an input port's block buffer.
+    /// Mutable access to an input port's block buffer. Each input port has a
+    /// block of its own: one shared by two would lose the cables of the first.
     ///
     /// The signal graph copies the upstream output block into `[..frames]`
     /// before calling [`Module::process`]. The returned slice must be at least
