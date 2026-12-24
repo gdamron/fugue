@@ -8,8 +8,8 @@ use super::declared_tests::{outputs, pair, running};
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::take_automation;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{alone, ALONE};
 
 #[test]
 fn a_write_holds_every_alias_against_automation_until_its_next_event() {
@@ -17,7 +17,7 @@ fn a_write_holds_every_alias_against_automation_until_its_next_event() {
     let level = surface.automation("level").unwrap();
     let frame = |graph: &Arc<Mutex<SignalGraph>>| {
         let mut graph = graph.lock().unwrap();
-        let module = graph.modules["pair"].module_mut();
+        let module = graph.modules[ALONE].module_mut();
         take_automation(module);
         module.process(1);
         (module.output_block(0)[0], module.output_block(1)[0])
@@ -41,7 +41,7 @@ fn a_hold_reaches_through_a_development_without_allocating() {
     use crate::control_request::{admits_hold, take_hold, Outcome, Rank, Source, Standing};
     let (graph, surface) = running(json!({}));
     let graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module();
+    let module = graph.modules[ALONE].module();
     let (table, _) = module.declared().unwrap();
     let (level, b_level) = (
         table.resolve("level").unwrap(),
@@ -96,13 +96,6 @@ fn an_event_written_twice_before_the_development_runs_fires_once_as_last_written
     for _ in 0..2 {
         surface.set_control("pulse", true.into()).unwrap();
     }
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(&graph, &surfaces, "pair", built.module, Some(surface)).unwrap();
+    let graph = alone(built.module, surface);
     assert_eq!(outputs(&graph), (1.25, 0.25));
 }

@@ -1,13 +1,11 @@
 //! A development exposing an inner payload control: the payload is handed
 //! on whole to its one alias, and the key reads back as last written.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{self, ALONE};
 use crate::test_support::host_dial::HostDialFactory;
 use crate::test_support::tape::TapeFactory;
 
@@ -26,45 +24,19 @@ fn factory(controls: serde_json::Value) -> DevelopmentFactory {
         "outputs": [{ "name": "a", "from": "a", "from_port": "out" }],
         "controls": controls
     });
-    DevelopmentFactory {
-        name: "reel".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
+    development::factory("reel", definition, registry)
 }
 
 /// The development exposing `a`'s notes, built with `config`, running
 /// alone in an offline graph.
 fn running(config: serde_json::Value) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
     let controls = json!([{ "name": "notes", "module": "a", "control": "notes" }]);
-    let built = factory(controls).build(48_000, &config).unwrap();
-    let surface = built.control_surface.unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "reel",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    development::running(factory(controls), config)
 }
 
 fn output(graph: &Arc<Mutex<SignalGraph>>) -> f32 {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["reel"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(1);
     module.output_block(0)[0]
 }
@@ -116,22 +88,7 @@ fn a_developments_config_writes_a_payload_before_the_scalars_beside_it() {
         { "name": "notes", "module": "a", "control": "notes" }
     ]);
     let config = json!({ "a_gain": 0.5, "notes": r#"{"notes": [2], "gain": 0.25}"# });
-    let built = factory(controls).build(48_000, &config).unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "reel",
-        built.module,
-        built.control_surface,
-    )
-    .unwrap();
+    let (graph, _) = development::running(factory(controls), config);
     assert_eq!(
         output(&graph),
         1.0,
@@ -153,16 +110,7 @@ fn a_development_has_an_asset_built_by_its_aliass_own_surface() {
         "outputs": [{ "name": "frames", "from": "s", "from_port": "slot.1" }],
         "controls": [{ "name": "sample", "module": "s", "control": "asset.1" }]
     });
-    let factory = DevelopmentFactory {
-        name: "pad".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    };
+    let factory = development::factory("pad", definition, registry);
     // Written from its config while building, then live offline: each time
     // loaded with the sampler's own rate, which the development lacks.
     let mut built = factory.build(48_000, &json!({ "sample": b })).unwrap();

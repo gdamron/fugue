@@ -1,5 +1,6 @@
 //! Helpers shared by tests.
 
+pub(crate) mod development;
 pub(crate) mod dial;
 pub(crate) mod edits;
 pub(crate) mod host_dial;

@@ -4,8 +4,9 @@
 
 use serde_json::json;
 
-use super::declared_tests::{factory, outputs_a, running_from};
+use super::declared_tests::{factory, outputs_a};
 use super::*;
+use crate::test_support::development::running;
 use crate::test_support::dial::DialFactory;
 
 /// Two dials: the first's clamping `steps` (1..=8) and the second's wider
@@ -27,7 +28,7 @@ fn integers() -> DevelopmentFactory {
 
 #[test]
 fn a_clamping_integer_key_takes_any_whole_number_and_each_alias_clamps_it() {
-    let (graph, surface) = running_from(integers(), json!({ "n": 200 }));
+    let (graph, surface) = running(integers(), json!({ "n": 200 }));
     outputs_a(&graph);
     let read = |key: &str| surface.get_control(key).unwrap();
     assert_eq!((read("n"), read("b_span")), (8.0.into(), 64.0.into()));
