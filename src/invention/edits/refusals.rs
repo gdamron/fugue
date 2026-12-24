@@ -15,6 +15,11 @@ const LISTED_NAMES: usize = 24;
 #[derive(Debug)]
 pub(crate) struct Refusal(pub(crate) EditFailureReason, pub(crate) String);
 
+/// A control write refused for the value it carries, as `message` says.
+pub(crate) fn invalid_value(message: String) -> Refusal {
+    Refusal(EditFailureReason::InvalidControlValue, message)
+}
+
 pub(crate) fn unknown_module(id: &str) -> Refusal {
     Refusal(
         EditFailureReason::UnknownModule,

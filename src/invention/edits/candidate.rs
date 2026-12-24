@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::refusals::{
-    already_connected, duplicate_module, no_input_port, no_output_port, not_connected,
-    refused_config, unknown_module, unknown_module_type, Refusal,
+    already_connected, duplicate_module, invalid_value, no_input_port, no_output_port,
+    not_connected, refused_config, unknown_module, unknown_module_type, Refusal,
 };
 use super::{CandidateWrite, EditFacts, EditedCandidate, ModuleFacts};
-use crate::invention::format::{Connection, Invention};
+use crate::invention::format::{Connection, Invention, ModuleSpec};
 use crate::invention::layout::Position;
 use crate::invention::names::PresentationChanges;
 use crate::invention::write_rule::{
@@ -20,11 +20,12 @@ use crate::rpc::{
 use crate::traits::exact_number;
 use crate::{ControlKind, ControlValue};
 
-mod keeps;
 mod swap;
 
 type Applied = Result<(), Refusal>;
 
+/// The document a batch is making, with what its later edits are checked
+/// against.
 pub(super) struct Candidate<'f, F> {
     document: Invention,
     facts: &'f mut F,
@@ -83,6 +84,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
     }
 
+    /// The candidate with every edit applied so far.
     pub(super) fn finish(self) -> EditedCandidate {
         let replaced = self
             .removed_originals
@@ -261,6 +263,10 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         Ok(())
     }
 
+    /// Writes `value` to control `key` of module `module_id`: checked and
+    /// made on the module as the batch has it so far, so the edits after
+    /// this one see the controls it adds or removes, then authored in the
+    /// document.
     fn set_control(
         &mut self,
         index: usize,
@@ -269,28 +275,13 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         value: &ControlValue,
     ) -> Applied {
         self.named_modules.insert(module_id.to_string());
-        // A running module's writes are checked as authored, from its first.
-        if self.exists(module_id)
-            && !self.added.contains_key(module_id)
-            && !self.controls_now.contains_key(module_id)
-        {
-            if let Some(controls) = self.facts.authored_controls(module_id) {
-                self.controls_now.insert(module_id.to_string(), controls);
-            }
-        }
+        self.read_authored_controls(module_id);
         let facts = self.module_facts(module_id)?;
         // A part of another control (a cell of a bank) is written, and
         // authored, as the whole it makes.
-        let whole = match self.facts.whole_write(module_id, key, value) {
-            Some(Ok(whole)) => Some(whole),
-            Some(Err(reason)) => {
-                return Err(Refusal(
-                    EditFailureReason::InvalidControlValue,
-                    setter_refused(module_id, key, &reason),
-                ))
-            }
-            None => None,
-        };
+        let whole = (self.facts.whole_write(module_id, key, value))
+            .transpose()
+            .map_err(|reason| invalid_value(setter_refused(module_id, key, &reason)))?;
         let (key, value) = match &whole {
             Some((key, value)) => (key.as_str(), value),
             None => (key, value),
@@ -302,68 +293,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
                 unknown_control(module_id, key, &keys),
             ));
         };
-        // The same coercion a standalone authored write applies: number
-        // text an f32 misreads stays text for a whole-number control, whose
-        // module reads it exactly when the write is made below.
-        let exact = exact_number::keeps_text(value) && self.facts.is_whole(module_id, key);
-        let applied = match exact {
-            true => value.clone(),
-            false => value.clone().coerced_to(kind),
-        };
-        if !exact && !fits_kind(&applied, kind) {
-            return Err(Refusal(
-                EditFailureReason::InvalidControlValue,
-                wrong_kind(module_id, key, kind, value),
-            ));
-        }
-        // Only a number control can hold a number once the value fits its
-        // kind. A NaN or infinity (a wire number too large for an f32, or
-        // text such as "inf") is refused as `check_edit_batch` refuses it.
-        if let Some(message) = non_finite_refusal(module_id, key, &applied) {
-            return Err(Refusal(EditFailureReason::InvalidControlValue, message));
-        }
-        if let Some(message) = (self.document.modules.iter())
-            .find(|spec| spec.id == module_id)
-            .and_then(|spec| crate::modules::agent::unauthorable(spec, key))
-        {
-            return Err(Refusal(EditFailureReason::InvalidControlValue, message));
-        }
-        // Made on the module as the batch has it so far, so a value its
-        // setter refuses at this point is refused here, and the edits after
-        // this one see the controls it adds or removes.
-        // A relative asset path loads against the invention's directory,
-        // as a standalone write's does; the document keeps it as written.
-        let source_path = self.document.source_path.as_deref();
-        let module_type = (self.document.modules.iter())
-            .find(|spec| spec.id == module_id)
-            .map(|spec| spec.module_type.as_str());
-        let asset = module_type.map_or_else(
-            || audio_assets::is_asset_control(key),
-            |module_type| self.facts.names_audio(module_type, key),
-        );
-        let load = audio_assets::resolve_asset_write(source_path, (key, asset), &applied).map_err(
-            |refusal| {
-                Refusal(
-                    EditFailureReason::InvalidControlValue,
-                    format!("control '{module_id}.{key}': {refusal}"),
-                )
-            },
-        )?;
-        let modules: Vec<&str> = self
-            .document
-            .modules
-            .iter()
-            .map(|spec| spec.id.as_str())
-            .collect();
-        let controls = self
-            .facts
-            .write_control(module_id, key, &load, &modules)
-            .map_err(|reason| {
-                Refusal(
-                    EditFailureReason::InvalidControlValue,
-                    setter_refused(module_id, key, &reason),
-                )
-            })?;
+        let applied = self.coerced(module_id, key, value, kind)?;
+        let asset = self.make_write(module_id, key, &applied)?;
         // Once the module's rules take it, held as a front door's write is
         // (see `write_rule`): a number outside the range its control holds
         // is set to the nearer limit, and a choice spelled as its option is.
@@ -375,14 +306,6 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
             } => (as_offered(applied, options), false),
             _ => (applied, false),
         };
-        if let Some(controls) = controls {
-            match self.added.get_mut(module_id) {
-                Some(facts) => facts.controls = controls,
-                None => {
-                    self.controls_now.insert(module_id.to_string(), controls);
-                }
-            }
-        }
         // An event fires as the batch commits; it holds no state for the
         // document to author.
         let event = self.facts.is_event(module_id, key);
@@ -401,13 +324,99 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         Ok(())
     }
 
+    /// Reads the controls running module `id` lists as authored, before the
+    /// batch's first write to it, which its writes are checked against.
+    fn read_authored_controls(&mut self, id: &str) {
+        let read = self.added.contains_key(id) || self.controls_now.contains_key(id);
+        if read || !self.exists(id) {
+            return;
+        }
+        if let Some(controls) = self.facts.authored_controls(id) {
+            self.controls_now.insert(id.to_string(), controls);
+        }
+    }
+
+    /// `value` as control `key` of `module_id`, of `kind`, holds it, by the
+    /// coercion a standalone authored write applies, or why a document
+    /// cannot author it.
+    fn coerced(
+        &self,
+        module_id: &str,
+        key: &str,
+        value: &ControlValue,
+        kind: &ControlKind,
+    ) -> Result<ControlValue, Refusal> {
+        // Number text an f32 misreads stays text for a whole-number
+        // control, whose module reads it exactly as the write is made.
+        let exact = exact_number::keeps_text(value) && self.facts.is_whole(module_id, key);
+        let applied = match exact {
+            true => value.clone(),
+            false => value.clone().coerced_to(kind),
+        };
+        if !exact && !fits_kind(&applied, kind) {
+            return Err(invalid_value(wrong_kind(module_id, key, kind, value)));
+        }
+        // Only a number control can hold a number once the value fits its
+        // kind. A NaN or infinity (a wire number too large for an f32, or
+        // text such as "inf") is refused as `check_edit_batch` refuses it.
+        if let Some(message) = non_finite_refusal(module_id, key, &applied) {
+            return Err(invalid_value(message));
+        }
+        let spec = self.spec(module_id);
+        match spec.and_then(|spec| crate::modules::agent::unauthorable(spec, key)) {
+            Some(message) => Err(invalid_value(message)),
+            None => Ok(applied),
+        }
+    }
+
+    /// Makes a write of `value` to `key` on module `module_id` as the batch
+    /// has it, taking the controls it then lists, or refuses it as the
+    /// module's setter does. Returns whether the control loads the audio
+    /// the value names.
+    fn make_write(
+        &mut self,
+        module_id: &str,
+        key: &str,
+        value: &ControlValue,
+    ) -> Result<bool, Refusal> {
+        let asset = self.spec(module_id).map_or_else(
+            || audio_assets::is_asset_control(key),
+            |spec| self.facts.names_audio(&spec.module_type, key),
+        );
+        // A relative asset path loads against the invention's directory,
+        // as a standalone write's does; the document keeps it as written.
+        let source_path = self.document.source_path.as_deref();
+        let load = audio_assets::resolve_asset_write(source_path, (key, asset), value)
+            .map_err(|refusal| invalid_value(format!("control '{module_id}.{key}': {refusal}")))?;
+        let modules: Vec<&str> = (self.document.modules.iter())
+            .map(|spec| spec.id.as_str())
+            .collect();
+        let controls = (self.facts)
+            .write_control(module_id, key, &load, &modules)
+            .map_err(|reason| invalid_value(setter_refused(module_id, key, &reason)))?;
+        if let Some(controls) = controls {
+            match self.added.get_mut(module_id) {
+                Some(facts) => facts.controls = controls,
+                None => {
+                    self.controls_now.insert(module_id.to_string(), controls);
+                }
+            }
+        }
+        Ok(asset)
+    }
+
     fn name_endpoints(&mut self, from: &str, to: &str) {
         self.named_modules.insert(from.to_string());
         self.named_modules.insert(to.to_string());
     }
 
     fn exists(&self, id: &str) -> bool {
-        self.document.modules.iter().any(|spec| spec.id == id)
+        self.spec(id).is_some()
+    }
+
+    /// Module `id`'s entry in the document at this point in the batch.
+    fn spec(&self, id: &str) -> Option<&ModuleSpec> {
+        self.document.modules.iter().find(|spec| spec.id == id)
     }
 
     /// Facts for a module that exists at this point in the batch.
