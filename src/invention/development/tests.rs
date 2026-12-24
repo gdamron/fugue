@@ -189,3 +189,17 @@ fn a_live_schedule_write_costs_the_audio_thread_nothing_inside_a_development_or_
         }
     }
 }
+
+/// A port's name lives as long as the program, so a build that leaked its
+/// own would grow a long session with every edit.
+#[test]
+fn building_a_development_again_leaks_no_port_names() {
+    let build = || {
+        let document = document(json!([{ "id": "p", "type": "pattern" }]));
+        InventionBuilder::new(SAMPLE_RATE).build(document).unwrap()
+    };
+    let (first, again) = (build().0, build().0);
+    let port = |running: &InventionRuntime| running.modules["p"].module().outputs()[0].as_ptr();
+    assert_eq!(first.modules["p"].module().outputs(), ["audio"]);
+    assert_eq!(port(&first), port(&again), "one leaked name for both");
+}

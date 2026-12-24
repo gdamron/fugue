@@ -62,6 +62,7 @@ mod feedback_tests;
 mod instrument_fan_out_tests;
 #[cfg(test)]
 mod instrument_note_off_tests;
+mod intern;
 #[cfg(test)]
 mod kit_fan_out_tests;
 mod listing;

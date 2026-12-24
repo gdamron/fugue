@@ -5,12 +5,14 @@
 //! and reloads them as the melody itself does.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use indexmap::{IndexMap, IndexSet};
 
 #[cfg(debug_assertions)]
 use super::declared_controls::DevelopmentControls;
+use super::intern::intern;
+use crate::audio_thread::ControlLock;
 #[cfg(debug_assertions)]
 use crate::control_request::{ControlCells, ControlIndex};
 use crate::invention::DevelopmentControl;
@@ -82,16 +84,16 @@ pub(super) fn config_keys(
             (name.to_string(), kind, replaces)
         })
         .collect();
-    intern(derived)
+    leaked_once(derived)
 }
 
 /// `derived` as config keys living as long as a type's own: leaked once per
 /// distinct set, so building a development again leaks nothing more.
-fn intern(derived: Vec<Derived>) -> &'static [ConfigKey] {
+fn leaked_once(derived: Vec<Derived>) -> &'static [ConfigKey] {
     if derived.is_empty() {
         return &[];
     }
-    static INTERNED: OnceLock<Mutex<Vec<&'static [ConfigKey]>>> = OnceLock::new();
+    static INTERNED: OnceLock<ControlLock<Vec<&'static [ConfigKey]>>> = OnceLock::new();
     let mut interned = INTERNED.get_or_init(Default::default).lock().unwrap();
     let same = |keys: &&&'static [ConfigKey]| {
         keys.len() == derived.len()
@@ -111,11 +113,10 @@ fn intern(derived: Vec<Derived>) -> &'static [ConfigKey] {
     if let Some(keys) = interned.iter().find(same) {
         return keys;
     }
-    let leak = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
-    let keys = derived.into_iter().map(|(name, kind, replaces)| ConfigKey {
-        key: leak(name),
-        kind,
-        replaces: Box::leak(replaces.into_iter().map(leak).collect()),
+    let keys = derived.iter().map(|(name, kind, replaces)| ConfigKey {
+        key: intern(name),
+        kind: *kind,
+        replaces: Box::leak(replaces.iter().map(|name| intern(name)).collect()),
     });
     let keys: &'static [ConfigKey] = Box::leak(keys.collect());
     interned.push(keys);

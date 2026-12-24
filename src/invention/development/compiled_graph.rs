@@ -1,3 +1,4 @@
+use super::intern::intern;
 use super::*;
 use crate::invention::graph::chunks::{plan_groups, Edge};
 use crate::invention::graph::scc::{
@@ -126,17 +127,14 @@ pub(super) fn group_sequence(order: &[usize], group_of: &[usize], groups: usize)
     sequence
 }
 
-pub(super) fn leak_name(name: &str) -> &'static str {
-    Box::leak(name.to_string().into_boxed_str())
-}
-
+/// Each of `names` once, in the order they first appear.
 pub(super) fn unique_port_names<'a>(names: impl Iterator<Item = &'a String>) -> Vec<&'static str> {
     let mut ports = Vec::new();
     let mut seen = HashSet::new();
 
     for name in names {
         if seen.insert(name.as_str()) {
-            ports.push(leak_name(name));
+            ports.push(intern(name));
         }
     }
 
