@@ -200,12 +200,16 @@ impl RenderEngine {
     /// last renders applied is recorded.
     fn difference(&self, validated: &ValidatedDocument) -> Result<ReloadPlan, ReloadError> {
         self.settle_timed_writes();
-        let running = Running {
+        document::plan(&self.running(), validated)
+    }
+
+    /// The graph a reload is planned against.
+    fn running(&self) -> Running<'_> {
+        Running {
             state: &self.state,
             surfaces: &self.control_surfaces,
             governed: false,
-        };
-        document::plan(&running, validated)
+        }
     }
 
     /// Takes the plan and the document's patch out of `change`, to make on

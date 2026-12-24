@@ -3,11 +3,10 @@
 //! changes to modules it keeps chained to the landing (see
 //! `publish::timed_chain`).
 
-use std::sync::{Arc, Mutex};
-
-use indexmap::IndexMap;
+use std::sync::Arc;
 
 use super::commit::{adopt_configs, PreparedCommit};
+use super::document::Running;
 use super::{ReloadError, ReloadPlan, RELOAD_ATTEMPTS};
 use crate::control_request::RequestId;
 use crate::invention::declared::DeclaredSurface;
@@ -17,7 +16,7 @@ use crate::invention::names::PresentationChanges;
 use crate::invention::publish::EditTime;
 use crate::invention::reload::DevelopmentDefinitions;
 use crate::invention::runtime::timed::edit_time;
-use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, RunningInvention};
+use crate::invention::runtime::{GraphCommandError, RunningInvention};
 use crate::invention::state::RuntimeState;
 use crate::rpc::{EditWhen, RequestStatus};
 use crate::Invention;
@@ -69,11 +68,7 @@ impl RunningInvention {
             let base = self.live.generation();
             let authored = self.live.authored_epoch();
             let mut plan = self.plan_document(&validated)?;
-            let running = Unchained {
-                state: &self.state,
-                control_surfaces: &self.control_surfaces,
-            };
-            running.rebuild_unchained(&mut plan, &validated.resolved);
+            (self.running()).rebuild_unchained(&mut plan, &validated.resolved);
             let set_aside = plan.set_aside.clone();
             let document = Some(validated.document.clone());
             // What the reload changes of the layout and names as they stand
@@ -110,14 +105,7 @@ impl RunningInvention {
     }
 }
 
-/// What a timed reload's plan is checked against: the running state and
-/// control surfaces, a running invention's or a render's.
-pub(crate) struct Unchained<'a> {
-    pub(crate) state: &'a Mutex<RuntimeState>,
-    pub(crate) control_surfaces: &'a Mutex<IndexMap<String, ControlSurfaceInstance>>,
-}
-
-impl Unchained<'_> {
+impl Running<'_> {
     /// Rebuilds, rather than writes as it lands, a module `plan` keeps
     /// whose write no condition can chain to the landing: a payload (a
     /// melody's whole scale), or a key the document removes from a module
@@ -141,7 +129,7 @@ impl Unchained<'_> {
                 .collect()
         };
         let rebuilt: Vec<ModuleSpec> = {
-            let surfaces = self.control_surfaces.lock().unwrap();
+            let surfaces = self.surfaces.lock().unwrap();
             let unchained = |module_id: &str, key: &str| {
                 let declared = (surfaces.get(module_id))
                     .and_then(|surface| surface.as_any())

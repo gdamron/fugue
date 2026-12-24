@@ -24,7 +24,7 @@ use crate::invention::names::PresentationChanges;
 use crate::invention::publish::{queue_offline_adopting, QueueRefused, Retain};
 use crate::invention::reload::change::{Digest, DocumentPatch};
 use crate::invention::reload::document;
-use crate::invention::reload::timed::{Unchained, TIMED_DEFINITIONS};
+use crate::invention::reload::timed::TIMED_DEFINITIONS;
 use crate::invention::runtime::control_timing::ttl_samples;
 use crate::invention::runtime::timed::edit_time;
 use crate::invention::state::RuntimeState;
@@ -54,11 +54,7 @@ impl RenderEngine {
             return Err(ReloadError::Invalid(TIMED_DEFINITIONS.to_string()));
         }
         let mut plan = self.difference(&validated)?;
-        let unchained = Unchained {
-            state: &self.state,
-            control_surfaces: &self.control_surfaces,
-        };
-        unchained.rebuild_unchained(&mut plan, &validated.resolved);
+        (self.running()).rebuild_unchained(&mut plan, &validated.resolved);
         let state = self.state.lock().unwrap();
         let patch = document_patch(&state, &plan, &validated.document);
         let retained = state.document.as_ref();
