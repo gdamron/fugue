@@ -35,7 +35,7 @@ pub(crate) use cursor::{Cursors, StepClock, CURSOR_CAPACITY};
 pub(crate) use edges::{EdgeCursors, EdgeHost, Ports};
 pub(crate) use room::RampRoom;
 
-use goal::{missed_at, Goal, Watch};
+use goal::{Due, Goal, Watch};
 
 /// What watches need of the graph: its modules' timelines, and applying a
 /// request as a sample-timed one is applied.
@@ -199,24 +199,10 @@ impl Watches {
         if self.is_full(request.reserved) || no_ramp_room {
             return outcomes.settle(request, Outcome::Refused(Refusal::PendingFull));
         }
-        let goal = match beat.spec {
-            BeatSpec::After(beats) => Goal::After(f64::from(beats)),
-            BeatSpec::Grid {
-                every,
-                offset,
-                repeat,
-            } => Goal::Grid {
-                every: f64::from(every),
-                offset: f64::from(offset),
-                repeat,
-                next: None,
-            },
-            BeatSpec::Bar => Goal::Bar { next: None },
-        };
         self.entries.push(Watch {
             request,
             clock,
-            goal,
+            goal: Goal::of(beat.spec),
             applied: None,
             settled: false,
             latched: None,
@@ -341,41 +327,19 @@ impl Watches {
                 self.end(i, outcomes, Outcome::Refused(Refusal::NoTimeline));
                 continue;
             };
-            let (beat, fresh) = watch.target(timeline, now);
-            if beat.is_nan() || timeline.position().is_nan() {
-                // A clock whose position is no number reaches no beat.
-                self.end(i, outcomes, Outcome::Refused(Refusal::Invalid));
-                continue;
-            }
-            // A repeat applies once a sample at most, however its grid's
-            // arithmetic rounds (a position past f64's integers stands
-            // still), so the passes end.
-            let again = watch.applied == Some(now);
-            let due = if again {
-                None
-            } else if !fresh && timeline.position() >= beat {
-                Some(missed_at(timeline, beat, now))
-            } else if timeline.position_after(1) >= beat {
-                Some(now)
-            } else {
-                None
-            };
-            let Some(due) = due else {
-                if let Some(samples) = timeline.samples_until(beat) {
-                    // Up to the sample before it reaches the beat; a
-                    // repeat that applied now waits a sample at least.
-                    let samples = (samples - 1).max(1);
-                    wait = Some(wait.map_or(samples, |wait| wait.min(samples)));
+            let (beat, due) = match watch.due(timeline, now) {
+                Due::On { beat, at } => (beat, at),
+                Due::In(samples) => {
+                    wait = wait.into_iter().chain(samples).min();
+                    i += 1;
+                    continue;
                 }
-                i += 1;
-                continue;
+                Due::Never => {
+                    self.end(i, outcomes, Outcome::Refused(Refusal::Invalid));
+                    continue;
+                }
             };
             applied = true;
-            let outcome = |result: Result<(), Outcome>| match result {
-                Ok(()) if due < now => Outcome::AppliedLate { at: now, due },
-                Ok(()) => Outcome::Applied { at: now },
-                Err(outcome) => outcome,
-            };
             if due == now {
                 host.latch(watch.clock);
             }
@@ -383,65 +347,108 @@ impl Watches {
                 self.start_ramp(i, (beat, due, now), host, outcomes);
                 continue;
             }
-            let standing = Standing::of(&watch.request, due);
-            let target = watch.request.target;
-            // A late event finishes as it applies, as the pending store's.
-            let late_event = watch.request.fires() && due < now;
-            if let (true, RequestValue::Value(value)) = (watch.repeats(), &watch.request.value) {
-                let value = RequestValue::Value(*value);
-                outcomes.applying(on_beat(watch.request.id, due, now));
-                let result = host.apply(&watch.request.target, standing, value, outcomes);
-                if result.is_err() && due == now {
-                    self.entries[i].latched = Some(now);
-                }
-                // A beat lost to a higher rank at its sample is only that
-                // beat: the next is the grid's next event, and it runs on.
-                if let Err(Outcome::Refused(_)) = result {
-                    self.end(i, outcomes, outcome(result));
-                    continue;
-                }
-                if result.is_ok() {
-                    self.ramps.supersede(&target, &*host);
-                    if late_event {
-                        host.finish_events();
+            match watch.request.value {
+                RequestValue::Value(value) if watch.repeats() => {
+                    if self.repeat(i, value, (due, now), host, outcomes) {
+                        i += 1;
                     }
                 }
-                let watch = &mut self.entries[i];
-                // Settled at the first beat it applied on only: the
-                // outcome queue holds one per request, and a repeat runs
-                // on.
-                if result.is_ok() && !watch.settled {
-                    outcomes.record(watch.request.id, false, outcome(result), true);
-                    watch.settled = true;
-                }
-                watch.applied = Some(now);
-                if let Goal::Grid { next, .. } = &mut watch.goal {
-                    *next = None;
-                }
-                i += 1;
-                continue;
+                _ => self.apply_once(i, (due, now), host, outcomes),
             }
-            let Request {
-                target, value, id, ..
-            } = self.entries.remove(i).request;
-            let payload = value.is_payload();
-            outcomes.applying(on_beat(id, due, now));
-            let result = host.apply(&target, standing, value, outcomes);
-            if result.is_ok() {
-                self.ramps.supersede(&target, &*host);
-                if late_event {
-                    host.finish_events();
-                }
-            }
-            // Refused or overridden on its beat, it still latched there.
-            let latched = (due == now && result.is_err()).then_some(now);
-            outcomes.record_on_beat(id, payload, outcome(result), latched, true);
         }
-        // Then the tables, as a scheduler wrote after the requests due at
-        // its sample: at the same tier, the table's entry wins.
+        // Then the tables, after the requests due at this sample: at the
+        // same tier, the table's entry wins.
         let (fired, next) = self.cursors.pass(now, host, &mut self.ramps);
         (applied || fired, wait.into_iter().chain(next).min())
     }
+
+    /// Applies watch `i`, due at `due`, at `now`, and ends it. Allocation-
+    /// and free-free.
+    fn apply_once(
+        &mut self,
+        i: usize,
+        (due, now): (u64, u64),
+        host: &mut impl BeatHost,
+        outcomes: &mut Outcomes,
+    ) {
+        let request = self.entries.remove(i).request;
+        let standing = Standing::of(&request, due);
+        let fires = request.fires();
+        let Request {
+            target, value, id, ..
+        } = request;
+        let payload = value.is_payload();
+        let applying = on_beat(id, due, now);
+        let outcome = outcomes.apply(applying, |outcomes| {
+            host.apply(&target, standing, value, outcomes)
+        });
+        self.follow(&target, fires, outcome, host);
+        outcomes.record_on_beat(id, payload, outcome, latched(applying, outcome), true);
+    }
+
+    /// Applies `value` for watch `i`, a repeat due at `due`, at `now`.
+    /// Returns whether it runs on: a beat lost to a higher rank at its
+    /// sample is only that beat, and one refused ends it. Allocation- and
+    /// free-free.
+    fn repeat(
+        &mut self,
+        i: usize,
+        value: RtValue,
+        (due, now): (u64, u64),
+        host: &mut impl BeatHost,
+        outcomes: &mut Outcomes,
+    ) -> bool {
+        let watch = &mut self.entries[i];
+        let standing = Standing::of(&watch.request, due);
+        let (target, fires) = (watch.request.target, watch.request.fires());
+        let applying = on_beat(watch.request.id, due, now);
+        let outcome = outcomes.apply(applying, |outcomes| {
+            host.apply(&target, standing, RequestValue::Value(value), outcomes)
+        });
+        watch.latched = latched(applying, outcome).or(watch.latched);
+        if let Outcome::Refused(_) = outcome {
+            self.end(i, outcomes, outcome);
+            return false;
+        }
+        // Settled at the first beat it applied on only: the outcome queue
+        // holds one per request, and a repeat runs on.
+        let settles = !watch.settled && outcome.applied_at().is_some();
+        watch.settled |= settles;
+        watch.applied = Some(now);
+        if let Goal::Grid { next, .. } = &mut watch.goal {
+            *next = None;
+        }
+        self.follow(&target, fires, outcome, host);
+        if settles {
+            outcomes.record(applying.id, false, outcome, true);
+        }
+        true
+    }
+
+    /// Once a request to `target` settled `outcome` on its beat: if it
+    /// applied, ends the ramps on what it reaches, and finishes a late
+    /// event (one that `fires`), as the pending store's caller does.
+    fn follow(
+        &mut self,
+        target: &ControlTarget,
+        fires: bool,
+        outcome: Outcome,
+        host: &mut impl BeatHost,
+    ) {
+        if outcome.applied_at().is_some() {
+            self.ramps.supersede(target, &*host);
+        }
+        if fires && matches!(outcome, Outcome::AppliedLate { .. }) {
+            host.finish_events();
+        }
+    }
+}
+
+/// The sample a request latched its clock on and did not apply: refused or
+/// overridden on its beat, the latch holds there all the same.
+fn latched(applying: Applying, outcome: Outcome) -> Option<u64> {
+    let lost = applying.due == applying.at && outcome.applied_at().is_none();
+    lost.then_some(applying.at)
 }
 
 /// Request `id`, due on its beat at `due`, applying at `now`.

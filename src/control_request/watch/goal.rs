@@ -1,13 +1,13 @@
 //! The beat a watch waits for: placed on its clock as the clock plays, and
 //! placed again after a reset or a meter change.
 
-use crate::control_request::request::{Request, UNMETERED_BAR};
+use crate::control_request::request::{BeatSpec, Request, UNMETERED_BAR};
 use crate::control_request::timeline::Timeline;
 
 /// The beat a watch waits for, in its clock's positions.
 #[derive(Clone, Copy)]
 pub(super) enum Goal {
-    /// `BeatSpec::After`, until the watch is first passed over.
+    /// [`BeatSpec::After`], until the watch is first passed over.
     After(f64),
     /// [`Self::Count`] set at the start of the pass that first saw it,
     /// before any request of that pass applied: not yet looked at.
@@ -15,7 +15,7 @@ pub(super) enum Goal {
     /// A position, as of when the clock had begun `beats_before` beats
     /// before its latest reset (see [`Timeline::beats_before`]).
     Count { position: f64, beats_before: u64 },
-    /// `BeatSpec::Grid`, and the beat it waits for next as of
+    /// [`BeatSpec::Grid`], and the beat it waits for next as of
     /// `beats_before`, once looked for.
     Grid {
         every: f64,
@@ -23,10 +23,41 @@ pub(super) enum Goal {
         repeat: bool,
         next: Option<(f64, u64)>,
     },
-    /// `BeatSpec::Bar`, and the bar line it waits for as of
+    /// [`BeatSpec::Bar`], and the bar line it waits for as of
     /// `beats_before` and the clock's [`Timeline::bar_lines_moved`], once
     /// looked for.
     Bar { next: Option<(f64, u64, u64)> },
+}
+
+impl Goal {
+    pub(super) fn of(spec: BeatSpec) -> Self {
+        match spec {
+            BeatSpec::After(beats) => Self::After(f64::from(beats)),
+            BeatSpec::Grid {
+                every,
+                offset,
+                repeat,
+            } => Self::Grid {
+                every: f64::from(every),
+                offset: f64::from(offset),
+                repeat,
+                next: None,
+            },
+            BeatSpec::Bar => Self::Bar { next: None },
+        }
+    }
+}
+
+/// Where a watch stands at a sample ([`Watch::due`]).
+pub(super) enum Due {
+    /// Its clock reaches its beat, at position `beat`, on sample `at`: this
+    /// one, or for a beat already passed, an earlier one.
+    On { beat: f64, at: u64 },
+    /// Its beat is still to come: how many samples until it may be due, as
+    /// far as the clock's tempo now says.
+    In(Option<u64>),
+    /// Its clock's position is no number, so reaches no beat.
+    Never,
 }
 
 /// A request waiting for its beat.
@@ -46,9 +77,34 @@ pub(super) struct Watch {
 }
 
 impl Watch {
+    /// Whether it is due at sample `now`, on `timeline`, its clock's.
+    pub(super) fn due(&mut self, timeline: &dyn Timeline, now: u64) -> Due {
+        let (beat, fresh) = self.target(timeline, now);
+        let position = timeline.position();
+        if beat.is_nan() || position.is_nan() {
+            return Due::Never;
+        }
+        // A repeat applies once a sample at most, however its grid's
+        // arithmetic rounds (a position past f64's integers stands still),
+        // so the passes end.
+        if self.applied != Some(now) {
+            if !fresh && position >= beat {
+                let at = missed_at(timeline, beat, now);
+                return Due::On { beat, at };
+            }
+            if timeline.position_after(1) >= beat {
+                return Due::On { beat, at: now };
+            }
+        }
+        // Up to the sample before it reaches the beat; a repeat that
+        // applied now waits a sample at least.
+        let samples = timeline.samples_until(beat);
+        Due::In(samples.map(|samples| (samples - 1).max(1)))
+    }
+
     /// The position it waits for, and whether it was set just now (so a
     /// clock already past it has not missed it).
-    pub(super) fn target(&mut self, timeline: &dyn Timeline, now: u64) -> (f64, bool) {
+    fn target(&mut self, timeline: &dyn Timeline, now: u64) -> (f64, bool) {
         let begun = timeline.beats_before();
         match self.goal {
             Goal::After(beats) => {

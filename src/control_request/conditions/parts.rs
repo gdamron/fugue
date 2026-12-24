@@ -4,7 +4,6 @@
 use super::{ConditionHost, Entry, Seen};
 use crate::control_request::chains::Chains;
 use crate::control_request::condition::Predicate;
-use crate::control_request::outcome::Outcome;
 
 /// Starts `entry`'s parts reading from `now`: each signal part from its
 /// output's last value, each control part from its control's value, and
@@ -80,11 +79,12 @@ pub(super) fn latch(entry: &mut Entry, chains: &Chains) {
         let Predicate::Applied(id) = *part else {
             continue;
         };
-        match chains.outcome(id) {
-            _ if seen.met.is_some() => {}
-            None => {}
-            Some(Outcome::Applied { at } | Outcome::AppliedLate { at, .. }) => seen.met = Some(at),
-            Some(_) => entry.broken = true,
+        if seen.met.is_some() {
+            continue;
+        }
+        if let Some(outcome) = chains.outcome(id) {
+            seen.met = outcome.applied_at();
+            entry.broken |= seen.met.is_none();
         }
     }
 }
