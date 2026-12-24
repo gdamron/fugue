@@ -2,90 +2,78 @@
 //! build reaches past the graph: recording sinks, schedulers, asset-backed
 //! configs and nested developments.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use serde_json::json;
 
-use super::{add, doc, number, remove, set, silent_wav, start, start_doc, text, BASE};
+use super::{
+    add, base_with, doc, number, remove, set, silent_wav, start, start_doc, start_with, text, BASE,
+};
 use crate::alloc_counter::allocator_events;
 use crate::invention::runtime::RunningInvention;
 use crate::rpc::RpcErrorCode;
-use crate::Invention;
+use crate::{Invention, ModuleBuildResult, ModuleFactory, ModuleRegistry};
 
-/// Waits, up to two seconds, for a recorder's writer thread to create
-/// `path`: it opens the file once the recorder first processes audio.
-fn appears(path: &std::path::Path) -> bool {
-    for _ in 0..200 {
-        if path.exists() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+/// A stand-in recorder counting its real builds, as opposed to those only
+/// checking or listing it, which must not open a recorder's file.
+#[derive(Clone, Default)]
+struct Recorder(Arc<AtomicUsize>);
+
+impl Recorder {
+    fn builds(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
     }
-    false
 }
 
-/// BASE with a recorder fed by osc1, writing to `path`.
-fn recording(path: &std::path::Path) -> Invention {
-    let mut document = doc(BASE);
-    document.modules.push(crate::ModuleSpec {
-        id: "rec".into(),
-        module_type: "audio_file_sink".into(),
-        name: None,
-        config: json!({ "path": path }),
-    });
-    document.connections.push(crate::Connection {
-        from: "osc1".into(),
-        to: "rec".into(),
-        from_port: Some("audio".into()),
-        to_port: Some("audio".into()),
-    });
-    document
+impl ModuleFactory for Recorder {
+    fn type_id(&self) -> &'static str {
+        "recorder"
+    }
+
+    fn build(
+        &self,
+        sample_rate: u32,
+        config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        self.build_for_inspection(sample_rate, config)
+    }
+
+    fn build_for_inspection(
+        &self,
+        sample_rate: u32,
+        _config: &serde_json::Value,
+    ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
+        ModuleRegistry::default().build("vca", sample_rate, &json!({}))
+    }
 }
 
 #[test]
-fn checking_a_batch_never_builds_a_recording_sink_over_its_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("take.wav");
-    let (mut running, pump) = start_doc(recording(&path));
-    pump.render(4);
-    assert!(appears(&path));
-    // The recorder keeps writing through its open file. Were the batch's
-    // check to build the document's recorder again, it would create the
-    // file anew (truncating it, had it still been there).
-    std::fs::remove_file(&path).unwrap();
+fn a_batch_builds_a_recorder_for_real_only_as_it_commits_one() {
+    let recorder = Recorder::default();
+    let mut registry = ModuleRegistry::default();
+    registry.register(recorder.clone());
+    let (mut running, _pump) = start_with(
+        registry,
+        &base_with(r#"{ "id": "rec", "type": "recorder" }"#),
+    );
+    assert_eq!(recorder.builds(), 1);
 
     running
-        .apply_edits(&[set("spare", "frequency", number(5.0))])
+        .apply_edits(&[add("extra", "oscillator", json!({}))])
         .expect("the batch commits");
-    pump.render(1);
-    assert!(
-        !path.exists(),
-        "the batch rebuilt the recorder over its file"
-    );
-}
+    assert_eq!(recorder.builds(), 1, "the one running plays on");
 
-#[test]
-fn a_refused_batch_never_opens_the_file_of_a_recorder_it_adds() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("new.wav");
-    let (mut running, pump) = start(BASE);
-
-    let error = running
-        .apply_edits(&[
-            add("rec", "audio_file_sink", json!({ "path": path })),
-            remove("no_such_module"),
-        ])
+    running
+        .apply_edits(&[add("rec2", "recorder", json!({})), remove("no_such_module")])
         .expect_err("the second edit fails");
-    assert_eq!(error.code, RpcErrorCode::InvalidEdit);
-    assert!(
-        !path.exists(),
-        "checking the batch opened the recorder's file"
-    );
+    assert_eq!(recorder.builds(), 1, "a refused batch builds none");
 
-    // Committed, the recorder is built for real.
     running
-        .apply_edits(&[add("rec", "audio_file_sink", json!({ "path": path }))])
+        .apply_edits(&[add("rec2", "recorder", json!({}))])
         .expect("the batch commits");
-    pump.render(1);
-    assert!(appears(&path));
+    assert_eq!(recorder.builds(), 2);
 }
 
 #[test]
@@ -422,11 +410,14 @@ fn a_batch_clamps_a_step_sequencers_whole_numbers_and_refuses_fractions() {
     assert_eq!(read(&running, "seq", "step_count"), number(1.0));
     assert_eq!(read(&running, "seq2", "step_count"), number(64.0));
 
-    let refused = running.apply_edits(&[
-        set("seq", "root_note", number(60.0)),
-        set("seq", "step_count", number(2.5)),
-    ]);
-    assert!(refused.is_err());
+    let refused = running
+        .apply_edits(&[
+            set("seq", "root_note", number(60.0)),
+            set("seq", "step_count", number(2.5)),
+        ])
+        .expect_err("a step count is whole");
+    assert_eq!(refused.code, RpcErrorCode::InvalidEdit);
+    assert_eq!(refused.edit.unwrap().index, 1);
     pump.block();
     // Nothing applied.
     assert_eq!(read(&running, "seq", "root_note"), number(127.0));
