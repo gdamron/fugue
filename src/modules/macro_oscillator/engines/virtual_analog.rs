@@ -7,7 +7,7 @@
 //! width and sync; `morph` turns the second one from a notched saw into a
 //! triangle. `aux` is a pair of hard-synced variable waveforms.
 
-use crate::dsp::BlockRamp;
+use crate::dsp::{smoothstep, BlockRamp};
 use crate::modules::macro_oscillator::engine::{EngineParameters, ENGINE_BLOCK};
 use crate::modules::macro_oscillator::oscillators::{
     VariableSawOscillator, VariableShapeOscillator,
@@ -111,12 +111,7 @@ fn detuning(harmonics: f32) -> f32 {
     let fractional = detune - integral as f32;
     let a = INTERVALS[integral];
     let b = INTERVALS[integral + 1];
-    (a + (b - a) * squash(squash(fractional))) * sign
-}
-
-#[inline]
-fn squash(x: f32) -> f32 {
-    x * x * (3.0 - 2.0 * x)
+    (a + (b - a) * smoothstep(smoothstep(fractional))) * sign
 }
 
 #[cfg(test)]

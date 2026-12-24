@@ -72,7 +72,7 @@ pub use dc_blocker::{DcBlocker, DC_BLOCKER_CUTOFF_HZ};
 pub use decibels::{decibels_to_level, exp2, level_to_decibels, log2, FLOOR_DECIBELS};
 #[cfg(test)]
 pub(crate) use declick::DECLICK_SECONDS;
-pub(crate) use declick::{declick_gain, declick_step};
+pub(crate) use declick::{declick_gain, declick_step, smoothstep};
 pub use delay_line::DelayLine;
 pub use drive::{DriveProcessor, DriveShape, REFERENCE_PEAK};
 #[cfg(feature = "spectrogram")]

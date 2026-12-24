@@ -16,12 +16,17 @@ pub(crate) fn declick_step(sample_rate: f32) -> f32 {
     1.0 / (DECLICK_SECONDS * sample_rate).max(1.0)
 }
 
-/// A declick's gain at `progress` (1 as it starts, 0 once it ends):
-/// smoothstep, `3p² - 2p³`, whose slope is zero at both ends.
+/// A declick's gain at `progress` (1 as it starts, 0 once it ends).
 #[inline]
 pub(crate) fn declick_gain(progress: f32) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    p * p * (3.0 - 2.0 * p)
+    smoothstep(progress.clamp(0.0, 1.0))
+}
+
+/// `3x² - 2x³` for `x` from 0 to 1: flat at both ends, so a fade shaped by
+/// it has no corners, and a pair crossing over still sums to one.
+#[inline]
+pub(crate) fn smoothstep(x: f32) -> f32 {
+    x * x * (3.0 - 2.0 * x)
 }
 
 #[cfg(test)]

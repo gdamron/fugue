@@ -12,6 +12,7 @@ use super::envelope::{held_level, Envelope, FLOOR_DB};
 use super::lfo::Lfo;
 use super::operators::Operators;
 use super::patch::{Patch, Tune};
+use crate::dsp::smoothstep;
 use crate::modules::macro_oscillator::engine::sample_rate;
 use std::f32::consts::{LOG2_10, TAU};
 
@@ -230,41 +231,10 @@ impl FmVoice {
     pub fn render(&mut self, patches: &[Patch], play: &Play, out: &mut [f32]) {
         let size = out.len();
         let seconds = size as f32 * play.sample_period;
-        // The phases step in `f64`, from the whole sample rate, so a held
-        // note keeps exact time.
-        let rate = sample_rate(play.sample_period);
-
         // A voice that was already silent stays so; one that falls silent
         // this block still renders it, ramping its last bit down.
         let was_silent = self.fade == 0.0 && self.fade_target == 0.0;
-
-        // The fade, and a choked voice's waiting note.
-        let travel = seconds / self.fade_seconds.max(1e-4);
-        self.fade = if self.fade < self.fade_target {
-            (self.fade + travel).min(self.fade_target)
-        } else {
-            (self.fade - travel).max(self.fade_target)
-        };
-        if self.fade == 0.0 {
-            match self.pending.take() {
-                Some(Pending {
-                    patch, drone: true, ..
-                }) => {
-                    self.start_drone(patches, patch, CROSSFADE_SECONDS);
-                }
-                Some(Pending { patch, accent, .. }) => {
-                    // Silent now: the note starts afresh, fading in as
-                    // fast as the choke faded out.
-                    self.envelopes = [Envelope::new(); OPERATORS];
-                    let gate = self.gate;
-                    self.start(patches, patch, accent);
-                    self.gate = gate;
-                    self.fade = 0.0;
-                    self.fade_to(1.0, CHOKE_SECONDS);
-                }
-                None => {}
-            }
-        }
+        self.advance_fade(patches, seconds);
         let idle = play.scrub.is_none() && self.envelopes.iter().all(Envelope::is_idle);
         if self.pending.is_none() && (was_silent || idle) {
             return;
@@ -275,39 +245,86 @@ impl FmVoice {
         if play.scrub.is_some() {
             self.scaling_note = play.note;
         }
+        // The phases step in `f64`, from the whole sample rate, so a held
+        // note keeps exact time.
+        let rate = sample_rate(play.sample_period);
         let lfo = self.lfo.advance(&patch.lfo, size as f64 / rate);
         self.age += seconds;
+        let step = self.steps(patch, play.note, lfo, rate);
+        let level = self.levels(patch, algorithm, play, lfo, seconds);
+        self.ops
+            .render(algorithm, &step, &level, patch.feedback, out);
+    }
+
+    /// Moves the fade on by `seconds`, and starts a choked voice's waiting
+    /// note once it has fallen silent.
+    fn advance_fade(&mut self, patches: &[Patch], seconds: f32) {
+        let travel = seconds / self.fade_seconds.max(1e-4);
+        self.fade = if self.fade < self.fade_target {
+            (self.fade + travel).min(self.fade_target)
+        } else {
+            (self.fade - travel).max(self.fade_target)
+        };
+        if self.fade != 0.0 {
+            return;
+        }
+        match self.pending.take() {
+            Some(Pending {
+                patch, drone: true, ..
+            }) => self.start_drone(patches, patch, CROSSFADE_SECONDS),
+            Some(Pending { patch, accent, .. }) => {
+                // Silent now: the note starts afresh, fading in as fast as
+                // the choke faded out.
+                self.envelopes = [Envelope::new(); OPERATORS];
+                let gate = self.gate;
+                self.start(patches, patch, accent);
+                self.gate = gate;
+                self.fade = 0.0;
+                self.fade_to(1.0, CHOKE_SECONDS);
+            }
+            None => {}
+        }
+    }
+
+    /// Each operator's step, in cycles per sample, at `note` under the
+    /// patch's pitch sweep and vibrato.
+    fn steps(&self, patch: &Patch, note: f32, lfo: f32, rate: f64) -> [f64; OPERATORS] {
         let sweep = if self.age < patch.pitch.time * 4.0 {
             patch.pitch.semitones * (-6.9 * self.age / patch.pitch.time).exp()
         } else {
             0.0
         };
-        let pitch = play.note + sweep + lfo * patch.lfo.vibrato * 0.01;
+        let pitch = note + sweep + lfo * patch.lfo.vibrato * 0.01;
         let f0 = 440.0 * ((f64::from(pitch.clamp(-128.0, 136.0)) - 69.0) / 12.0).exp2() / rate;
+        std::array::from_fn(|k| {
+            f64::from(self.detune[k])
+                * match patch.ops[k].tune {
+                    Tune::Ratio(r) => f0 * f64::from(r),
+                    Tune::Fixed(hz) => f64::from(hz) / rate,
+                }
+        })
+    }
 
+    /// Moves the envelopes and the brightness on by `seconds`, and returns
+    /// each operator's level: a carrier's amplitude, or a modulator's
+    /// index in cycles.
+    fn levels(
+        &mut self,
+        patch: &Patch,
+        algorithm: &Algorithm,
+        play: &Play,
+        lfo: f32,
+        seconds: f32,
+    ) -> [f32; OPERATORS] {
         let octaves = (self.scaling_note - 60.0) / 12.0;
         let stretch = ((play.morph - 0.5) * 2.0 * MAX_STRETCH_OCTAVES).exp2();
-        let target = (play.timbre - 0.5) * 2.0 * BRIGHTNESS_DB;
-        let brightness = match self.brightness {
-            Some(db) => {
-                let most = BRIGHTNESS_DB_PER_SECOND * seconds;
-                db + (target - db).clamp(-most, most)
-            }
-            None => target,
-        };
-        self.brightness = Some(brightness);
+        let brightness = self.slew_brightness(play.timbre, seconds);
         let velocity = (self.accent - 0.8) / 0.8;
         let tremolo = 0.5 * (lfo - 1.0) * patch.lfo.tremolo;
 
-        let mut step = [0.0f64; OPERATORS];
-        let mut level = [0.0; OPERATORS];
-        for k in 0..OPERATORS {
+        let mut levels = [0.0; OPERATORS];
+        for (k, level) in levels.iter_mut().enumerate() {
             let op = &patch.ops[k];
-            step[k] = f64::from(self.detune[k])
-                * match op.tune {
-                    Tune::Ratio(r) => f0 * f64::from(r),
-                    Tune::Fixed(hz) => f64::from(hz) / rate,
-                };
             let rate = (op.rate_scale * octaves).exp2();
             let envelope = &mut self.envelopes[k];
             match play.scrub {
@@ -347,25 +364,29 @@ impl FmVoice {
                 continue;
             }
             let amplitude = (db * (LOG2_10 / 20.0)).exp2();
-            level[k] = if modulator {
+            *level = if modulator {
                 amplitude / TAU
             } else {
-                amplitude * self.gain * eased(self.fade)
+                amplitude * self.gain * smoothstep(self.fade)
             };
         }
         if play.scrub.is_some() {
             self.snap = false;
         }
-        self.ops
-            .render(algorithm, &step, &level, patch.feedback, out);
+        levels
     }
-}
 
-/// A fade position shaped to start and end flat, so a crossfade has no
-/// corners; a pair crossing over still sums to one.
-#[inline]
-fn eased(fade: f32) -> f32 {
-    fade * fade * (3.0 - 2.0 * fade)
+    /// Slews the brightness toward `timbre`'s for `seconds`, and returns it
+    /// in dB. A voice starting from silence takes it at once.
+    fn slew_brightness(&mut self, timbre: f32, seconds: f32) -> f32 {
+        let target = (timbre - 0.5) * 2.0 * BRIGHTNESS_DB;
+        let most = BRIGHTNESS_DB_PER_SECOND * seconds;
+        let brightness = self
+            .brightness
+            .map_or(target, |db| db + (target - db).clamp(-most, most));
+        self.brightness = Some(brightness);
+        brightness
+    }
 }
 
 /// How far into a note a drone's `morph` can scrub for `patch`: until its

@@ -9,7 +9,7 @@
 use super::engine::{semitones_to_ratio, EngineParameters, ENGINE_BLOCK};
 use super::engines::{is_enveloped, Engines, MODEL_COUNT};
 use super::lpg::{LowPassGate, LpgEnvelope, TUNED_RATE};
-use crate::dsp::BlockRamp;
+use crate::dsp::{smoothstep, BlockRamp};
 
 /// How long a model change takes to crossfade, in seconds.
 const CROSSFADE_SECONDS: f32 = 0.02;
@@ -183,14 +183,16 @@ impl Voice {
             let mut share = from;
             for i in 0..size {
                 share += step;
-                // A raised-cosine-like curve: smooth at both ends.
-                let weight = share * share * (3.0 - 2.0 * share);
+                let weight = smoothstep(share);
                 audio[i] += out[i] * weight;
                 aux[i] += side[i] * weight;
             }
         }
     }
 
+    /// Runs the low-pass gate over `audio` and `aux`, then fades in as much
+    /// of the ungated sound as the bypass lets through. The gate runs even
+    /// while bypassed, so it is ready when patched.
     fn apply_gate(
         &mut self,
         gate: Gate,
@@ -252,29 +254,22 @@ impl Voice {
             self.envelope.cutoff(),
             self.envelope.hf_bleed(),
         );
+        let (dry, dry_aux) = (&mut self.dry[..size], &mut self.dry_aux[..size]);
+        dry.copy_from_slice(audio);
+        dry_aux.copy_from_slice(aux);
         if from == 1.0 && to == 1.0 {
-            // Bypassed: the gate still runs, so it is ready when patched.
-            self.dry[..size].copy_from_slice(audio);
-            self.dry_aux[..size].copy_from_slice(aux);
-            self.gate_audio
-                .process(gain, cutoff, bleed, &mut self.dry[..size]);
-            self.gate_aux
-                .process(gain, cutoff, bleed, &mut self.dry_aux[..size]);
-            self.bypass.snap(1.0);
+            self.gate_audio.process(gain, cutoff, bleed, dry);
+            self.gate_aux.process(gain, cutoff, bleed, dry_aux);
             return;
         }
-        self.dry[..size].copy_from_slice(audio);
-        self.dry_aux[..size].copy_from_slice(aux);
         self.gate_audio.process(gain, cutoff, bleed, audio);
         self.gate_aux.process(gain, cutoff, bleed, aux);
-        if from == 0.0 && to == 0.0 {
-            self.bypass.snap(0.0);
+        if from == to {
             return;
         }
-        let steps = self.bypass.steps(to, size);
-        for (i, b) in steps.enumerate() {
-            audio[i] += (self.dry[i] - audio[i]) * b;
-            aux[i] += (self.dry_aux[i] - aux[i]) * b;
+        for (i, b) in self.bypass.steps(to, size).enumerate() {
+            audio[i] += (dry[i] - audio[i]) * b;
+            aux[i] += (dry_aux[i] - aux[i]) * b;
         }
     }
 }
