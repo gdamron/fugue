@@ -17,10 +17,10 @@
 //! preempted mid-push makes the ring look empty at that slot rather than
 //! making the consumer spin.
 
-use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::PoisonError;
+
+use super::sync::{Arc, AtomicBool, AtomicUsize, Mutex, Ordering, UnsafeCell};
 
 /// A bounded ring of `T`s: one [`Producer`] pushes, consumers pop.
 pub(crate) struct Ring<T> {
@@ -106,7 +106,9 @@ impl<T> Ring<T> {
         // SAFETY: `head != tail`, so slot `head` holds a published value; the
         // caller is the only consumer, and the producer leaves the slot
         // alone until `head` passes it.
-        let value = unsafe { (*self.slot(head).get()).assume_init_read() };
+        let value = self
+            .slot(head)
+            .with(|slot| unsafe { (*slot).assume_init_read() });
         // Releases the slot even if `paused` unwinds, so it is never read twice.
         let _release = ReleaseSlot(&self.head, head.wrapping_add(1));
         paused();
@@ -192,7 +194,8 @@ impl<T> Producer<T> {
         // SAFETY: fewer than `len` values are outstanding, so slot `tail` is
         // free (released by the consumer, or never used), and only this
         // claimed producer writes slots.
-        unsafe { (*ring.slot(tail).get()).write(value) };
+        ring.slot(tail)
+            .with_mut(|slot| unsafe { (*slot).write(value) });
         paused();
         // Release pairs with the pop's Acquire: the value is published.
         ring.tail.store(tail.wrapping_add(1), Ordering::Release);
