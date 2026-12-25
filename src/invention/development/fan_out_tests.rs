@@ -3,7 +3,6 @@
 //! hands each on without allocating or freeing, and what each replaces is
 //! retired with them.
 
-use std::collections::HashSet;
 use std::thread;
 
 use serde_json::json;
@@ -11,8 +10,8 @@ use serde_json::json;
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{self, alone, running, ALONE};
 use crate::test_support::sampler::{wav, SamplerFactory, SAMPLER};
 
 /// Two samplers, `p` and `q`, each holding `a` in both slots, with
@@ -33,16 +32,7 @@ fn factory(a: &str, controls: serde_json::Value) -> DevelopmentFactory {
         ],
         "controls": controls
     });
-    DevelopmentFactory {
-        name: "pair".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
+    development::factory("pair", definition, registry)
 }
 
 fn both() -> serde_json::Value {
@@ -52,45 +42,22 @@ fn both() -> serde_json::Value {
     ])
 }
 
-/// Built with `config`, running alone in an offline graph.
-fn running(
-    factory: DevelopmentFactory,
-    config: serde_json::Value,
-) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    running_after(factory, config, |_| {})
-}
-
-/// [`running`], with `written` writing its surface before it runs.
+/// [`running`] with no config, with `written` writing its surface before it
+/// runs.
 fn running_after(
     factory: DevelopmentFactory,
-    config: serde_json::Value,
     written: impl FnOnce(&ControlSurfaceInstance),
 ) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    let built = factory.build(48_000, &config).unwrap();
+    let built = factory.build(48_000, &json!({})).unwrap();
     let surface = built.control_surface.unwrap();
     written(&surface);
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "pair",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    (alone(built.module, surface.clone()), surface)
 }
 
 /// Each sampler's first slot's length, in engine-rate frames.
 fn lengths(graph: &Arc<Mutex<SignalGraph>>) -> (f32, f32) {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(1);
     (module.output_block(0)[0], module.output_block(1)[0])
 }
@@ -169,7 +136,7 @@ fn overlapping_keys_written_before_the_development_runs_each_land_in_write_order
     let (graph, _) = running(factory(&a, overlapping()), config);
     assert_eq!(lengths(&graph), (960.0, 1920.0), "from its config");
 
-    let (graph, _) = running_after(factory(&a, overlapping()), json!({}), |surface| {
+    let (graph, _) = running_after(factory(&a, overlapping()), |surface| {
         surface.set_control("q_sample", c.as_str().into()).unwrap();
         surface.set_control("all", b.as_str().into()).unwrap();
     });
@@ -181,7 +148,7 @@ fn a_refused_overlapping_write_keeps_what_was_written_before_it() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (wav(dir.path(), "a.wav", 441), wav(dir.path(), "b.wav", 882));
     let missing = dir.path().join("missing.wav");
-    let (graph, surface) = running_after(factory(&a, overlapping()), json!({}), |surface| {
+    let (graph, surface) = running_after(factory(&a, overlapping()), |surface| {
         surface.set_control("all", b.as_str().into()).unwrap();
         let refused = surface.set_control("q_sample", missing.to_string_lossy().as_ref().into());
         assert!(refused.unwrap_err().contains("missing.wav"));

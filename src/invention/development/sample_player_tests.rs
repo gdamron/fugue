@@ -2,13 +2,11 @@
 //! both, and an exposed `play` restored from a saved config starts
 //! neither.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{self, running, ALONE};
 use crate::test_support::wav;
 
 /// A 48 kHz mono file of `frames` frames, each at `level`.
@@ -46,47 +44,13 @@ fn pair(a: &str) -> DevelopmentFactory {
             { "name": "start", "module": "q", "control": "play" }
         ]
     });
-    DevelopmentFactory {
-        name: "pair".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry: ModuleRegistry::default(),
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
-}
-
-/// Built with `config`, running alone in an offline graph.
-fn running(
-    factory: DevelopmentFactory,
-    config: serde_json::Value,
-) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    let built = factory.build(48_000, &config).unwrap();
-    let surface = built.control_surface.unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "pair",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    development::factory("pair", definition, ModuleRegistry::default())
 }
 
 /// One frame: each player's level, and whether each started on it.
 fn frame(graph: &Arc<Mutex<SignalGraph>>) -> [f32; 4] {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(1);
     [0, 1, 2, 3].map(|port| module.output_block(port)[0])
 }

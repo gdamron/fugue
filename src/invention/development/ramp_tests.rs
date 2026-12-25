@@ -6,8 +6,8 @@ use serde_json::json;
 
 use super::*;
 use crate::control_request::{BeatHost, ControlTarget};
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{self, alone, ALONE};
 use crate::test_support::dial::DialFactory;
 
 #[test]
@@ -28,15 +28,8 @@ fn a_ramp_on_a_development_starts_from_automation_its_alias_has_not_taken() {
     let inner = runtime.control_surfaces.lock().unwrap()["a"].clone();
     let (module, surface) = DevelopmentModule::new("one", runtime, &definition).unwrap();
     let control = module.declared().unwrap().0.resolve("level").unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
     let module = GraphModule::Module(Box::new(module));
-    add_offline(&graph, &surfaces, "one", module, Some(surface)).unwrap();
+    let graph = alone(module, surface);
     // An inner scheduler wrote the alias this block; the dial has not yet
     // processed to take it.
     inner.automation("level").unwrap().write_number(0.75);
@@ -74,9 +67,9 @@ fn a_write_through_another_key_reaching_its_control_ends_a_ramp() {
     let graph = graph.lock().unwrap();
     // `level` reaches both dials; `b_level` the second alone, `pulse` the
     // first's other control.
-    let level = target_of(&graph, "pair", "level");
-    let b_level = target_of(&graph, "pair", "b_level");
-    let pulse = target_of(&graph, "pair", "pulse");
+    let level = target_of(&graph, ALONE, "level");
+    let b_level = target_of(&graph, ALONE, "b_level");
+    let pulse = target_of(&graph, ALONE, "pulse");
     assert!(BeatHost::overlaps(&*graph, &level, &b_level));
     assert!(!BeatHost::overlaps(&*graph, &b_level, &pulse));
     assert!(!BeatHost::overlaps(&*graph, &level, &pulse));
@@ -119,13 +112,13 @@ fn a_ramp_on_a_nested_development_starts_from_its_leaf_after_inner_automation() 
         "controls": [{ "name": "lvl", "module": "n", "control": "lvl" }]
     });
     let factory = super::declared_tests::factory("outer", outer);
-    let (graph, _) = super::declared_tests::running_from(factory, json!({}));
+    let (graph, _) = development::running(factory, json!({}));
     let mut graph = graph.lock().unwrap();
-    let target = target_of(&graph, "pair", "lvl");
+    let target = target_of(&graph, ALONE, "lvl");
     assert_eq!(BeatHost::current(&mut *graph, &target), Some(0.25));
     // The leaf takes its scheduler's write as it processes.
     for _ in 0..4 {
-        graph.modules["pair"].module_mut().process(64);
+        graph.modules[ALONE].module_mut().process(64);
     }
     assert_eq!(BeatHost::current(&mut *graph, &target), Some(0.75));
 }

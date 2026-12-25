@@ -3,15 +3,13 @@
 //! sample written, and so does every note written before the development
 //! runs.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
 use crate::modules::SampleInstrumentFactory;
-use crate::test_support::sampler::wav;
+use crate::test_support::development::{self, alone, running, ALONE};
+use crate::test_support::sampler::{about, wav};
 use crate::test_support::signal::peak;
 
 /// Two instruments, `p` and `q`, each with one zone over every key holding
@@ -39,41 +37,7 @@ fn factory(a: &str) -> DevelopmentFactory {
             { "name": "note", "module": "q", "control": "note_on" }
         ]
     });
-    DevelopmentFactory {
-        name: "pair".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
-}
-
-/// Built with `config`, running alone in an offline graph.
-fn running(
-    a: &str,
-    config: serde_json::Value,
-) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    let built = factory(a).build(48_000, &config).unwrap();
-    let surface = built.control_surface.unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "pair",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    development::factory("pair", definition, registry)
 }
 
 /// The samples' level (`wav` writes half scale), which one note plays at.
@@ -84,7 +48,7 @@ const ONE_NOTE: f32 = 0.5;
 /// frame is louder than one note.
 fn sounding(graph: &Arc<Mutex<SignalGraph>>) -> (usize, usize) {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     let mut sounding = (0, 0);
     for _ in 0..40 {
         module.process(64);
@@ -102,17 +66,12 @@ fn sounding(graph: &Arc<Mutex<SignalGraph>>) -> (usize, usize) {
     sounding
 }
 
-/// Within a few frames of `frames`, as resampling softens a sample's edges.
-fn about(frames: usize) -> std::ops::RangeInclusive<usize> {
-    frames - 4..=frames + 4
-}
-
 #[test]
 fn one_sample_key_loads_into_every_instrument_behind_it() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (wav(dir.path(), "a.wav", 441), wav(dir.path(), "b.wav", 882));
     let c = wav(dir.path(), "c.wav", 1764);
-    let (graph, surface) = running(&a, json!({ "sample": b, "note": 60 }));
+    let (graph, surface) = running(factory(&a), json!({ "sample": b, "note": 60 }));
     let (p, q) = sounding(&graph);
     assert_eq!((p, q), (0, 0), "its saved note plays nothing");
     surface.set_control("note", 60.0.into()).unwrap();
@@ -147,21 +106,14 @@ fn every_note_written_through_the_development_before_it_runs_plays() {
     let dir = tempfile::tempdir().unwrap();
     let a = wav(dir.path(), "a.wav", 4410);
     let built = factory(&a).build(48_000, &json!({})).unwrap();
-    let surface = built.control_surface.clone().unwrap();
+    let surface = built.control_surface.unwrap();
     // A chord, written while the development is still building.
     for note in [60.0, 64.0, 67.0] {
         surface.set_control("note", note.into()).unwrap();
     }
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(&graph, &surfaces, "pair", built.module, Some(surface)).unwrap();
+    let graph = alone(built.module, surface);
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(64);
     let heard = module.output_block(0)[63];
     assert!(

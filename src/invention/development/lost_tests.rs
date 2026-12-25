@@ -5,16 +5,17 @@
 
 use serde_json::json;
 
-use super::declared_tests::{factory, mixed, outputs_a, running_from};
+use super::declared_tests::{factory, mixed, outputs_a};
 use super::DevelopmentFactory;
 use crate::control_request::Source;
 use crate::invention::declared::{DeclaredSurface, WriteOptions};
+use crate::test_support::development::running;
 
 /// A user's write of `mix`, then a script's at the same sample, which
 /// loses (as it is applied, when `overtaken`): the dial and the host
 /// dial both keep the user's.
 fn a_losing_write_leaves_every_alias(factory: DevelopmentFactory, overtaken: bool) {
-    let (graph, surface) = running_from(factory, json!({ "mix": 0.5 }));
+    let (graph, surface) = running(factory, json!({ "mix": 0.5 }));
     let write = |value: f32, source| {
         let options = WriteOptions::performed(source);
         surface.submit("mix", value.into(), &options).unwrap()

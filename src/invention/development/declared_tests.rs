@@ -2,15 +2,13 @@
 //! every alias on the audio thread, and the inner surfaces are reached only
 //! through the development.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
 use crate::alloc_counter::allocator_events;
 use crate::control_request::take_automation;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
+use crate::test_support::development::{self, ALONE};
 use crate::test_support::dial::DialFactory;
 use crate::test_support::host_dial::HostDialFactory;
 
@@ -20,16 +18,7 @@ pub(super) fn factory(name: &str, definition: serde_json::Value) -> DevelopmentF
     let mut registry = ModuleRegistry::default();
     registry.register(DialFactory);
     registry.register(HostDialFactory);
-    DevelopmentFactory {
-        name: name.to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
+    development::factory(name, definition, registry)
 }
 
 /// A dial and a host dial behind one exposed `mix`, with the host dial's
@@ -76,37 +65,13 @@ pub(super) fn pair() -> DevelopmentFactory {
 pub(super) fn running(
     config: serde_json::Value,
 ) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    running_from(pair(), config)
-}
-
-pub(super) fn running_from(
-    factory: DevelopmentFactory,
-    config: serde_json::Value,
-) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    let built = factory.build(48_000, &config).unwrap();
-    let surface = built.control_surface.unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "pair",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    development::running(pair(), config)
 }
 
 /// Processes one frame and returns the development's two outputs.
 pub(super) fn outputs(graph: &Arc<Mutex<SignalGraph>>) -> (f32, f32) {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(1);
     (module.output_block(0)[0], module.output_block(1)[0])
 }
@@ -134,7 +99,7 @@ fn automation_fans_out_on_the_audio_thread_without_allocating() {
     let (graph, surface) = running(json!({}));
     let level = surface.automation("level").unwrap();
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     let ((), allocs, frees) = allocator_events(|| {
         level.write_number(0.75);
         take_automation(module);
@@ -164,7 +129,7 @@ fn inner_surfaces_are_reached_only_through_the_development() {
 
 #[test]
 fn a_key_mixing_declared_and_host_aliases_reaches_both_but_cannot_be_scheduled() {
-    let (graph, surface) = running_from(factory("mixed", mixed()), json!({ "mix": 3.0 }));
+    let (graph, surface) = development::running(factory("mixed", mixed()), json!({ "mix": 3.0 }));
     assert_eq!(outputs_a(&graph), 1.0, "the dial, clamped");
     assert_eq!(
         surface.get_control("rate").unwrap(),
@@ -190,7 +155,7 @@ fn a_nested_mixed_key_reaches_both_parts_through_the_outer_development() {
             { "name": "rate", "module": "n", "control": "rate" }
         ]
     });
-    let (graph, surface) = running_from(factory("outer", outer), json!({ "mix": 0.5 }));
+    let (graph, surface) = development::running(factory("outer", outer), json!({ "mix": 0.5 }));
     assert_eq!(outputs_a(&graph), 0.5);
     assert_eq!(surface.get_control("rate").unwrap(), 0.5.into());
     surface.set_control("mix", 0.75.into()).unwrap();
@@ -200,7 +165,7 @@ fn a_nested_mixed_key_reaches_both_parts_through_the_outer_development() {
 
 #[test]
 fn a_value_one_alias_cannot_hold_changes_no_alias_and_is_set_aside_on_a_cold_load() {
-    let (graph, surface) = running_from(factory("mixed", mixed()), json!({}));
+    let (graph, surface) = development::running(factory("mixed", mixed()), json!({}));
     assert!(
         surface.set_control("form", "steep".into()).is_err(),
         "no host dial waveform"
@@ -295,7 +260,7 @@ fn a_ramp_starts_from_what_the_first_alias_holds() {
 /// Processes one frame and returns the development's first output.
 pub(super) fn outputs_a(graph: &Arc<Mutex<SignalGraph>>) -> f32 {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["pair"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.process(1);
     module.output_block(0)[0]
 }
@@ -368,7 +333,8 @@ fn a_choice_fans_out_by_option_name_whatever_each_alias_numbers_it() {
             { "name": "b_slope", "module": "b", "control": "slope" }
         ]
     });
-    let (_graph, surface) = running_from(factory("choices", definition), json!({ "form": "flat" }));
+    let (_graph, surface) =
+        development::running(factory("choices", definition), json!({ "form": "flat" }));
     assert_eq!(surface.get_control("form").unwrap(), "flat".into());
     assert_eq!(surface.get_control("b_slope").unwrap(), "flat".into());
     surface.set_control("form", "steep".into()).unwrap();

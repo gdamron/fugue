@@ -1,15 +1,13 @@
 //! A development key reaching the same slot of two sample kits: each kit
 //! loads what it names, so a hit on either plays the sample written.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
-use crate::invention::declared::add_offline;
-use crate::invention::graph::{MasterObservers, SignalGraph};
+use crate::invention::graph::SignalGraph;
 use crate::modules::SampleKitFactory;
-use crate::test_support::sampler::wav;
+use crate::test_support::development::{self, running, ALONE};
+use crate::test_support::sampler::{about, wav};
 
 /// Two kits, `p` and `q`, each with slot 36 holding `a`, sharing a gate
 /// and a key, with `kick` reaching both kits' `asset.0`.
@@ -39,48 +37,14 @@ fn factory(a: &str) -> DevelopmentFactory {
             { "name": "kick", "module": "q", "control": "asset.0" }
         ]
     });
-    DevelopmentFactory {
-        name: "kits".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
-}
-
-/// Built with `config`, running alone in an offline graph.
-fn running(
-    a: &str,
-    config: serde_json::Value,
-) -> (Arc<Mutex<SignalGraph>>, ControlSurfaceInstance) {
-    let built = factory(a).build(48_000, &config).unwrap();
-    let surface = built.control_surface.unwrap();
-    let graph = Arc::new(Mutex::new(SignalGraph::new(
-        IndexMap::new(),
-        Vec::new(),
-        Vec::new(),
-        MasterObservers::default(),
-    )));
-    let surfaces = Mutex::new(IndexMap::new());
-    add_offline(
-        &graph,
-        &surfaces,
-        "kits",
-        built.module,
-        Some(surface.clone()),
-    )
-    .unwrap();
-    (graph, surface)
+    development::factory("kits", definition, registry)
 }
 
 /// Hits slot 36 on both kits and returns how many engine-rate frames each
 /// then sounds for: the length of the sample its slot holds.
 fn hit(graph: &Arc<Mutex<SignalGraph>>) -> (usize, usize) {
     let mut graph = graph.lock().unwrap();
-    let module = graph.modules["kits"].module_mut();
+    let module = graph.modules[ALONE].module_mut();
     module.set_input("key", 36.0).unwrap();
     module.set_input("gate", 0.0).unwrap();
     module.process(1);
@@ -97,17 +61,12 @@ fn hit(graph: &Arc<Mutex<SignalGraph>>) -> (usize, usize) {
     sounding
 }
 
-/// Within a few frames of `frames`, as resampling softens a sample's edges.
-fn about(frames: usize) -> std::ops::RangeInclusive<usize> {
-    frames - 4..=frames + 4
-}
-
 #[test]
 fn one_sample_key_loads_into_every_kit_behind_it() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (wav(dir.path(), "a.wav", 441), wav(dir.path(), "b.wav", 882));
     let c = wav(dir.path(), "c.wav", 1764);
-    let (graph, surface) = running(&a, json!({ "kick": b }));
+    let (graph, surface) = running(factory(&a), json!({ "kick": b }));
     let (p, q) = hit(&graph);
     assert!(
         about(960).contains(&p) && about(960).contains(&q),

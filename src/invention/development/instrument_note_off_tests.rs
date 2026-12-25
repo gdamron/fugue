@@ -2,12 +2,11 @@
 //! as the note off is, so a live write to it takes the room a live graph
 //! keeps for reserved requests; a key reaching a note on is not.
 
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
 use crate::modules::SampleInstrumentFactory;
+use crate::test_support::development;
 use crate::test_support::sampler::wav;
 
 /// One instrument, `p`, played through `note` and released through `off`.
@@ -25,16 +24,7 @@ fn factory(a: &str) -> DevelopmentFactory {
             { "name": "off", "module": "p", "control": "note_off" }
         ]
     });
-    DevelopmentFactory {
-        name: "solo".to_string(),
-        definition: serde_json::from_value(definition).unwrap(),
-        registry,
-        registered: Arc::new(Mutex::new(HashSet::new())),
-        loaded: Arc::new(LoadedDevelopments::default()),
-        held_starts: Default::default(),
-        probed: Default::default(),
-        config_keys: Default::default(),
-    }
+    development::factory("solo", definition, registry)
 }
 
 #[test]

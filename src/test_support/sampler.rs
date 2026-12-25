@@ -146,3 +146,9 @@ pub(crate) fn wav(dir: &std::path::Path, name: &str, frames: usize) -> String {
     wav::write(&path, wav::int16(1, 44_100), samples);
     path.to_string_lossy().into_owned()
 }
+
+/// Within a few frames of `frames`, as resampling a [`wav`] to the engine's
+/// rate softens its edges.
+pub(crate) fn about(frames: usize) -> std::ops::RangeInclusive<usize> {
+    frames - 4..=frames + 4
+}
