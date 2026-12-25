@@ -43,6 +43,7 @@ pub(crate) use unbuilt::edit_unbuilt;
 use std::collections::HashMap;
 
 use super::{apply_to_candidate, CandidateWrite, EditedCandidate};
+use crate::invention::authored_document::asset_entry;
 use crate::invention::builder::InventionBuilder;
 use crate::invention::format::Invention;
 use crate::invention::reload::RELOAD_ATTEMPTS;
@@ -151,7 +152,8 @@ fn check_writes(surfaces: &ControlSurfaceMap, candidate: &EditedCandidate) -> Re
 }
 
 /// The candidate as validation builds it: a sample entry a surviving
-/// module's `asset.N` write changed keeps the entry `document` has.
+/// module's `asset.N` write changed (see [`asset_entry`]) keeps the entry
+/// `document` has.
 ///
 /// The write is recorded in the entry it names, where a build would load
 /// it. A survivor is not built from the candidate: the write is made on the
@@ -161,41 +163,23 @@ fn check_writes(surfaces: &ControlSurfaceMap, candidate: &EditedCandidate) -> Re
 fn validation_probe(document: &Invention, candidate: &EditedCandidate) -> Invention {
     let mut probe = candidate.document.clone();
     for write in candidate.control_writes.iter().map(|write| &write.write) {
-        let Some(index) = write
-            .key
-            .strip_prefix("asset.")
-            .and_then(|index| index.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        let retained = document
-            .modules
-            .iter()
-            .find(|spec| spec.id == write.module_id);
-        let probed = probe
-            .modules
-            .iter_mut()
-            .find(|spec| spec.id == write.module_id);
+        let id = &write.module_id;
+        let retained = document.modules.iter().find(|spec| spec.id == *id);
+        let probed = probe.modules.iter_mut().find(|spec| spec.id == *id);
         let (Some(retained), Some(probed)) = (retained, probed) else {
             continue;
         };
-        if candidate.replaced.contains(&write.module_id)
-            || retained.module_type != probed.module_type
-        {
+        if candidate.replaced.contains(id) || retained.module_type != probed.module_type {
             continue;
         }
-        for list in ["samples", "zones"] {
-            let before = retained
-                .config
-                .get(list)
-                .and_then(|entries| entries.get(index));
-            let after = probed
-                .config
-                .get_mut(list)
-                .and_then(|entries| entries.get_mut(index));
-            if let (Some(before), Some(after)) = (before, after) {
-                *after = before.clone();
-            }
+        let entry =
+            (retained.config.as_object()).and_then(|config| asset_entry(config, &write.key));
+        let Some((list, index)) = entry else {
+            continue;
+        };
+        let after = (probed.config.get_mut(list)).and_then(|entries| entries.get_mut(index));
+        if let Some(after) = after {
+            *after = retained.config[list][index].clone();
         }
     }
     probe
