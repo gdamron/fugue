@@ -122,6 +122,10 @@ pub struct LoggedEdit {
     /// The modules it built, in the order the graph holds them after it.
     #[serde(default)]
     pub built: Vec<LoggedModule>,
+    /// The `shown_controls` entries whose range it changed on a module that
+    /// played on, one without a range lifting it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<ShownControl>,
     /// Every connection after it, in order.
     #[serde(default)]
     pub connections: Vec<LoggedConnection>,
@@ -134,7 +138,8 @@ pub struct LoggedEdit {
 
 impl LoggedEdit {
     /// The change from the graph `before` (its modules in order) to the
-    /// one `after` holds with its `edges`, building `built`, as queued at
+    /// one `after` holds with its `edges`, building `built` and changing
+    /// `ranges`, as queued at
     /// `when`, its outcome yet to come. `None` when a replay making it
     /// would not leave the modules in the same order (one it rebuilt was
     /// removed and added again, after the rest): it is then counted as an
@@ -143,7 +148,7 @@ impl LoggedEdit {
         when: LoggedWhen,
         before: &IndexMap<String, B>,
         (after, edges): (&IndexMap<String, A>, &[RoutingConnection]),
-        built: &IndexMap<String, BuiltModule>,
+        (built, ranges): (&IndexMap<String, BuiltModule>, &[ShownControl]),
     ) -> Option<Self> {
         let removed: Vec<String> = before
             .keys()
@@ -194,6 +199,7 @@ impl LoggedEdit {
             },
             removed,
             built,
+            ranges: ranges.to_vec(),
             connections,
             requests_before: 0,
         })

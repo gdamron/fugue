@@ -73,9 +73,12 @@ pub struct ReloadChange {
     pub(crate) dropped: Vec<String>,
     /// The retained document's patch.
     pub(crate) document: DocumentPatch,
-    /// The document's entries narrowing a control (see [`ReloadPlan`]).
+    /// The document's entries narrowing a control, and those whose range it
+    /// changes on a module that plays on (see [`ReloadPlan`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) ranges: Vec<ShownControl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) narrowed: Vec<ShownControl>,
     /// What a timed reload changes of the layout and names, and the inline
     /// developments' layouts it was planned against, to make again on the
     /// document as it stands when it lands (see
@@ -110,6 +113,7 @@ impl ReloadChange {
             dropped,
             document,
             ranges: plan.ranges.clone(),
+            narrowed: plan.narrowed.clone(),
             presentation: None,
         }
     }
@@ -130,6 +134,7 @@ impl ReloadChange {
             added_connections: std::mem::take(&mut self.connections_added),
             unchanged: Vec::new(),
             ranges: std::mem::take(&mut self.ranges),
+            narrowed: std::mem::take(&mut self.narrowed),
         }
     }
 }

@@ -209,6 +209,10 @@ impl ControlSurface for DeclaredSurface {
         }
     }
 
+    fn make_range_room(&self) {
+        self.cells.make_range_room();
+    }
+
     fn automation(&self, key: &str) -> Option<Automation> {
         let index = self.index(key).ok()?;
         let (decl, _) = self.table.decl(index)?;

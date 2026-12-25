@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::invention::declared::Route;
 use crate::invention::development::carry::{carry_over, keep_over};
 use crate::invention::edits::refusals::{already_connected, Refusal};
-use crate::invention::graph::{Origin, Publication, RoutingConnection};
+use crate::invention::graph::{Origin, Publication, Renarrowed, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::rebind::Packed;
@@ -108,6 +108,8 @@ pub(crate) struct GraphChange {
     /// Edits that changed the working topology.
     edits: usize,
     built: IndexMap<String, BuiltModule>,
+    /// The ranges it changes on modules that play on (see [`Self::narrow`]).
+    ranges: Vec<ShownControl>,
     /// Modules an upsert replaced or a remove took out. They are kept, not
     /// dropped in place, so a change edited under the publisher lock can
     /// drop them after releasing it.
@@ -143,6 +145,7 @@ impl GraphChange {
             directory,
             edits: 0,
             built: IndexMap::new(),
+            ranges: Vec::new(),
             discarded: Vec::new(),
             rescheduling: Rescheduling::default(),
             retargets: order::Targets::new(),
@@ -309,6 +312,35 @@ impl GraphChange {
         dropped
     }
 
+    /// Has `entry` narrow its control of a module that plays on, or lift
+    /// what narrows it, as the change installs (see
+    /// [`Renarrowed`](crate::invention::graph::Renarrowed)). Its range was
+    /// checked against the control (see `shown_controls::ranges`); one the
+    /// module lacks is not narrowed. Makes room for it now.
+    pub(crate) fn narrow(&mut self, entry: &ShownControl) {
+        if let Some(surface) = self.surfaces.get(&entry.module) {
+            surface.make_range_room();
+            self.ranges.push(entry.clone());
+            self.edits += 1;
+        }
+    }
+
+    /// The ranges it changes, as its publication takes them.
+    fn renarrowed(&self) -> Vec<Renarrowed> {
+        let resolve = |entry: &ShownControl| {
+            let surface = self.surfaces.get(&entry.module)?;
+            Some(Renarrowed {
+                module_idx: self.mirror.modules.get_index_of(&entry.module)?,
+                control: surface.declaration(&entry.control)?.index,
+                range: entry
+                    .range
+                    .map(|range| (range.min as f32, range.max as f32)),
+                reached: surface.automation(&entry.control),
+            })
+        };
+        self.ranges.iter().filter_map(resolve).collect()
+    }
+
     /// Takes the modules this change's upserts and removes displaced, for
     /// the caller to drop where it chooses.
     pub(crate) fn take_discarded(&mut self) -> Vec<BuiltModule> {
@@ -459,6 +491,7 @@ impl GraphChange {
                 mirror: self.mirror,
                 surfaces: self.surfaces,
                 built: self.built,
+                ranges: Vec::new(),
                 rescheduling: Rescheduling::default(),
                 publication: None,
                 packed: Packed::default(),
@@ -485,13 +518,16 @@ impl GraphChange {
         self.keep_orders_inaudible();
         self.mirror.settle_timelines();
         let ramp_room = self.grow_ramp_room();
+        let ranges = self.renarrowed();
         let mut publication = build_publication(&self.mirror, &mut self.built, self.block_size);
         publication.ramp_room = ramp_room;
+        publication.ranges = ranges;
         PreparedChange {
             base_generation: self.base_generation,
             mirror: self.mirror,
             surfaces: self.surfaces,
             built: self.built,
+            ranges: self.ranges,
             rescheduling: self.rescheduling,
             publication: Some(publication),
             packed: Packed::default(),
@@ -519,6 +555,8 @@ pub(crate) struct PreparedChange {
     /// validating control writes that land with it.
     pub(crate) surfaces: SurfaceMap,
     pub(crate) built: IndexMap<String, BuiltModule>,
+    /// The ranges its publication changes on modules that play on.
+    pub(crate) ranges: Vec<ShownControl>,
     /// What surviving schedulers re-resolve for, which the commit does
     /// under the publisher.
     pub(crate) rescheduling: Rescheduling,

@@ -17,6 +17,8 @@
 //! segment start, after every request due at the same sample has applied
 //! to the graph it replaces, as an immediate edit does at a block start
 //! (see `graph::requests`, which tells how edits and requests are ordered).
+//! Those applying with it are held within the ranges it changes (see
+//! [`Renarrowed`](super::Renarrowed)), not those it replaces.
 //! The tables it keeps play after it, so a step falling on the landing
 //! sample reaches a target it rebuilds.
 //! Segments run as blocks of their own, so an install between two is the
@@ -177,6 +179,7 @@ impl SignalGraph {
         });
         match link {
             Some(link) if publication.fate.as_ref().is_some_and(FateGuard::land) => {
+                publication.hold_landing_writes();
                 link.landed = Some(publication);
                 Ok(())
             }
