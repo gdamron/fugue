@@ -101,3 +101,88 @@ impl ModalEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::macro_oscillator::engines::testing::{params, strike, RATE};
+    use crate::test_support::signal::{power_db, rms};
+    use crate::test_support::tone::cents_from;
+
+    /// `audio` and `aux` of one strike.
+    fn struck(p: EngineParameters, seconds: f32) -> (Vec<f32>, Vec<f32>) {
+        let mut engine = ModalEngine::new(RATE);
+        strike(|p, out, aux| engine.render(p, out, aux), p, seconds)
+    }
+
+    fn frame(seconds: f32) -> usize {
+        (seconds * RATE as f32) as usize
+    }
+
+    /// How bright `x` is: it rises with the frequencies `x` is made of.
+    fn brightness(x: &[f32]) -> f32 {
+        let changes: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+        rms(&changes) / rms(x)
+    }
+
+    /// `harmonics` crowds the partials, tunes them or spreads them, around
+    /// a fundamental that stays at the note played.
+    #[test]
+    fn it_sounds_at_its_pitch_while_harmonics_moves_the_partials() {
+        for note in [36.0f32, 60.0, 84.0] {
+            let hz = 440.0 * ((note - 69.0) / 12.0).exp2();
+            // How far the second partial lies from an octave up, in cents.
+            let second = [0.0, 0.27, 0.5, 0.7].map(|harmonics| {
+                let p = EngineParameters {
+                    harmonics,
+                    harmonics_target: harmonics,
+                    ..params(note, false, false)
+                };
+                let ring = &struck(p, 0.6).0[frame(0.05)..];
+                let cents = cents_from(ring, RATE, hz, -100.0, 100.0);
+                assert!(cents.abs() < 3.0, "note {note} at {harmonics}: {cents}");
+                cents_from(ring, RATE, 2.0 * hz, -200.0, 400.0)
+            });
+            let [crowded, tuned, spread, wide] = second;
+            assert!(tuned.abs() < 3.0, "note {note}: {second:?}");
+            assert!(crowded < -50.0, "note {note}: {second:?}");
+            assert!(spread > 50.0 && wide > spread + 200.0, "{second:?}");
+        }
+    }
+
+    #[test]
+    fn morph_rings_the_body_longer() {
+        // How far it has fallen a second after the strike, in decibels.
+        let falls = [0.1, 0.5, 0.9].map(|morph| {
+            let p = EngineParameters {
+                morph,
+                ..params(48.0, false, false)
+            };
+            let (x, _) = struck(p, 1.2);
+            power_db(&x[..frame(0.1)]) - power_db(&x[frame(1.0)..frame(1.1)])
+        });
+        assert!(falls.windows(2).all(|w| w[1] < w[0] - 6.0), "{falls:?}");
+    }
+
+    /// `timbre` brightens both the mallet and the body, whose upper
+    /// partials then last nearly as long as its lower ones.
+    #[test]
+    fn timbre_brightens_the_mallet_and_the_ring() {
+        let heard = [0.1, 0.5, 0.9].map(|timbre| {
+            let p = EngineParameters {
+                timbre,
+                ..params(48.0, false, false)
+            };
+            let (x, mallet) = struck(p, 0.4);
+            let ring = brightness(&x[frame(0.2)..frame(0.3)]);
+            let strike = brightness(&x[..frame(0.05)]);
+            // How much of the strike's brightness the ring keeps.
+            [brightness(&mallet[..frame(0.05)]), strike, ring / strike]
+        });
+        for (duller, brighter) in [(heard[0], heard[1]), (heard[1], heard[2])] {
+            assert!(brighter[0] > 1.5 * duller[0], "mallet: {heard:?}");
+            assert!(brighter[1] > 1.3 * duller[1], "strike: {heard:?}");
+            assert!(brighter[2] > 1.05 * duller[2], "ring: {heard:?}");
+        }
+    }
+}
