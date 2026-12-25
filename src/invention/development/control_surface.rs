@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use indexmap::IndexMap;
 
@@ -13,6 +13,7 @@ use super::entries::{entry_map, Entries};
 use super::listing::{check_display, listing, Started};
 use super::ranges::Ranges;
 use super::retarget::InnerOrder;
+use crate::audio_thread::ControlLock;
 use crate::control_request::{Automation, RtValue, TargetMap};
 use crate::invention::declared::{Declaration, DeclaredSurface, Queued, Route, WriteOptions};
 use crate::invention::runtime::ControlSurfaceInstance;
@@ -62,8 +63,9 @@ impl AliasedControl {
 /// reference to it, and resolves every new `schedule` through it.
 ///
 /// `surfaces` is a copy of that directory's contents, used for every lookup,
-/// so reads and writes never lock the directory (an outer scheduler may
-/// write an exposed control from the audio thread). The two change only
+/// so reads and writes never lock the directory. Both are made on control
+/// threads: an outer scheduler finds an exposed control here once, then plays
+/// it through the inner controls' own automation. The two change only
 /// together, on a control thread while no one else holds the surface, as an
 /// instance is prepared to take another over (see `carry`), and are fixed
 /// from then on. Validation and the inner setters therefore resolve against
@@ -98,7 +100,7 @@ pub(super) struct DevelopmentControlSurface {
     /// delivery: so a write that loses offline almost always loses before
     /// it records or writes anything (see `DeclaredSurface::admits`), and
     /// the order each payload write carries counts every write before it.
-    writing: Mutex<()>,
+    writing: ControlLock<()>,
     /// Set when `voice_count` built it (see `carry`).
     pub(super) voiced: Option<super::carry::Voiced>,
     /// What an edit rebuilding the instance compares its own inner modules
@@ -186,7 +188,7 @@ impl DevelopmentControlSurface {
             alike,
             names,
             payloads,
-            writing: Mutex::new(()),
+            writing: ControlLock::new(()),
             voiced: None,
             shape: None,
             keeping: None,

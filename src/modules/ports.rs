@@ -1,7 +1,8 @@
 //! The block buffers behind a module's ports, one per name in its port list.
 //!
-//! A port is addressed by its index in that list. An index past the end is
-//! the last port, so no caller can make the audio thread panic.
+//! A port is addressed by its index in that list. A block asked for past the
+//! end is the last port's, so no caller of a module can make the audio thread
+//! panic; a module reads its own frames by an index it knows.
 //!
 //! The names stay out of these structs: a reference beside the blocks makes
 //! the compiler lay them out ahead of a module's own state, which it then

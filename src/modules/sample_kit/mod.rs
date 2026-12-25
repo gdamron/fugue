@@ -17,8 +17,26 @@
 //! Every slot's buffer is decoded at build time (or on a control thread, for
 //! an `asset.<i>` write), so the audio thread only reads and mixes: one
 //! voice per slot, retrigger restarts the slot, distinct slots overlap
-//! freely. Every control is declared (see
-//! `controls`): writes reach the kit as requests it applies between blocks.
+//! freely.
+//!
+//! # Inputs
+//! - `play`: a rising edge plays a slot
+//! - `key`: the key of the slot to play, rounded; unpatched, the height of
+//!   the `play` pulse is the key
+//!
+//! # Outputs
+//! - `audio_left`, `audio_right`: the slots, mixed
+//!
+//! # Controls
+//!
+//! All declared (see `controls`), and applied between blocks: the `play`
+//! event, naming a slot by key or name, and per slot `asset.N`, `level.N`
+//! (0 to 2) and `key.N` (fixed at build).
+//!
+//! # Config
+//!
+//! `samples`: each slot's `key` (a whole number or a name), `asset` and
+//! `level` (default 1).
 
 use std::sync::Arc;
 

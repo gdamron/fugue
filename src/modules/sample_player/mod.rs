@@ -5,6 +5,27 @@
 //!   `pitch_ratio`, so speed and pitch stay coupled (tape-style).
 //! - `"elastic"`: a shared WSOLA reader decouples them; `time_ratio`
 //!   controls speed and `pitch_ratio` controls pitch independently.
+//!
+//! # Inputs
+//! - `play`: a rising edge starts the sample from its beginning
+//! - `loop`: above 0.5, the sample repeats; patched, it replaces the control
+//! - `pitch_ratio`: patched, it replaces the control
+//!
+//! # Outputs
+//! - `audio_left`, `audio_right`: the sample
+//! - `start`: 1 for one frame as the sample starts, and as each loop does
+//! - `end`: 1 for the frame the sample reaches its end
+//!
+//! # Controls
+//!
+//! All declared (see `table`): `asset`, the `play` event (`false` stops),
+//! `loop`, `pitch_ratio`, `time_ratio` (elastic mode only) and `playing`,
+//! which only reports.
+//!
+//! # Config
+//!
+//! `asset`, `mode`, `autoplay` (start as the piece does) and the starting
+//! values of `loop`, `pitch_ratio` and `time_ratio`.
 
 use std::sync::Arc;
 
