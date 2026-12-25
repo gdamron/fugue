@@ -18,6 +18,13 @@ fn build_instrument(config: serde_json::Value) -> (Box<dyn crate::Module + Send>
     (module, surface)
 }
 
+/// A config of one zone over every key, rooted at C4 and playing `asset`.
+fn one_zone(asset: &std::path::Path) -> serde_json::Value {
+    serde_json::json!({
+        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": asset.to_str().unwrap() } ]
+    })
+}
+
 /// Loads `asset` into zone `zone` of an instrument of `zones` zones, as a
 /// control thread does, and applies it, as the audio thread does.
 fn swap_asset(
@@ -54,9 +61,7 @@ const TOL: f32 = 2e-3;
 #[test]
 fn test_gate_starts_note_at_zone_root() {
     let path = write_level_wav(0.5, 8);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, _surface) = build_instrument(config);
 
     // No gate yet: silence.
@@ -125,9 +130,7 @@ fn test_pitch_ratio_derives_from_zone_root() {
     // A rising staircase distinguishes read-head speeds: at an octave above
     // the root the head advances two frames per output frame.
     let path = write_levels_wav(&[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(72)).unwrap();
@@ -144,11 +147,9 @@ fn test_pitch_ratio_derives_from_zone_root() {
 #[test]
 fn test_gate_fall_releases_with_fade() {
     let path = write_level_wav(0.4, 44_100);
-    let config = serde_json::json!({
-        // The 1 ms floor: a ~44-frame release fade at 44.1 kHz.
-        "release": 0.001,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    // The 1 ms floor: a ~44-frame release fade at 44.1 kHz.
+    config["release"] = 0.001.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();
@@ -177,9 +178,7 @@ fn test_gate_fall_releases_with_fade() {
 #[test]
 fn test_two_notes_in_same_zone_do_not_choke() {
     let path = write_level_wav(0.3, 44_100);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, _surface) = build_instrument(config);
 
     // Two held notes resolving to the same zone, via control-thread events.
@@ -202,9 +201,7 @@ fn test_retrigger_same_note_reuses_its_voice() {
     let mut levels = vec![0.5];
     levels.extend(std::iter::repeat_n(0.1, 2000));
     let path = write_levels_wav(&levels);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_control("note_on", 60.0).unwrap();
@@ -231,10 +228,8 @@ fn test_gate_fall_releases_held_note_after_frequency_moves() {
     // note's gate falls; the falling edge must still release the sounding
     // voice rather than leaving it stuck on forever.
     let path = write_level_wav(0.4, 44_100);
-    let config = serde_json::json!({
-        "release": 0.001,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 0.001.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();
@@ -253,10 +248,8 @@ fn test_note_off_control_only_releases_its_own_note() {
     // The explicit control is strictly keyed: releasing a note the pool
     // already stole must not cut an unrelated held note.
     let path = write_level_wav(0.4, 44_100);
-    let config = serde_json::json!({
-        "release": 0.001,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 0.001.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_control("note_on", 60.0).unwrap();
@@ -276,9 +269,7 @@ fn test_note_off_control_only_releases_its_own_note() {
 #[test]
 fn test_velocity_scales_note_level() {
     let path = write_level_wav(0.5, 8);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();
@@ -291,9 +282,8 @@ fn test_velocity_scales_note_level() {
 #[test]
 fn test_zone_level_control_scales_output() {
     let path = write_level_wav(0.5, 1_000);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap(), "level": 0.5 } ]
-    });
+    let mut config = one_zone(&path);
+    config["zones"][0]["level"] = 0.5.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();
@@ -314,9 +304,7 @@ fn test_zone_level_control_scales_output() {
 fn test_asset_swap_keeps_sounding_voice_on_old_buffer() {
     let original = write_level_wav(0.5, 44_100);
     let replacement = write_level_wav(0.25, 44_100);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": original.to_str().unwrap() } ]
-    });
+    let config = one_zone(&original);
     let (mut instrument, surface) = build_instrument(config);
 
     instrument.set_control("note_on", 60.0).unwrap();
@@ -342,10 +330,8 @@ fn test_asset_swap_keeps_sounding_voice_on_old_buffer() {
 #[test]
 fn test_voice_pool_steals_oldest_when_exhausted() {
     let path = write_level_wav(0.2, 44_100);
-    let config = serde_json::json!({
-        "voice_count": 2,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["voice_count"] = 2.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     for note in [60.0, 64.0, 67.0] {
@@ -374,11 +360,9 @@ fn test_stealing_a_sounding_voice_does_not_step_the_output() {
         .collect();
     levels.extend(std::iter::repeat_n(0.4, 44_100));
     let path = write_levels_wav(&levels);
-    let config = serde_json::json!({
-        "voice_count": 1,
-        "release": 5.0,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["voice_count"] = 1.into();
+    config["release"] = 5.0.into();
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_control("note_on", 60.0).unwrap();
@@ -416,10 +400,8 @@ fn test_stealing_a_sounding_voice_does_not_step_the_output() {
 #[test]
 fn every_note_written_before_the_instrument_runs_plays_as_it_binds() {
     let asset = write_level_wav(0.5, 44_100);
-    let config = serde_json::json!({
-        "release": 0.001,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": asset.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&asset);
+    config["release"] = 0.001.into();
     let (mut instrument, surface) = build_instrument(config);
     let notes = [
         ("note_on", 60.0),
@@ -443,9 +425,7 @@ fn every_note_written_before_the_instrument_runs_plays_as_it_binds() {
 #[test]
 fn test_note_control_validation() {
     let path = write_level_wav(0.5, 8);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let config = one_zone(&path);
     let (mut instrument, surface) = build_instrument(config);
 
     // Past MIDI's range a note is refused as it applies; a fraction rounds.

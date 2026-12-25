@@ -1,7 +1,7 @@
 //! A zone's audio is swapped in without the audio thread freeing the audio
 //! it replaces, or the samples its voices let go of.
 
-use super::{build_instrument, Surface, TOL};
+use super::{build_instrument, one_zone, Surface, TOL};
 use crate::alloc_counter::allocator_events;
 use crate::audio_thread::AudioThreadScope;
 use crate::control_request::ControlIndex;
@@ -22,9 +22,7 @@ const ASSET: ControlIndex = index_of(InstrumentControl::Asset(0), 1);
 fn applying_zone_audio_frees_nothing_on_the_audio_thread() {
     let first = write_level_wav(0.5, 44_100);
     let second = write_level_wav(0.25, 44_100);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": first.to_str().unwrap() } ]
-    });
+    let config = one_zone(&first);
     let (mut instrument, surface) = build_instrument(config);
     instrument.set_control("note_on", 60.0).unwrap();
     instrument.process(1);
@@ -53,9 +51,7 @@ fn a_voice_letting_go_of_twice_replaced_audio_frees_nothing() {
     let first = write_level_wav(0.5, 44_100);
     let second = write_level_wav(0.25, 44_100);
     let third = write_level_wav(0.125, 44_100);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": first.to_str().unwrap() } ]
-    });
+    let config = one_zone(&first);
     let (mut instrument, surface) = build_instrument(config);
     instrument.set_control("note_on", 60.0).unwrap();
     instrument.process(1);
@@ -84,9 +80,7 @@ fn a_voice_letting_go_of_twice_replaced_audio_frees_nothing() {
 fn a_note_taking_audio_swapped_in_at_its_instant_frees_nothing() {
     let first = write_level_wav(0.5, 44_100);
     let second = write_level_wav(0.25, 44_100);
-    let config = serde_json::json!({
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": first.to_str().unwrap() } ]
-    });
+    let config = one_zone(&first);
     let (mut instrument, surface) = build_instrument(config);
     instrument.set_control("note_on", 60.0).unwrap();
 

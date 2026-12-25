@@ -3,7 +3,7 @@
 //! note off under it eases out along the declick a stolen voice fades by,
 //! never faster, with no corner where it starts or ends.
 
-use super::{build_instrument, run, TOL};
+use super::{build_instrument, one_zone, run, TOL};
 use crate::dsp::DECLICK_SECONDS;
 use crate::test_support::wav::write_level_wav;
 use crate::ControlValue;
@@ -47,10 +47,8 @@ fn ends_over_the_steal_fade(instrument: &mut Box<dyn crate::Module + Send>) {
 fn a_release_of_zero_or_less_in_config_stops_a_note_at_once_without_a_click() {
     for release in [0.0, -1.0] {
         let path = write_level_wav(0.4, 44_100);
-        let config = serde_json::json!({
-            "release": release,
-            "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-        });
+        let mut config = one_zone(&path);
+        config["release"] = release.into();
         let (mut instrument, surface) = build_instrument(config);
         let held = surface.get_control("release").unwrap();
         assert_eq!(held, ControlValue::Number(0.0), "{release}");
@@ -62,10 +60,8 @@ fn a_release_of_zero_or_less_in_config_stops_a_note_at_once_without_a_click() {
 fn a_release_of_zero_or_less_written_live_stops_a_note_at_once_without_a_click() {
     for release in [0.0, -5.0] {
         let path = write_level_wav(0.4, 44_100);
-        let config = serde_json::json!({
-            "release": 5.0,
-            "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-        });
+        let mut config = one_zone(&path);
+        config["release"] = 5.0.into();
         let (mut instrument, _surface) = build_instrument(config);
         instrument.set_control("release", release).unwrap();
         assert_eq!(instrument.get_control("release").unwrap(), 0.0);
@@ -76,10 +72,8 @@ fn a_release_of_zero_or_less_written_live_stops_a_note_at_once_without_a_click()
 #[test]
 fn a_release_that_is_not_a_number_is_still_refused() {
     let path = write_level_wav(0.4, 8);
-    let config = serde_json::json!({
-        "release": 0.2,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 0.2.into();
     let (mut instrument, surface) = build_instrument(config);
     assert!(surface
         .set_control("release", ControlValue::Number(f32::NAN))
@@ -94,10 +88,8 @@ fn a_release_that_is_not_a_number_is_still_refused() {
 #[test]
 fn a_release_of_zero_written_by_automation_holds_the_steal_fade() {
     let path = write_level_wav(0.4, 44_100);
-    let config = serde_json::json!({
-        "release": 5.0,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 5.0.into();
     let (mut instrument, surface) = build_instrument(config);
     let automation = surface.automation("release").unwrap();
     assert!(automation.write_number(0.0));
@@ -114,10 +106,9 @@ fn a_release_of_zero_written_by_automation_holds_the_steal_fade() {
 fn a_rebuild_keeps_a_stop_at_once_apart_from_a_release_of_its_length() {
     let path = write_level_wav(0.4, 44_100);
     let config = |release: f32| {
-        serde_json::json!({
-            "release": release,
-            "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-        })
+        let mut config = one_zone(&path);
+        config["release"] = release.into();
+        config
     };
     for (written, curved) in [(0.0, true), (DECLICK_SECONDS, false)] {
         let (mut instrument, _surface) = build_instrument(config(5.0));

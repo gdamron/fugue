@@ -9,16 +9,10 @@ fn test_sustain_loop_holds_past_sample_end_and_releases_through_tail() {
     let mut levels = vec![0.4; 6];
     levels.extend(std::iter::repeat_n(-0.2, 200));
     let path = write_levels_wav(&levels);
-    let config = serde_json::json!({
-        // A ~44-frame fade, which the 200-frame tail holds.
-        "release": 0.001,
-        "zones": [ {
-            "root_note": 60,
-            "key_range": [0, 127],
-            "asset": path.to_str().unwrap(),
-            "loop": { "start_frames": 2, "end_frames": 6 }
-        } ]
-    });
+    let mut config = one_zone(&path);
+    // A ~44-frame fade, which the 200-frame tail holds.
+    config["release"] = 0.001.into();
+    config["zones"][0]["loop"] = serde_json::json!({ "start_frames": 2, "end_frames": 6 });
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();
@@ -47,15 +41,9 @@ fn test_release_longer_than_the_tail_keeps_looping_to_the_end_of_its_fade() {
     // voice keeps wrapping the loop through the release rather than
     // running off the end of the sample with the fade still sounding.
     let path = write_levels_wav(&[0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.2, 0.1]);
-    let config = serde_json::json!({
-        "release": 0.05,
-        "zones": [ {
-            "root_note": 60,
-            "key_range": [0, 127],
-            "asset": path.to_str().unwrap(),
-            "loop": { "start_frames": 2, "end_frames": 6 }
-        } ]
-    });
+    let mut config = one_zone(&path);
+    config["release"] = 0.05.into();
+    config["zones"][0]["loop"] = serde_json::json!({ "start_frames": 2, "end_frames": 6 });
     let (mut instrument, _surface) = build_instrument(config);
 
     instrument.set_input("frequency", freq(60)).unwrap();

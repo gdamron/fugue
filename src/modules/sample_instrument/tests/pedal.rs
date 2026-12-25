@@ -1,7 +1,7 @@
 //! The damper pedal: a key that comes up while the pedal is down keeps its
 //! note, and the pedal coming up releases the notes whose keys are up.
 
-use super::{build_instrument, freq, run, TOL};
+use super::{build_instrument, freq, one_zone, run, TOL};
 use crate::test_support::signal::{largest_step, peak};
 use crate::test_support::wav::{write_level_wav, write_levels_wav};
 
@@ -34,10 +34,9 @@ fn heard(instrument: &Instrument) -> f32 {
 /// each sounding note adds `level`, released over 10 ms.
 fn constant(level: f32) -> Instrument {
     let path = write_level_wav(level, 44_100);
-    let (instrument, _surface) = build_instrument(serde_json::json!({
-        "release": 0.01,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    }));
+    let mut config = one_zone(&path);
+    config["release"] = 0.01.into();
+    let (instrument, _surface) = build_instrument(config);
     instrument
 }
 
@@ -100,10 +99,9 @@ fn a_key_struck_again_under_the_pedal_sounds_again_beside_the_others() {
     let mut levels = vec![0.4; 400];
     levels.resize(44_100, 0.2);
     let path = write_levels_wav(&levels);
-    let (mut instrument, _surface) = build_instrument(serde_json::json!({
-        "release": 0.01,
-        "zones": [ { "root_note": 60, "key_range": [0, 127], "asset": path.to_str().unwrap() } ]
-    }));
+    let mut config = one_zone(&path);
+    config["release"] = 0.01.into();
+    let (mut instrument, _surface) = build_instrument(config);
     pedal(&mut instrument, true);
     strike(&mut instrument, 60, 100);
     lift(&mut instrument, 100);
