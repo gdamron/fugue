@@ -255,7 +255,7 @@ half-applied graph.
    thread, never on the audio thread.
 
 If another change publishes while a reload or edit batch is being prepared,
-it is prepared again from the same document, up to three attempts, then
+it is prepared again from the same document, a few times at most, then
 refused as `internal`.
 
 Control values that a change writes to **surviving** modules (a reload's

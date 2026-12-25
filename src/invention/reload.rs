@@ -128,7 +128,7 @@ impl RunningInvention {
     ///
     /// When another edit (a script's, say) changes the graph while the
     /// reload is planned or prepared, the reload is planned and prepared
-    /// again from the same validated document, up to three times in all.
+    /// again from the same validated document, a few times at most.
     /// Any error leaves the running invention untouched.
     pub fn reload(&mut self, invention: Invention) -> Result<ReloadReport, ReloadError> {
         self.reload_in(invention, &Ungoverned)
