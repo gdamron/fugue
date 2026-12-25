@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 
 use crate::invention::graph::{MasterObservers, RoutingConnection, SignalGraph};
+use crate::invention::RenderEngine;
 use crate::{ModuleRegistry, MAX_BLOCK};
 
 const BLOCKS: [usize; 4] = [1, 7, 64, MAX_BLOCK];
@@ -19,7 +20,7 @@ struct Piece {
     /// Each cable's source, destination and destination's input.
     cables: Vec<(String, String, &'static str)>,
     /// The cables whose destination reads the frame before.
-    delayed: Vec<(&'static str, &'static str)>,
+    delayed: Vec<(String, String)>,
 }
 
 impl Piece {
@@ -31,6 +32,42 @@ impl Piece {
     /// White noise at -14 dB, its own for each `seed`.
     fn noise(self, id: &str, seed: usize) -> Self {
         self.module(id, "noise", json!({ "seed": seed, "level": 0.2 }))
+    }
+
+    /// A random piece of 4 to 15 modules: noises, vcas and delays under any
+    /// cables at all, loops through every kind of them included. Up to three
+    /// cables into an input, at under a third of their level, never build up.
+    fn random(rng: &mut impl FnMut(usize) -> usize) -> Self {
+        let mut piece = Self::default();
+        let count = 4 + rng(12);
+        for n in 0..count {
+            let id = format!("m{n}");
+            piece = match rng(6) {
+                _ if n == 0 => piece.noise(&id, 1),
+                0 => piece.noise(&id, n),
+                1 | 2 => {
+                    let min_time = [0.0, 0.0005, 0.004][rng(3)];
+                    let config = json!({ "time": 0.005, "min_time": min_time, "feedback": 0.0 });
+                    piece.module(&id, "delay", config)
+                }
+                _ => piece.module(&id, "vca", json!({ "level": 0.3 })),
+            };
+        }
+        for to in 1..count {
+            if piece.modules[to].1 == "noise" {
+                continue;
+            }
+            for cable in 0..1 + rng(3) {
+                // The first from an earlier module, so sound reaches it.
+                let from = rng(if cable == 0 { to } else { count });
+                let port = match piece.modules[to].1 {
+                    "delay" if cable > 0 && rng(4) == 0 => "time_mod",
+                    _ => "audio",
+                };
+                piece = piece.cable_into(&format!("m{from}"), &format!("m{to}"), port);
+            }
+        }
+        piece
     }
 
     fn vca(self, id: &str) -> Self {
@@ -48,9 +85,33 @@ impl Piece {
     }
 
     /// Expects the cable from `from` to `to` to be heard a frame late.
-    fn late(mut self, from: &'static str, to: &'static str) -> Self {
-        self.delayed.push((from, to));
+    fn late(mut self, from: &str, to: &str) -> Self {
+        self.delayed.push((from.to_string(), to.to_string()));
         self
+    }
+
+    /// Expects what the graph plans to be late: the back-edges of each loop
+    /// it runs a frame at a time.
+    fn late_as_planned(mut self) -> Self {
+        let topology = self.graph(1).topology;
+        for (to, routes) in topology.compiled_routes.iter().enumerate() {
+            let in_chunks = topology.process_groups[topology.group_of[to]]
+                .chunks
+                .is_some();
+            for route in routes.iter().filter(|route| route.delayed && !in_chunks) {
+                let (from, to) = (&self.modules[route.from_module].0, &self.modules[to].0);
+                self.delayed.push((from.clone(), to.clone()));
+            }
+        }
+        self
+    }
+
+    /// The name of the audio output of `id`.
+    fn output(&self, id: &str) -> &'static str {
+        match self.modules.iter().find(|(m, ..)| m == id) {
+            Some((_, "noise", _)) => "white",
+            _ => "audio",
+        }
     }
 
     fn graph(&self, block: usize) -> SignalGraph {
@@ -61,20 +122,17 @@ impl Piece {
                 (id.clone(), built.module)
             })
             .collect();
-        let output = |id: &str| match self.modules.iter().find(|(m, ..)| m == id) {
-            Some((_, "noise", _)) => "white",
-            _ => "audio",
-        };
         let edges = (self.cables.iter())
             .map(|(from, to, port)| RoutingConnection {
                 from_module: from.clone(),
-                from_port: output(from).to_string(),
+                from_port: self.output(from).to_string(),
                 to_module: to.clone(),
                 to_port: port.to_string(),
             })
             .collect();
         let mut graph = SignalGraph::new(modules, Vec::new(), edges, MasterObservers::default());
         graph.set_block_size(block);
+        graph.ensure_process_order();
         graph
     }
 
@@ -96,18 +154,19 @@ impl Piece {
         out
     }
 
-    /// Plays the piece at every block size: each vca at its default level
-    /// puts out the sum of its cables, times the sum of those into its level,
-    /// and no block size changes a bit.
+    /// Plays the piece at every block size: each vca puts out the sum of its
+    /// cables, times its level or the sum of the cables into that, and no
+    /// block size changes a bit.
     fn check(&self) -> IndexMap<String, Vec<f32>> {
         let first = self.play(BLOCKS[0]);
         for (id, kind, config) in &self.modules {
-            if *kind != "vca" || !config.is_null() {
+            if *kind != "vca" {
                 continue;
             }
+            let own_level = config["level"].as_f64().unwrap_or(1.0) as f32;
             for (frame, &heard) in first[id].iter().enumerate() {
                 let level = self.sum_into(id, "level", &first, frame);
-                let level = level.map_or(1.0, |level| level.clamp(0.0, 1.0));
+                let level = level.map_or(own_level, |level| level.clamp(0.0, 1.0));
                 let audio = self.sum_into(id, "audio", &first, frame).unwrap();
                 let want = audio * level;
                 assert_eq!(heard.to_bits(), want.to_bits(), "'{id}' at {frame}");
@@ -122,6 +181,58 @@ impl Piece {
         first
     }
 
+    /// Every module's output mixed and rendered as a document, the piece
+    /// `nested` in a development or not.
+    fn render(&self, nested: bool, block: usize) -> Vec<f32> {
+        let mut modules: Vec<_> = (self.modules.iter())
+            .map(|(id, kind, config)| json!({ "id": id, "type": kind, "config": config }))
+            .collect();
+        let mut cables: Vec<_> = (self.cables.iter())
+            .map(|(from, to, port)| {
+                json!({ "from": from, "from_port": self.output(from), "to": to, "to_port": port })
+            })
+            .collect();
+        let mut developments = Vec::new();
+        let ids = self.modules.iter().map(|(id, ..)| id);
+        let mut into_mix: Vec<_> = ids
+            .map(|id| json!({ "from": id, "from_port": self.output(id) }))
+            .collect();
+        if nested {
+            for (output, (id, ..)) in into_mix.iter_mut().zip(&self.modules) {
+                output["name"] = json!(id);
+            }
+            let definition = json!({
+                "version": "1.0.0", "modules": modules, "connections": cables, "inputs": [],
+                "outputs": into_mix,
+            });
+            developments.push(json!({ "name": "piece", "definition": definition }));
+            modules = vec![json!({ "id": "inside", "type": "piece" })];
+            cables = Vec::new();
+            into_mix = (self.modules.iter())
+                .map(|(id, ..)| json!({ "from": "inside", "from_port": id }))
+                .collect();
+        }
+        for mut cable in into_mix {
+            cable["to"] = json!("mix");
+            cable["to_port"] = json!("audio");
+            cables.push(cable);
+        }
+        modules.push(json!({ "id": "mix", "type": "vca", "config": { "level": 0.2 } }));
+        modules.push(json!({ "id": "dac", "type": "dac", "config": { "soft_clip": false } }));
+        cables
+            .push(json!({ "from": "mix", "from_port": "audio", "to": "dac", "to_port": "audio" }));
+        let document = json!({
+            "version": "1.0.0", "developments": developments, "modules": modules,
+            "connections": cables,
+        });
+        let mut engine = RenderEngine::new(48_000);
+        engine.load_json(&document.to_string()).unwrap();
+        engine.set_block_size(block);
+        let mut out = vec![0.0; 2 * FRAMES];
+        engine.render_interleaved(&mut out).unwrap();
+        out
+    }
+
     /// The cables into input `port` of `id` at `frame`, summed in their
     /// order; none when it has none.
     fn sum_into(
@@ -134,7 +245,8 @@ impl Piece {
         let mut into = (self.cables.iter())
             .filter(|(_, to, input)| to == id && *input == port)
             .map(|(from, ..)| {
-                let late = usize::from(self.delayed.contains(&(from, id)));
+                let late = (self.delayed.iter()).any(|(f, t)| f == from && t == id);
+                let late = usize::from(late);
                 frame.checked_sub(late).map_or(0.0, |at| out[from][at])
             })
             .peekable();
@@ -246,6 +358,46 @@ fn a_loop_through_a_delay_hears_every_cable_at_once() {
             .cable("less", "after")
             .check();
         assert!(audible(&out["after"]), "min_time {min_time}");
+    }
+}
+
+/// A stream of numbers under each bound asked, the same for each `seed`.
+fn numbers(mut seed: u64) -> impl FnMut(usize) -> usize {
+    move |bound| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % bound
+    }
+}
+
+#[test]
+fn random_pieces_hear_every_cable_in_its_place() {
+    // Loops run a frame at a time, in chunks of one frame, and in longer.
+    let mut loops = [0; 3];
+    for seed in 0..60 {
+        let piece = Piece::random(&mut numbers(seed)).late_as_planned();
+        for group in &piece.graph(1).topology.process_groups {
+            if group.feedback {
+                let chunk = group.chunks.as_ref().map(|chunks| chunks.frames);
+                loops[chunk.map_or(0, |frames| if frames == 1 { 1 } else { 2 })] += 1;
+            }
+        }
+        piece.check();
+    }
+    assert!(loops.iter().all(|&count| count > 5), "{loops:?}");
+}
+
+/// A development runs its modules as the graph around it would, so a random
+/// piece sounds the same inside one.
+#[test]
+fn random_pieces_play_the_same_inside_a_development() {
+    for seed in 0..60 {
+        let piece = Piece::random(&mut numbers(seed));
+        for block in [1, 37, 64, MAX_BLOCK] {
+            let [flat, nested] = [false, true].map(|nested| piece.render(nested, block));
+            assert!(audible(&flat), "seed {seed}");
+            let differs = (flat.iter().zip(&nested)).position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(differs, None, "seed {seed} in blocks of {block}");
+        }
     }
 }
 
