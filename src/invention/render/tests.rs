@@ -5,7 +5,8 @@ use super::end_gate_tests::ONE_SHOT_INVENTION;
 use super::test_support::{first_difference, loaded, render_frames};
 use super::RenderEngine;
 use crate::module_config::tests::registry::base_config;
-use crate::ControlValue;
+use crate::test_support::signal::peak;
+use crate::{ControlValue, Invention};
 
 pub(super) const SIMPLE_INVENTION: &str = r#"{
     "version": "1.0.0",
@@ -45,6 +46,35 @@ fn a_reset_plays_as_a_fresh_load() {
     assert_eq!(level, ControlValue::Number(1.0));
     let played = [&mut engine, &mut fresh].map(|engine| render_frames(engine, 1000));
     assert_eq!(first_difference(&played[0], &played[1]), None);
+}
+
+/// Only the document's own list can make a cable twice, which plays it at
+/// twice its level, as it always has.
+#[test]
+fn a_cable_that_is_there_is_refused_unless_the_document_lists_it_twice() {
+    let mut engine = loaded(SIMPLE_INVENTION);
+    let error = engine.connect("osc", "audio", "vca", "audio").unwrap_err();
+    let said = "osc.audio is already connected to vca.audio";
+    assert_eq!(error.to_string(), said);
+    let once = render_frames(&mut engine, 1000);
+    let mut untouched = loaded(SIMPLE_INVENTION);
+    let expected = render_frames(&mut untouched, 1000);
+    assert_eq!(first_difference(&once, &expected), None);
+
+    // Listed twice, whether it comes with a load or with a reload.
+    let mut document: Invention = serde_json::from_str(SIMPLE_INVENTION).unwrap();
+    document.modules[1].config = serde_json::json!({ "level": 0.25 });
+    let cable = document.connections.remove(0);
+    let mut unpatched = loaded(&document.to_json().unwrap());
+    document.connections.extend([cable.clone(), cable]);
+    let mut listed = loaded(&document.to_json().unwrap());
+    let doubled = peak(&render_frames(&mut listed, 1000));
+    assert!(
+        (doubled - 2.0 * 0.25 * peak(&expected)).abs() < 1e-3,
+        "{doubled}"
+    );
+    unpatched.reload(document).unwrap();
+    assert_eq!(unpatched.list_connections().len(), 3);
 }
 
 #[test]

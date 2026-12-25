@@ -83,8 +83,9 @@ impl RunningInvention {
 
     /// Adds a connection between two modules in the running graph.
     ///
-    /// Validates that both modules exist and have the specified ports before
-    /// publishing. This gives callers immediate, actionable errors.
+    /// Validates that both modules exist, have the specified ports and are
+    /// not so connected already before publishing. This gives callers
+    /// immediate, actionable errors.
     pub fn connect(
         &self,
         from_module: &str,

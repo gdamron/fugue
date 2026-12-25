@@ -337,6 +337,7 @@ pub enum RpcCommand {
     /// names none is not an error.
     RemoveModule { id: String },
     /// Connect an output port to an input port, both of which must exist.
+    /// Refused when they are connected already.
     Connect {
         from: String,
         from_port: String,

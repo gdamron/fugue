@@ -15,7 +15,7 @@ use crate::invention::declared::WriteOptions;
 use crate::invention::runtime::control_timing::timing_time;
 use crate::invention::RuntimeController;
 use crate::module_workers::Stopped;
-use crate::ControlWriteIntent;
+use crate::{ControlWriteIntent, GraphCommandError};
 
 type GraphFn = fn(&RuntimeController, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
@@ -185,16 +185,18 @@ fn remove_module(
     Ok(JsValue::undefined())
 }
 
+/// A cable that is there already is left as it is: a script's `init` runs
+/// again when its module restarts, over the cables it made.
 fn connect(
     controller: &RuntimeController,
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let [from, from_port, to, to_port] = cable_args(args, context)?;
-    controller
-        .connect(&from, &from_port, &to, &to_port)
-        .map_err(js_err)?;
-    Ok(JsValue::undefined())
+    match controller.connect(&from, &from_port, &to, &to_port) {
+        Ok(()) | Err(GraphCommandError::AlreadyConnected(_)) => Ok(JsValue::undefined()),
+        Err(error) => Err(js_err(error)),
+    }
 }
 
 fn disconnect(

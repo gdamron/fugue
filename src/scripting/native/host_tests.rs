@@ -43,6 +43,26 @@ fn a_host_shows_whether_its_script_runs_failed_or_was_stopped() {
 }
 
 #[test]
+fn a_script_started_again_over_the_cable_it_made_runs_and_adds_none() {
+    let (running, scripts, code) = hosted(
+        "graph.addModule('osc', 'oscillator', {});
+         graph.connect('osc', 'audio', 'dac', 'audio')",
+    );
+    let started = || wait_until(|| ["running", "error"].contains(&code.status().as_str()));
+    for start in 1..=2 {
+        assert!(started());
+        assert_eq!(
+            (code.status(), code.last_error()),
+            ("running".into(), "".into())
+        );
+        let piece = running.document().unwrap();
+        assert_eq!(piece.connections.len(), 1, "start {start}");
+        scripts.stop_module("code");
+        scripts.start_all(running.controller());
+    }
+}
+
+#[test]
 fn a_script_that_fails_after_its_module_is_replaced_shows_it_on_the_old_one() {
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", service.local_addr().unwrap());

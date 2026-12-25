@@ -467,7 +467,8 @@ impl LiveGraph {
         })
     }
 
-    /// Connects two ports after validating both ends.
+    /// Connects two ports after validating both ends; refused when they are
+    /// connected already.
     pub(crate) fn connect(&self, edge: RoutingConnection) -> Result<(), GraphCommandError> {
         self.edit(|change| change.connect(edge)).map(drop)
     }

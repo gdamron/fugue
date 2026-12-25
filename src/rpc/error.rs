@@ -108,7 +108,8 @@ pub(super) fn parse_json<T: DeserializeOwned>(what: &str, text: &str) -> Result<
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RpcErrorCode {
-    /// The request is malformed or exceeds an input limit.
+    /// The request is malformed, exceeds an input limit, or asks for a cable
+    /// that is already there.
     InvalidRequest,
     /// The response would exceed its documented size bound.
     ResponseTooLarge,
@@ -159,6 +160,7 @@ impl From<GraphCommandError> for RpcError {
             GraphCommandError::ModuleBuildFailed(_) => RpcErrorCode::ModuleBuildFailed,
             GraphCommandError::UnknownModule(_) => RpcErrorCode::UnknownModule,
             GraphCommandError::InvalidPort(_) => RpcErrorCode::InvalidPort,
+            GraphCommandError::AlreadyConnected(_) => RpcErrorCode::InvalidRequest,
             GraphCommandError::ControlError(_) => RpcErrorCode::ControlError,
             // Nothing was applied; the messages say why.
             GraphCommandError::QueueFull | GraphCommandError::TopologyMoved => {

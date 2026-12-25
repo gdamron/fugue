@@ -261,7 +261,7 @@ impl WasmFugueEngine {
             .map_err(js_error)
     }
 
-    /// Connects two module ports.
+    /// Connects two module ports; refused when they are connected already.
     pub fn connect(
         &self,
         from: &str,

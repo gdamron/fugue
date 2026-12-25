@@ -50,7 +50,8 @@ impl RenderEngine {
     }
 
     /// Connects an output port to an input port. Refused, with nothing
-    /// changed, when either module or port does not exist.
+    /// changed, when either module or port does not exist or the two are
+    /// connected already.
     pub fn connect(
         &self,
         from_module: &str,

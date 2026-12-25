@@ -104,7 +104,8 @@ impl RuntimeController {
         }
     }
 
-    /// Connects an output port to an input port after validating both ends.
+    /// Connects an output port to an input port after validating both ends;
+    /// refused when they are connected already.
     pub fn connect(
         &self,
         from_module: &str,

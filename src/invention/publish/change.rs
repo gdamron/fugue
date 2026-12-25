@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::invention::declared::Route;
 use crate::invention::development::carry::{carry_over, keep_over};
+use crate::invention::edits::refusals::{already_connected, Refusal};
 use crate::invention::graph::{Origin, Publication, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
@@ -310,7 +311,24 @@ impl GraphChange {
     }
 
     /// Connects an output port to an input port after validating both ends.
+    /// Refuses two that are connected already: a second cable would sum with
+    /// the first, and play its source at twice the level.
     pub(crate) fn connect(&mut self, edge: RoutingConnection) -> Result<(), GraphCommandError> {
+        let (from, from_port) = (edge.from_module.as_str(), edge.from_port.as_str());
+        let (to, to_port) = (edge.to_module.as_str(), edge.to_port.as_str());
+        if self.has_edge((from, from_port), (to, to_port)) {
+            let Refusal(_, message) = already_connected(from, from_port, to, to_port);
+            return Err(GraphCommandError::AlreadyConnected(message));
+        }
+        self.connect_listed(edge)
+    }
+
+    /// Connects as [`Self::connect`] does, for a cable of a document's list:
+    /// one it lists twice plays twice, as it does when the document loads.
+    pub(crate) fn connect_listed(
+        &mut self,
+        edge: RoutingConnection,
+    ) -> Result<(), GraphCommandError> {
         self.mirror.check_edge(&edge)?;
         self.mirror.edges.push(edge);
         self.edits += 1;
