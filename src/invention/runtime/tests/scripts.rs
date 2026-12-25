@@ -73,8 +73,12 @@ fn a_module_a_script_added_can_be_removed_with_no_rebuild_on_the_audio_thread() 
     (running.add_module("code1", "code", &json!({ "script": script }))).unwrap();
     assert!(wait_for_module(&running, "live"));
 
+    let before = running.live.generation();
     running.remove_module("live").unwrap();
     assert!(!(running.list_modules().iter()).any(|module| module.id == "live"));
+    let removed = running.live.generation();
+    assert!(removed > before, "the removal publishes");
+    assert!(wait_until(|| running.live.installed(removed)));
 
     // The device has played, and installed each edit as compiled.
     let played = |status: crate::RuntimeStatus| {
