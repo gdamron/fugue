@@ -267,3 +267,40 @@ fn a_voice_holding_a_loop_stays_awake() {
     connections.push(json!({ "from": "back", "from_port": "out", "to": "back", "to_port": "b" }));
     assert_eq!(rested(&connections), 0);
 }
+
+/// Voices added in two edits while an instance rests: those it had, and
+/// those it gains, sound on the next notes as if all had been there from
+/// the start.
+#[test]
+fn voices_added_while_an_instance_rests_play_as_if_always_there() {
+    let voice = json!({ "version": "1.0.0",
+        "modules": [
+            { "id": "osc", "type": "oscillator", "config": { "waveform": "sine", "frequency": 437 } },
+            { "id": "out", "type": "vca", "config": { "level": 1.0 } }
+        ],
+        "connections": [{ "from": "osc", "from_port": "audio", "to": "out", "to_port": "audio" }],
+        "inputs": [{ "name": "gate", "to": "out", "to_port": "level" }],
+        "outputs": [{ "name": "out", "from": "out", "from_port": "audio" }] });
+    let of = |voices: u32| {
+        let mut piece = piece(voice.clone(), json!([]));
+        let v = piece.modules.iter_mut().find(|m| m.id == "v").unwrap();
+        v.config = json!({ "voice_count": voices });
+        piece
+    };
+    // A note every 187 blocks, each on the next voice.
+    let (whole, _) = render(&of(4), true, 800);
+    let mut engine = engine(&of(2), true);
+    let mut grown = Vec::new();
+    let mut block = [0.0f32; BLOCK * 2];
+    for b in 0..800 {
+        if let Some(voices) = [(100, 3), (150, 4)].iter().find(|(at, _)| *at == b) {
+            assert!(engine.resting_instances() > 0, "it rests at the edit");
+            engine.reload(of(voices.1)).unwrap();
+        }
+        engine.render_interleaved(&mut block).unwrap();
+        grown.extend(block.iter().step_by(2));
+    }
+    assert!(whole.iter().any(|&x| x.abs() > 0.1), "the voices play");
+    let difference = biggest_difference(&grown, &whole);
+    assert!(difference < 1.0e-6, "differs by {difference}");
+}

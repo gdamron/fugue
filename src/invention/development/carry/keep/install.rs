@@ -4,10 +4,10 @@
 use std::sync::atomic::Ordering;
 
 use super::super::super::DevelopmentModule;
-use super::super::{development, development_mut, voice, DIVISI};
+use super::super::{both, development, development_mut, voice, DIVISI};
 use crate::control_request::{apply_declared, holds_state, ControlIndex};
 use crate::modules::divisi::Divisi;
-use crate::{Module, MAX_BLOCK};
+use crate::Module;
 
 impl DevelopmentModule {
     /// The audio thread's half (see the module docs): takes over the inner
@@ -30,11 +30,7 @@ impl DevelopmentModule {
         {
             return false;
         }
-        // A resting instance's modules have not moved on through its rest:
-        // they catch up first, as for a write to it.
-        if previous.rest.resting {
-            previous.catch_up(MAX_BLOCK);
-        }
+        previous.catch_up_to_leave();
         let (graph, old) = (&mut self.graph, &mut previous.graph);
         for &(at, from) in keep.moves.iter() {
             graph.swap_module(at, old, from);
@@ -68,12 +64,8 @@ impl DevelopmentModule {
         // notes out as the one it replaces would have, and ends the notes
         // that one gave.
         if keep.takes.iter().any(|&(at, _)| at == DIVISI) {
-            let old_divisi = old.modules[DIVISI].module().as_any();
-            let new_divisi = graph.modules[DIVISI].module_mut().as_any_mut();
-            if let (Some(new), Some(old)) = (
-                new_divisi.and_then(|a| a.downcast_mut::<Divisi>()),
-                old_divisi.and_then(|a| a.downcast_ref::<Divisi>()),
-            ) {
+            let old_divisi = &old.modules[DIVISI];
+            if let Some((new, old)) = both::<Divisi>(&mut graph.modules[DIVISI], old_divisi) {
                 new.carry_voices_from(old);
             }
         }
@@ -96,12 +88,7 @@ impl DevelopmentModule {
                 follow_document(held.module_mut(), built);
             }
         }
-        self.graph.current_sample = previous.graph.current_sample;
-        self.output_buffers
-            .copy_from_slice(&previous.output_buffers);
-        // A value written to an input that stays unpatched holds across, a
-        // held gate included (the install keeps it, as for a survivor).
-        self.input_buffers.copy_from_slice(&previous.input_buffers);
+        self.go_on_from(previous);
         true
     }
 
