@@ -100,7 +100,7 @@ pub(super) struct DevelopmentControlSurface {
     /// the order each payload write carries counts every write before it.
     writing: Mutex<()>,
     /// Set when `voice_count` built it (see `carry`).
-    pub(super) voiced: Option<super::carry::VoicedSurface>,
+    pub(super) voiced: Option<super::carry::Voiced>,
     /// What an edit rebuilding the instance compares its own inner modules
     /// with, set as the factory builds it (see `carry`).
     pub(super) shape: Option<super::carry::Shape>,

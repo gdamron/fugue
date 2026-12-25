@@ -58,6 +58,9 @@ pub(crate) struct Carry {
     keep: Option<keep::Keep>,
     /// Set on an instance `voice_count` built (see [`mark_voiced`]).
     voiced: Option<Voiced>,
+    /// The token of the running instance whose voices this one takes over
+    /// as it installs, set by [`carry_over`].
+    voices_from: Option<u64>,
     /// Frames a voice added by a count change that could not join resting
     /// owes as rested, taken as it first rests.
     joined_late: u64,
@@ -76,25 +79,13 @@ impl Carry {
 }
 
 /// What an instance playing voices is.
-struct Voiced {
+#[derive(Clone, Copy)]
+pub(super) struct Voiced {
     /// How many voices it plays.
     count: usize,
     /// How many outputs each voice has, and so summing mixers it holds.
     outputs: usize,
     /// A fingerprint of the definition each voice plays.
-    definition: u64,
-    /// The token of the running instance whose voices this one takes over
-    /// as it installs, set by [`carry_over`].
-    from: Option<u64>,
-}
-
-/// What the surface of an instance playing voices knows of it: how many
-/// voices it plays, how many outputs each has and a fingerprint of the
-/// definition each plays.
-#[derive(Clone, Copy)]
-pub(super) struct VoicedSurface {
-    count: usize,
-    outputs: usize,
     definition: u64,
 }
 
@@ -146,18 +137,13 @@ pub(super) fn mark_voiced(
     if module.carry.token == 0 || !surface.order.ids.iter().cloned().eq(layout(count, outputs)) {
         return;
     }
-    let definition = keep::fingerprint(definition);
-    surface.voiced = Some(VoicedSurface {
+    let voiced = Voiced {
         count,
         outputs,
-        definition,
-    });
-    module.carry.voiced = Some(Voiced {
-        count,
-        outputs,
-        definition,
-        from: None,
-    });
+        definition: keep::fingerprint(definition),
+    };
+    surface.voiced = Some(voiced);
+    module.carry.voiced = Some(voiced);
 }
 
 /// The control thread's half of the one decision (see the module docs):
@@ -183,14 +169,14 @@ pub(crate) fn carry_over(
     // outputs (the audio thread checks those again): a definition changed
     // since the running instance was built rebuilds every voice.
     let alike =
-        |mine: &&mut Voiced| mine.outputs == voiced.outputs && mine.definition == voiced.definition;
-    let Some(mine) = module.carry.voiced.as_mut().filter(alike) else {
+        |mine: &Voiced| mine.outputs == voiced.outputs && mine.definition == voiced.definition;
+    let Some(mine) = module.carry.voiced.filter(alike) else {
         return false;
     };
     let Some(built) = surface.as_mut().and_then(surface_mut) else {
         return false;
     };
-    mine.from = Some(token);
+    module.carry.voices_from = Some(token);
     let (count, outputs) = (mine.count, mine.outputs);
     let kept = (0..count.min(voiced.count)).map(|v| format!("voice{v}"));
     built.follow(running, kept);
@@ -270,10 +256,10 @@ impl DevelopmentModule {
         let Some(previous) = development_mut(previous) else {
             return false;
         };
-        let (Some(mine), Some(theirs)) = (&self.carry.voiced, &previous.carry.voiced) else {
+        let (Some(mine), Some(theirs)) = (self.carry.voiced, previous.carry.voiced) else {
             return false;
         };
-        if mine.from != Some(previous.carry.token) || mine.outputs != theirs.outputs {
+        if self.carry.voices_from != Some(previous.carry.token) || mine.outputs != theirs.outputs {
             return false;
         }
         let (count, outputs, old_count) = (mine.count, mine.outputs, theirs.count);
