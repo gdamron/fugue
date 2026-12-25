@@ -171,7 +171,25 @@ impl SignalGraph {
             self.commit_edges();
         }
 
-        // Mix sink output blocks.
+        let non_finite_samples = self.mix_sinks(left, right);
+
+        // Fade it while a pause or resume fades, before the observers read
+        // it, so they read what is heard.
+        self.pause.fade(&mut left[..frames], &mut right[..frames]);
+
+        // Hand the mixed block to the master observers. Lock-free and
+        // allocation-free.
+        self.master
+            .observe(left, right, frames, self.current_sample, non_finite_samples);
+
+        self.store_carry(frames);
+    }
+
+    /// Mixes what the sinks put out into `left` and `right`, at equal power,
+    /// and returns their counts of samples that were not finite, summed.
+    #[inline]
+    fn mix_sinks(&self, left: &mut [f32], right: &mut [f32]) -> u64 {
+        let frames = left.len();
         for i in 0..frames {
             left[i] = 0.0;
             right[i] = 0.0;
@@ -197,17 +215,7 @@ impl SignalGraph {
                 right[i] *= gain;
             }
         }
-
-        // Fade it while a pause or resume fades, before the observers read
-        // it, so they read what is heard.
-        self.pause.fade(&mut left[..frames], &mut right[..frames]);
-
-        // Hand the mixed block to the master observers. Lock-free and
-        // allocation-free.
-        self.master
-            .observe(left, right, frames, self.current_sample, non_finite_samples);
-
-        self.store_carry(frames);
+        non_finite_samples
     }
 
     /// Processes a single acyclic module over frames `from..to` of the
