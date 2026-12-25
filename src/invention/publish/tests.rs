@@ -117,6 +117,9 @@ thread_local! {
     /// Run on a thread about to take its turn as an authored writer.
     static AT_TURN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    /// Run on a thread that has just taken its turn as an authored writer.
+    static TURN_TAKEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Runs `hook` as this thread is next about to take its turn as an authored
@@ -127,6 +130,18 @@ pub(crate) fn on_turn(hook: impl FnOnce() + 'static) {
 
 pub(super) fn at_turn() {
     if let Some(hook) = AT_TURN.take() {
+        hook();
+    }
+}
+
+/// Runs `hook` once this thread has next taken its turn as an authored
+/// writer, before it makes its write.
+fn on_turn_taken(hook: impl FnOnce() + 'static) {
+    TURN_TAKEN.set(Some(Box::new(hook)));
+}
+
+pub(super) fn turn_taken() {
+    if let Some(hook) = TURN_TAKEN.take() {
         hook();
     }
 }
