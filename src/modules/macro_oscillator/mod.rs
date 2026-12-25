@@ -20,7 +20,7 @@ use self::controls::{
     DECAY, FREQUENCY, FREQUENCY_MOD_DEPTH, HARMONICS, KEY, LEVEL, MAX_DECAY, MIN_DECAY, MODEL,
     MORPH, SCALE, TABLE, TIMBRE,
 };
-use self::engine::ENGINE_BLOCK;
+use self::engine::{EngineParameters, ENGINE_BLOCK};
 use self::engines::MODEL_COUNT;
 use self::voice::{Block, Gate, Voice};
 use crate::music::scales::{KEY_NAMES, SCALE_NAMES};
@@ -67,6 +67,9 @@ const DECAY_DOUBLINGS_PER_UNIT: f32 = 6.08;
 /// engine block; in `virtual_analog` a `harmonics` sweep would be a
 /// staircase of detunes, heard as zipper.
 const MACRO_GLIDE_SECONDS: f32 = 0.01;
+
+/// How hard a note is played while no `level` is patched to say.
+const PLAIN_ACCENT: f32 = 0.8;
 
 /// How many engine blocks a macro write glides over at `sample_rate`.
 fn macro_glide_blocks(sample_rate: u32) -> u32 {
@@ -123,6 +126,8 @@ impl ModuleFactory for MacroOscillatorFactory {
 /// - `key`, `scale`: the key and scale the `chords` model builds chords in
 pub struct MacroOscillator {
     sample_rate: f32,
+    /// 1 / `sample_rate`.
+    sample_period: f32,
     cells: Arc<ControlCells>,
 
     model: usize,
@@ -171,6 +176,7 @@ impl MacroOscillator {
     fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
         let mut module = Self {
             sample_rate: sample_rate.max(1) as f32,
+            sample_period: 1.0 / sample_rate.max(1) as f32,
             cells,
             model: 0,
             frequency: 440.0,
@@ -261,18 +267,22 @@ impl MacroOscillator {
         };
         let block = Block {
             model: self.model,
-            note: self.note_for(self.frequency_sum / n),
-            harmonics: self.harmonics.next_value(),
-            harmonics_target: self.harmonics_target,
-            timbre: self.timbre.next_value(),
-            morph: self.morph.next_value(),
             gate,
             decay: self.decay,
-            trigger: self.rising,
-            untriggered: !self.connected[TRIGGER_IN],
-            trigger_held: self.connected[TRIGGER_IN] && self.trigger.is_held(),
-            key: self.key,
-            scale: self.scale,
+            engine: EngineParameters {
+                note: self.note_for(self.frequency_sum / n),
+                sample_period: self.sample_period,
+                harmonics: self.harmonics.next_value(),
+                harmonics_target: self.harmonics_target,
+                timbre: self.timbre.next_value(),
+                morph: self.morph.next_value(),
+                accent: PLAIN_ACCENT,
+                trigger: self.rising,
+                untriggered: !self.connected[TRIGGER_IN],
+                trigger_held: self.connected[TRIGGER_IN] && self.trigger.is_held(),
+                key: self.key,
+                scale: self.scale,
+            },
         };
         self.voice
             .render(&block, &mut self.ready_audio, &mut self.ready_aux);

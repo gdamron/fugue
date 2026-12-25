@@ -5,18 +5,9 @@ use crate::test_support::signal;
 fn block(model: usize, gate: Gate) -> Block {
     Block {
         model,
-        note: 57.0,
-        harmonics: 0.5,
-        harmonics_target: 0.5,
-        timbre: 0.5,
-        morph: 0.5,
         gate,
         decay: 0.5,
-        trigger: false,
-        untriggered: true,
-        trigger_held: false,
-        key: 0,
-        scale: 0,
+        engine: params(57.0, false, true),
     }
 }
 
@@ -111,8 +102,8 @@ fn the_gate_leaves_an_enveloped_model_be() {
                 Gate::Open
             };
             let mut b = block(model, gate);
-            b.trigger = i == 0;
-            b.untriggered = false;
+            b.engine.trigger = i == 0;
+            b.engine.untriggered = false;
             voice.render(&b, &mut audio, &mut aux);
             out.extend_from_slice(&audio);
         }
@@ -153,8 +144,7 @@ fn an_unpatched_voice_is_the_engine_untouched() {
     let b = block(0, Gate::Open);
     for _ in 0..200 {
         voice.render(&b, &mut audio, &mut aux);
-        let p = params(b.note, false, true);
-        engines.render(0, &p, &mut out, &mut side);
+        engines.render(0, &b.engine, &mut out, &mut side);
         assert_eq!(audio, out);
         assert_eq!(aux, side);
     }

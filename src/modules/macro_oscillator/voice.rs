@@ -36,29 +36,17 @@ pub(super) enum Gate {
 /// One block's request to the voice.
 pub(super) struct Block {
     pub model: usize,
-    /// The pitch, in semitones (69 is A 440).
-    pub note: f32,
-    pub harmonics: f32,
-    /// `harmonics` as last written, without the glide.
-    pub harmonics_target: f32,
-    pub timbre: f32,
-    pub morph: f32,
     pub gate: Gate,
     /// The gate's `decay` mapped to the 0-to-1 scale the gate was tuned on.
     pub decay: f32,
-    /// Whether a trigger rose during the block, gating or not.
-    pub trigger: bool,
-    /// Whether `trigger` is unpatched.
-    pub untriggered: bool,
-    /// Whether `trigger` is patched and still high.
-    pub trigger_held: bool,
-    /// The key and scale chords are built in.
-    pub key: u8,
-    pub scale: u8,
+    /// What the engines are given; while a level gates the voice, it takes
+    /// the place of `accent`.
+    pub engine: EngineParameters,
 }
 
+/// The sound the module plays before its `level`: every model, the
+/// crossfades between them, and the low-pass gate over the result.
 pub(super) struct Voice {
-    sample_period: f32,
     /// How far each frame moves a crossfade.
     fade_step: f32,
     /// Coefficient scale for a block of 12 frames at this rate.
@@ -95,7 +83,6 @@ impl Voice {
         let mut shares = [0.0; MODEL_COUNT];
         shares[model] = 1.0;
         Self {
-            sample_period: 1.0 / rate,
             fade_step: 1.0 / (CROSSFADE_SECONDS * rate),
             rate_scale: TUNED_RATE / rate,
             engines: Engines::new(sample_rate),
@@ -131,24 +118,10 @@ impl Voice {
         aux.fill(0.0);
 
         let gate = engine_gate(block.gate, is_enveloped(block.model));
-        let accent = match gate {
-            Gate::Level(level) => level,
-            _ => 0.8,
-        };
-        let p = EngineParameters {
-            note: block.note,
-            sample_period: self.sample_period,
-            harmonics: block.harmonics,
-            harmonics_target: block.harmonics_target,
-            timbre: block.timbre,
-            morph: block.morph,
-            accent,
-            trigger: block.trigger,
-            untriggered: block.untriggered,
-            trigger_held: block.trigger_held,
-            key: block.key,
-            scale: block.scale,
-        };
+        let mut p = block.engine;
+        if let Gate::Level(level) = gate {
+            p.accent = level;
+        }
         self.mix_engines(block.model, &p, audio, aux);
         self.apply_gate(gate, block.decay, &p, audio, aux);
     }
@@ -234,8 +207,7 @@ impl Voice {
                 }
                 // The opening rate follows the pitch, as a fraction of the
                 // tuned rate per block of 12.
-                let tuned_frequency =
-                    p.note_to_frequency(p.note) / (self.sample_period * TUNED_RATE);
+                let tuned_frequency = p.note_to_frequency(p.note) / (p.sample_period * TUNED_RATE);
                 let attack = tuned_frequency * ENGINE_BLOCK as f32 * 2.0 * scale;
                 self.envelope
                     .process_ping(attack, short_decay, decay_tail, LPG_COLOUR, rise);
