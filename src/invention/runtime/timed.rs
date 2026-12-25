@@ -2,9 +2,9 @@
 //! a reload queued to land on a sample or a beat, and what became of it,
 //! in the wire's terms (see `crate::rpc::timed`).
 
+use super::refusal::{self, Refused};
 use super::{GraphCommandError, RunningInvention};
-use crate::control_request::Refusal;
-use crate::control_request::{BeatSpec, RequestId};
+use crate::control_request::{BeatSpec, Refusal, RequestId};
 use crate::invention::handles::InventionHandles;
 use crate::invention::publish::{CancelCause, EditState, EditStatus, EditTime, Touched};
 use crate::rpc::{EditWhen, RequestLanding, RequestState, RequestStatus};
@@ -197,10 +197,13 @@ pub(crate) fn wire_status(status: EditStatus) -> RequestStatus {
         EditState::Landed => (RequestState::Landed, kept),
         EditState::Adopted => (RequestState::Adopted, kept),
         EditState::Expired => {
-            let reason = "its ttl passed before its time came".to_string();
-            (RequestState::Expired, Some(reason))
+            let expired = refusal::reason(Refused::Edit, Refusal::Expired);
+            (RequestState::Expired, Some(expired))
         }
-        EditState::Refused(refusal) => (RequestState::Refused, Some(refused(refusal))),
+        EditState::Refused(refusal) => {
+            let refused = refusal::reason(Refused::Edit, refusal);
+            (RequestState::Refused, Some(refused))
+        }
         EditState::Cancelled(cause) => (RequestState::Cancelled, Some(cancelled(&cause))),
         EditState::Lost => {
             let reason = "its outcome was lost (too many outcomes at once); it did not land";
@@ -255,19 +258,6 @@ fn a_kept_write_is_named_while_queued_and_once_landed() {
         "kept authored osc.waveform, fx.cutoff: the edit landed without writing them"
     );
     assert_eq!(kept(&[], false), None);
-}
-
-fn refused(refusal: Refusal) -> String {
-    match refusal {
-        Refusal::TargetGone => "the graph changed before it landed".to_string(),
-        Refusal::TimelineGone => "its clock was removed or rebuilt before it landed".to_string(),
-        Refusal::NoTimeline => "it was timed in beats on a module that is not a clock".to_string(),
-        Refusal::NoClock => "it was timed by wall clock, and there is none".to_string(),
-        Refusal::SourceGone => "a module its condition reads was removed or rebuilt".to_string(),
-        Refusal::ChainBroken => "the request it waited on did not apply".to_string(),
-        Refusal::PendingFull => "the audio thread had no room for it".to_string(),
-        other => format!("refused by the audio thread ({other:?})"),
-    }
 }
 
 fn cancelled(cause: &CancelCause) -> String {
