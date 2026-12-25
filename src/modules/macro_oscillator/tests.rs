@@ -208,34 +208,41 @@ fn level_at(x: &[f32], hz: f32) -> f32 {
     re.hypot(im) / n
 }
 
-/// The levels of the first eight harmonics of `hz` in `x`, summing to one:
-/// the waveform's shape, whatever its phase.
-fn harmonic_profile(x: &[f32], hz: f32) -> [f32; 8] {
-    let levels: [f32; 8] = std::array::from_fn(|k| level_at(x, hz * (k + 1) as f32));
+/// The levels of the first eight harmonics of `hz` over two halves of `x`,
+/// all sixteen summing to one: how it sounds and how it fades, whatever its
+/// loudness and phase.
+fn fingerprint(x: &[f32], hz: f32) -> Vec<f32> {
+    let halves = x.chunks_exact(x.len() / 2);
+    let levels: Vec<f32> = halves
+        .flat_map(|half| (1..=8).map(move |k| level_at(half, hz * k as f32)))
+        .collect();
     let total: f32 = levels.iter().sum::<f32>().max(1e-9);
-    levels.map(|l| l / total)
+    levels.iter().map(|l| l / total).collect()
 }
 
 #[test]
-fn each_macro_changes_the_new_models_sound() {
-    let play = |model: &str, key: &str, value: f32| {
-        let mut module = build(json!({ "model": model, "frequency": 220.0, key: value }));
-        let x = render(module.as_mut(), SR as usize / 10, 64);
-        harmonic_profile(&x[SR as usize / 50..], 220.0)
+fn each_macro_changes_every_models_sound() {
+    // A model that shapes its own sound over time is struck.
+    let play = |model: usize, key: &str, value: f32| {
+        let name = engines::MODELS[model];
+        let mut module = build(json!({ "model": name, "frequency": 220.0, key: value }));
+        if engines::is_enveloped(model) {
+            module.set_input_connected(TRIGGER_IN, true);
+            module.input_block_mut(TRIGGER_IN)[..64].fill(1.0);
+        }
+        let x = render(module.as_mut(), SR as usize / 5, 64);
+        fingerprint(&x, 220.0)
     };
-    for model in [
-        "waveshaping",
-        "fm",
-        "grain_formant",
-        "additive",
-        "chords",
-        "speech",
-        "wavetable",
-    ] {
+    for (model, name) in engines::MODELS.iter().enumerate() {
         for key in ["harmonics", "timbre", "morph"] {
             let (low, high) = (play(model, key, 0.1), play(model, key, 0.9));
             let change: f32 = low.iter().zip(&high).map(|(a, b)| (a - b).abs()).sum();
-            assert!(change > 0.05, "{model}: {key} does nothing ({change})");
+            // A bass drum's timbre colors only the beater's click.
+            let least = match (*name, key) {
+                ("bass_drum", "timbre") => 0.01,
+                _ => 0.05,
+            };
+            assert!(change > least, "{name}: {key} does nothing ({change})");
         }
     }
 }
