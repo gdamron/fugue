@@ -2,12 +2,12 @@
 //! `crate::traits::rest`): it keeps no state but its level, so while that
 //! level is not gliding it plays only what its inputs make it play.
 
-use super::{Vca, LEVEL_IN};
+use super::{Vca, AUDIO_IN, LEVEL_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `audio` and `level`, by bit.
-const AUDIO: Ports = 0b01;
-const LEVEL: Ports = 0b10;
+const AUDIO: Ports = 1 << AUDIO_IN;
+const LEVEL: Ports = 1 << LEVEL_IN;
 
 impl Vca {
     /// Still unless its level is gliding.

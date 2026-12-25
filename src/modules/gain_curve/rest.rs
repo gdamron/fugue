@@ -3,12 +3,12 @@
 //! glides, so while none glides it plays only what its input makes it
 //! play.
 
-use super::{gain_change, GainCurve};
+use super::{gain_change, GainCurve, LEVEL_IN};
 use crate::dsp::level_to_decibels;
 use crate::traits::rest::{Ports, Skip};
 
 /// `level`, by bit.
-const LEVEL: Ports = 0b1;
+const LEVEL: Ports = 1 << LEVEL_IN;
 
 impl GainCurve {
     fn gliding(&self) -> bool {

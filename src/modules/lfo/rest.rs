@@ -3,15 +3,15 @@
 //! its rate, its tempo and its sync hold it moves on by any number of
 //! frames exactly.
 
-use super::{Lfo, BPM_IN};
+use super::{Lfo, BPM_IN, RATE_MOD_IN, SYNC_IN};
 use crate::dsp::PhaseStep;
 use crate::modules::note_division;
 use crate::traits::rest::{Ports, Skip};
 
 /// `sync`, `rate_mod` and `bpm`, by bit.
-const SYNC: Ports = 0b001;
-const RATE_MOD: Ports = 0b010;
-const BPM: Ports = 0b100;
+const SYNC: Ports = 1 << SYNC_IN;
+const RATE_MOD: Ports = 1 << RATE_MOD_IN;
+const BPM: Ports = 1 << BPM_IN;
 
 impl Lfo {
     /// Exact while its sync, its rate modulation (when it has any depth)

@@ -3,6 +3,9 @@
 use crate::MAX_BLOCK;
 
 pub const INPUTS: [&str; 3] = ["frequency", "frequency_mod", "amplitude_mod"];
+pub const FREQUENCY_IN: usize = 0;
+pub const FREQUENCY_MOD_IN: usize = 1;
+pub const AMPLITUDE_MOD_IN: usize = 2;
 
 pub struct OscillatorInputs {
     frequency: [f32; MAX_BLOCK],
@@ -45,15 +48,15 @@ impl OscillatorInputs {
     #[inline]
     pub fn block_mut(&mut self, index: usize) -> &mut [f32] {
         match index {
-            0 => &mut self.frequency,
-            1 => &mut self.fm,
+            FREQUENCY_IN => &mut self.frequency,
+            FREQUENCY_MOD_IN => &mut self.fm,
             _ => &mut self.am,
         }
     }
 
     /// Records whether an input port is fed by an upstream connection.
     pub fn set_connected(&mut self, index: usize, connected: bool) {
-        if index == 0 {
+        if index == FREQUENCY_IN {
             self.frequency_connected = connected;
         }
     }

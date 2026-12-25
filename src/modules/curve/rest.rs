@@ -3,11 +3,11 @@
 //! input makes it play, and it is silent on a quiet input when its line
 //! maps silence to zero.
 
-use super::{Axis, Curve};
+use super::{Axis, Curve, VALUE_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `value`, by bit.
-const VALUE: Ports = 0b1;
+const VALUE: Ports = 1 << VALUE_IN;
 
 impl Curve {
     /// Always still: the points are config, not controls.

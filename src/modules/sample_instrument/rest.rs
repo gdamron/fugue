@@ -12,13 +12,13 @@
 //! sound that finished on that frame would be held where
 //! playing on would have fallen to zero.
 
-use super::SampleInstrument;
+use super::{SampleInstrument, GATE_IN, PEDAL_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `gate`, by bit.
-const GATE: Ports = 0b10;
+const GATE: Ports = 1 << GATE_IN;
 /// `pedal`, by bit.
-const PEDAL: Ports = 0b1000;
+const PEDAL: Ports = 1 << PEDAL_IN;
 
 impl SampleInstrument {
     /// No voice sounds or fades, no zone level glides, and no note or

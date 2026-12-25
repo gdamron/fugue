@@ -31,6 +31,9 @@ mod tests;
 
 const TYPE_ID: &str = "follower";
 const INPUTS: [&str; 3] = ["audio_left", "audio_right", "sidechain"];
+const AUDIO_LEFT_IN: usize = 0;
+const AUDIO_RIGHT_IN: usize = 1;
+const SIDECHAIN_IN: usize = 2;
 const OUTPUTS: [&str; 1] = ["level"];
 /// The high-pass's resonance: the flattest response without a peak.
 const HIGHPASS_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -172,7 +175,8 @@ impl Module for Follower {
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
         for n in 0..frames {
-            let mut signals = [0, 1, 2].map(|port| finite_or_zero(self.inputs.at(port, n)));
+            let mut signals = [AUDIO_LEFT_IN, AUDIO_RIGHT_IN, SIDECHAIN_IN]
+                .map(|port| finite_or_zero(self.inputs.at(port, n)));
             let filtering = self.highpass_wet.is_gliding() || self.highpass_wet.value() > 0.0;
             if filtering {
                 let moving = self.highpass_warp.is_gliding();

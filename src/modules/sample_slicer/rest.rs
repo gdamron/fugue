@@ -8,11 +8,11 @@
 //! sound or an `end` mark that finished on that frame would be held where
 //! playing on would have fallen to zero.
 
-use super::SampleSlicer;
+use super::{SampleSlicer, PLAY_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `play`, by bit.
-const PLAY: Ports = 0b1;
+const PLAY: Ports = 1 << PLAY_IN;
 
 impl SampleSlicer {
     /// No slice plays, and the last frame played ended silent.
