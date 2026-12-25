@@ -67,9 +67,10 @@
 //! set, and a live write is refused.
 //!
 //! ```json
+//! "groups": "soft",
 //! "zones": [
-//!   { "root_note": 60, "key_range": [58, 62], "velocity_range": [0, 0.5], "asset": "c4-soft.wav" },
-//!   { "root_note": 60, "key_range": [58, 62], "velocity_range": [0.5, 1], "asset": "c4-loud.wav" }
+//!   { "root_note": 60, "group": "soft", "velocity_range": [0, 0.5], "asset": "c4-soft.wav" },
+//!   { "root_note": 60, "group": "loud", "velocity_range": [0.5, 1], "asset": "c4-loud.wav" }
 //! ]
 //! ```
 //!
