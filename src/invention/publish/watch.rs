@@ -199,8 +199,13 @@ pub(super) fn condition_of(
     let condition = Condition::all(&predicates).ok_or_else(|| {
         GraphCommandError::ControlError("A condition joins one to four parts".into())
     })?;
-    condition.check().map_err(|refusal| {
-        GraphCommandError::ControlError(format!("This condition can never be met: {refusal:?}"))
+    condition.check().map_err(|_| {
+        let counts_to_zero = |part: &Part| matches!(part, Part::Signal { count: 0, .. });
+        let why = match parts.iter().any(counts_to_zero) {
+            true => "it waits for a count of zero",
+            false => "it waits for a level that is not a finite number",
+        };
+        GraphCommandError::ControlError(format!("This condition can never be met: {why}"))
     })?;
     Ok(condition)
 }
