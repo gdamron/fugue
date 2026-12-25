@@ -19,6 +19,7 @@
 
 use super::rest::{AUDIO, HELD};
 use super::{Resonator, AUDIO_IN, ENGINE_BLOCK};
+use crate::dsp::{shortest_hold, Peaked};
 use crate::traits::rest::{Cleared, Skip, Tail};
 
 /// How it answers once cleared: as `super::rest` answers once every voice
@@ -28,22 +29,14 @@ const CLEARED: Cleared = Cleared {
     silent_while: Some(AUDIO),
 };
 
-/// The shortest a tail stays quiet before it retires, in seconds.
-const HOLD_SECONDS: f32 = 0.05;
-
 /// What a resonator has rung since it last woke.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Ringing {
-    /// The loudest its voices held, and played, since it last woke.
-    held_peak: f32,
-    played_peak: f32,
-    /// The loudest its outputs carried since it last woke.
-    out_peak: f32,
-    /// The loudest its voices held, and played, through the last block.
-    held: f32,
-    played: f32,
-    /// The loudest its outputs carried through the last block.
-    out: f32,
+    /// What its voices held, and played.
+    held: Peaked,
+    played: Peaked,
+    /// What its outputs carried.
+    out: Peaked,
     /// Whether a strum or sound at `audio` reached it in the last block, or
     /// anything struck a voice: what its filter, blocker or plucker still
     /// carries counts as much as what arrives.
@@ -53,9 +46,9 @@ pub(super) struct Ringing {
 impl Ringing {
     /// A block starts.
     pub(super) fn begin(&mut self) {
-        self.held = 0.0;
-        self.played = 0.0;
-        self.out = 0.0;
+        self.held.begin();
+        self.played.begin();
+        self.out.begin();
         self.fed = false;
     }
 
@@ -70,17 +63,13 @@ impl Ringing {
             };
             return;
         }
-        let played = loudest(&[odd, even]);
-        self.held = self.held.max(held);
-        self.played = self.played.max(played);
-        self.held_peak = self.held_peak.max(held);
-        self.played_peak = self.played_peak.max(played);
+        self.held.note(held);
+        self.played.note(loudest(&[odd, even]));
     }
 
     /// Its outputs carried `outputs` through the block.
     pub(super) fn heard(&mut self, outputs: [&[f32]; 3]) {
-        self.out = loudest(&outputs);
-        self.out_peak = self.out_peak.max(self.out);
+        self.out.note(loudest(&outputs));
     }
 
     /// The nearest to its peak of what it held, what it played and what
@@ -88,17 +77,12 @@ impl Ringing {
     /// raised as it rings counts), as a fraction of that peak; infinite
     /// before it has sounded.
     fn level(&self) -> f32 {
-        let under = |loudest: f32, peak: f32| match peak > 0.0 {
-            true => loudest / peak,
-            false if loudest > 0.0 => f32::INFINITY,
-            false => 0.0,
-        };
-        if self.held_peak == 0.0 && self.played_peak == 0.0 {
+        if !self.held.sounded() && !self.played.sounded() {
             return f32::INFINITY;
         }
-        (under(self.held, self.held_peak))
-            .max(under(self.played, self.played_peak))
-            .max(under(self.out, self.out_peak))
+        (self.held.fraction())
+            .max(self.played.fraction())
+            .max(self.out.fraction())
     }
 }
 
@@ -111,10 +95,10 @@ impl Resonator {
         // Long enough too for what a string's loop holds to come round:
         // until it does, nothing tells it is there.
         let pass = self.voices.longest_pass() as u64;
-        let hold = ((self.sample_rate * HOLD_SECONDS).ceil() as u64).max(pass);
+        let hold = shortest_hold(self.sample_rate).max(pass);
         Some(Tail {
             level: self.ringing.level(),
-            peak: self.ringing.out_peak,
+            peak: self.ringing.out.peak(),
             fed: self.ringing.fed,
             // A sound reaches the outputs within two engine blocks.
             hold: hold.max(2 * ENGINE_BLOCK as u64),

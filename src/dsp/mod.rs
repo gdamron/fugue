@@ -53,6 +53,7 @@ mod halfband;
 mod limiter;
 mod one_pole;
 mod oversampler;
+mod peaked;
 mod phase;
 pub(crate) mod physical;
 mod pink;
@@ -92,6 +93,7 @@ pub use grains::{
 pub use limiter::LookaheadLimiter;
 pub use one_pole::{OnePole, OnePoleOutput};
 pub use oversampler::{Factor, Oversampler};
+pub(crate) use peaked::{shortest_hold, Peaked};
 pub use phase::{Phase, PhaseStep};
 pub use pink::PinkFilter;
 pub use ramp::LinearRamp;
