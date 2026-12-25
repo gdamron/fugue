@@ -45,104 +45,93 @@ use crate::{ControlKind, ControlValue, Invention};
 type Fold<'a> = &'a dyn Fn(&str, &str, ControlValue) -> Option<ControlValue>;
 
 /// Builds `factory`'s development with its inner modules at the starting
-/// values in `config`, assembling its definition once. An event (a key an
-/// alias fires) is no value to start at, so it is never folded: an inner
-/// module may read its key as config (a sample player's `play` as its
-/// start state), or fire it as it builds (see `probe`); events its
-/// modules cannot name beforehand are found on the built surface, in a
-/// second build without them. A value an inner module refuses as config
-/// is left out, as its live write would be refused, and the rest start in
-/// place, in a second build (see the module docs). A definition that still
-/// refuses the values, or that no longer has every exposed control (a
-/// count written below a position another key reaches), builds as
-/// written, a third time: the writes after the build then apply, or
-/// report what is wrong. Returns what the kept build
-/// reported, and the keys of `config` the kept build started its inner
-/// modules at.
+/// values in `config`, returning what the kept build reported and the keys
+/// of `config` it started its inner modules at. The first of these builds
+/// to succeed is kept:
+///
+/// 1. every value as given, but the events (keys an alias fires): an event
+///    is no value to start at, and an inner module may read its key as
+///    config (a sample player's `play` as its start state) or fire it as it
+///    builds (see `probe`);
+/// 2. where the first build shows events its modules could not name
+///    beforehand, the same without them; where a module refused a value,
+///    the values each module accepts as a live write (see the module docs);
+/// 3. the definition as written, when it still refuses the values, or no
+///    longer has every exposed control (a count written below a position
+///    another key reaches): the writes after the build then apply, or
+///    report what is wrong.
 pub(super) fn build_started(
     factory: &DevelopmentFactory,
     sample_rate: u32,
     config: &Value,
 ) -> Result<(Built, Vec<String>), Box<dyn Error>> {
-    let assemble = |starting: Starting| assemble(factory, sample_rate, starting);
-    let as_written = || {
-        let written = Starting::as_written(factory.definition.clone());
-        assemble(written).map(|built| (built, Vec::new()))
-    };
-    // Built from `starting`, or as written where there is none or its
-    // values are refused.
-    let started = |starting: Option<Starting>| {
-        let Some(starting) = starting else {
-            return as_written();
-        };
-        let folded = starting.folded.clone();
-        assemble(starting).map_or_else(|_| as_written(), |built| Ok((built, folded)))
-    };
-    let with_starting_values = |config, skip: &[&str], fold| {
-        with_starting_values(factory, sample_rate, config, skip, fold)
-    };
-    let keys: Vec<&str> = (config.as_object().into_iter().flatten())
-        .map(|(key, _)| key.as_str())
-        .collect();
-    // Asked only of an instance configuring something.
-    let none = HashSet::new();
-    let events = match keys.is_empty() {
-        true => Some(&none),
-        false => event_names(factory, sample_rate).as_ref(),
-    };
-    let skip: Vec<&str> = (keys.iter().copied())
-        .filter(|key| events.is_some_and(|events| events.contains(*key)))
-        .collect();
+    let build = |starting| assemble(factory, sample_rate, starting);
+    let start =
+        |skip: &[&str], fold: Fold| with_starting_values(factory, sample_rate, config, skip, fold);
     let as_given: Fold = &|_, _, value| Some(value);
-    let Some(starting) = with_starting_values(config, &skip, as_given) else {
+    let as_written = || build(Starting::as_written(factory.definition.clone()));
+
+    let events = events_named(factory, sample_rate, config);
+    let skip = events.as_deref().unwrap_or_default();
+    let Some(given) = start(skip, as_given) else {
         return as_written();
     };
-    let folded = starting.folded.clone();
     // A value read only as its module is built (a sample instrument's
     // `groups`) cannot start elsewhere: the build it asked for refusing it
     // refuses the instance, before any other build loads what it would not.
-    let read_at_build = |key: &String| read_at_build(factory, sample_rate).contains(key);
-    let first = match assemble(starting) {
-        Err(error) if folded.iter().any(read_at_build) => return Err(error),
-        first => first,
-    };
-    if let Ok(built) = first {
-        // Events its modules could not name beforehand are found on the
-        // built surface, building again without them.
-        let fired: Vec<&str> = match events {
-            Some(_) => Vec::new(),
-            None => (keys.iter().copied())
-                .filter(|key| (built.1.declaration(key)).is_some_and(|found| found.decl.event))
-                .collect(),
-        };
-        if fired.is_empty() {
-            return Ok((built, folded));
+    let must_start =
+        (given.folded.iter()).any(|key| read_at_build(factory, sample_rate).contains(key));
+    let second = match build(given) {
+        Ok(kept) => {
+            let fired = match events {
+                Some(_) => Vec::new(),
+                None => events_built(&kept.0, config),
+            };
+            if fired.is_empty() {
+                return Ok(kept);
+            }
+            start(&fired, as_given)
         }
-        return started(with_starting_values(config, &fired, as_given));
+        Err(error) if must_start => return Err(error),
+        Err(_) => {
+            let accepted = accepted_by_reached(factory, sample_rate, config);
+            // Values folding to what was just refused would be refused again.
+            let refused = start(skip, as_given);
+            start(skip, &accepted)
+                .filter(|taken| !refused.is_some_and(|refused| refused.starts_alike(taken)))
+        }
+    };
+    if let Some(Ok(kept)) = second.map(build) {
+        return Ok(kept);
     }
-    let accepted = accepted_by_reached(factory, sample_rate, config);
-    let accepted: Fold = &|module, control, value| accepted(module, control, value);
-    // The values each module takes, when they differ from those it refused,
-    // may build where those did not.
-    let taken = with_starting_values(config, &skip, accepted)
-        .filter(|taken| !refuses_alike(&taken.definition, factory, sample_rate, config, &skip));
-    started(taken)
+    as_written()
 }
 
-/// Whether `started` folds exactly what the first build folded, which its
-/// definition refused: no value was left out or coerced.
-fn refuses_alike(
-    started: &Invention,
+/// The keys of an instance's config.
+fn keys(config: &Value) -> impl Iterator<Item = &str> {
+    (config.as_object().into_iter().flatten()).map(|(key, _)| key.as_str())
+}
+
+/// The keys of `config` that fire an event, or `None` when the modules of
+/// `factory`'s development cannot name their events before it is built.
+/// Asked of them only for an instance configuring something.
+fn events_named<'a>(
     factory: &DevelopmentFactory,
     sample_rate: u32,
-    config: &Value,
-    skip: &[&str],
-) -> bool {
-    let as_given: Fold = &|_, _, value| Some(value);
-    with_starting_values(factory, sample_rate, config, skip, as_given).is_some_and(|given| {
-        let modules = given.definition.modules.iter().zip(&started.modules);
-        modules.into_iter().all(|(a, b)| a.config == b.config)
-    })
+    config: &'a Value,
+) -> Option<Vec<&'a str>> {
+    if keys(config).next().is_none() {
+        return Some(Vec::new());
+    }
+    let events = event_names(factory, sample_rate).as_ref()?;
+    Some(keys(config).filter(|key| events.contains(*key)).collect())
+}
+
+/// The keys of `config` that fire an event on the surface `built`.
+fn events_built<'a>((_, surface, _): &Built, config: &'a Value) -> Vec<&'a str> {
+    keys(config)
+        .filter(|key| (surface.declaration(key)).is_some_and(|found| found.decl.event))
+        .collect()
 }
 
 #[cfg(test)]
@@ -179,29 +168,32 @@ impl Starting {
             exposed: Vec::new(),
         }
     }
+
+    /// Whether its modules are configured as `other`'s are.
+    fn starts_alike(&self, other: &Self) -> bool {
+        let modules = self.definition.modules.iter();
+        (modules.zip(&other.definition.modules)).all(|(a, b)| a.config == b.config)
+    }
 }
 
 /// `factory`'s development built from `starting`'s definition, one of its
-/// own.
+/// own, with the keys folded into it.
 fn assemble(
     factory: &DevelopmentFactory,
     sample_rate: u32,
     starting: Starting,
-) -> Result<Built, Box<dyn Error>> {
+) -> Result<(Built, Vec<String>), Box<dyn Error>> {
     let Starting {
         definition,
         folded,
         exposed,
     } = starting;
-    let folded = folded.as_slice();
     let builder = InventionBuilder::with_registry_and_registered(
         sample_rate,
         factory.registry.clone(),
         factory.registered.clone(),
         factory.loaded.clone(),
     );
-    // Collected so the inner build keeps its warnings for this instance to
-    // report, naming itself, rather than printing them first.
     #[cfg(test)]
     {
         ASSEMBLED.with(|count| count.set(count.get() + 1));
@@ -209,17 +201,19 @@ fn assemble(
             definition.inputs.len() + definition.outputs.len() + definition.controls.len();
         ASSEMBLED_SIZES.with(|sizes| sizes.borrow_mut().push((definition.modules.len(), exposed)));
     }
+    // Collected so the inner build keeps its warnings for this instance to
+    // report, naming itself, rather than printing them first.
     let (built, _) = load_warnings::collected(|| builder.build(definition));
     let (runtime, _handles) = built?;
     let warnings = std::mem::take(&mut runtime.state.lock().unwrap().load_warnings);
     let started = Started {
-        folded,
+        folded: &folded,
         starts: (!folded.is_empty()).then(|| declared_starts(factory, sample_rate)),
         exposed: &exposed,
     };
     let (module, surface) =
         DevelopmentModule::started(&factory.name, runtime, &factory.definition, &started)?;
-    Ok((module, surface, warnings))
+    Ok(((module, surface, warnings), folded))
 }
 
 /// What each value of `config` folds as into each inner module it reaches,
