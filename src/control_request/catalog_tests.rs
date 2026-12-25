@@ -171,6 +171,69 @@ fn a_numeric_control_holds_what_it_declares() {
     assert!(checked > 0);
 }
 
+/// A number control narrowed to part of its range lists it, and holds
+/// every write past it, requested or automated, on the audio thread's path,
+/// which allocates and frees nothing; lifted, it reaches past again.
+#[test]
+fn a_narrowed_number_control_holds_every_write() {
+    let mut checked = 0;
+    // The longest line: a shorter one narrows the times a delay takes.
+    let long_delay = ("delay", "max_time", serde_json::json!(60.0));
+    for (type_id, mut built) in built_modules(&[elastic_slicer(), long_delay]) {
+        let Some(surface) = built.control_surface else {
+            continue;
+        };
+        let module = built.module.module_mut();
+        for meta in surface.controls() {
+            let name = format!("'{type_id}.{}'", meta.key);
+            let Some(found) = surface.declaration(&meta.key) else {
+                continue;
+            };
+            let (DeclKind::Number { min, max }, false, false) =
+                (found.decl.kind, found.decl.event, meta.read_only)
+            else {
+                continue;
+            };
+            let at = |t: f32| match found.decl.whole {
+                true => (min * (1.0 - t) + max * t).round(),
+                false => min * (1.0 - t) + max * t,
+            };
+            let (low, high) = (at(0.25), at(0.5));
+            surface.narrow(&meta.key, Some((low, high)));
+            assert_eq!(surface.held_range(&meta.key), Some((low, high)), "{name}");
+            let listed = surface.controls().into_iter().find(|m| m.key == meta.key);
+            let kind = listed.expect("listed").kind;
+            assert!(
+                matches!(kind, crate::ControlKind::Number { min, max, .. } if (min, max) == (low, high)),
+                "{name}: {kind:?}"
+            );
+            let held = |module: &dyn Module| {
+                let (_, cells) = module.declared().unwrap();
+                cells.load(found.index)
+            };
+            for (written, want) in [(max, high), (min, low)] {
+                let (applied, allocs, frees) = crate::alloc_counter::allocator_events(|| {
+                    apply_declared(module, found.index, RtValue::F32(written))
+                });
+                assert_eq!((applied, allocs, frees), (Ok(()), 0, 0), "{name}");
+                assert_eq!(held(module), Some(RtValue::F32(want)), "{name}");
+            }
+            if let Some(automation) = surface.automation(&meta.key) {
+                automation.write_number(max);
+                // A ramp starting here starts from what the module will hold.
+                assert_eq!(automation.current(), Some(high), "{name}");
+                super::take_automation(module);
+                assert_eq!(held(module), Some(RtValue::F32(high)), "{name}");
+            }
+            surface.narrow(&meta.key, None);
+            apply_declared(module, found.index, RtValue::F32(max)).unwrap();
+            assert_eq!(held(module), Some(RtValue::F32(max)), "{name}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked} checked");
+}
+
 /// What `module` answers for a key nobody declares, read and written.
 fn unknown_key_answers(module: &mut dyn Module) -> [Result<f32, String>; 2] {
     let key = "no_such_control";

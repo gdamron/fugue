@@ -211,15 +211,27 @@ pub trait ControlSurface: Send + Sync {
         None
     }
 
-    /// The range a number written to `key` is held within, as its module
-    /// clamps it when the write applies, or `None` for a control that
+    /// The range a number written to `key` is held within: what the piece
+    /// narrows it to, else as its module clamps it when the write applies,
+    /// or `None` for a control that
     /// holds whatever finite number it is given (a clock's tempo, say).
     /// It can be wider than the range [`Self::controls`] lists for editors:
     /// an oscillator lists 20 to 20000 Hz but plays a 5 Hz write. Control
     /// thread.
     #[doc(hidden)]
     fn held_range(&self, key: &str) -> Option<(f32, f32)> {
-        self.declaration(key)?.decl.clamp
+        let found = self.declaration(key)?;
+        found.narrowed.or(found.decl.clamp)
+    }
+
+    /// Narrows number control `key` to `range`, within the range its module
+    /// declares, or lifts what narrows it: every writer's number is then
+    /// held within it, and [`Self::controls`] and [`Self::held_range`] give
+    /// it. What the control holds stays, for the caller to write again. An
+    /// undeclared control ignores it. Control thread.
+    #[doc(hidden)]
+    fn narrow(&self, key: &str, range: Option<(f32, f32)>) {
+        let _ = (key, range);
     }
 
     /// Whether every check a batch makes of a write here reads the same on

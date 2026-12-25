@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::automation::{AutomationSlots, EventQueue, EventReserve};
 use super::hold::Holds;
+use super::narrowed::Narrowed;
 use super::outcome::Refusal;
 use super::request::{ControlIndex, RtValue};
 use super::staged::Staged;
@@ -52,6 +53,8 @@ pub(crate) struct ControlCells {
     /// Plain writes waiting for the module to process (see
     /// [`super::staged`]).
     pub(crate) staged: Staged,
+    /// What the piece narrows its controls to (see [`super::narrowed`]).
+    narrowed: Narrowed,
 }
 
 impl ControlCells {
@@ -94,6 +97,7 @@ impl ControlCells {
             automation,
             holds,
             staged,
+            narrowed: Narrowed::default(),
         }
     }
 
@@ -138,6 +142,33 @@ impl ControlCells {
         Some(decode(cell.load(Ordering::Acquire)))
     }
 
+    /// Narrows number control `index` to `range`, or lifts what narrows it:
+    /// every write from then on is held within it. What the control holds
+    /// stays, for the caller to write again. Allocates the first time:
+    /// control thread.
+    pub(crate) fn narrow(&self, index: ControlIndex, range: Option<(f32, f32)>) {
+        self.narrowed.make_room(self.len());
+        self.narrowed.set(index, range);
+    }
+
+    /// What the piece narrows `index` to. Allocation- and lock-free.
+    #[inline]
+    pub(crate) fn narrowed(&self, index: ControlIndex) -> Option<(f32, f32)> {
+        self.narrowed.get(index)
+    }
+
+    /// Whether the piece has narrowed any control here.
+    pub(crate) fn narrows(&self) -> bool {
+        self.narrowed.any()
+    }
+
+    /// `value`, a write to `index`, held within what the piece narrows it
+    /// to. Allocation- and lock-free.
+    #[inline]
+    pub(crate) fn hold_narrowed(&self, index: ControlIndex, value: RtValue) -> RtValue {
+        self.narrowed.hold(index, value)
+    }
+
     /// The write staged on `index`, else the value it holds.
     #[inline]
     pub(crate) fn current(&self, index: ControlIndex) -> Option<RtValue> {
@@ -145,8 +176,9 @@ impl ControlCells {
     }
 }
 
-/// Applies `value` to declared control `control` of `module` and publishes
-/// what the control then holds. The one way a declared control changes once
+/// Applies `value`, held within what the piece narrows the control to, to
+/// declared control `control` of `module`, and publishes what the control
+/// then holds. The one way a declared control changes once
 /// its module runs: allocation-, free- and lock-free as long as the
 /// module's [`apply`](Module::apply) is.
 #[inline]
@@ -155,6 +187,10 @@ pub(crate) fn apply_declared<M: Module + ?Sized>(
     control: ControlIndex,
     value: RtValue,
 ) -> Result<(), Refusal> {
+    let value = match module.declared() {
+        Some((_, cells)) => cells.hold_narrowed(control, value),
+        None => value,
+    };
     let applied = module.apply(control, value)?;
     if let Some((_, cells)) = module.declared() {
         cells.publish(control, applied);

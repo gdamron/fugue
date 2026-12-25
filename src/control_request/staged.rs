@@ -159,7 +159,7 @@ pub(crate) fn stage_write<M: Module + ?Sized>(
     };
     let replaced = cells.holds.swap(control, standing);
     slot.stage(
-        (value, decl.held(value)),
+        (value, cells.hold_narrowed(control, decl.held(value))),
         (standing, applying),
         (!listed).then_some(replaced),
     );

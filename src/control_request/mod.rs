@@ -33,6 +33,7 @@ mod declare;
 mod event;
 mod hold;
 mod local;
+mod narrowed;
 mod outcome;
 mod pending;
 mod queue;
