@@ -101,12 +101,6 @@ pub(super) fn table(elastic: bool) -> &'static ControlTable {
     }
 }
 
-/// The table's defaults, in index order.
-pub(super) fn defaults(elastic: bool) -> impl Iterator<Item = RtValue> {
-    let decls = if elastic { ELASTIC } else { CLASSIC };
-    decls.iter().map(|decl| decl.default)
-}
-
 /// A classic player's sample: loaded at the engine rate.
 const SAMPLE: PayloadCodec = PayloadCodec {
     prepare: prepare_classic,

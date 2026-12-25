@@ -131,7 +131,7 @@ impl Drive {
     /// A drive at `sample_rate` with every control at its default,
     /// oversampled by `factor` (`None` for none).
     pub fn new(sample_rate: u32, factor: Option<Factor>) -> Self {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_cells(sample_rate, factor, cells)
     }
 

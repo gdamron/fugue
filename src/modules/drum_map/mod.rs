@@ -150,10 +150,7 @@ pub struct DrumMap {
 impl DrumMap {
     /// A drum map at the default controls.
     pub fn new(sample_rate: u32) -> Self {
-        Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        )
+        Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     /// A drum map holding what `cells` hold, applied (so clamped).

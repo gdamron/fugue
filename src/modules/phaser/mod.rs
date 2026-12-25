@@ -139,10 +139,7 @@ pub struct Phaser {
 impl Phaser {
     /// A phaser at `sample_rate` with every control at its default.
     pub fn new(sample_rate: u32) -> Self {
-        Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        )
+        Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {

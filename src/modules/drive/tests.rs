@@ -32,7 +32,7 @@ fn oversampling_sets_the_latency_and_three_rounds_up_to_four() {
         let drive = Drive::with_cells(
             RATE,
             oversampling_factor(oversampling),
-            Arc::new(ControlCells::new(controls::defaults())),
+            Arc::new(ControlCells::new(TABLE.defaults())),
         );
         drive.latency()
     };

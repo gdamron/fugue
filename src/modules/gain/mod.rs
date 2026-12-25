@@ -92,7 +92,7 @@ pub struct Gain {
 impl Gain {
     /// A gain at `sample_rate` with every control at its default.
     pub fn new(sample_rate: u32) -> Self {
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         Self::with_cells(sample_rate, cells)
     }
 

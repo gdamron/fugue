@@ -127,7 +127,7 @@ impl ModuleFactory for SampleSlicerFactory {
         // Analysis is computed here, off the audio thread, and cached on
         // the (process-cached) buffer for every module sharing it.
         sample.elastic_analysis();
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
         let voice = ElasticVoice {
             reader: ElasticReader::new(sample_rate),

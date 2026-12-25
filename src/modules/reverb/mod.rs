@@ -162,10 +162,7 @@ pub struct Reverb {
 impl Reverb {
     /// Creates a new Reverb with default controls.
     pub fn new(sample_rate: u32) -> Self {
-        Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        )
+        Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     /// A reverb holding what `cells` hold, applied (so clamped).
@@ -440,7 +437,7 @@ impl ModuleFactory for ReverbFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         for (index, key) in CONFIG_KEYS[..FREEZE.0 as usize].iter().enumerate() {
             if let Some(value) = reader.float(key)? {
                 cells.publish(ControlIndex(index as u16), RtValue::F32(value));

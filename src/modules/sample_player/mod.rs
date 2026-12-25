@@ -70,7 +70,7 @@ fn build(
     let elastic = elastic_mode_from_config("sample_player", config)?;
     let loader = AssetLoader::current(sample_rate);
     let table = table::table(elastic);
-    let cells = Arc::new(ControlCells::new(table::defaults(elastic)));
+    let cells = Arc::new(ControlCells::new(table.defaults()));
     let surface = DeclaredSurface::new(table.clone(), cells.clone());
     let sample = match asset.as_deref().filter(|asset| !asset.is_empty()) {
         Some(asset) => {

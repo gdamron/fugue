@@ -89,7 +89,7 @@ pub(crate) fn built(
     config: &serde_json::Value,
     applied: impl Fn(&str) -> bool,
 ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-    let cells = Arc::new(ControlCells::new(controls::defaults()));
+    let cells = Arc::new(ControlCells::new(TABLE.defaults()));
     cells.publish(FREQUENCY, RtValue::F32(frequency));
     cells.publish(FREQUENCY_MOD_DEPTH, RtValue::F32(fm_amount));
     cells.publish(AMPLITUDE_MOD_DEPTH, RtValue::F32(am_amount));
@@ -145,10 +145,7 @@ pub struct Oscillator {
 impl Oscillator {
     /// Creates a new oscillator at 440 Hz with no modulation.
     pub fn new(sample_rate: u32, osc_type: OscillatorType) -> Self {
-        let mut osc = Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        );
+        let mut osc = Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())));
         let _ = apply_declared(&mut osc, WAVEFORM, RtValue::U32(osc_type.position()));
         osc
     }

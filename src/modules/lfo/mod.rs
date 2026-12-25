@@ -123,10 +123,7 @@ const BPM_IN: usize = 2;
 impl Lfo {
     /// Creates a new LFO with default controls.
     pub fn new(sample_rate: u32) -> Self {
-        Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        )
+        Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     /// An LFO holding what `cells` hold, applied (so clamped).
@@ -350,7 +347,7 @@ impl ModuleFactory for LfoFactory {
         let rate = reader.float(&RATE_KEY)?.unwrap_or(1.0);
         let rate_mod_depth = reader.float(&RATE_MOD_DEPTH_KEY)?.unwrap_or(1.0);
 
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         cells.publish(RATE, RtValue::F32(rate));
         cells.publish(RATE_MOD_DEPTH, RtValue::F32(rate_mod_depth));
         let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());

@@ -69,10 +69,7 @@ pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
 /// The table's defaults, in index order, with `channels` as the count.
 pub(super) fn defaults(channels: usize) -> impl Iterator<Item = RtValue> {
     let count = std::iter::once(RtValue::I32(channels as i32));
-    let rest = DECLS[1..]
-        .iter()
-        .flat_map(|decl| std::iter::repeat_n(decl.default, usize::from(decl.count)));
-    count.chain(rest)
+    count.chain(TABLE.defaults().skip(1))
 }
 
 /// Channel `channel`'s level control.

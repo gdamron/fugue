@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::controls::{self, CUTOFF, CUTOFF_MOD_DEPTH, RESONANCE, TABLE};
+use super::controls::{CUTOFF, CUTOFF_MOD_DEPTH, RESONANCE, TABLE};
 use super::Filter;
 use crate::control_request::{ControlCells, RtValue};
 use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
@@ -39,7 +39,7 @@ impl ModuleFactory for FilterFactory {
         let resonance = reader.float(&RESONANCE_KEY)?.unwrap_or(0.0);
         let cutoff_mod_depth = reader.float(&CUTOFF_MOD_DEPTH_KEY)?.unwrap_or(5000.0);
 
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         cells.publish(CUTOFF, RtValue::F32(cutoff));
         cells.publish(RESONANCE, RtValue::F32(resonance));
         cells.publish(CUTOFF_MOD_DEPTH, RtValue::F32(cutoff_mod_depth));

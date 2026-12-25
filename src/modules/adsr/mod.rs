@@ -53,7 +53,7 @@ impl ModuleFactory for AdsrFactory {
         let sustain = reader.float(&SUSTAIN)?.unwrap_or(0.7);
         let release = reader.float(&RELEASE)?.unwrap_or(0.2);
 
-        let cells = Arc::new(ControlCells::new(controls::defaults()));
+        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
         cells.publish(ATTACK_CONTROL, RtValue::F32(attack));
         cells.publish(DECAY_CONTROL, RtValue::F32(decay));
         cells.publish(SUSTAIN_CONTROL, RtValue::F32(sustain));
@@ -131,10 +131,7 @@ enum EnvelopePhase {
 impl Adsr {
     /// Creates a new ADSR envelope generator with default controls.
     pub fn new(sample_rate: u32) -> Self {
-        Self::with_cells(
-            sample_rate,
-            Arc::new(ControlCells::new(controls::defaults())),
-        )
+        Self::with_cells(sample_rate, Arc::new(ControlCells::new(TABLE.defaults())))
     }
 
     /// An envelope holding what `cells` hold, applied (so clamped).

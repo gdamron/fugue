@@ -36,9 +36,3 @@ const DECLS: &[ControlDecl] = &[
 ];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);
-
-/// The table's defaults, in index order: where every elastic slicer's cells
-/// start.
-pub(super) fn defaults() -> impl Iterator<Item = RtValue> {
-    DECLS.iter().map(|decl| decl.default)
-}
