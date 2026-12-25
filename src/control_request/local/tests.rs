@@ -37,3 +37,33 @@ fn each_kind_takes_only_the_numbers_it_can_hold() {
         );
     }
 }
+
+/// A number that cannot be set is refused in words: a choice past its
+/// options, whatever its module would say of it, a note past the last, and a
+/// control only the module writes.
+#[test]
+fn a_number_that_cannot_be_set_is_refused_saying_why() {
+    for (type_id, key, value, why) in [
+        ("oscillator", "waveform", 99.0, "cannot hold 99"),
+        ("delay", "glide", 2.0, "cannot hold 2"),
+        (
+            "sample_instrument",
+            "note_on",
+            128.0,
+            "cannot hold that value",
+        ),
+        (
+            "clock",
+            "bar",
+            1.0,
+            "was not applied: its module does not take that write for this control",
+        ),
+    ] {
+        let registry = crate::ModuleRegistry::default();
+        let mut built = registry
+            .build(type_id, 48_000, &serde_json::json!({}))
+            .unwrap();
+        let refused = built.module.module_mut().set_control(key, value);
+        assert_eq!(refused.unwrap_err(), format!("Control '{key}' {why}"));
+    }
+}

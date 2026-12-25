@@ -5,6 +5,7 @@
 
 use super::cells::apply_declared;
 use super::declare::DeclKind;
+use super::refusal::control_refused;
 use super::request::RtValue;
 use crate::{ControlMeta, Module};
 
@@ -59,15 +60,24 @@ pub(crate) fn local_set<M: Module + ?Sized>(
             "Control '{key}' is read by its module's own surface"
         ));
     }
+    let held = number_held(decl.kind, value);
+    let value = held.ok_or_else(|| format!("Control '{key}' cannot hold {value}"))?;
+    apply_declared(module, index, value).map_err(|refusal| control_refused(key, refusal))
+}
+
+/// `value` as a control of `kind` holds it, or `None` where none does: a
+/// fraction of a step, a choice past its options, any number for a payload.
+fn number_held(kind: DeclKind, value: f32) -> Option<RtValue> {
     let whole = value.fract() == 0.0 && value.is_finite();
-    let value = match decl.kind {
+    Some(match kind {
         DeclKind::Number { .. } if value.is_finite() => RtValue::F32(value),
         DeclKind::Integer { .. } if whole => RtValue::I32(value as i32),
-        DeclKind::Choice(_) if whole && value >= 0.0 => RtValue::U32(value as u32),
+        DeclKind::Choice(options) if whole && value >= 0.0 && (value as usize) < options.len() => {
+            RtValue::U32(value as u32)
+        }
         DeclKind::Bool => RtValue::Bool(value != 0.0),
-        _ => return Err(format!("Control '{key}' cannot hold {value}")),
-    };
-    apply_declared(module, index, value).map_err(|refusal| format!("Control '{key}': {refusal:?}"))
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
