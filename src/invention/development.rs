@@ -85,7 +85,7 @@ mod probe;
 mod process;
 #[cfg(test)]
 mod ramp_tests;
-mod ranges;
+pub(in crate::invention) mod ranges;
 #[cfg(test)]
 mod ranges_tests;
 mod replacing;
