@@ -52,6 +52,38 @@ fn an_edit_to_a_development_declared_inside_reaches_it() {
     assert!((32..=34).contains(&heard), "{heard} cycles, not 33");
 }
 
+#[test]
+fn an_edit_that_respells_a_kept_module_or_describes_a_nested_one_keeps_it() {
+    // Heard from the edit on, each edit also changing the spare lfo's rate.
+    let edited = |edit: fn(&mut Value)| {
+        let (mut running, pump) = start_pumped(voiced(&tone_inside(220.0), json!({})));
+        pump.render(75);
+        let mut definition = tone_inside(220.0);
+        definition["modules"][1]["config"]["rate"] = json!(3.0);
+        edit(&mut definition);
+        let report = running
+            .reload(voiced(&definition, json!({})))
+            .expect("reloads");
+        assert_eq!(report.swapped, ["pad"]);
+        pump.render(75)
+    };
+    let kept = edited(|_| {});
+    let described = edited(|definition| {
+        definition["developments"][0]["definition"]["description"] = json!("A plain tone.");
+    });
+    assert_eq!(kept, described);
+    let respelled = edited(|definition| {
+        let tone = &mut definition["developments"][0]["definition"];
+        tone["modules"][0]["config"]["frequency"] = json!(220);
+    });
+    assert_eq!(kept, respelled);
+    let changed = edited(|definition| {
+        let tone = &mut definition["developments"][0]["definition"];
+        tone["modules"][0]["config"]["frequency"] = json!(221);
+    });
+    assert_ne!(kept, changed);
+}
+
 /// A sine into a development holding only a mixer at `master`.
 fn through_a_mixer(master: f64) -> Invention {
     let mixer = json!({
