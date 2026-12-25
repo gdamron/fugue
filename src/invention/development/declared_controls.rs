@@ -44,6 +44,8 @@ mod building;
 mod seed;
 mod voice_alias;
 
+pub(super) use building::SharedPayload;
+
 /// The declared aliases behind each of a development's declared controls.
 pub(super) struct DevelopmentControls {
     table: ControlTable,

@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::error::Error;
+use std::fmt;
 
 use indexmap::map::Entry;
 
@@ -19,6 +21,31 @@ use crate::Invention;
 /// The events a development whose aliases queue them keeps for a block,
 /// as many as a sample instrument does.
 const EVENT_QUEUE: usize = 256;
+
+/// Refuses an exposed payload `control` reaching more than one inner
+/// control.
+#[derive(Debug)]
+pub(in crate::invention::development) struct SharedPayload {
+    pub(in crate::invention::development) control: String,
+    /// The inner control it reaches first, when the next is declared too.
+    reached: Option<String>,
+}
+
+impl fmt::Display for SharedPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { control, reached } = self;
+        write!(
+            f,
+            "Development control '{control}': a payload control reaches exactly one inner control"
+        )?;
+        match reached {
+            Some(first) => write!(f, ", and '{control}' already reaches '{first}'"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Error for SharedPayload {}
 
 /// One exposed key as its aliases are found.
 struct Key {
@@ -45,7 +72,7 @@ impl DevelopmentControls {
         surfaces: &IndexMap<String, ControlSurfaceInstance>,
         module_indexes: &HashMap<String, usize>,
         started: &Started,
-    ) -> Result<Option<(Self, DeclaredSurface)>, String> {
+    ) -> Result<Option<(Self, DeclaredSurface)>, Box<dyn Error>> {
         let ranges = Ranges::of(development, definition);
         let named = Entries::of(development, definition);
         named.check()?;
@@ -81,10 +108,10 @@ impl DevelopmentControls {
         for (name, key) in &keys {
             let entries = (definition.controls.iter()).filter(|control| control.name == *name);
             if key.decl.kind == DeclKind::Payload && entries.count() > key.exposed.aliases.len() {
-                return Err(format!(
-                    "Development control '{name}': a payload control reaches exactly one \
-                     inner control"
-                ));
+                return Err(Box::new(SharedPayload {
+                    control: name.to_string(),
+                    reached: None,
+                }));
             }
         }
         let mut decls = Vec::with_capacity(keys.len());
@@ -224,7 +251,7 @@ impl Key {
         module: usize,
         found: &Declaration,
         map: Option<TargetMap>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Box<dyn Error>> {
         let first = &self.decl;
         let payload = first.kind == DeclKind::Payload || found.decl.kind == DeclKind::Payload;
         // Each alias builds its own payload (a sample), or refuses every
@@ -232,18 +259,18 @@ impl Key {
         let fans_out = (first.loads_on_write && found.decl.loads_on_write)
             || (first.read_at_build && found.decl.read_at_build);
         if payload && !fans_out && !self.exposed.aliases.is_empty() {
-            return Err(format!(
-                "Development control '{0}': a payload control reaches exactly one \
-                 inner control, and '{0}' already reaches '{1}'",
-                control.name, self.first
-            ));
+            return Err(Box::new(SharedPayload {
+                control: control.name.clone(),
+                reached: Some(self.first.clone()),
+            }));
         }
         if found.decl.writer != first.writer || !takes_all(first, &found.decl) {
             return Err(format!(
                 "Development control '{}': '{}.{}' does not take every value '{}' does; \
                  the aliases of one key must, with the one taking the fewest listed first",
                 control.name, control.module, control.control, self.first
-            ));
+            )
+            .into());
         }
         let (kind, choices) = reach(first.kind, found.decl.kind);
         // One event alias makes the key an event: never coalesced.
