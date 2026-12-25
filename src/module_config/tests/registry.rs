@@ -36,6 +36,7 @@ const CONTROLS_NOT_READ_FROM_CONFIG: &[(&str, &str, &str)] = &[
         "an action: a write releases a note",
     ),
     ("control_scheduler", "step", "read-only playhead"),
+    ("memory", "stored", "read-only telemetry"),
 ];
 
 /// Types whose factories do not read text and switches by the reader yet, so

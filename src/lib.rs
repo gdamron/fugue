@@ -105,10 +105,11 @@ pub use modules::{
     CodeControls, CodeFactory, ControlScheduler, ControlSchedulerControls, ControlSchedulerFactory,
     DacFactory, DacModule, Delay, DelayFactory, Drive, DriveFactory, Filter, FilterFactory,
     FilterType, Follower, FollowerFactory, ForcedSlow, Gain, GainCurve, GainCurveFactory,
-    GainFactory, Lfo, LfoFactory, Limiter, LimiterFactory, MelodyFactory, MelodyGenerator, Mixer,
-    MixerFactory, Noise, NoiseFactory, NullBackend, Oscillator, OscillatorFactory, OscillatorType,
-    SampleKit, SampleKitFactory, SamplePlayer, SamplePlayerFactory, SampleSlicer,
-    SampleSlicerFactory, StreamErrorKind, Vca, VcaFactory, FORCED_SLOW_ENV,
+    GainFactory, Lfo, LfoFactory, Limiter, LimiterFactory, MelodyFactory, MelodyGenerator, Memory,
+    MemoryFactory, Mixer, MixerFactory, Noise, NoiseFactory, NullBackend, Oscillator,
+    OscillatorFactory, OscillatorType, SampleKit, SampleKitFactory, SamplePlayer,
+    SamplePlayerFactory, SampleSlicer, SampleSlicerFactory, StreamErrorKind, Vca, VcaFactory,
+    FORCED_SLOW_ENV,
 };
 
 pub use modules::sample_instrument::{zone_recordings, zone_recordings_with, ZoneRecordings};
