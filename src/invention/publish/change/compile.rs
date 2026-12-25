@@ -104,6 +104,7 @@ pub(super) fn build_publication(
         remap: SurvivorRemap::default(),
         generation: 0,
         handovers: Vec::new(),
+        ranges: Vec::new(),
         fate: None,
         ramp_room: None,
         note_taps: None,

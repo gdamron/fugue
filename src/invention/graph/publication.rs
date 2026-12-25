@@ -43,6 +43,7 @@ mod landing;
 mod link;
 mod offline_landing;
 mod remap;
+mod renarrow;
 
 pub(crate) use arrival::{Arrival, Origin};
 pub(crate) use handover::Handover;
@@ -50,6 +51,7 @@ pub(crate) use landing::{Fate, FateGuard, TIMED_EDIT_MODULE};
 pub(super) use link::Disposition;
 pub(crate) use link::{AudioLink, InputWrite, MAX_INPUT_PORT_NAME, MAX_INSTALLS_PER_BLOCK};
 pub(crate) use remap::SurvivorRemap;
+pub(crate) use renarrow::Renarrowed;
 
 /// A complete next topology, prepared off the audio thread.
 pub(crate) struct Publication {
@@ -75,6 +77,9 @@ pub(crate) struct Publication {
     /// Payloads for surviving modules, applied as it installs (see
     /// [`Handover`]). Set by the commit.
     pub(crate) handovers: Vec<Handover>,
+    /// The ranges it gives, moves or lifts on controls of modules that play
+    /// on (see [`Renarrowed`]).
+    pub(crate) ranges: Vec<Renarrowed>,
     /// A timed edit's fate, which landing it decides (see `landing`); none
     /// for an immediate edit.
     pub(crate) fate: Option<FateGuard>,

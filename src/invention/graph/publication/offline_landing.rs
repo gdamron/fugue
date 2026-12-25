@@ -28,6 +28,7 @@ impl SignalGraph {
             .filter(|slot| slot.is_none() && publication.generation == generation);
         match slot {
             Some(slot) if publication.fate.as_ref().is_some_and(|fate| fate.land()) => {
+                publication.hold_landing_writes();
                 *slot = Some(publication);
                 Ok(())
             }

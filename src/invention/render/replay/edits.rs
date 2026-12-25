@@ -1,8 +1,12 @@
 //! A replay's timed edits: each one that landed live, with its modules
 //! built ahead, landed on its sample as one offline change.
 
+use indexmap::IndexMap;
+
 use super::super::RenderEngine;
 use crate::invention::publish::{edge, BuiltModule, GraphChange};
+use crate::invention::runtime::ControlSurfaceInstance;
+use crate::invention::shown_controls::ShownControl;
 use crate::{LoggedConnection, ModuleRegistry, RequestLog};
 
 /// A timed edit that landed live, due to land again.
@@ -14,6 +18,36 @@ pub(in crate::invention::render) struct DueEdit {
     /// Its modules, built when the replay began, in order.
     built: Vec<(String, BuiltModule)>,
     connections: Vec<LoggedConnection>,
+    /// The ranges it changed on modules that played on.
+    ranges: Vec<ShownControl>,
+    /// The requests that applied live before it was taken, held by the
+    /// ranges it replaces.
+    pub(super) requests_before: usize,
+    /// The surface each of its ranges is on, once every edit before it
+    /// landed.
+    narrows: Vec<ControlSurfaceInstance>,
+}
+
+impl DueEdit {
+    /// Finds the surfaces its ranges are on in `surfaces`, the graph's as
+    /// the edit before it left them.
+    pub(super) fn resolve(&mut self, surfaces: &IndexMap<String, ControlSurfaceInstance>) {
+        self.ranges
+            .retain(|entry| surfaces.contains_key(&entry.module));
+        let surface = |entry: &ShownControl| surfaces[&entry.module].clone();
+        self.narrows = self.ranges.iter().map(surface).collect();
+    }
+
+    /// Holds the requests that applied once it was taken within the ranges
+    /// it changes, as live (see `Publication::hold_landing_writes`).
+    pub(super) fn hold_landing_writes(&self) {
+        for (entry, surface) in self.ranges.iter().zip(&self.narrows) {
+            let range = entry
+                .range
+                .map(|range| (range.min as f32, range.max as f32));
+            surface.narrow(&entry.control, range);
+        }
+    }
 }
 
 /// The timed edits in `log` that landed, their modules built from
@@ -61,6 +95,9 @@ pub(super) fn build(
             removed: edit.removed.clone(),
             built,
             connections: edit.connections.clone(),
+            ranges: edit.ranges.clone(),
+            requests_before: edit.requests_before,
+            narrows: Vec::new(),
         });
     }
     Ok(edits)
@@ -84,6 +121,9 @@ impl RenderEngine {
                 }
                 for (id, module) in edit.built {
                     change.upsert(&id, module);
+                }
+                for entry in &edit.ranges {
+                    change.narrow(entry);
                 }
                 for c in &edit.connections {
                     change.connect_listed(edge(&c.from, &c.from_port, &c.to, &c.to_port))?;

@@ -226,7 +226,20 @@ impl LiveGraph {
         if let Err(error) = rebind::pack(&mut prepared) {
             return refuse(error, prepared);
         }
+        // Told of now, before the audio thread installs them: what lists the
+        // controls or checks a write next goes by the new range.
+        let narrowed: Vec<_> = (prepared.ranges.iter())
+            .filter_map(|entry| {
+                Some((prepared.surfaces.get(&entry.module)?.clone(), entry.clone()))
+            })
+            .collect();
         let mut published = publisher.publish(prepared)?;
+        for (surface, entry) in narrowed {
+            let range = entry
+                .range
+                .map(|range| (range.min as f32, range.max as f32));
+            surface.narrow(&entry.control, range);
+        }
         for schedule in published.written.drain(..) {
             schedule.record();
         }
