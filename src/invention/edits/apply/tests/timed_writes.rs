@@ -228,24 +228,25 @@ fn a_timed_write_applied_and_not_yet_recorded_contests_a_commit() {
 
 #[test]
 fn a_timed_write_submitted_as_a_commit_lands_waits_for_its_writes() {
+    use crate::invention::publish::tests::{on_commit, on_turn, turn_is_held};
     use std::sync::{mpsc, Arc, Mutex};
     // A batch with a publication or none, and a reload carrying the value.
     for commit in 0..3 {
         let (mut running, pump) = start(BASE);
-        let snapshot = running.snapshot();
+        let (snapshot, live) = (running.snapshot(), running.live.clone());
         let writer = Arc::new(Mutex::new(None));
         let joined = writer.clone();
         // As the commit releases the publisher, before its writes are made:
         // due at once, it would apply before them, unrecorded behind it.
-        crate::invention::publish::tests::on_commit(move || {
-            let (sent, submitted) = mpsc::channel();
+        on_commit(move || {
+            let (arrived, at_turn) = mpsc::channel();
             let thread = std::thread::spawn(move || {
+                on_turn(move || arrived.send(turn_is_held(&live)).unwrap());
                 let soon = WriteTime::AfterSamples(0);
                 author_through(&snapshot, ("osc1", "frequency"), number(330.0), (soon, 0));
-                let _ = sent.send(());
             });
-            let waited = submitted.recv_timeout(std::time::Duration::from_millis(100));
-            assert!(waited.is_err(), "submitted inside the commit");
+            let held = at_turn.recv().expect("the writer takes a turn");
+            assert!(held, "the commit holds its turn until its writes are made");
             *writer.lock().unwrap() = Some(thread);
         });
         if commit < 2 {
