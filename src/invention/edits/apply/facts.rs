@@ -1,7 +1,7 @@
 //! What a batch is checked against on a running invention: its modules'
 //! ports and controls, and its current registry.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -20,6 +20,9 @@ use crate::modules::control_scheduler::name_unattached_from_handles;
 use crate::traits::{ControlSurface, ControlSurfaceMap};
 use crate::{ControlKind, ControlValue, GraphModule, ModuleBuildResult, ModuleRegistry};
 
+/// Why a write to a module that lists no controls is refused.
+const NO_CONTROLS: &str = "the module has no controls";
+
 /// The running invention's facts, read once when the batch starts, so every
 /// edit is checked against the same view of the graph, borrowing the
 /// document the batch starts from (`'d`) rather than copying it.
@@ -36,10 +39,6 @@ pub(super) struct LiveFacts<'d> {
     /// The developments the running document declares, which say what an
     /// added instance's config keys name.
     developments: Arc<LoadedDevelopments>,
-    /// The control surface of each module `describe` built for the batch,
-    /// by id; the latest build for an id replaces an earlier one. The
-    /// batch's writes to an added module are made on it, in order.
-    described: HashMap<String, Option<ControlSurfaceInstance>>,
     /// Each running module's type and config as authored, for building the
     /// throwaway copy a batch writes to.
     authored: HashMap<&'d str, (&'d str, &'d serde_json::Value)>,
@@ -47,21 +46,57 @@ pub(super) struct LiveFacts<'d> {
     /// key and value, oldest first: the document records them only once
     /// they apply, and the batch's writes follow them.
     waiting: HashMap<String, Vec<(String, ControlValue)>>,
-    /// A throwaway copy of each running module the batch writes whose rules
-    /// a written value can change, built in validation mode from its
+    /// What the batch has built, or tried to, to check its edits on, by
+    /// module id. A module not in it is checked on the one running.
+    checked: HashMap<String, Checked>,
+}
+
+/// What a module's edits are checked on, once the batch adds or writes it.
+enum Checked {
+    /// The module `describe` built last for this id, which the batch adds
+    /// or replaces: its surface, or `None` when it has no controls. The
+    /// batch's writes to it are made on it, in order.
+    Described(Option<ModuleCopy>),
+    /// A throwaway copy of a running module the batch writes, one whose
+    /// rules a written value can change: built in validation mode from its
     /// authored config, with the batch's writes so far made on it in order.
     /// A write to any other running module is checked on the module itself,
     /// which every check reads the same as a copy would. The running module
     /// is never written before the commit.
-    provisional: HashMap<String, ControlSurfaceInstance>,
-    /// The module each declared copy above (provisional or described) was
-    /// built with, so each write is applied to it as made: the edits after
-    /// a whole scale see the count and positions it set.
-    copies: HashMap<String, GraphModule>,
-    /// Running modules whose authored config no longer builds a copy (a
-    /// sample file deleted since it loaded): their writes are checked on
-    /// the running module instead.
-    unbuildable: HashSet<String>,
+    Provisional(ModuleCopy),
+    /// A running module whose authored config no longer builds a copy (a
+    /// sample file deleted since it loaded): its writes are checked on the
+    /// running module instead.
+    Unbuildable,
+}
+
+/// A module built for checking, never played.
+struct ModuleCopy {
+    surface: ControlSurfaceInstance,
+    /// The module a declared surface's writes are applied to as they are
+    /// made: the edits after a whole scale see the count and positions it
+    /// set. `None` when the surface writes for itself.
+    module: Option<GraphModule>,
+}
+
+impl ModuleCopy {
+    /// `module` and its `surface`, bound as built: a declared surface's
+    /// writes stage until [`Self::apply`].
+    fn new(surface: ControlSurfaceInstance, module: GraphModule) -> Self {
+        let module = declared_surface(&surface).is_some().then_some(module);
+        Self { surface, module }
+    }
+
+    /// Applies what a declared surface staged to its module, in the order
+    /// written, still building: a payload (a whole scale) then rewrites the
+    /// cells the next write is checked against.
+    fn apply(&mut self) {
+        if let (Some(declared), Some(module)) =
+            (declared_surface(&self.surface), self.module.as_mut())
+        {
+            declared.bind(Route::Building(Vec::new()), module.module_mut());
+        }
+    }
 }
 
 /// What a batch is checked against in a graph, read once as it starts.
@@ -116,47 +151,31 @@ impl<'d> LiveFacts<'d> {
             surfaces: graph.surfaces,
             assets,
             developments: graph.developments,
-            described: HashMap::new(),
             authored,
             waiting,
-            provisional: HashMap::new(),
-            copies: HashMap::new(),
-            unbuildable: HashSet::new(),
+            checked: HashMap::new(),
         }
     }
 
     /// The throwaway copies of the running modules the batch wrote, with
     /// every write made: what the later checks see for those modules.
     pub(super) fn into_provisional(self) -> ControlSurfaceMap {
-        self.provisional.into_iter().collect()
+        (self.checked.into_iter())
+            .filter_map(|(id, checked)| match checked {
+                Checked::Provisional(copy) => Some((id, copy.surface)),
+                Checked::Described(_) | Checked::Unbuildable => None,
+            })
+            .collect()
     }
 
     /// Module `id`'s surface as `writable` finds it: a module the batch
     /// added (perhaps replacing one written earlier) before a running
     /// one's copy.
     fn found(&self, id: &str) -> Option<&ControlSurfaceInstance> {
-        match self.described.get(id) {
-            Some(described) => described.as_ref(),
-            None => (self.provisional.get(id)).or_else(|| self.surfaces.get(id)),
-        }
-    }
-
-    /// Keeps `module` beside its copy's declared surface, bound as it is
-    /// built: the copy's writes stage until applied (see `apply_on_copy`).
-    fn keep_copy(&mut self, id: &str, surface: &ControlSurfaceInstance, module: GraphModule) {
-        match declared_surface(surface) {
-            Some(_) => self.copies.insert(id.to_string(), module),
-            None => self.copies.remove(id),
-        };
-    }
-
-    /// Applies what a copy's declared surface staged to the module it was
-    /// built with, in the order written, still building: a payload (a whole
-    /// scale) then rewrites the cells the next write is checked against.
-    fn apply_on_copy(&mut self, id: &str, surface: &ControlSurfaceInstance) {
-        if let (Some(declared), Some(module)) = (declared_surface(surface), self.copies.get_mut(id))
-        {
-            declared.bind(Route::Building(Vec::new()), module.module_mut());
+        match self.checked.get(id) {
+            Some(Checked::Described(copy)) => copy.as_ref().map(|copy| &copy.surface),
+            Some(Checked::Provisional(copy)) => Some(&copy.surface),
+            Some(Checked::Unbuildable) | None => self.surfaces.get(id),
         }
     }
 
@@ -168,7 +187,10 @@ impl<'d> LiveFacts<'d> {
     /// the running one holds. Builds nothing; its writes are not made on
     /// it, as no check after them could read them.
     fn running_alike(&self, id: &str) -> Option<&ControlSurfaceInstance> {
-        let copied = self.described.contains_key(id) || self.provisional.contains_key(id);
+        let copied = matches!(
+            self.checked.get(id),
+            Some(Checked::Described(_) | Checked::Provisional(_))
+        );
         if copied || !self.authored.contains_key(id) {
             return None;
         }
@@ -197,35 +219,33 @@ impl<'d> LiveFacts<'d> {
     /// described instance of a module the batch added, or the throwaway copy
     /// of a running one whose rules a value can change, built on first use.
     fn writable(&mut self, id: &str) -> Result<ControlSurfaceInstance, String> {
-        if let Some(surface) = self.described.get(id) {
-            return surface
-                .clone()
-                .ok_or_else(|| "the module has no controls".to_string());
-        }
-        if let Some(surface) = self.provisional.get(id) {
-            return Ok(surface.clone());
+        match self.checked.get(id) {
+            Some(Checked::Described(copy)) => {
+                let copy = copy.as_ref().ok_or(NO_CONTROLS)?;
+                return Ok(copy.surface.clone());
+            }
+            Some(Checked::Provisional(copy)) => return Ok(copy.surface.clone()),
+            Some(Checked::Unbuildable) => {
+                return Err("the module's authored config does not build".to_string());
+            }
+            None => {}
         }
         let (module_type, config) = *self
             .authored
             .get(id)
             .ok_or_else(|| "the module is not in the authored document".to_string())?;
-        if self.unbuildable.contains(id) {
-            return Err("the module's authored config does not build".to_string());
-        }
         let built = match self.build_copy(id, module_type, config) {
             Ok(built) => built,
             Err(error) => {
                 if self.surfaces.contains_key(id) {
-                    self.unbuildable.insert(id.to_string());
+                    self.checked.insert(id.to_string(), Checked::Unbuildable);
                 }
                 return Err(error);
             }
         };
-        let surface = built
-            .control_surface
-            .ok_or_else(|| "the module has no controls".to_string())?;
+        let surface = built.control_surface.ok_or(NO_CONTROLS)?;
         restore_authored(surface.as_ref(), config);
-        self.keep_copy(id, &surface, built.module);
+        let mut copy = ModuleCopy::new(surface.clone(), built.module);
         // Then the authored writes made and not yet applied (a count that
         // sizes other controls, say), which the document does not hold yet;
         // a value the copy refuses is left as built.
@@ -233,9 +253,9 @@ impl<'d> LiveFacts<'d> {
             for (key, value) in waiting {
                 let _ = surface.set_control(key, value.clone());
             }
-            self.apply_on_copy(id, &surface);
+            copy.apply();
         }
-        self.provisional.insert(id.to_string(), surface.clone());
+        (self.checked).insert(id.to_string(), Checked::Provisional(copy));
         Ok(surface)
     }
 
@@ -298,9 +318,7 @@ impl EditFacts for LiveFacts<'_> {
             inputs: ports.inputs.clone(),
             outputs: ports.outputs.clone(),
             controls: self
-                .provisional
-                .get(id)
-                .or_else(|| self.surfaces.get(id))
+                .found(id)
                 .map(|surface| control_kinds(surface.as_ref()))
                 .unwrap_or_default(),
         })
@@ -324,17 +342,13 @@ impl EditFacts for LiveFacts<'_> {
             &built.module,
             built.control_surface.as_deref().map(|surface| surface as _),
         );
-        if let Some(surface) = &built.control_surface {
-            self.keep_copy(id, surface, built.module);
-        }
-        self.described.insert(id.to_string(), built.control_surface);
+        let copy = (built.control_surface).map(|surface| ModuleCopy::new(surface, built.module));
+        (self.checked).insert(id.to_string(), Checked::Described(copy));
         Ok(facts)
     }
 
     fn forget(&mut self, id: &str) {
-        self.described.remove(id);
-        self.provisional.remove(id);
-        self.copies.remove(id);
+        self.checked.remove(id);
     }
 
     fn authored_controls(&mut self, id: &str) -> Option<BTreeMap<String, ControlKind>> {
@@ -392,12 +406,8 @@ impl EditFacts for LiveFacts<'_> {
             // A running module whose authored config no longer builds (a
             // sample file deleted since it loaded) is checked as it runs,
             // write by write, without tracking what each write changes.
-            Err(_) if self.unbuildable.contains(id) => {
-                let live = self
-                    .surfaces
-                    .get(id)
-                    .cloned()
-                    .ok_or("the module has no controls")?;
+            Err(_) if matches!(self.checked.get(id), Some(Checked::Unbuildable)) => {
+                let live = self.surfaces.get(id).cloned().ok_or(NO_CONTROLS)?;
                 live.validate_control(key, value, &self.directory(modules.iter().copied()))?;
                 return Ok(None);
             }
@@ -414,7 +424,11 @@ impl EditFacts for LiveFacts<'_> {
         // the write itself (a sample that does not load): that is reported
         // when the write is made at commit, and the copy keeps its state.
         let _ = surface.set_control(key, value.clone());
-        self.apply_on_copy(id, &surface);
+        if let Some(Checked::Described(Some(copy)) | Checked::Provisional(copy)) =
+            self.checked.get_mut(id)
+        {
+            copy.apply();
+        }
         Ok(Some(control_kinds(surface.as_ref())))
     }
 }
