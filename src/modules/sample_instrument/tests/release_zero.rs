@@ -55,7 +55,6 @@ fn a_release_of_zero_or_less_in_config_stops_a_note_at_once_without_a_click() {
         let held = surface.get_control("release").unwrap();
         assert_eq!(held, ControlValue::Number(0.0), "{release}");
         ends_over_the_steal_fade(&mut instrument);
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -71,7 +70,6 @@ fn a_release_of_zero_or_less_written_live_stops_a_note_at_once_without_a_click()
         instrument.set_control("release", release).unwrap();
         assert_eq!(instrument.get_control("release").unwrap(), 0.0);
         ends_over_the_steal_fade(&mut instrument);
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -88,7 +86,6 @@ fn a_release_that_is_not_a_number_is_still_refused() {
         .is_err());
     assert!(instrument.set_control("release", f32::INFINITY).is_err());
     assert_eq!(instrument.get_control("release").unwrap(), 0.2);
-    let _ = std::fs::remove_file(path);
 }
 
 /// Automation (a schedule, a ramp) hands the instrument a release of 0 or
@@ -108,7 +105,6 @@ fn a_release_of_zero_written_by_automation_holds_the_steal_fade() {
     crate::control_request::take_automation(&mut *instrument);
     assert_eq!(instrument.get_control("release").unwrap(), 0.0);
     ends_over_the_steal_fade(&mut instrument);
-    let _ = std::fs::remove_file(path);
 }
 
 /// A rebuild hands the instrument the release it reads back. A stop at
@@ -147,5 +143,4 @@ fn a_rebuild_keeps_a_stop_at_once_apart_from_a_release_of_its_length() {
             assert!((drop - straight).abs() < 1e-5, "{written}: dropped {drop}");
         }
     }
-    let _ = std::fs::remove_file(path);
 }

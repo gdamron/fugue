@@ -2,7 +2,7 @@ use super::*;
 use crate::control_request::apply_declared;
 use crate::test_support::wav;
 use crate::{ControlSurface, ControlValue};
-use std::path::PathBuf;
+use tempfile::TempPath;
 
 mod audio_thread;
 
@@ -34,8 +34,8 @@ fn encode_test_flac(sample_rate: u32, channels: usize, frames: &[[f32; 2]]) -> V
 }
 
 /// A 16-bit WAV of `frames`, the left of each alone when `channels` is one.
-fn write_test_wav(sample_rate: u32, channels: u16, frames: &[[f32; 2]]) -> PathBuf {
-    let path = wav::unique_path("wav");
+fn write_test_wav(sample_rate: u32, channels: u16, frames: &[[f32; 2]]) -> TempPath {
+    let path = wav::temp_file("wav");
     let samples = frames.iter().flat_map(|frame| &frame[..channels.into()]);
     let samples = samples.copied().map(wav::as_i16);
     wav::write(&path, wav::int16(channels, sample_rate), samples);
@@ -97,8 +97,6 @@ fn test_sample_player_load_and_playback() {
     assert_eq!(player.get_output("end").unwrap(), 1.0);
     assert_eq!(read(&player, "playing"), false.into());
     assert_eq!(read(&player, "play"), true.into(), "only requests write it");
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -115,8 +113,6 @@ fn test_sample_player_loop_input_overrides_control() {
     player.process(1);
     assert_eq!(player.get_output("start").unwrap(), 1.0);
     assert_eq!(read(&player, "playing"), true.into());
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -142,8 +138,6 @@ fn test_sample_player_failed_asset_write_keeps_previous_sample() {
     write(&mut player, "play", true);
     player.process(1);
     assert!(player.get_output("audio_left").unwrap() > 0.25);
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// A file at half the engine's rate plays its own frames on every other
@@ -164,8 +158,6 @@ fn a_file_at_half_the_engines_rate_plays_between_its_frames_too() {
     }
     let ends = &player.output_block(3)[..expected.len()];
     assert_eq!(ends, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// Counts how many `process()` calls it takes to reach the end-of-sample
@@ -203,8 +195,6 @@ fn test_sample_player_pitch_ratio_advances_faster() {
         fast,
         normal
     );
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -215,8 +205,6 @@ fn a_pitch_ratio_connected_but_not_yet_written_plays_at_unity() {
     player.set_input_connected(PITCH_RATIO_IN, true);
     player.process(3);
     assert!((player.output_block(0)[2] - 0.5).abs() < 1e-3);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -242,8 +230,6 @@ fn test_sample_player_pitch_input_overrides_control() {
     }
 
     assert_eq!(count, 32, "64 frames read two at a time");
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -254,8 +240,6 @@ fn test_sample_player_caches_resampled_buffer() {
 
     // Same source + target rate must hand back the same cached buffer.
     assert!(std::ptr::eq(&*first.sample, &*second.sample));
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -268,8 +252,6 @@ fn test_factory_accepts_asset_path_object() {
         path.to_string_lossy().as_ref().into()
     );
     assert_eq!(player.sample.len(), 2);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -322,7 +304,6 @@ fn the_interface_is_named_by_the_convention() {
     player.set_input("pitch_ratio", 1.0).unwrap();
     player.process(1);
     assert_eq!(player.get_output("start").unwrap(), 1.0);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -352,7 +333,6 @@ fn a_documents_play_starts_playback_on_load_as_autoplay_does() {
         .err()
         .unwrap();
     assert!(refused.to_string().contains("'play'"), "{refused}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -387,7 +367,7 @@ fn flac_test_frames() -> Vec<[f32; 2]> {
 #[test]
 fn test_sample_player_loads_flac() {
     let frames = flac_test_frames();
-    let path = wav::unique_path("flac");
+    let path = wav::temp_file("flac");
     std::fs::write(&path, encode_test_flac(44_100, 2, &frames)).unwrap();
 
     let (player, _) = player(&path);
@@ -398,8 +378,6 @@ fn test_sample_player_loads_flac() {
         assert!((left - frame[0]).abs() < 1e-3);
         assert!((right - frame[1]).abs() < 1e-3);
     }
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -408,15 +386,13 @@ fn test_sample_player_detects_flac_by_header() {
     // FLAC bitstream behind a misleading `.wav` extension: the header magic
     // must win so the file still decodes.
     let frames = flac_test_frames();
-    let path = wav::unique_path("wav");
+    let path = wav::temp_file("wav");
     std::fs::write(&path, encode_test_flac(44_100, 1, &frames)).unwrap();
 
     let (player, _) = player(&path);
     let sample = &player.sample;
     assert_eq!(sample.len(), frames.len());
     assert!((sample.frame_at(5).0 - frames[5][0]).abs() < 1e-3);
-
-    let _ = std::fs::remove_file(path);
 }
 
 /// Counts process calls to end-gate for an elastic player at given ratios,
@@ -454,8 +430,6 @@ fn test_elastic_time_ratio_scales_duration_and_pitch_does_not() {
 
     // pitch_ratio must not change the duration in elastic mode.
     assert_eq!(elastic_frames_to_end(&path, 1.0, 2.0), 64);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -505,9 +479,6 @@ fn test_elastic_asset_write_precomputes_analysis() {
         player.sample.cached_elastic_analysis().is_some(),
         "an elastic asset write must leave the analysis ready for the audio thread"
     );
-
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(other);
 }
 
 fn built_elastic() -> (SamplePlayer, DeclaredSurface) {

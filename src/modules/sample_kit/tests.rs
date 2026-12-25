@@ -42,9 +42,6 @@ fn test_play_value_selects_slot() {
     kit.process(2);
     assert!((kit.get_output("audio_left").unwrap() - 0.5).abs() < TOL);
     assert!((kit.get_output("audio_right").unwrap() - 0.5).abs() < TOL);
-
-    let _ = std::fs::remove_file(kick);
-    let _ = std::fs::remove_file(snare);
 }
 
 #[test]
@@ -57,9 +54,6 @@ fn test_key_input_selects_slot() {
     kit.set_input("play", 1.0).unwrap();
     kit.process(1);
     assert!((kit.get_output("audio_left").unwrap() - 0.25).abs() < TOL);
-
-    let _ = std::fs::remove_file(kick);
-    let _ = std::fs::remove_file(snare);
 }
 
 #[test]
@@ -71,9 +65,6 @@ fn test_unmatched_key_stays_silent() {
     kit.set_input("play", 40.0).unwrap();
     kit.process(1);
     assert_eq!(kit.get_output("audio_left").unwrap(), 0.0);
-
-    let _ = std::fs::remove_file(kick);
-    let _ = std::fs::remove_file(snare);
 }
 
 #[test]
@@ -103,9 +94,6 @@ fn test_slots_overlap_and_voice_ends() {
     // Both voices are exhausted: silence.
     kit.process(1);
     assert_eq!(kit.get_output("audio_left").unwrap(), 0.0);
-
-    let _ = std::fs::remove_file(kick);
-    let _ = std::fs::remove_file(snare);
 }
 
 #[test]
@@ -129,8 +117,6 @@ fn test_replay_restarts_slot() {
     kit.set_input("play", 36.0).unwrap();
     kit.process(1);
     assert!((kit.get_output("audio_left").unwrap() - 0.6).abs() < TOL);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -194,8 +180,6 @@ fn test_config_validation_errors() {
             .to_string();
         assert!(err.contains(expected), "{config}: {err}");
     }
-
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
@@ -261,7 +245,6 @@ fn slot_numbers_read_whole_floats_and_are_refused_with_their_path() {
         error.contains("'samples[0].key' expects a whole number from -2147483648"),
         "{error}"
     );
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
@@ -303,7 +286,6 @@ fn the_retired_spellings_are_refused() {
     let (mut kit, _) = build_kit(serde_json::Value::Null);
     assert!(kit.set_input("trigger", 1.0).is_err());
     assert_eq!(kit.inputs(), ["play", "key"]);
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
@@ -329,7 +311,6 @@ fn a_recorded_level_wins_over_the_authored_one_and_a_recorded_key_is_refused() {
         .unwrap()
         .to_string();
     assert!(error.contains("fixed at build time"), "{error}");
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
@@ -356,7 +337,6 @@ fn a_play_while_building_fires_once_the_kit_binds() {
     surface.bind(offline_route(&graph, "kit"), kit.as_mut());
     kit.process(1);
     assert!((kit.get_output("audio_left").unwrap() - 0.5).abs() < TOL);
-    let _ = std::fs::remove_file(kick);
 }
 
 #[test]
@@ -405,5 +385,4 @@ fn the_modules_own_setter_refuses_play_which_its_surface_reads() {
     kit.process(1);
     assert_eq!(kit.get_output("audio_left").unwrap(), 0.0, "nothing played");
     assert!(kit.set_control("level.0", 0.5).is_ok());
-    let _ = std::fs::remove_file(kick);
 }

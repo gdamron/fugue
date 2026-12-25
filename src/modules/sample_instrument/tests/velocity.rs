@@ -43,8 +43,6 @@ fn a_strike_plays_the_zone_whose_velocity_range_holds_it() {
             "{velocity}: {heard}"
         );
     }
-    let _ = std::fs::remove_file(soft);
-    let _ = std::fs::remove_file(loud);
 }
 
 #[test]
@@ -58,7 +56,6 @@ fn a_velocity_connected_but_not_yet_written_is_a_full_strike() {
     instrument.set_input("gate", 1.0).unwrap();
     instrument.process(1);
     assert!((instrument.get_output("audio_left").unwrap() - 0.5).abs() < TOL);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -78,8 +75,6 @@ fn a_shared_boundary_goes_up_and_a_gap_goes_to_the_nearest_range() {
     let mut soft_only = gapped.clone();
     soft_only["zones"] = serde_json::json!([gapped["zones"][0]]);
     assert!((recording_heard(&soft_only, 1.0) - 0.2).abs() < TOL);
-    let _ = std::fs::remove_file(soft);
-    let _ = std::fs::remove_file(loud);
 }
 
 #[test]
@@ -105,8 +100,6 @@ fn a_key_struck_again_at_another_dynamic_leaves_the_first_ringing() {
     super::run(&mut instrument, 2000);
     let soft_alone = instrument.get_output("audio_left").unwrap();
     assert!((soft_alone - 0.2 * 0.3).abs() < 2.0 * TOL, "{soft_alone}");
-    let _ = std::fs::remove_file(soft);
-    let _ = std::fs::remove_file(loud);
 }
 
 #[test]
@@ -156,7 +149,6 @@ fn eighty_eight_keys_at_four_dynamics_play_sixteen_notes_on_their_zones() {
         let expected = usize::from(key - 21) * 4 + (velocity * 4.0) as usize;
         assert_eq!(voice.zone, expected, "note {n} at {key}, {velocity}");
     }
-    let _ = std::fs::remove_file(wav);
 }
 
 #[test]
@@ -191,5 +183,4 @@ fn a_velocity_range_that_cannot_work_is_refused_naming_its_zone() {
         let error = parse_config(&config).err().unwrap();
         assert!(error.contains(expected), "{range}: {error}");
     }
-    let _ = std::fs::remove_file(wav);
 }

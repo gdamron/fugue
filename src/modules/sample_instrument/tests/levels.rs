@@ -61,7 +61,6 @@ fn a_level_written_while_a_note_sounds_glides_without_a_step() {
     }
     assert_eq!(outputs[glide as usize - 1], 0.0, "it lands on the level");
     assert_eq!(outputs[glide as usize], 0.0);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -73,7 +72,6 @@ fn a_level_written_while_the_zone_is_silent_holds_from_the_next_notes_first_fram
     instrument.set_control("note_on", 60.0).unwrap();
     let first = heard(&mut instrument, 1)[0];
     assert!((first - 0.25).abs() < TOL, "{first}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -88,7 +86,6 @@ fn a_note_ending_mid_glide_starts_its_next_note_at_the_level_written() {
     instrument.set_control("note_on", 60.0).unwrap();
     let first = heard(&mut instrument, 1)[0];
     assert_eq!(first, 0.0, "the muted zone stays muted");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -132,6 +129,4 @@ fn a_burst_of_stolen_zones_never_steps_a_sounding_zones_level() {
     assert_eq!((allocs, frees), (0, 0));
     let level = instrument.get_output("audio_left").unwrap();
     assert!(level > 0.4, "zone 0 glides rather than stepping: {level}");
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(silent);
 }

@@ -39,8 +39,6 @@ fn test_sustain_loop_holds_past_sample_end_and_releases_through_tail() {
     }
     assert!(saw_tail, "release never reached the sample tail");
     assert_eq!(instrument.get_output("audio_left").unwrap(), 0.0);
-
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -86,6 +84,4 @@ fn test_release_longer_than_the_tail_keeps_looping_to_the_end_of_its_fade() {
         "the voice fell silent at frame {sounding} of a {fade}-frame fade"
     );
     assert_eq!(last, 0.0);
-
-    let _ = std::fs::remove_file(path);
 }

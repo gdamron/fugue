@@ -86,7 +86,6 @@ fn a_retrigger_mid_waveform_fades_the_old_sound_without_a_step() {
     let alone = heard(&mut kit, 1)[0];
     let expected = sine[declick_frames() as usize];
     assert!((alone - expected).abs() < TOL, "{alone} vs {expected}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -117,7 +116,6 @@ fn a_retrigger_inside_the_fade_carries_the_first_fade_on() {
     // slope, up to 0.006 each at the middle of the declick's curve.
     let jump = largest_step(&frames);
     assert!(jump < 0.035, "{jump}");
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -157,9 +155,6 @@ fn a_swap_during_the_fade_leaves_it_on_the_buffer_it_was_reading() {
     follows_the_declick(&fade, 0.5, 0.125);
     assert!((fade.last().unwrap() - 0.125).abs() < TOL, "{fade:?}");
     drop(retired);
-    for path in [kick, quiet, quieter] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
@@ -192,9 +187,6 @@ fn a_retrigger_and_a_swap_at_one_instant_play_the_new_sample_over_the_fade() {
     follows_the_declick(&fade, 0.5, 0.125);
     assert!((fade.last().unwrap() - 0.125).abs() < TOL, "{fade:?}");
     drop(retired);
-    for path in [kick, quiet] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[test]
@@ -214,7 +206,6 @@ fn retriggers_faster_than_the_fade_stay_within_twice_the_level() {
         // about 36.
         assert!(peak <= 2.0 + TOL, "every {every} frames: {peak}");
     }
-    let _ = std::fs::remove_file(held);
 }
 
 #[test]
@@ -242,9 +233,6 @@ fn a_swap_mid_fade_while_playing_moves_the_fade_with_the_ringing_sound() {
         "the next play takes the swap: {next}"
     );
     drop(retired);
-    for path in [kick, quiet] {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 /// The largest frame-to-frame jump across a play at frame `fold` of a
@@ -273,7 +261,6 @@ fn a_loud_sample_played_twice_inside_the_fade_folds_without_a_step() {
     // would step by about 0.58.
     let jump = worst_fade_jump(&frames, 44, 0.95);
     assert!(jump < 0.05, "{jump}");
-    let _ = std::fs::remove_file(loud);
 }
 
 #[test]
@@ -294,7 +281,6 @@ fn a_level_drop_then_a_quick_double_play_keeps_the_louder_fade() {
         let jump = worst_fade_jump(&frames, 44, 0.5 * quieter);
         assert!(jump < 0.05, "level {quieter}: {jump}");
     }
-    let _ = std::fs::remove_file(held);
 }
 
 #[test]
@@ -316,5 +302,4 @@ fn fades_folded_by_quick_retriggers_ease_out_along_the_declick() {
     let second = (first + 0.5) * ten;
     // What fades: the third play's tail (0.5) and the residual.
     follows_the_declick(&fade, 0.5 + second, 0.5);
-    let _ = std::fs::remove_file(held);
 }
