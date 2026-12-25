@@ -137,6 +137,34 @@ fn null_removes_an_override_and_back_to_the_original_is_one_edit() {
 }
 
 #[test]
+fn a_module_no_override_can_name_is_refused_with_nothing_changed() {
+    if !has_packs_dir("package::a_module_no_override_can_name_is_refused_with_nothing_changed") {
+        return;
+    }
+    let file = install();
+    let mut definition: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    definition["modules"][0]["id"] = json!("low/body");
+    definition["outputs"][0]["from"] = json!("low/body");
+    write_json(&file, &definition);
+    let mut piece = Piece::from_json(&shared_piece());
+    assert_override(&piece, &["shared"]);
+
+    let error = piece
+        .arrange(&["shared"], &[("low/body", Some((1.0, 2.0)))])
+        .unwrap_err();
+    assert_eq!(
+        refused_edit(&error),
+        (0, EditFailureReason::ReadOnlyDevelopment)
+    );
+    let said = error.edit.unwrap().message;
+    assert!(
+        said.contains("'low/body'") && said.contains("without '/'"),
+        "{said}"
+    );
+    assert!(piece.document().layout.is_empty());
+}
+
+#[test]
 fn an_override_move_is_sample_identical_and_rebuilds_nothing() {
     if !has_packs_dir("package::an_override_move_is_sample_identical_and_rebuilds_nothing") {
         return;
