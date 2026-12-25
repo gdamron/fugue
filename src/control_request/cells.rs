@@ -114,14 +114,15 @@ impl ControlCells {
     /// Takes `other`'s value of every control of `table` that holds a
     /// state, the cells of an instance taking over from the one `other`
     /// belongs to (the same table): an event's and a payload's are left as
-    /// built. Allocation- and lock-free.
+    /// built. A value outside what narrows these cells is held within it.
+    /// Allocation- and lock-free.
     pub(crate) fn take_states_from(&self, other: &ControlCells, table: &super::ControlTable) {
         for index in (0..self.len().min(other.len())).map(|i| ControlIndex(i as u16)) {
             if !holds_state(table, index) {
                 continue;
             }
             if let Some(value) = other.load(index) {
-                self.publish(index, value);
+                self.publish(index, self.hold_narrowed(index, value));
             }
         }
     }

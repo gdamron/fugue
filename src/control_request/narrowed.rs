@@ -4,8 +4,10 @@
 //! shares. A piece may hold a control of one instance within less, so the
 //! narrower range is kept beside that instance's values, in its
 //! [`ControlCells`](super::ControlCells), and holds every write that
-//! changes the control: a request, a staged write, a replayed one, and
-//! automation.
+//! changes the control: a request, a staged write, a replayed one,
+//! automation, and a value taken over from the instance it replaces. A
+//! payload setting several controls whole (a melody's `degrees`) writes
+//! past it, so a piece may not narrow one of those.
 //!
 //! Most pieces narrow nothing, so the words are allocated with the first
 //! range set, on a control thread; until then a write reads one empty slot.

@@ -22,7 +22,7 @@ fn piece(extra: &[serde_json::Value]) -> Invention {
     };
     let mut modules = vec![
         mixer("mix"),
-        json!({ "id": "kit", "type": "kit", "config": {} }),
+        json!({ "id": "kit", "type": "kit", "config": { "drive": 0.375 } }),
         json!({ "id": "dac", "type": "dac" }),
     ];
     modules.extend_from_slice(extra);
@@ -32,7 +32,8 @@ fn piece(extra: &[serde_json::Value]) -> Invention {
         "controls": [
             { "name": "amount", "module": "inner", "control": "level.0" },
             { "name": "drive", "module": "inner", "control": "level.1",
-              "range": { "min": 0, "max": 1 }, "target_range": { "min": 1, "max": 0 } }
+              "range": { "min": 0, "max": 1 }, "target_range": { "min": 1, "max": 0 } },
+            { "name": "reached", "module": "inner", "control": "level.1" }
         ]
     });
     let document = json!({
@@ -113,8 +114,9 @@ fn a_write_no_rule_checks_is_held_as_it_applies() {
         }
     }
     // The mapped control is held in its own units, before it is mapped.
-    let inner = live.control_surfaces.lock().unwrap()["kit"].controls();
-    assert_eq!(inner[1].default, number(0.25));
+    let kit = &live.control_surfaces.lock().unwrap()["kit"];
+    let level = kit.automation("reached").unwrap().current();
+    assert_eq!(level, Some(0.75));
 }
 
 /// A schedule's ramp past the range climbs to its edge and stays there.

@@ -238,7 +238,8 @@ pub trait ControlSurface: Send + Sync {
     /// any instance built alike, whatever values it holds: the controls it
     /// lists (keys and kinds), what each write takes, the range it holds a
     /// number in, and which keys are events, whole numbers or parts are
-    /// all fixed when it is built, and no write changes what another may
+    /// all fixed when it is built, but for what the piece narrows a control
+    /// to (see [`Self::narrow`]), and no write changes what another may
     /// take. Then a batch checks a surviving module's writes on the module
     /// as it runs, rather than on a copy built as authored, which would
     /// answer every check alike (see `edits::apply::facts`); and a

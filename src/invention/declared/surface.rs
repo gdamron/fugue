@@ -200,7 +200,11 @@ impl ControlSurface for DeclaredSurface {
     }
 
     fn narrow(&self, key: &str, range: Option<(f32, f32)>) {
-        if let Some(index) = self.table.resolve(key) {
+        let Some(index) = self.table.resolve(key) else {
+            return;
+        };
+        let decl = self.table.decl(index).map(|(decl, _)| decl);
+        if decl.is_some_and(|decl| matches!(decl.kind, DeclKind::Number { .. })) {
             self.cells.narrow(index, range);
         }
     }
