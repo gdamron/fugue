@@ -159,29 +159,32 @@ fn an_authored_write_is_recorded_once_it_applies() {
 }
 
 /// Authored writers take turns from making a write to recording it, so
-/// one recorded later was made later: a write made while another holds
-/// its turn waits for it, rather than make its write and record it first.
+/// one recorded later was made later: a writer finds the turn held while
+/// another has it, and waits for it before it makes its write.
 #[test]
 fn authored_writers_take_turns_from_write_to_record() {
     let mut rig = Rig::new(BASE);
     let turn = rig.live.authoring();
-    let door = front_door(&rig);
+    let (door, live) = (front_door(&rig), rig.live.clone());
     let (arrived, at_turn) = std::sync::mpsc::channel();
-    let (finished, finishing) = std::sync::mpsc::channel();
+    let (released, release) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
-        on_turn(move || arrived.send(()).unwrap());
+        let waited_on = live.clone();
+        on_turn(move || arrived.send(turn_is_held(&waited_on)).unwrap());
+        // Once the other has let go, the turn is held only if it is this writer's.
+        on_turn_taken(move || {
+            release.recv().expect("the other's turn ends");
+            assert!(turn_is_held(&live), "went on without its turn");
+        });
         let value = ControlValue::Number(660.0);
-        let written =
-            door.set_control_with_intent("osc2", "frequency", value, ControlWriteIntent::Author);
-        finished.send(written).unwrap();
+        door.set_control_with_intent("osc2", "frequency", value, ControlWriteIntent::Author)
     });
-    at_turn.recv().expect("the writer takes a turn");
-    let early = finishing.recv_timeout(Duration::from_millis(50));
-    assert!(early.is_err(), "wrote while another held its turn");
+    let held = at_turn.recv().expect("the writer takes a turn");
+    assert!(held, "the turn is another's");
     assert!(rig.live.pending_requests().is_empty(), "and made no write");
     drop(turn);
-    finishing.recv().unwrap().unwrap();
-    writer.join().unwrap();
+    released.send(()).unwrap();
+    writer.join().unwrap().unwrap();
     assert_eq!(rig.live.pending_requests().len(), 1);
     rig.render(1);
     assert_eq!(recorded(&rig, "osc2", "frequency"), (660.0, 660.0));

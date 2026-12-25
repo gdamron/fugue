@@ -287,6 +287,8 @@ impl LiveGraph {
         #[cfg(test)]
         tests::at_turn();
         let authoring = self.authoring.lock();
+        #[cfg(test)]
+        tests::turn_taken();
         authoring.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
