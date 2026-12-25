@@ -64,6 +64,30 @@ fn a_waveform_change_keeps_the_phase() {
     assert_eq!(lfo.get_output("bipolar").unwrap(), expected);
 }
 
+/// The cycle restarts on the very frame `sync` rises, and once: held high,
+/// across blocks too, it leaves the lfo running.
+#[test]
+fn a_rising_sync_restarts_the_cycle_on_its_frame() {
+    let mut lfo = Lfo::new(1000);
+    lfo.set_control("rate", 10.0).unwrap(); // 100 frames a cycle
+    lfo.set_control("waveform", 2.0).unwrap(); // sawtooth: phase is plain
+    let ramp = |frame: usize| 2.0 * frame as f32 / 100.0 - 1.0;
+    let mut heard = Vec::new();
+    lfo.process(30);
+    heard.extend_from_slice(&lfo.output_block(0)[..30]);
+    lfo.input_block_mut(SYNC_IN)[8..].fill(1.0);
+    lfo.process(20);
+    heard.extend_from_slice(&lfo.output_block(0)[..20]);
+    lfo.input_block_mut(SYNC_IN).fill(1.0);
+    lfo.process(20);
+    heard.extend_from_slice(&lfo.output_block(0)[..20]);
+
+    for (frame, &out) in heard.iter().enumerate() {
+        let expected = ramp(if frame < 38 { frame } else { frame - 38 });
+        assert!((out - expected).abs() < 1e-5, "{frame}: {out}, {expected}");
+    }
+}
+
 #[test]
 fn every_waveform_spelling_still_loads() {
     let registry = crate::ModuleRegistry::default();
