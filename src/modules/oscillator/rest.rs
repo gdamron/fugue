@@ -2,12 +2,12 @@
 //! (see `crate::traits::rest`): it keeps time in a whole-number phase, so
 //! while its pitch holds it moves on by any number of frames exactly.
 
-use super::Oscillator;
+use super::{Oscillator, FREQUENCY_IN, FREQUENCY_MOD_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `frequency` and `frequency_mod`, by bit.
-const FREQUENCY: Ports = 0b01;
-const FREQUENCY_MOD: Ports = 0b10;
+const FREQUENCY: Ports = 1 << FREQUENCY_IN;
+const FREQUENCY_MOD: Ports = 1 << FREQUENCY_MOD_IN;
 
 impl Oscillator {
     /// Exact while its pitch holds: the frequency it reads, and the FM

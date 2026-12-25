@@ -2,11 +2,11 @@
 //! (see `crate::traits::rest`): once its release has reached zero and its
 //! gate is low, it plays nothing and keeps no time until the gate rises.
 
-use super::{Adsr, EnvelopePhase};
+use super::{Adsr, EnvelopePhase, GATE_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `gate`, by bit.
-const GATE: Ports = 0b1;
+const GATE: Ports = 1 << GATE_IN;
 
 impl Adsr {
     /// At rest when idle with its gate low.

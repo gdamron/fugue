@@ -8,11 +8,11 @@
 //! sound that finished on that frame would be held where
 //! playing on would have fallen to zero.
 
-use super::SampleKit;
+use super::{SampleKit, PLAY_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `play`, by bit.
-const PLAY: Ports = 0b1;
+const PLAY: Ports = 1 << PLAY_IN;
 
 impl SampleKit {
     /// No slot sounds or fades, and no play waits to be taken.

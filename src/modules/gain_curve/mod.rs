@@ -33,6 +33,7 @@ mod tests;
 
 const TYPE_ID: &str = "gain_curve";
 const INPUTS: [&str; 1] = ["level"];
+const LEVEL_IN: usize = 0;
 const OUTPUTS: [&str; 1] = ["decibels"];
 
 /// Factory for constructing [`GainCurve`] modules. Every control is also
@@ -130,7 +131,7 @@ impl Module for GainCurve {
 
     fn process(&mut self, frames: usize) -> bool {
         let frames = frames.min(MAX_BLOCK);
-        let levels = &self.inputs.block(0)[..frames];
+        let levels = &self.inputs.block(LEVEL_IN)[..frames];
         for (out, &level) in self.outputs.block_mut(0)[..frames].iter_mut().zip(levels) {
             let (t, s) = (self.threshold.next_value(), self.slope.next_value());
             let w = self.knee.next_value();

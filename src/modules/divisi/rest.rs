@@ -3,11 +3,11 @@
 //! them: it changes only on its gate's edges, and a voice it holds no note
 //! on gets a gate that stays low until the gate rises.
 
-use super::Divisi;
+use super::{Divisi, GATE_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `gate`, by bit.
-const GATE: Ports = 0b010;
+const GATE: Ports = 1 << GATE_IN;
 
 impl Divisi {
     /// Still while its gate holds: no edge, no change. Never while a

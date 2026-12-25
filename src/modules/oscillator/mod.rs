@@ -13,7 +13,7 @@ use std::f32::consts::PI;
 
 use self::controls::{AMPLITUDE_MOD_DEPTH, FREQUENCY, FREQUENCY_MOD_DEPTH, TABLE, WAVEFORM};
 pub(crate) use self::controls::{WAVEFORMS, WAVEFORM_SPELLINGS};
-use self::inputs::{OscillatorInputs, INPUTS};
+use self::inputs::{OscillatorInputs, AMPLITUDE_MOD_IN, FREQUENCY_IN, FREQUENCY_MOD_IN, INPUTS};
 pub use self::waveform::OscillatorType;
 
 mod controls;
@@ -261,7 +261,11 @@ impl Module for Oscillator {
 
     fn input_rest(&self, index: usize) -> Option<f32> {
         // An unpatched `frequency` gives way to the control.
-        Some(if index == 0 { self.frequency } else { 0.0 })
+        Some(if index == FREQUENCY_IN {
+            self.frequency
+        } else {
+            0.0
+        })
     }
 
     fn input_fades_in(&self, index: usize) -> bool {
@@ -269,7 +273,7 @@ impl Module for Oscillator {
         // level, so it ramps in from rest at 0, as an audio input does. FM
         // bends the pitch without a step in the wave, and a pitch takes at
         // once.
-        index == 2
+        index == AMPLITUDE_MOD_IN
     }
 
     #[allow(private_interfaces)]

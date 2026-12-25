@@ -34,6 +34,7 @@ mod tests;
 
 const TYPE_ID: &str = "curve";
 const INPUTS: [&str; 1] = ["value"];
+const VALUE_IN: usize = 0;
 const OUTPUTS: [&str; 1] = ["value"];
 
 const AXIS_KEY: ConfigKey = ConfigKey::text("axis");
@@ -148,7 +149,7 @@ impl Module for Curve {
         let frames = frames.min(MAX_BLOCK);
         match self.axis {
             Axis::Linear => {
-                let input = &self.inputs.block(0)[..frames];
+                let input = &self.inputs.block(VALUE_IN)[..frames];
                 let output = &mut self.outputs.block_mut(0)[..frames];
                 for (out, &x) in output.iter_mut().zip(input) {
                     *out = self.line.at(x);
@@ -156,7 +157,7 @@ impl Module for Curve {
             }
             Axis::Pitch => {
                 for i in 0..frames {
-                    let note = self.note_number(self.inputs.at(0, i));
+                    let note = self.note_number(self.inputs.at(VALUE_IN, i));
                     self.outputs.set(i, [self.line.at(note)]);
                 }
             }

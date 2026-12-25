@@ -7,12 +7,12 @@
 //! inaudible tail is not retired here. With the high-pass in, its filters
 //! hold state of their own, so it keeps its voice awake too.
 
-use super::Follower;
+use super::{Follower, AUDIO_LEFT_IN, AUDIO_RIGHT_IN, SIDECHAIN_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `audio_left` and `audio_right`, and `sidechain`, by bit.
-const AUDIO: Ports = 0b011;
-const SIDECHAIN: Ports = 0b100;
+const AUDIO: Ports = 1 << AUDIO_LEFT_IN | 1 << AUDIO_RIGHT_IN;
+const SIDECHAIN: Ports = 1 << SIDECHAIN_IN;
 
 impl Follower {
     /// At zero, with no setting gliding and no high-pass in.

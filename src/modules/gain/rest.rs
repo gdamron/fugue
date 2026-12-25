@@ -2,11 +2,11 @@
 //! `crate::traits::rest`): it keeps no state but its controls' glides, so
 //! while none glides it plays only what its inputs make it play.
 
-use super::Gain;
+use super::{Gain, AUDIO_IN};
 use crate::traits::rest::{Ports, Skip};
 
 /// `audio`, by bit.
-const AUDIO: Ports = 0b01;
+const AUDIO: Ports = 1 << AUDIO_IN;
 
 impl Gain {
     fn gliding(&self) -> bool {
