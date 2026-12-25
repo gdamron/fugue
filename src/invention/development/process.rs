@@ -1,23 +1,31 @@
-//! Audio-thread processing of a development's inner graph, scheduled as the
-//! main graph schedules its own (see `crate::invention::graph::process`):
-//! the routes into a port sum, each acyclic module runs a whole block at a
-//! time, a feedback group through a declared delay runs in chunks of it,
-//! and any other feedback group runs sample by sample, each back-edge
-//! reading its source's previous sample. Allocation-, lock- and free-free.
+//! Audio-thread processing of a development's inner graph, on the main
+//! graph's schedule (see `crate::invention::graph::schedule`): each acyclic
+//! module runs a whole block at a time, a loop through a declared delay in
+//! chunks of it, and any other loop sample by sample. Allocation-, lock-
+//! and free-free.
 
-use super::compiled_graph::{CompiledDevelopmentGraph, InnerRoute, Source};
+use super::compiled_graph::{CompiledDevelopmentGraph, Source};
 use super::rest::{warming, WarmingScope};
 use super::DevelopmentModule;
-use crate::control_request::{take_automation, FrameScope};
+use crate::control_request::take_automation;
+use crate::invention::graph::schedule::{
+    hear, keep_last, keep_outputs, Pass, Played, Schedule, Span,
+};
+use crate::invention::graph::ProcessGroup;
 use crate::MAX_BLOCK;
 
 impl DevelopmentModule {
     /// Processes the inner graph for `frames` frames (at most `MAX_BLOCK`),
     /// from the development's input buffers to its output buffers.
     pub(super) fn process_graph(&mut self, frames: usize) {
-        run_graph(&mut self.graph, &self.input_buffers, frames);
+        let mut instance = Instance {
+            graph: &mut self.graph,
+            inputs: &self.input_buffers,
+            warming: warming(),
+        };
+        instance.run(frames);
 
-        // Cache external output ports.
+        // Copy the exposed outputs out.
         for oi in 0..self.outputs.len() {
             let from = self.outputs[oi].module_index;
             let base = self.outputs[oi].port_index * MAX_BLOCK;
@@ -55,12 +63,16 @@ impl DevelopmentModule {
         let mut left = frames;
         while left > 0 {
             let n = left.min(block) as usize;
-            let graph = &mut self.graph;
-            graph.current_sample += n as u64;
+            self.graph.current_sample += n as u64;
+            let mut instance = Instance {
+                graph: &mut self.graph,
+                inputs: &self.warm_inputs,
+                warming: true,
+            };
             // An instance that rests holds no feedback loop, so what it
             // replays runs a block at a time with no carry to store.
             for &m in self.rest.replay.order() {
-                run_block(graph, &self.warm_inputs, m, n);
+                instance.run_block(m, n);
             }
             left -= n as u64;
         }
@@ -72,281 +84,94 @@ impl DevelopmentModule {
 /// module's per-block work for every frame it warms up.
 const WARM_CHUNK: usize = 64;
 
-/// Runs every group of `graph` over `frames` frames of `inputs`.
-fn run_graph(graph: &mut CompiledDevelopmentGraph, inputs: &[[f32; MAX_BLOCK]], frames: usize) {
-    graph.current_sample += frames as u64;
+/// A development's inner graph and the inputs it plays from.
+struct Instance<'a> {
+    graph: &'a mut CompiledDevelopmentGraph,
+    inputs: &'a [[f32; MAX_BLOCK]],
+    /// Whether it is warming up: the automation waiting is then left for
+    /// the block that woke it.
+    warming: bool,
+}
 
-    for gi in 0..graph.group_order.len() {
-        let group = graph.group_order[gi];
-        let chunk = match graph.written_within[group] {
-            true => None,
-            false => graph.groups[group].chunks.as_ref().map(|c| c.frames),
-        };
-        if chunk == Some(1) {
-            run_unit_chunks(graph, inputs, group, frames);
-        } else if chunk.is_some() {
-            run_chunked_group(graph, inputs, group, frames);
-        } else if graph.groups[group].feedback {
-            run_feedback_group(graph, inputs, group, frames);
-        } else {
-            let module = graph.groups[group].members[0];
-            run_block(graph, inputs, module, frames);
+impl Instance<'_> {
+    /// Runs every group over `frames` frames.
+    fn run(&mut self, frames: usize) {
+        self.graph.current_sample += frames as u64;
+
+        for gi in 0..self.graph.group_order.len() {
+            let group = self.graph.group_order[gi];
+            if self.graph.groups[group].feedback {
+                // Members written from inside the loop hear each write on
+                // its own sample.
+                let chunked = !self.graph.written_within[group];
+                self.run_loop(group, frames, chunked);
+            } else {
+                let module = self.graph.groups[group].members[0];
+                self.run_block(module, frames);
+            }
+        }
+
+        if frames > 0 {
+            self.store_carry(frames);
         }
     }
 
-    if frames > 0 {
-        store_carry(graph, frames);
-    }
-}
-
-/// Runs acyclic module `m` over the whole block: its routes summed into
-/// its inputs, then one `process(frames)`.
-fn run_block(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    m: usize,
-    frames: usize,
-) {
-    run_span(graph, inputs, m, 0, frames, Pass::Process, true);
-}
-
-/// What [`run_span`] has a module do over its span.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pass {
-    Process,
-    Emit,
-    Absorb,
-}
-
-/// Runs module `m` over frames `from..from + frames` of the block as a
-/// block of its own: its routes summed into its inputs (unless it emits
-/// and `gathers` is false), then `pass`, then (unless it absorbs) its
-/// outputs stored at `from`.
-fn run_span(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    m: usize,
-    from: usize,
-    frames: usize,
-    pass: Pass,
-    gathers: bool,
-) {
-    let warming = warming();
-    let module = graph.modules[m].module_mut();
-    // A cut that reads nothing as it emits has its inputs gathered only to
-    // absorb them.
-    let routes = if pass == Pass::Emit && !gathers {
-        0
-    } else {
-        graph.routes[m].len()
-    };
-    for r in 0..routes {
-        let route: InnerRoute = graph.routes[m][r];
-        let src = match route.source {
-            Source::Module { module, port } => {
-                let base = port * MAX_BLOCK + from;
-                &graph.out_bufs[module][base..base + frames]
-            }
-            Source::Input(input) => &inputs[input][from..from + frames],
-        };
-        let dst = &mut module.input_block_mut(route.to_port)[..frames];
-        if route.first {
-            for k in 0..frames {
-                dst[k] = 0.0 + src[k];
-            }
-        } else {
-            for k in 0..frames {
-                dst[k] += src[k];
-            }
-        }
+    /// Runs acyclic module `module` over the whole block.
+    fn run_block(&mut self, module: usize, frames: usize) {
+        self.step(module, Span::new(0, frames), Pass::Process);
     }
 
-    if pass == Pass::Absorb {
-        module.absorb(frames);
-        return;
-    }
-    // A span after the first starts at its own frame 0.
-    let _frame_zero = (from > 0).then(|| FrameScope::frame(from));
-    if !warming {
-        take_automation(module);
-    }
-    if pass == Pass::Emit {
-        module.emit(frames);
-    } else {
-        module.process(frames);
-    }
-
-    for p in 0..graph.out_counts[m] {
-        let base = p * MAX_BLOCK + from;
-        let src = module.output_block(p);
-        graph.out_bufs[m][base..base + frames].copy_from_slice(&src[..frames]);
-    }
-}
-
-/// Runs feedback group `group` in chunks of its shortest declared delay,
-/// as the main graph runs its own (see `crate::invention::graph::chunks`):
-/// the cuts emit, the rest run over the chunk in order, the cuts absorb.
-fn run_chunked_group(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    group: usize,
-    frames: usize,
-) {
-    let Some(chunk) = graph.groups[group].chunks.as_ref().map(|c| c.frames) else {
-        return;
-    };
-    let mut from = 0;
-    while from < frames {
-        let n = chunk.min(frames - from);
-        for pass in [Pass::Emit, Pass::Process, Pass::Absorb] {
-            let mut k = 0;
-            while let Some((m, gathers)) = chunk_member(graph, group, pass, k) {
-                run_span(graph, inputs, m, from, n, pass, gathers);
-                k += 1;
-            }
-        }
-        from += n;
-    }
-}
-
-/// The `k`th member of chunked group `group` that `pass` runs, and whether
-/// it gathers its inputs if it emits.
-#[inline]
-fn chunk_member(
-    graph: &CompiledDevelopmentGraph,
-    group: usize,
-    pass: Pass,
-    k: usize,
-) -> Option<(usize, bool)> {
-    let chunks = graph.groups[group].chunks.as_ref()?;
-    if pass == Pass::Process {
-        chunks.rest.get(k).map(|&m| (m, true))
-    } else {
-        chunks.cuts.get(k).map(|cut| (cut.module, cut.emit_reads))
-    }
-}
-
-/// Runs feedback group `group` sample by sample, each member in its
-/// per-sample order, so a back-edge observes a one-sample delay whatever
-/// the block size.
-fn run_feedback_group(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    group: usize,
-    frames: usize,
-) {
-    for s in 0..frames {
-        // Where an inner scheduler's entries fall (see
-        // `control_request::hold`).
-        let _frame_zero = FrameScope::frame(s);
-        for mi in 0..graph.groups[group].members.len() {
-            let m = graph.groups[group].members[mi];
-            run_frame(graph, inputs, m, s, Pass::Process, true, true);
-        }
-    }
-}
-
-/// Runs a chunked group whose chunks are a single frame a frame at a time,
-/// as [`run_feedback_group`] does, in the chunks' order.
-fn run_unit_chunks(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    group: usize,
-    frames: usize,
-) {
-    let (cuts, rest) = graph.groups[group]
-        .chunks
-        .as_ref()
-        .map_or((0, 0), |c| (c.cuts.len(), c.rest.len()));
-    for s in 0..frames {
-        let _frame_zero = FrameScope::frame(s);
-        for (pass, count) in [
-            (Pass::Emit, cuts),
-            (Pass::Process, rest),
-            (Pass::Absorb, cuts),
-        ] {
-            for k in 0..count {
-                if let Some((m, gathers)) = chunk_member(graph, group, pass, k) {
-                    run_frame(graph, inputs, m, s, pass, false, gathers);
-                }
+    /// Records each feedback member's last output sample, which a back-edge
+    /// reads at the next call's frame 0. Its groups never change, so no
+    /// other module's is read.
+    fn store_carry(&mut self, frames: usize) {
+        let graph = &mut *self.graph;
+        for group in graph.groups.iter().filter(|group| group.feedback) {
+            for &m in &group.members {
+                keep_last(
+                    &mut graph.out_prev[m],
+                    &graph.out_bufs[m],
+                    MAX_BLOCK,
+                    frames,
+                );
             }
         }
     }
 }
 
-/// Runs module `m` for frame `s` of a group run a frame at a time: its
-/// routes summed into its inputs' frame 0 (unless it emits and `gathers`
-/// is false; a back-edge reading the frame before when `delays`), then
-/// `pass`, then (unless it absorbs) its outputs stored.
-// The frame indexes the inputs, every member's outputs and the carry alike.
-#[allow(clippy::needless_range_loop)]
-fn run_frame(
-    graph: &mut CompiledDevelopmentGraph,
-    inputs: &[[f32; MAX_BLOCK]],
-    m: usize,
-    s: usize,
-    pass: Pass,
-    delays: bool,
-    gathers: bool,
-) {
-    let warming = warming();
-    let module = graph.modules[m].module_mut();
-    let routes = if pass == Pass::Emit && !gathers {
-        0
-    } else {
-        graph.routes[m].len()
-    };
-    for r in 0..routes {
-        let route = graph.routes[m][r];
-        let value = match route.source {
-            Source::Input(input) => inputs[input][s],
-            Source::Module { module, port } if route.delayed && delays => {
-                if s == 0 {
-                    graph.out_prev[module][port]
-                } else {
-                    graph.out_bufs[module][port * MAX_BLOCK + (s - 1)]
-                }
+impl Schedule for Instance<'_> {
+    #[inline]
+    fn group(&self, group: usize) -> &ProcessGroup {
+        &self.graph.groups[group]
+    }
+
+    #[inline(always)]
+    fn step(&mut self, m: usize, span: Span, pass: Pass) {
+        let graph = &mut *self.graph;
+        let module = graph.modules[m].module_mut();
+        if pass.hears() {
+            let played = Played {
+                block: &graph.out_bufs,
+                before: &graph.out_prev,
+                stride: MAX_BLOCK,
+            };
+            for route in &graph.routes[m] {
+                let carried = match route.source {
+                    Source::Module { module, port } => {
+                        played.carried((module, port), route.delayed, span)
+                    }
+                    Source::Input(input) => &self.inputs[input][span.from..span.from + span.frames],
+                };
+                hear(module, route.to_port, route.first, carried);
             }
-            Source::Module { module, port } => graph.out_bufs[module][port * MAX_BLOCK + s],
-        };
-        let dst = &mut module.input_block_mut(route.to_port)[0];
-        if route.first {
-            *dst = 0.0 + value;
-        } else {
-            *dst += value;
         }
-    }
-
-    if pass == Pass::Absorb {
-        module.absorb(1);
-        return;
-    }
-    if !warming {
-        take_automation(module);
-    }
-    if pass == Pass::Emit {
-        module.emit(1);
-    } else {
-        module.process(1);
-    }
-
-    for p in 0..graph.out_counts[m] {
-        graph.out_bufs[m][p * MAX_BLOCK + s] = module.output_block(p)[0];
-    }
-}
-
-/// Records each feedback member's last output sample, which a back-edge
-/// reads at the next call's frame 0.
-fn store_carry(graph: &mut CompiledDevelopmentGraph, frames: usize) {
-    for g in 0..graph.groups.len() {
-        if !graph.groups[g].feedback {
-            continue;
+        if pass != Pass::Absorb && !self.warming {
+            take_automation(module);
         }
-        for mi in 0..graph.groups[g].members.len() {
-            let m = graph.groups[g].members[mi];
-            for p in 0..graph.out_counts[m] {
-                graph.out_prev[m][p] = graph.out_bufs[m][p * MAX_BLOCK + (frames - 1)];
-            }
+        pass.play(module, span.frames);
+        if pass != Pass::Absorb {
+            let (kept, ports) = (&mut graph.out_bufs[m], graph.out_counts[m]);
+            keep_outputs(module, kept, ports, MAX_BLOCK, span);
         }
     }
 }
