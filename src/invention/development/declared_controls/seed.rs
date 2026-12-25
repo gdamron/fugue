@@ -27,6 +27,8 @@ impl DevelopmentControls {
             let Some(value) = previous.cells.load(control) else {
                 continue;
             };
+            // The piece may narrow this instance as it did not the last.
+            let value = self.cells.hold_narrowed(control, value);
             self.cells.publish(control, value);
             let value = held(value, exposed.range);
             for alias in exposed.aliases.iter().filter(|a| a.module >= first) {

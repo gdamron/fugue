@@ -88,6 +88,8 @@ pub(crate) struct Declaration {
     pub(crate) decl: ControlDecl,
     /// What it holds now.
     pub(crate) current: RtValue,
+    /// The range the piece narrows it to.
+    pub(crate) narrowed: Option<(f32, f32)>,
     /// Whether its module plays every event written, in order (see
     /// [`ControlCells::queues_events`]).
     pub(crate) queued: bool,
@@ -355,6 +357,12 @@ impl DeclaredSurface {
     /// thread, before the instance publishes.
     pub(crate) fn take_states_from(&self, other: &DeclaredSurface) {
         self.cells.take_states_from(&other.cells, &self.table);
+    }
+
+    /// The range the piece narrows control `key` to (see
+    /// [`ControlSurface::narrow`]).
+    pub(crate) fn narrowed(&self, key: &str) -> Option<(f32, f32)> {
+        self.cells.narrowed(self.table.resolve(key)?)
     }
 
     /// Whether its module has yet to run: reads then come from its cells

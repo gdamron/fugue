@@ -39,6 +39,8 @@ mod main_clock;
 #[cfg(test)]
 pub(crate) mod manual_backend;
 pub mod names;
+#[cfg(test)]
+mod narrowed_tests;
 pub mod notes;
 pub mod orchestration;
 pub(crate) mod performed;

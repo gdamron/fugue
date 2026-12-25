@@ -237,6 +237,10 @@ impl ControlSurface for CodeControls {
         self.declared.declaration(key)
     }
 
+    fn narrow(&self, key: &str, range: Option<(f32, f32)>) {
+        self.declared.narrow(key, range);
+    }
+
     #[allow(private_interfaces)]
     fn automation(&self, key: &str) -> Option<Automation> {
         self.declared.automation(key)

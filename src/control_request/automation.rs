@@ -271,8 +271,8 @@ impl Automation {
     /// Writes a number: as is to a number control, to an integer control
     /// only when whole and in its domain (otherwise counted refused). A
     /// clamping control holds it clamped, and a whole number truncated, as
-    /// its module will; a development's hands it to each alias as is, to
-    /// hold for itself.
+    /// its module will, each within what the piece narrows it to; a
+    /// development's hands it to each alias as is, to hold for itself.
     /// Returns whether it was let through: false when a higher tier holds
     /// the control (every alias, for a development), and it was dropped.
     #[inline]
@@ -297,7 +297,7 @@ impl Automation {
             }
             _ => None,
         };
-        self.write(value)
+        self.write(value.map(|value| self.cells.hold_narrowed(self.index, value)))
     }
 
     /// Writes a boolean to a boolean control (otherwise counted refused).
