@@ -76,6 +76,10 @@ impl<T: Held> Channels<T> {
 
     /// Both channels at fractional frame `pos`: the 4-point cubic kernel over
     /// the frames around it, with edge-clamped neighbors.
+    ///
+    /// Always inlined: runs once a frame for each fractional read of a file at
+    /// the engine's rate, and four times for one at another rate. A whole-frame
+    /// read runs it once at another rate, and never at the engine's.
     #[inline(always)]
     fn cubic(&self, pos: f64) -> (f32, f32) {
         let n = self.left.len();
@@ -110,8 +114,11 @@ impl<T: Held> Channels<T> {
         let base = pos.floor() as isize;
         let frac = (pos - base as f64) as f32;
         let last = len as isize - 1;
-        let at = |i: isize| self.cubic(i.clamp(0, last) as f64 * ratio);
-        let [y0, y1, y2, y3] = taps(base).map(at);
+        // Each kernel read is a call by name, so that `cubic` is inlined here:
+        // inside the `map` it would be part of a closure the compiler may call.
+        let [p0, p1, p2, p3] = taps(base).map(|i| i.clamp(0, last) as f64 * ratio);
+        let (y0, y1) = (self.cubic(p0), self.cubic(p1));
+        let (y2, y3) = (self.cubic(p2), self.cubic(p3));
         let left = cubic_hermite(y0.0, y1.0, y2.0, y3.0, frac);
         let right = if self.right.is_some() {
             cubic_hermite(y0.1, y1.1, y2.1, y3.1, frac)
