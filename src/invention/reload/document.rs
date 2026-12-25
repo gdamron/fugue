@@ -206,6 +206,10 @@ pub(crate) fn plan(
     if running.governed {
         super::governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
     }
+    plan.ranges = (validated.resolved.shown_controls.iter())
+        .filter(|entry| entry.range.is_some())
+        .cloned()
+        .collect();
     // A build reports what it set aside; a module kept with a new config
     // gets none but the validation build's.
     let changed = |id: &String| {

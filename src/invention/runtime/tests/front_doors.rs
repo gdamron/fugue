@@ -125,6 +125,10 @@ const WRITES_A_SURFACE: &[(&str, &str)] = &[
         "a replay rebuilding modules as the batch made them, offline",
     ),
     (
+        "invention/shown_controls/ranges.rs",
+        "a module built within a piece's ranges, before it plays",
+    ),
+    (
         "modules/step_sequencer/voice_controls.rs",
         "configuring the module as it builds",
     ),

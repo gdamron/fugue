@@ -25,6 +25,7 @@ use super::facts::{GraphFacts, LiveFacts};
 use super::{check_writes, EditedCandidate};
 use crate::invention::edits::{apply_to_candidate, EditFacts, ModuleFacts};
 use crate::invention::format::Invention;
+use crate::invention::shown_controls::ShownControl;
 use crate::module_config::ConfigKey;
 use crate::rpc::{check_edit_batch, RpcError, StructuralEdit};
 use crate::{ControlKind, ControlValue};
@@ -100,8 +101,9 @@ impl EditFacts for UnbuiltFacts<'_> {
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        ranges: &[ShownControl],
     ) -> Result<ModuleFacts, String> {
-        if let Ok(facts) = self.live.describe(id, module_type, config) {
+        if let Ok(facts) = self.live.describe(id, module_type, config, ranges) {
             self.trusted.remove(id);
             return Ok(facts);
         }

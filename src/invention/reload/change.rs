@@ -15,6 +15,7 @@ pub(crate) use patch::{before, DocumentPatch};
 use super::{ReloadPlan, ReloadReport};
 use crate::invention::layout::InlineLayouts;
 use crate::invention::names::PresentationChanges;
+use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeConnectionInfo;
 use crate::{ControlValue, ModuleSpec};
 
@@ -72,6 +73,9 @@ pub struct ReloadChange {
     pub(crate) dropped: Vec<String>,
     /// The retained document's patch.
     pub(crate) document: DocumentPatch,
+    /// The document's entries narrowing a control (see [`ReloadPlan`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) ranges: Vec<ShownControl>,
     /// What a timed reload changes of the layout and names, and the inline
     /// developments' layouts it was planned against, to make again on the
     /// document as it stands when it lands (see
@@ -105,6 +109,7 @@ impl ReloadChange {
             developments,
             dropped,
             document,
+            ranges: plan.ranges.clone(),
             presentation: None,
         }
     }
@@ -124,6 +129,7 @@ impl ReloadChange {
             removed_connections: std::mem::take(&mut self.connections_removed),
             added_connections: std::mem::take(&mut self.connections_added),
             unchanged: Vec::new(),
+            ranges: std::mem::take(&mut self.ranges),
         }
     }
 }

@@ -27,6 +27,7 @@ use crate::invention::edits::{
 use crate::invention::graph::SignalGraph;
 use crate::invention::publish::{count_only_swap, edge, BuiltModule, CancelCause, GraphChange};
 use crate::invention::runtime::GraphCommandError;
+use crate::invention::shown_controls::ShownControl;
 use crate::rpc::{
     check_edit_batch, ApplyEditsReport, EditFailure, RpcError, StructuralEdit, SwappedModule,
 };
@@ -197,8 +198,12 @@ impl RenderEngine {
                 (candidate.document.modules.iter()).find(|spec| spec.id == id)
             });
             let config = authored.map_or(config, |spec| &spec.config);
-            let built =
-                GraphChange::build(&self.registry, self.sample_rate, id, module_type, config);
+            let ranges = match (authored, candidate) {
+                (Some(_), Some(candidate)) => candidate.document.ranges_of(id, module_type),
+                _ => self.ranges_left(&edits[..index], id, module_type),
+            };
+            let spec = (id, module_type, config);
+            let built = GraphChange::build_within(&self.registry, self.sample_rate, spec, &ranges);
             let mut built = built.map_err(|error| match error {
                 GraphCommandError::UnknownModuleType(_) => unknown_module_type(module_type),
                 GraphCommandError::ModuleBuildFailed(reason) => {
@@ -216,6 +221,26 @@ impl RenderEngine {
             builds.push(Some(built));
         }
         Ok(builds)
+    }
+
+    /// The entries narrowing module `id`, built anew as a `module_type`
+    /// after the edits `before` it: none once one removed it or gave it
+    /// another type, which forgets them.
+    fn ranges_left(
+        &self,
+        before: &[StructuralEdit],
+        id: &str,
+        module_type: &str,
+    ) -> Vec<ShownControl> {
+        let forgets = |edit: &StructuralEdit| match edit {
+            StructuralEdit::RemoveModule { id: removed } => removed == id,
+            edit => builds_module(edit)
+                .is_some_and(|(built, as_type, _)| built == id && as_type != module_type),
+        };
+        match before.iter().any(forgets) {
+            true => Vec::new(),
+            false => self.state.lock().unwrap().ranges_of(id, module_type),
+        }
     }
 
     /// Which of `edits` are swaps, built as `built`, that change the voice

@@ -102,6 +102,7 @@ impl EditFacts for FakeFacts {
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        _ranges: &[ShownControl],
     ) -> Result<ModuleFacts, String> {
         self.described.push(id.to_string());
         if config.get("broken").is_some() {
