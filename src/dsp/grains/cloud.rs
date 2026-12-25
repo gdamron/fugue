@@ -318,6 +318,15 @@ mod tests {
     /// The shortest grain, in frames at [`RATE`].
     const GRAIN: usize = 1_536;
 
+    /// A second of `sound`, by frame, recorded and then frozen.
+    fn recorded(sound: impl Fn(usize) -> f32) -> Recording {
+        let mut recording = Recording::new(RATE, RATE as usize);
+        for n in 0..RATE as usize {
+            recording.write(sound(n), sound(n), true);
+        }
+        recording
+    }
+
     /// `frames` of the left channel of a cloud of the shortest grains, over
     /// a recording of a steady 0.5, with `onsets` and a trigger by frame.
     fn play(
@@ -326,10 +335,7 @@ mod tests {
         onsets: impl Fn(usize) -> Onsets,
         trigger: impl Fn(usize) -> bool,
     ) -> Vec<f32> {
-        let mut recording = Recording::new(RATE, RATE as usize);
-        for _ in 0..2 * RATE {
-            recording.write(0.5, 0.5, true);
-        }
+        let recording = recorded(|_| 0.5);
         let mut cloud = GrainCloud::new(RATE, 1);
         let shape = GrainShape {
             ratio: 1.0,
@@ -374,5 +380,66 @@ mod tests {
         let clock = |n: usize| Onsets::Clock(n.is_multiple_of(5_000));
         let clocked = starts(&play(0.25, 15_000, clock, |_| false));
         assert_eq!(clocked, [1, 5_001, 10_001]);
+    }
+
+    /// The frame and the two levels of every grain that randomly spaced
+    /// grains of the shortest length play in `frames`. The recording holds
+    /// one click, a little after the place they all start from, so each
+    /// grain is heard as one click, overlapped or not.
+    fn random_grains(overlap: f32, spread: f32, frames: usize) -> Vec<(usize, f32, f32)> {
+        let recording = recorded(|n| if n == GRAIN / 2 { 1.0 } else { 0.0 });
+        let mut cloud = GrainCloud::new(RATE, 1);
+        let shape = GrainShape {
+            ratio: 1.0,
+            spread,
+            ..GrainShape::default()
+        };
+        (0..frames)
+            .map(|n| {
+                let onsets = Onsets::Density;
+                let (l, r) = cloud.tick(&recording, &shape, overlap, false, onsets, false);
+                (n, l, r)
+            })
+            .filter(|(_, l, r)| *l != 0.0 || *r != 0.0)
+            .collect()
+    }
+
+    /// Asked for less than one grain at once, a random cloud plays them one
+    /// at a time, each after a wait at random: the fewer asked for, the
+    /// longer.
+    #[test]
+    fn random_grains_come_as_often_as_overlap_asks() {
+        // An overlap of a quarter asks for half a grain at once, so waits of
+        // two grains on average; one of 0.198 (the cube root of 1/128) for a
+        // quarter, so waits of four. A grain just ended holds the next off
+        // for a tenth of a grain more, or two.
+        for (overlap, wait) in [(0.25, 2.1), (0.198_425_13, 4.2)] {
+            let grains = random_grains(overlap, 0.0, 2_000 * GRAIN);
+            let gaps: Vec<f32> = grains
+                .windows(2)
+                .map(|w| (w[1].0 - w[0].0) as f32 / GRAIN as f32)
+                .collect();
+            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
+            let due = 1.0 + wait;
+            // The mean of 380 or more strays by 4% (one deviation).
+            // Half the rate would come out over 60% long, double over 30%
+            // short.
+            assert!((mean / due - 1.0).abs() < 0.15, "{mean} for {due}");
+        }
+    }
+
+    #[test]
+    fn spread_pans_grains_up_to_that_far_to_either_side() {
+        for spread in [0.0, 0.5, 1.0] {
+            let leans: Vec<f32> = random_grains(0.5, spread, 200 * GRAIN)
+                .iter()
+                .map(|(_, l, r)| (l - r) / (l + r))
+                .collect();
+            let left = leans.iter().fold(0.0f32, |far, lean| far.max(*lean));
+            let right = leans.iter().fold(0.0f32, |far, lean| far.min(*lean));
+            for far in [left, -right] {
+                assert!((far - spread).abs() <= 0.05 * spread, "{spread}: {far}");
+            }
+        }
     }
 }
