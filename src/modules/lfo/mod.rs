@@ -6,7 +6,7 @@
 //! # Features
 //!
 //! - Multiple waveforms: sine, triangle, square, sawtooth
-//! - Rate range: 0.01 Hz to 20 Hz (typical LFO range)
+//! - Rate range: 0.001 Hz to 100 Hz
 //! - Bipolar output (-1.0 to +1.0) for FM/pitch modulation
 //! - Unipolar output (0.0 to +1.0) for amplitude modulation
 //! - Sync input to reset phase on trigger
