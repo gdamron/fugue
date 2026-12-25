@@ -113,7 +113,8 @@ pub(crate) struct CompiledRoute {
     pub(crate) from_port: usize,
     pub(crate) to_port: usize,
     /// True if this edge is a feedback (back) edge within a strongly-connected
-    /// component: the destination reads the source's *previous* sample.
+    /// component, or leaves a held output inside one: the destination reads
+    /// the source's *previous* sample.
     pub(crate) delayed: bool,
     /// The first route into `to_port`: it writes `0.0 + value` over what the
     /// input held, and the later ones add to it.
@@ -137,6 +138,18 @@ pub(crate) struct ProcessGroup {
     /// How a feedback group runs in chunks when every cycle passes through
     /// a declared delay (see [`chunks`]); `None` runs it sample by sample.
     pub(crate) chunks: Option<chunks::Chunks>,
+    /// The held outputs its members hear late (see
+    /// [`crate::Module::held_output`]), as `(module, port)`.
+    pub(crate) held: Vec<(usize, usize)>,
+}
+
+impl ProcessGroup {
+    /// Counts output `port` of member `module` among [`Self::held`].
+    pub(crate) fn hears_held(&mut self, module: usize, port: usize) {
+        if !self.held.contains(&(module, port)) {
+            self.held.push((module, port));
+        }
+    }
 }
 
 /// The signal processing graph for modular routing.

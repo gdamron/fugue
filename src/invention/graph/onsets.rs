@@ -288,11 +288,12 @@ impl SignalGraph {
                 // A rising cable unpatched, or whose source is gone, is
                 // lost with its route (see `take`).
                 (false, Some(source)) => {
-                    let routed = self.topology.routes_into(onset.module).iter().any(|route| {
+                    let mut routes = self.topology.routes_into(onset.module).iter();
+                    let route = routes.find(|route| {
                         route.to_port == onset.port
                             && (route.from_module, route.from_port) == (source, onset.source.1)
                     });
-                    !routed || reads_alongside(groups, group_of, source, onset.module)
+                    route.is_none_or(|route| reads_alongside(groups, group_of, route, onset.module))
                 }
                 (false, None) => true,
             };
@@ -335,7 +336,7 @@ impl SignalGraph {
             let alongside = reads_alongside(
                 &self.topology.process_groups,
                 &self.topology.group_of,
-                new.from_module,
+                new,
                 mi,
             );
             if !fades || !alongside {

@@ -395,6 +395,12 @@ the order of the inputs and is not guaranteed; that is intended for now.
 Declare the delay inside the loop, which every loop in a development should
 do anyway, when the lengths must agree.
 
+A module can instead declare that an output holds its value between samples
+(`Module::held_output`), as `memory` does. A loop without a declared delay
+always hears such an output as it was before the sample, starting from what it
+holds as the piece loads, so the loop runs the same whatever order its modules
+are listed in or its inputs are declared in.
+
 Atoms, the reusable parts developments are built from, are always native.
 
 That decides where it lives:

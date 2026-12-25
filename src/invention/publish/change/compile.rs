@@ -59,6 +59,11 @@ impl TopologyFacts for MirrorFacts<'_> {
     fn feedback_cut(&self, module: usize) -> Option<FeedbackCut> {
         self.mirror.modules.get_index(module)?.1.cut
     }
+
+    fn is_held(&self, module: usize, port: usize) -> bool {
+        let mirrored = self.mirror.modules.get_index(module);
+        mirrored.is_some_and(|(_, m)| m.held.get(port) == Some(&true))
+    }
 }
 
 /// Compiles `mirror` into a publication, taking each module's prepared

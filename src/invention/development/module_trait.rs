@@ -48,6 +48,13 @@ impl Module for DevelopmentModule {
         true
     }
 
+    /// An exposed output is held where the inner one it plays is.
+    fn held_output(&self, output: usize) -> Option<f32> {
+        let route = self.outputs.get(output)?;
+        let inner = self.graph.modules.get(route.module_index)?;
+        inner.module().held_output(route.port_index)
+    }
+
     /// Resting, it is silent while the inputs its silence depends on stay
     /// quiet.
     fn silent_while(&self, _output: usize) -> Option<crate::Ports> {

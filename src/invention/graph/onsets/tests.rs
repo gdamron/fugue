@@ -4,13 +4,13 @@
 
 use serde_json::{json, Value};
 
-use super::order::ahead_in;
+use super::order::{ahead_in, reads_alongside};
 use super::{Onsets, MAX_ONSETS};
 use crate::invention::graph::chunks::{Chunks, Cut};
 use crate::invention::graph::ramps::test_support::{
     assert_ramps, engine, largest_step, near, render, still, RAMP,
 };
-use crate::invention::graph::ProcessGroup;
+use crate::invention::graph::{CompiledRoute, ProcessGroup};
 use crate::rpc::StructuralEdit;
 use crate::RenderEngine;
 
@@ -186,6 +186,7 @@ fn group(cut: bool, emit_reads: bool) -> ProcessGroup {
             // The rest's own order, unlike the members'.
             rest: vec![2, 1],
         }),
+        held: Vec::new(),
     }
 }
 
@@ -303,4 +304,21 @@ fn a_cable_past_the_slots_steps_in() {
     // One that is was heard as far as its ramp had come.
     let heard = onsets.take(0, 0, (1, 0), 240);
     assert!((heard - 240.0 / 480.0).abs() < 1e-6, "{heard}");
+}
+
+/// A held output is heard late in a group played sample by sample, though
+/// its module may play first there (see `Module::held_output`).
+#[test]
+fn a_route_reads_alongside_unless_it_is_late_in_a_group_played_by_sample() {
+    let route = |delayed| CompiledRoute {
+        from_module: 1,
+        from_port: 0,
+        to_port: 0,
+        delayed,
+        first: true,
+    };
+    let reads = |cut, delayed| reads_alongside(&[group(cut, false)], &[0; 4], &route(delayed), 2);
+    assert!(reads(false, false));
+    assert!(!reads(false, true));
+    assert!(reads(true, true));
 }

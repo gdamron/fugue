@@ -116,11 +116,13 @@ fn control_writes_from_outside_the_loop_keep_its_chunks() {
             members: vec![0],
             feedback: false,
             chunks: None,
+            held: Vec::new(),
         },
         ProcessGroup {
             members: vec![1, 2],
             feedback: true,
             chunks: None,
+            held: Vec::new(),
         },
     ];
     let edges = [
@@ -148,11 +150,13 @@ fn only_feedback_groups_are_planned_and_only_their_own_edges_count() {
             members: vec![0],
             feedback: false,
             chunks: None,
+            held: Vec::new(),
         },
         ProcessGroup {
             members: vec![1, 2],
             feedback: true,
             chunks: None,
+            held: Vec::new(),
         },
     ];
     // 0 feeds the delay from outside the loop, into its audio, which it

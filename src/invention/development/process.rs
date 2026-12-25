@@ -145,6 +145,16 @@ impl Schedule for Instance<'_> {
         &self.graph.groups[group]
     }
 
+    #[inline]
+    fn recall_held(&mut self, group: usize) {
+        let graph = &mut *self.graph;
+        for &(module, port) in &graph.groups[group].held {
+            if let Some(held) = graph.modules[module].module().held_output(port) {
+                graph.out_prev[module][port] = held;
+            }
+        }
+    }
+
     #[inline(always)]
     fn step(&mut self, m: usize, span: Span, pass: Pass) {
         let graph = &mut *self.graph;

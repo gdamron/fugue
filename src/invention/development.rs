@@ -121,8 +121,8 @@ mod voices_counts_tests;
 mod voices_tests;
 
 use compiled_graph::{
-    enclosure_of, module_indexes_slice, routes_of, unique_port_names, CompiledDevelopmentGraph,
-    ExternalOutputRoute, Grouping,
+    enclosure_of, held_routes_of, module_indexes_slice, routes_of, unique_port_names,
+    CompiledDevelopmentGraph, ExternalOutputRoute, Grouping,
 };
 use control_surface::DevelopmentControlSurface;
 use declared_controls::{enclose, DevelopmentControls};
@@ -206,13 +206,15 @@ impl DevelopmentModule {
         // The inner modules grouped by their routes, as the main graph
         // groups its own: each loop runs sample by sample, the rest a block
         // at a time (see `process`).
-        let routes = routes_of(&runtime.routing, &module_indexes_slice(&module_list));
+        let indexes = module_indexes_slice(&module_list);
+        let routes = routes_of(&runtime.routing, &indexes);
+        let held = held_routes_of(&runtime.routing, &indexes, &module_list);
         let entries: Vec<usize> = definition
             .inputs
             .iter()
             .filter_map(|input| module_indexes.get(input.to.as_str()).copied())
             .collect();
-        let grouping = Grouping::of(module_list.len(), &routes, &entries);
+        let grouping = Grouping::of(module_list.len(), &routes, &held, &entries);
         // What the surface orders the inner groups again from when a
         // payload retargets one of their modules (see `retarget`).
         let order = InnerOrder {

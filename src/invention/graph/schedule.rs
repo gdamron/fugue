@@ -77,6 +77,11 @@ pub(crate) trait Schedule {
     /// constant (the `control_scheduler` example by 30%).
     fn step(&mut self, module: usize, span: Span, pass: Pass);
 
+    /// Has the back-edges from the held outputs of group `group` carry what
+    /// their modules hold now, in place of what they last put out: a module
+    /// just built, or whose events applied late, holds another value.
+    fn recall_held(&mut self, group: usize);
+
     /// Runs feedback group `group` over `frames` frames: in the chunks it is
     /// planned in (see [`super::chunks`]) if `chunked`, else, or when it has
     /// no plan, sample by sample. A development has it not `chunked` where
@@ -96,6 +101,7 @@ pub(crate) trait Schedule {
     /// a back-edge is heard a sample late whatever the block size.
     #[inline]
     fn run_samples(&mut self, group: usize, frames: usize) {
+        self.recall_held(group);
         for from in 0..frames {
             let _frame_zero = FrameScope::frame(from);
             let span = Span {

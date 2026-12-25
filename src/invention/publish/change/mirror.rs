@@ -21,6 +21,9 @@ pub(crate) struct MirrorModule {
     /// [`crate::Module::feedback_cut`]): fixed for an instance, as a
     /// change to it rebuilds the module.
     pub(crate) cut: Option<FeedbackCut>,
+    /// Whether each output plays a value kept between samples (see
+    /// [`crate::Module::held_output`]).
+    pub(crate) held: Vec<bool>,
     /// Numbers the module instance it mirrors: each build gets a fresh
     /// number, which a module keeps while it survives edits, so a module
     /// removed or rebuilt is told from the one now under its id (see
@@ -32,8 +35,11 @@ impl MirrorModule {
     /// The facts of `instance`, just built or about to go live, under a
     /// fresh instance number.
     pub(crate) fn of(instance: &ModuleInstance) -> Self {
+        let ports = ports_of(instance);
+        let held = |port| instance.module().held_output(port).is_some();
         MirrorModule {
-            ports: ports_of(instance),
+            held: (0..ports.outputs.len()).map(held).collect(),
+            ports,
             is_sink: matches!(instance, GraphModule::Sink(_)),
             flow: Flow::of(instance.module()),
             cut: instance.module().feedback_cut(),

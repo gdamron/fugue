@@ -1,7 +1,7 @@
 //! Which module plays each frame before another reads it, so a cable
 //! between them can ramp with its source playing (see [`super`]).
 
-use super::super::ProcessGroup;
+use super::super::{CompiledRoute, ProcessGroup};
 use super::Onsets;
 
 /// Whether module `a` plays each frame before module `b` reads it, by
@@ -33,21 +33,17 @@ pub(super) fn ahead_in(group: &ProcessGroup, a: usize, b: usize) -> bool {
     }
 }
 
-/// Whether a route from `a` into `b` reads the frame `a` plays alongside,
-/// as the cable's ramp does, rather than the one before (a back edge of a
-/// group played sample by sample).
+/// Whether `route`, into module `to`, reads the frame its source plays
+/// alongside, as the cable's ramp does, rather than the one before (a back
+/// edge of a group played sample by sample).
 pub(super) fn reads_alongside(
     groups: &[ProcessGroup],
     group_of: &[usize],
-    a: usize,
-    b: usize,
+    route: &CompiledRoute,
+    to: usize,
 ) -> bool {
-    let chunked = group_of
-        .get(b)
-        .and_then(|&g| groups.get(g))
-        .is_some_and(|group| group.chunks.is_some());
-    let together = group_of.get(a) == group_of.get(b);
-    runs_ahead(groups, group_of, a, b) || (together && chunked)
+    let group = group_of.get(to).and_then(|&g| groups.get(g));
+    !route.delayed || group.is_some_and(|group| group.chunks.is_some())
 }
 
 impl Onsets {

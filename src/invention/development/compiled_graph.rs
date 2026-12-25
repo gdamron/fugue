@@ -5,7 +5,7 @@ use super::intern::intern;
 use super::*;
 use crate::invention::graph::chunks::{plan_groups, Edge};
 use crate::invention::graph::scc::{
-    is_back_edge, positions, process_groups, topological_order, topological_order_from,
+    is_back_edge, order_past_held, positions, process_groups, topological_order,
 };
 use crate::invention::graph::ProcessGroup;
 use crate::invention::timelines::{self, Flow, Link};
@@ -102,13 +102,20 @@ impl Grouping {
     /// when the enclosing graph's depth-first walk reaches the inputs'
     /// targets in the inputs' declared order, ahead of the rest: one that
     /// reaches them otherwise can delay the other route of a loop entered
-    /// at two inputs.
-    pub(super) fn of(n: usize, routes: &[(usize, usize)], entries: &[usize]) -> Self {
+    /// at two inputs. The routes `held` lists again leave a held output
+    /// (see [`Module::held_output`]): those in a loop are its delayed ones,
+    /// wherever it is entered.
+    pub(super) fn of(
+        n: usize,
+        routes: &[(usize, usize)],
+        held: &[(usize, usize)],
+        entries: &[usize],
+    ) -> Self {
         let mut downstream: Vec<Vec<usize>> = (0..n).map(|_| Vec::new()).collect();
         for &(from, to) in routes {
             downstream[from].push(to);
         }
-        let pos = positions(&topological_order_from(&downstream, entries));
+        let pos = positions(&order_past_held(&downstream, held, entries));
         let (groups, group_of) = process_groups(&downstream, &pos);
         Self {
             groups,
@@ -184,7 +191,7 @@ impl CompiledDevelopmentGraph {
         module_list: Vec<(String, GraphModule)>,
         routing: &[RoutingConnection],
         input_routes: &[Vec<ExternalInputRoute>],
-        grouping: Grouping,
+        mut grouping: Grouping,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let indexes = module_indexes_slice(&module_list);
         let routes = routes_of(routing, &indexes);
@@ -231,13 +238,19 @@ impl CompiledDevelopmentGraph {
                     )
                 })?;
 
+            let held = module_list[from_module].1.module().held_output(from_port);
+            let edge = (from_module, to_module);
+            let delayed = is_back_edge(&grouping.group_of, &grouping.pos, edge, held.is_some());
+            if held.is_some() && delayed {
+                grouping.groups[grouping.group_of[from_module]].hears_held(from_module, from_port);
+            }
             inner[to_module].push(InnerRoute {
                 source: Source::Module {
                     module: from_module,
                     port: from_port,
                 },
                 to_port,
-                delayed: is_back_edge(&grouping.group_of, &grouping.pos, from_module, to_module),
+                delayed,
                 first: false,
             });
         }
@@ -322,6 +335,25 @@ pub(super) fn routes_of(
             Some((from, to))
         })
         .collect()
+}
+
+/// The routes that leave a held output (see [`Module::held_output`]), as
+/// [`routes_of`] gives them.
+pub(super) fn held_routes_of(
+    routing: &[RoutingConnection],
+    indexes: &HashMap<&str, usize>,
+    modules: &[(String, GraphModule)],
+) -> Vec<(usize, usize)> {
+    let held = |conn: &&RoutingConnection| {
+        let from = indexes.get(conn.from_module.as_str());
+        let module = from.map(|&from| modules[from].1.module());
+        module.is_some_and(|module| {
+            let port = module.output_port_index(&conn.from_port);
+            port.and_then(|port| module.held_output(port)).is_some()
+        })
+    };
+    let held: Vec<_> = routing.iter().filter(held).cloned().collect();
+    routes_of(&held, indexes)
 }
 
 /// Each module's control targets, by index; ids naming no inner module are
