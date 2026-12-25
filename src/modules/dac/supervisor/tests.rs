@@ -102,11 +102,19 @@ impl Running {
         shared: &Arc<Shared>,
         open: impl FnMut(&Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
     ) -> Self {
+        Self::start_waiting(shared, open, park_for)
+    }
+
+    fn start_waiting(
+        shared: &Arc<Shared>,
+        open: impl FnMut(&Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
+        wait: impl FnMut(Option<Duration>) + Send + 'static,
+    ) -> Self {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (exited_tx, exited) = mpsc::channel();
         let thread_shared = shared.clone();
         thread::spawn(move || {
-            supervise(thread_shared, ready_tx, open);
+            supervise(thread_shared, ready_tx, open, wait);
             let _ = exited_tx.send(());
         });
         ready_rx.recv().unwrap().unwrap();
@@ -181,31 +189,29 @@ fn a_rebuild_requested_mid_rebuild_is_not_lost() {
     assert_eq!(shared.diagnostics.snapshot().stream_restart_count, 2);
 }
 
-/// Stopping while retrying for a device does not wait out the backoff.
+/// Stopping while retrying for a device wakes the thread: here the retry is
+/// an hour away.
 #[test]
-fn stop_while_waiting_for_a_device_exits_promptly() {
+fn stop_while_waiting_for_a_device_does_not_wait_out_the_retry() {
     let shared = test_shared();
-    let (failed_tx, failed) = mpsc::channel();
     let mut first = true;
-    let running = Running::start(&shared, move |_| {
-        if std::mem::take(&mut first) {
-            return Ok(());
+    let open = move |_: &Arc<Shared>| match std::mem::take(&mut first) {
+        true => Ok(()),
+        false => Err("no output device".into()),
+    };
+    // Told once the flags are read for the last time before the park, so the
+    // stop has only its wake to be heard by.
+    let (retrying_tx, retrying) = mpsc::channel();
+    let running = Running::start_waiting(&shared, open, move |delay| {
+        if delay.is_some() {
+            let _ = retrying_tx.send(());
         }
-        let _ = failed_tx.send(());
-        Err("no output device".into())
+        park_for(delay.map(|_| Duration::from_secs(3600)));
     });
     shared.request_rebuild();
-    let mut backoff = Backoff::default();
-    let mut wait = Duration::ZERO;
-    for _ in 0..5 {
-        failed.recv_timeout(LIMIT).expect("a retry");
-        wait = backoff.failed();
-    }
-    // Lets it start waiting, so the stop has to wake it. A machine that stalls
-    // for longer than these limits could still fail this, or pass it untested.
-    let _ = failed.recv_timeout(wait / 4);
+    retrying.recv_timeout(LIMIT).expect("a retry");
     running.stop();
-    assert!(running.exits_within(wait / 2), "waited out the backoff");
+    assert!(running.exits_within(LIMIT), "waited out the retry");
 }
 
 /// Exercises a real rebuild on the machine's default output, or on the device
