@@ -34,6 +34,8 @@ mod mixer_rebuild;
 mod mixer_removal;
 mod names;
 mod numeric;
+#[cfg(not(target_arch = "wasm32"))]
+mod package_loaders;
 mod relative_assets;
 mod removed_keys;
 mod replacing;

@@ -19,7 +19,8 @@ impl ReloadPolicy for Candidate {
 }
 
 /// Module types that load package content (samples, and a slicer's
-/// sidecar) as they build or as their controls are written.
+/// sidecar) as they build or as their controls are written. A test holds
+/// this to the modules that use `sample_loading`.
 const PACKAGE_LOADERS: [&str; 4] = [
     "sample_player",
     "sample_kit",

@@ -30,6 +30,8 @@ mod controls;
 mod damping_input_tests;
 mod limiter;
 mod plucker;
+#[cfg(test)]
+mod rate_tests;
 mod rest;
 #[cfg(test)]
 mod rest_tests;
