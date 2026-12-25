@@ -18,6 +18,9 @@ fn add_tape(rig: &mut Rig) {
     rig.registry.register(TapeFactory);
     rig.adopt_registry();
     upsert_tape(rig, 0.25);
+    rig.live
+        .edit(|change| change.connect(edge("tape", "out", "dac", "audio")))
+        .unwrap();
     rig.render(1);
 }
 
@@ -27,7 +30,7 @@ fn upsert_tape(rig: &Rig, note: f32) {
     rig.live
         .edit(|change| {
             change.upsert("tape", tape);
-            change.connect(edge("tape", "out", "dac", "audio"))
+            Ok(())
         })
         .unwrap();
 }

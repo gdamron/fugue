@@ -268,8 +268,6 @@ fn an_added_module_is_heard_once_connected_and_gone_once_removed() {
     running.connect("osc2", "audio", "dac", "audio").unwrap();
     assert_eq!(cables(&running), [cable("osc2", "dac", "audio")]);
     assert!(level(&pump, 10) > 0.1);
-    // Patching the same cable again is no error.
-    running.connect("osc2", "audio", "dac", "audio").unwrap();
 
     running.remove_module("osc2").unwrap();
     assert_eq!(modules(&running), ["dac"]);
@@ -306,6 +304,29 @@ fn test_connect_invalid_input_port_fails() {
     let (running, _pump) = build_simple_invention();
     let result = running.connect("osc", "audio", "dac", "bad_port");
     assert!(matches!(result, Err(GraphCommandError::InvalidPort(msg)) if msg.contains("bad_port")));
+    running.stop();
+}
+
+/// A second cable would sum with the first, at twice its level.
+#[test]
+fn connecting_a_cable_that_is_there_is_refused_and_changes_nothing() {
+    let (running, pump) = build_simple_invention();
+    let before = level(&pump, 10);
+    let error = running.connect("osc", "audio", "dac", "audio").unwrap_err();
+    assert!(matches!(error, GraphCommandError::AlreadyConnected(_)));
+    let said = "osc.audio is already connected to dac.audio";
+    assert_eq!(error.to_string(), said);
+    assert_eq!(cables(&running), [cable("osc", "dac", "audio")]);
+    assert_eq!(level(&pump, 10), before);
+
+    // Another port of the same module is another cable, and one removed can
+    // be made again.
+    running
+        .connect("osc", "audio", "dac", "audio_left")
+        .unwrap();
+    running.disconnect("osc", "audio", "dac", "audio").unwrap();
+    running.connect("osc", "audio", "dac", "audio").unwrap();
+    assert_eq!(cables(&running).len(), 2);
     running.stop();
 }
 

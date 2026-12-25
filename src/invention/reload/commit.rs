@@ -317,7 +317,7 @@ pub(crate) fn stage<'a>(
         change.upsert(&spec.id, module);
     }
     for conn in &plan.added_connections {
-        change.connect(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port))?;
+        change.connect_listed(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port))?;
     }
     let mut written = Vec::new();
     for (id, key, value) in writes {

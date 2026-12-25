@@ -15,6 +15,8 @@ pub enum GraphCommandError {
     UnknownModule(String),
     /// The referenced port does not exist on the module.
     InvalidPort(String),
+    /// The two ports are already connected; the message names them.
+    AlreadyConnected(String),
     /// A module control operation failed (invalid key, etc.).
     ControlError(String),
     /// The audio thread has not drained the queued input writes, so the
@@ -44,6 +46,7 @@ impl std::fmt::Display for GraphCommandError {
             GraphCommandError::InvalidPort(msg) => {
                 write!(f, "invalid port: {}", msg)
             }
+            GraphCommandError::AlreadyConnected(msg) => f.write_str(msg),
             GraphCommandError::ControlError(msg) => {
                 write!(f, "control error: {}", msg)
             }

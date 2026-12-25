@@ -231,7 +231,17 @@ export class WasmCodeHost {
       setControl: (moduleId, key, value) => this.setControl(moduleId, key, value),
       addModule: (id, moduleType, config) => this.addModule(id, moduleType, config),
       removeModule: (id) => this.removeModule(id),
-      connect: (from, fromPort, to, toPort) => this.connect(from, fromPort, to, toPort),
+      connect: (from, fromPort, to, toPort) => {
+        // A script starts again over the cables it made.
+        const there = this.listConnections().some(
+          (cable) =>
+            cable.from === from &&
+            cable.from_port === fromPort &&
+            cable.to === to &&
+            cable.to_port === toPort,
+        );
+        if (!there) this.connect(from, fromPort, to, toPort);
+      },
       disconnect: (from, fromPort, to, toPort) =>
         this.disconnect(from, fromPort, to, toPort),
       fetch: (...args) => fetch(...args),

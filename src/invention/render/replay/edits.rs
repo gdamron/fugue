@@ -91,7 +91,7 @@ impl RenderEngine {
                     change.upsert(&id, module);
                 }
                 for c in &edit.connections {
-                    change.connect(edge(&c.from, &c.from_port, &c.to, &c.to_port))?;
+                    change.connect_listed(edge(&c.from, &c.from_port, &c.to, &c.to_port))?;
                 }
                 Ok(())
             })
