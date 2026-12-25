@@ -180,7 +180,8 @@ and names both versions, instead of silently dropping the fields it doesn't
 know. A development document, inline or in its own file, can declare its
 own. Saving writes the minimum that the document and its inline
 development definitions need, and never lowers one already declared: a
-development control `range` needs 2026.11.0. A development referenced by
+development control `range` needs 2026.11.0, and a shown control's needs
+2026.12.1. A development referenced by
 `path` or `ref` keeps the minimum its own file declares. Cores released
 before 2026.11.0 don't know the field and ignore it.
 
@@ -239,6 +240,28 @@ name, a list that cannot be read refuses the document, naming the module
 and the control: a label that is blank, longer than 32 characters or holds
 a control or line-break character, a module the piece doesn't have, a
 control its module doesn't have, or a control listed twice.
+
+An entry may also narrow its control for this piece, with a `range` inside
+the control's own:
+
+```json
+{ "module": "tone", "control": "cutoff", "range": { "min": 300, "max": 2000 } }
+```
+
+This part is not presentation. While the document lists it, the range holds
+every value the control takes, whether from a person, an agent, a script or a
+schedule, and the control lists it as its own. Hiding or unpinning the
+control on a surface leaves it in force; only an edit or reload to a document
+without it lifts it. A module whose value lies outside starts at the nearest
+end, with a load warning, and the document keeps the number as written.
+Resetting the control to its loaded value goes to that end too, not to the
+number as written. A range follows the rules a development's own follows (see
+[module design](docs/module-design.md)): it takes both ends, narrows only a
+number control, and lies within the control's range, between whole numbers
+where the control takes only those. It is refused on a control another sets
+with the rest, such as a melody's `degree.2`. A development's own
+`shown_controls` narrow it when it plays as a piece, not where another piece
+uses it.
 
 A piece, or the development a document defines, may list up to 12 everyday
 words it is found by, each at most 32 characters:

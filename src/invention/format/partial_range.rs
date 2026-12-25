@@ -75,9 +75,18 @@ impl From<written::ControlRange> for ControlRange {
     }
 }
 
+/// Reads a shown control's `range`, a bound it lacks as NaN, for the build
+/// to refuse naming the control.
+pub(in crate::invention) fn deserialize<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ControlRange>, D::Error> {
+    let written = Option::<written::ControlRange>::deserialize(deserializer)?;
+    Ok(written.map(ControlRange::from))
+}
+
 impl ControlRange {
     /// The bounds it was written without, if any.
-    fn missing(self) -> Option<&'static str> {
+    pub(in crate::invention) fn missing(self) -> Option<&'static str> {
         match (self.min.is_nan(), self.max.is_nan()) {
             (false, false) => None,
             (true, true) => Some("`min` and `max`"),
@@ -109,6 +118,15 @@ pub(crate) fn refuse_partial_ranges(
                 )
                 .into());
             }
+        }
+    }
+    for entry in &definition.shown_controls {
+        if let Some(missing) = entry.range.and_then(ControlRange::missing) {
+            return Err(format!(
+                "{whose}{}: range is missing {missing}: a range needs both `min` and `max`",
+                entry.named()
+            )
+            .into());
         }
     }
     Ok(())

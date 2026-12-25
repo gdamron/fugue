@@ -7,10 +7,16 @@
 //! the list with the document and gives each listed control its label
 //! wherever it lists the running piece's controls.
 //!
-//! The list is presentation, like the [layout](super::layout) and a
+//! An entry may also give a `range` to hold its control within: the one
+//! part of the list that changes what plays (see [`ranges`]). It belongs to
+//! the piece's document, so showing, hiding or pinning a control on a
+//! surface never lifts it. Only this document's own list counts: used as a
+//! development, a document narrows with the ranges of its `controls`.
+//!
+//! The rest of the list is presentation, like the [layout](super::layout) and a
 //! module's [name](super::names): it builds nothing, a reload that changes
 //! only the list rebuilds nothing, and an older core ignores it and drops it
-//! when it saves, so it does not raise `minimum_core_version`. Unlike them,
+//! when it saves, so only a `range` raises `minimum_core_version`. Unlike them,
 //! a list that cannot be read is refused rather than dropped: a label that
 //! is blank, longer than [`MAX_LABEL_CHARS`] or holds a control or
 //! line-break character, an entry naming a module the piece lacks or a
@@ -45,15 +51,19 @@ pub struct ShownControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// The range to hold it within, no wider than its module's own (see
-    /// [`ranges`]). No document says one yet.
-    #[serde(skip)]
+    /// [`ranges`]).
+    #[serde(
+        default,
+        deserialize_with = "super::format::partial_range::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub range: Option<ControlRange>,
 }
 
 pub(crate) mod ranges;
 
 impl ShownControl {
-    fn named(&self) -> String {
+    pub(super) fn named(&self) -> String {
         format!("shown_controls entry {}.{}", self.module, self.control)
     }
 }
