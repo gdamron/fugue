@@ -2,7 +2,7 @@
 
 use super::options::{Queued, Write, WriteOptions, STALE};
 use super::{DeclaredSurface, Route, Staged};
-use crate::control_request::{ControlIndex, ControlTable, DeclKind, Rank, Refusal, RtValue};
+use crate::control_request::{control_refused, ControlIndex, DeclKind, Rank, RtValue};
 use crate::invention::graph::SignalGraph;
 use crate::invention::publish::keep_offline_authored;
 
@@ -176,7 +176,10 @@ impl DeclaredSurface {
                 lost: !applied,
                 ..Queued::default()
             }),
-            Err(refusal) => Err(refused(&self.table, index, refusal)),
+            Err(refusal) => {
+                let key = self.table.key(index).unwrap_or_default();
+                Err(control_refused(&key, refusal))
+            }
         }
     }
 
@@ -194,12 +197,4 @@ impl DeclaredSurface {
 pub(super) fn restage(written: &mut Vec<Staged>, index: ControlIndex) {
     written.retain(|earlier| !matches!(earlier, Staged::Control(staged) if *staged == index));
     written.push(Staged::Control(index));
-}
-
-fn refused(table: &ControlTable, index: ControlIndex, refusal: Refusal) -> String {
-    let key = table.key(index).unwrap_or_default();
-    match refusal {
-        Refusal::Invalid => format!("Control '{key}' cannot hold that value"),
-        _ => format!("Control '{key}' was not applied ({refusal:?})"),
-    }
 }

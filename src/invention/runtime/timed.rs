@@ -2,9 +2,8 @@
 //! a reload queued to land on a sample or a beat, and what became of it,
 //! in the wire's terms (see `crate::rpc::timed`).
 
-use super::refusal::{self, Refused};
 use super::{GraphCommandError, RunningInvention};
-use crate::control_request::{BeatSpec, Refusal, RequestId};
+use crate::control_request::{refusal_reason, BeatSpec, Refusal, Refused, RequestId};
 use crate::invention::handles::InventionHandles;
 use crate::invention::publish::{CancelCause, EditState, EditStatus, EditTime, Touched};
 use crate::rpc::{EditWhen, RequestLanding, RequestState, RequestStatus};
@@ -197,11 +196,11 @@ pub(crate) fn wire_status(status: EditStatus) -> RequestStatus {
         EditState::Landed => (RequestState::Landed, kept),
         EditState::Adopted => (RequestState::Adopted, kept),
         EditState::Expired => {
-            let expired = refusal::reason(Refused::Edit, Refusal::Expired);
+            let expired = refusal_reason(Refused::Edit, Refusal::Expired);
             (RequestState::Expired, Some(expired))
         }
         EditState::Refused(refusal) => {
-            let refused = refusal::reason(Refused::Edit, refusal);
+            let refused = refusal_reason(Refused::Edit, refusal);
             (RequestState::Refused, Some(refused))
         }
         EditState::Cancelled(cause) => (RequestState::Cancelled, Some(cancelled(&cause))),

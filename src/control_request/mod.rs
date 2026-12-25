@@ -37,6 +37,7 @@ mod outcome;
 mod pending;
 mod queue;
 mod ramps;
+mod refusal;
 mod request;
 mod sender;
 mod staged;
@@ -70,6 +71,7 @@ pub(crate) use queue::QueueConsumer;
 pub(crate) use ramps::{ramp_value, Ramps};
 #[cfg(test)]
 pub(crate) use ramps::{BeatRamp, RAMP_CAPACITY, TABLE_RAMP_LIMIT};
+pub(crate) use refusal::{control_refused, refusal_reason, Refused};
 pub(crate) use request::{
     BeatSpec, BeatTime, ControlIndex, ControlTarget, Intent, Request, RequestId, RequestValue,
     RtValue, Source, When,

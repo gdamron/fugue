@@ -2,9 +2,8 @@
 //! each: applied, still pending, or lost and why.
 
 use super::control_timing::timing_time;
-use super::refusal::{reason, Refused};
 use super::{GraphCommandError, RunningInvention};
-use crate::control_request::{Outcome, Refusal, Source};
+use crate::control_request::{refusal_reason, Outcome, Refusal, Refused, Source};
 use crate::invention::declared::WriteOptions;
 use crate::invention::orchestration::ControlAck;
 use crate::invention::publish::Progress;
@@ -225,7 +224,7 @@ pub(crate) fn state_of(progress: Progress) -> (ControlRequestState, Option<Strin
                 Refusal::Expired => ControlRequestState::Expired,
                 _ => ControlRequestState::Refused,
             };
-            (state, Some(reason(Refused::Write, refusal)))
+            (state, Some(refusal_reason(Refused::Write, refusal)))
         }
     }
 }

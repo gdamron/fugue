@@ -1,10 +1,10 @@
 //! What a person or an agent is told of a request that was refused.
 
-use crate::control_request::Refusal;
+use super::Refusal;
 
 /// What was refused, where the words differ.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Refused {
+#[derive(Clone, Copy)]
+pub(crate) enum Refused {
     /// A control write.
     Write,
     /// A timed structural edit.
@@ -12,7 +12,7 @@ pub(super) enum Refused {
 }
 
 /// Why `what` was refused, for its reply or its settled event.
-pub(super) fn reason(what: Refused, refusal: Refusal) -> String {
+pub(crate) fn refusal_reason(what: Refused, refusal: Refusal) -> String {
     use Refused::{Edit, Write};
     let reason = match (refusal, what) {
         (Refusal::TargetGone, Write) => "its module was removed or rebuilt before it applied",
@@ -35,6 +35,17 @@ pub(super) fn reason(what: Refused, refusal: Refusal) -> String {
     reason.to_string()
 }
 
+/// What a write to control `key` that its module refused at once is told.
+pub(crate) fn control_refused(key: &str, refusal: Refusal) -> String {
+    match refusal {
+        Refusal::Invalid => format!("Control '{key}' cannot hold that value"),
+        _ => {
+            let reason = refusal_reason(Refused::Write, refusal);
+            format!("Control '{key}' was not applied: {reason}")
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn every_refusal_is_told_in_words() {
@@ -52,11 +63,14 @@ fn every_refusal_is_told_in_words() {
         Refusal::Stopped,
     ];
     for refusal in refusals {
-        for what in [Refused::Write, Refused::Edit] {
-            let said = reason(what, refusal);
-            assert!(said.contains(' '), "{what:?}, {refusal:?}: {said:?}");
-            let name = format!("{refusal:?}");
-            assert!(!said.contains(&name), "{what:?}: {said:?}");
+        let name = format!("{refusal:?}");
+        for said in [
+            refusal_reason(Refused::Write, refusal),
+            refusal_reason(Refused::Edit, refusal),
+            control_refused("level", refusal),
+        ] {
+            assert!(said.contains(' '), "{refusal:?}: {said:?}");
+            assert!(!said.contains(&name), "{said:?}");
         }
     }
 }
