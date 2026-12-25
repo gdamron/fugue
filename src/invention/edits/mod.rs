@@ -36,6 +36,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::invention::format::Invention;
+use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeConnectionInfo;
 use crate::module_config::ConfigKey;
 use crate::rpc::{ControlWrite, EditFailure, StructuralEdit};
@@ -94,7 +95,7 @@ pub(crate) trait EditFacts {
 
     /// Facts for a module `add_module` would build as `id` from this type
     /// and config, or the reason the type refuses the config. Only called
-    /// for types [`Self::has_type`] accepts.
+    /// for types [`Self::has_type`] accepts. `ranges` narrow its controls.
     ///
     /// The latest `describe` for an id replaces any earlier one in the
     /// batch, and [`Self::forget`] drops it when a later edit removes the
@@ -104,6 +105,7 @@ pub(crate) trait EditFacts {
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        ranges: &[ShownControl],
     ) -> Result<ModuleFacts, String>;
 
     /// The config keys `module_type` declares, which name what a write

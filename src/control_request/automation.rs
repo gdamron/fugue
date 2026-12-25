@@ -406,4 +406,19 @@ impl Automation {
             _ => None,
         }
     }
+
+    /// A value outside `range` that a number written here within it would
+    /// replace: its own, or that of a control it reaches as is. Control
+    /// thread, before its module plays.
+    pub(crate) fn outside(&self, (min, max): (f32, f32)) -> Option<f32> {
+        let reached = || {
+            let mut unmapped = self.aliases.iter().flat_map(|aliases| aliases.iter());
+            unmapped.find_map(|alias| match alias.map {
+                Some(_) => None,
+                None => alias.outside((min, max)),
+            })
+        };
+        let own = self.current().filter(|own| !(min..=max).contains(own));
+        own.or_else(reached)
+    }
 }

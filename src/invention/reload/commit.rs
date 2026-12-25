@@ -75,13 +75,9 @@ impl RunningInvention {
             None => self.registry(),
         };
         let build = |spec: &crate::invention::ModuleSpec| {
-            GraphChange::build(
-                &registry,
-                self.sample_rate,
-                &spec.id,
-                &spec.module_type,
-                &spec.config,
-            )
+            let ranges = plan.ranges_of(&spec.id);
+            let spec = (spec.id.as_str(), spec.module_type.as_str(), &spec.config);
+            GraphChange::build_within(&registry, self.sample_rate, spec, &ranges)
         };
         let swapped = plan
             .swapped

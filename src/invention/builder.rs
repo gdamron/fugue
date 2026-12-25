@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use super::development::DevelopmentFactory;
 use super::graph::RoutingConnection;
+use super::shown_controls::ranges::{build_within, Build};
 
 mod assets;
 mod development_definitions;
@@ -353,7 +354,7 @@ impl InventionBuilder {
         let mut control_surfaces = IndexMap::new();
         let mut all_handles: HashMap<String, Arc<dyn Any + Send + Sync>> = HashMap::new();
         let mut warnings = Vec::new();
-        let build = match self.reports_checks {
+        let build: Build = match self.reports_checks {
             true => ModuleRegistry::build_reporting,
             false => ModuleRegistry::build,
         };
@@ -363,11 +364,12 @@ impl InventionBuilder {
             // refuses the whole document before anything plays.
             let (result, reported) = super::load_warnings::collected(|| {
                 super::seeding::within_module(&spec.id, || {
-                    build(
+                    build_within(
                         &self.registry,
-                        &spec.module_type,
+                        (&spec.module_type, &spec.config),
                         self.sample_rate,
-                        &spec.config,
+                        &invention.ranges_of(&spec.id, &spec.module_type),
+                        build,
                     )
                 })
             });
@@ -471,7 +473,7 @@ impl InventionBuilder {
                 registered.insert(development.name.clone());
             }
 
-            let (definition, scope) = match loaded.get(&development.name) {
+            let (mut definition, scope) = match loaded.get(&development.name) {
                 Some(loaded) => (loaded.definition.clone(), loaded.scope.clone()),
                 None => {
                     let definition = load_development_definition(invention, development)?;
@@ -479,6 +481,8 @@ impl InventionBuilder {
                     (definition, scope)
                 }
             };
+            // Its own list narrows it as a piece, not as a development.
+            (definition.shown_controls.iter_mut()).for_each(|entry| entry.range = None);
             let factory = DevelopmentFactory {
                 name: development.name.clone(),
                 definition,

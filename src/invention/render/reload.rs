@@ -255,8 +255,9 @@ impl RenderEngine {
     /// the graph's lock, as a batch's modules are.
     fn build(&self, registry: &ModuleRegistry, plan: &ReloadPlan) -> Result<Built, ReloadError> {
         let build = |spec: &ModuleSpec| {
-            let (id, kind, config) = (&spec.id, &spec.module_type, &spec.config);
-            GraphChange::build(registry, self.sample_rate, id, kind, config)
+            let ranges = plan.ranges_of(&spec.id);
+            let spec = (spec.id.as_str(), spec.module_type.as_str(), &spec.config);
+            GraphChange::build_within(registry, self.sample_rate, spec, &ranges)
         };
         let built = |specs: &[ModuleSpec]| specs.iter().map(build).collect::<Result<Vec<_>, _>>();
         let swapped = built(&plan.swapped).map_err(ReloadError::Apply)?;

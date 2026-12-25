@@ -26,7 +26,7 @@ impl RegistryFacts {
         };
         for spec in &document.modules {
             let built = facts
-                .describe(&spec.id, &spec.module_type, &spec.config)
+                .describe(&spec.id, &spec.module_type, &spec.config, &[])
                 .unwrap();
             facts.running.insert(spec.id.clone(), built);
         }
@@ -52,6 +52,7 @@ impl EditFacts for RegistryFacts {
         _id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        _ranges: &[ShownControl],
     ) -> Result<ModuleFacts, String> {
         let built = self
             .registry

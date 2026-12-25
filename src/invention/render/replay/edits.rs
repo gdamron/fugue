@@ -36,29 +36,24 @@ pub(super) fn build(
             .built
             .iter()
             .map(|module| {
-                let config = &module.config;
-                GraphChange::build(
-                    registry,
-                    sample_rate,
-                    &module.id,
-                    &module.module_type,
-                    config,
-                )
-                .map(|built| {
-                    // As the batch made them, failures included.
-                    if let Some(surface) = &built.surface {
-                        for setting in &module.writes {
-                            let _ = surface.set_control(&setting.key, setting.value.clone());
+                let (id, module_type) = (module.id.as_str(), module.module_type.as_str());
+                let spec = (id, module_type, &module.config);
+                GraphChange::build_within(registry, sample_rate, spec, &module.ranges)
+                    .map(|built| {
+                        // As the batch made them, failures included.
+                        if let Some(surface) = &built.surface {
+                            for setting in &module.writes {
+                                let _ = surface.set_control(&setting.key, setting.value.clone());
+                            }
                         }
-                    }
-                    (module.id.clone(), built)
-                })
-                .map_err(|error| {
-                    format!(
-                        "logged timed edit {} cannot build its module: {error}",
-                        n + 1
-                    )
-                })
+                        (module.id.clone(), built)
+                    })
+                    .map_err(|error| {
+                        format!(
+                            "logged timed edit {} cannot build its module: {error}",
+                            n + 1
+                        )
+                    })
             })
             .collect::<Result<_, _>>()?;
         edits.push(DueEdit {

@@ -17,6 +17,7 @@ use super::LoggedBeat;
 use crate::control_request::{Outcome, Refusal};
 use crate::invention::graph::RoutingConnection;
 use crate::invention::publish::BuiltModule;
+use crate::invention::shown_controls::ShownControl;
 
 /// When a timed edit was timed for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,6 +78,10 @@ pub struct LoggedModule {
     /// before it was installed (an edit batch's to a module it builds).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<LoggedSetting>,
+    /// The entries of the piece's `shown_controls` it was built within the
+    /// ranges of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<ShownControl>,
 }
 
 /// A control write made to a module a timed edit built, before it landed.
@@ -158,6 +163,7 @@ impl LoggedEdit {
                         value: value.clone(),
                     })
                     .collect(),
+                ranges: module.ranges.clone(),
             })
             .collect();
         // What a replay leaves: those kept in place, then those added.
