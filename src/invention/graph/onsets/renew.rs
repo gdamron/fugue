@@ -51,7 +51,7 @@ impl SignalGraph {
             let alongside = reads_alongside(
                 &self.topology.process_groups,
                 &self.topology.group_of,
-                new.from_module,
+                &new,
                 mi,
             );
             if old.delayed

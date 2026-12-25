@@ -272,6 +272,18 @@ impl Schedule for SignalGraph {
         &self.topology.process_groups[group]
     }
 
+    #[inline]
+    fn recall_held(&mut self, group: usize) {
+        let topology = &mut self.topology;
+        for &(module, port) in &topology.process_groups[group].held {
+            let instance = self.modules.get_index(module);
+            let held = instance.and_then(|(_, inst)| inst.module().held_output(port));
+            if let Some(held) = held {
+                topology.out_prev[module][port] = held;
+            }
+        }
+    }
+
     #[inline(always)]
     fn step(&mut self, module_idx: usize, span: Span, pass: Pass) {
         if pass.hears() {

@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 
 use super::cables::{Fresh, Previous};
 use super::chunks::{plan_groups, Edge};
-use super::scc::{is_back_edge, positions, process_groups, topological_order};
+use super::scc::{is_back_edge, order_past_held, positions, process_groups};
 use super::{CompiledRoute, ProcessGroup, RoutingConnection, SignalGraph};
 use crate::invention::runtime::ModuleInstance;
 use crate::{FeedbackCut, MAX_BLOCK};
@@ -37,6 +37,9 @@ pub(crate) trait TopologyFacts {
         let _ = module;
         None
     }
+    /// Whether `module`'s output port `port` plays a value kept between
+    /// samples (see [`crate::Module::held_output`]).
+    fn is_held(&self, module: usize, port: usize) -> bool;
 }
 
 impl TopologyFacts for IndexMap<String, ModuleInstance> {
@@ -70,6 +73,11 @@ impl TopologyFacts for IndexMap<String, ModuleInstance> {
 
     fn feedback_cut(&self, module: usize) -> Option<FeedbackCut> {
         self.get_index(module)?.1.module().feedback_cut()
+    }
+
+    fn is_held(&self, module: usize, port: usize) -> bool {
+        let instance = self.get_index(module);
+        instance.is_some_and(|(_, inst)| inst.module().held_output(port).is_some())
     }
 }
 
@@ -192,10 +200,17 @@ fn compile_ordered(
         }
     }
 
+    let is_held = |from: usize, edge: &RoutingConnection| {
+        let port = facts.output_index(from, &edge.from_port);
+        port.is_some_and(|port| facts.is_held(from, port))
+    };
+    let held = joined.iter().filter(|(from, _, edge)| is_held(*from, edge));
+    let held: Vec<(usize, usize)> = held.map(|&(from, to, _)| (from, to)).collect();
+
     // Reverse post-order (topological order), used for intra-SCC member
     // ordering and back-edge classification, and the strongly-connected
     // components (Tarjan) as process groups, in topological order.
-    let order = topological_order(&downstream);
+    let order = order_past_held(&downstream, &held, &[]);
     let pos = positions(&order);
     let (mut process_groups, group_of) = process_groups(&downstream, &pos);
 
@@ -209,10 +224,12 @@ fn compile_ordered(
         let Some(to_port) = facts.input_index(to_idx, &edge.to_port) else {
             continue;
         };
-        // A back-edge connects two modules in the same SCC where the source
-        // is processed at or after the destination within the per-sample
-        // order, so the destination reads the source's previous sample.
-        let delayed = is_back_edge(&group_of, &pos, from_idx, to_idx);
+        // The destination reads a back-edge's previous sample.
+        let held = facts.is_held(from_idx, from_port);
+        let delayed = is_back_edge(&group_of, &pos, (from_idx, to_idx), held);
+        if held && delayed {
+            process_groups[group_of[from_idx]].hears_held(from_idx, from_port);
+        }
         let into = &mut compiled_routes[to_idx];
         let first = !into.iter().any(|route| route.to_port == to_port);
         into.push(CompiledRoute {

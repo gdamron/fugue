@@ -28,7 +28,7 @@ fn a_write_upstream_of_its_scheduler_is_no_loop() {
     // edge would close a loop and is left out, so neither joins a feedback
     // group and the route's order stays.
     assert_eq!(process_order(2, &[(0, 1)], &[vec![], vec![0]]), vec![0, 1]);
-    assert!(Grouping::of(2, &[(0, 1)], &[])
+    assert!(Grouping::of(2, &[(0, 1)], &[], &[])
         .groups
         .iter()
         .all(|group| !group.feedback));
@@ -39,13 +39,13 @@ fn a_write_upstream_of_its_scheduler_is_no_loop() {
 #[test]
 fn a_routed_loop_is_one_feedback_group_and_the_rest_run_alone() {
     // 0 feeds the loop 1 ↔ 2, which feeds 3.
-    let grouping = Grouping::of(4, &[(0, 1), (1, 2), (2, 1), (2, 3)], &[]);
+    let grouping = Grouping::of(4, &[(0, 1), (1, 2), (2, 1), (2, 3)], &[], &[]);
     let feedback: Vec<_> = grouping.groups.iter().filter(|g| g.feedback).collect();
     assert_eq!(feedback.len(), 1);
     assert_eq!(feedback[0].members, vec![1, 2]);
     assert_eq!(grouping.groups.len(), 3);
     // A self-loop is a feedback group of one.
-    let grouping = Grouping::of(2, &[(0, 1), (1, 1)], &[]);
+    let grouping = Grouping::of(2, &[(0, 1), (1, 1)], &[], &[]);
     assert!(grouping.groups[grouping.group_of[1]].feedback);
     assert!(!grouping.groups[grouping.group_of[0]].feedback);
 }
@@ -56,7 +56,7 @@ fn an_ordering_edge_into_a_loop_orders_groups_not_members() {
     // the write runs 0 first but leaves the loop's members, and which
     // route is delayed, as routing put them.
     let routes = [(1, 2), (2, 1)];
-    let grouping = Grouping::of(3, &routes, &[]);
+    let grouping = Grouping::of(3, &routes, &[], &[]);
     let loop_group = grouping.group_of[1];
     assert_eq!(grouping.groups[loop_group].members, vec![1, 2]);
     let order = process_order(3, &routes, &[vec![2], vec![], vec![]]);
@@ -69,7 +69,7 @@ fn every_group_follows_what_feeds_it() {
     // 0 → 1 ↔ 2 → 3, with 4 → 2 and 0 writing 4.
     let routes = [(0, 1), (1, 2), (2, 1), (2, 3), (4, 2)];
     let targets = [vec![4], vec![], vec![], vec![], vec![]];
-    let grouping = Grouping::of(5, &routes, &[]);
+    let grouping = Grouping::of(5, &routes, &[], &[]);
     let order = process_order(5, &routes, &targets);
     let sequence = group_sequence(&order, &grouping.group_of, grouping.groups.len());
     let at = |module: usize| {

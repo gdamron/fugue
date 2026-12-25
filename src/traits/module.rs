@@ -111,6 +111,22 @@ pub trait Module: Send {
         let _ = frames;
     }
 
+    /// What output `output` holds as the next sample begins, for one that
+    /// plays a value the module keeps between samples (a memory's `stored`).
+    /// `None`, the default, for any other.
+    ///
+    /// A loop through a held output runs from what it holds: the loop hears
+    /// it as it was before the sample, so what the module takes in is worked
+    /// out from the value it is about to replace, on the first sample too
+    /// and whatever order the modules are listed in. Outside a loop, or in
+    /// one run in chunks of its delays (see [`Module::feedback_cut`]), it is
+    /// heard on its own sample, as any output is. Whether an output is held
+    /// is fixed for an instance. Read as a topology compiles, and on the
+    /// audio thread as each block of a loop starts.
+    fn held_output(&self, _output: usize) -> Option<f32> {
+        None
+    }
+
     /// Returns the names of all input ports this module accepts.
     ///
     /// Port names should be stable and descriptive (e.g., "frequency",
