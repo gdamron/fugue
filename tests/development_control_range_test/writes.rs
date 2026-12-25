@@ -60,14 +60,28 @@ fn acknowledged(rig: &Rig, key: &str, value: f32) -> (bool, Option<ControlValue>
     (written[0].clamped, written[0].requested.clone())
 }
 
+/// `kit` taking the notes a voice is played by, through an unheard vca.
+fn played(mut kit: Value) -> Value {
+    let modules = kit["modules"].as_array_mut().unwrap();
+    modules.push(json!({ "id": "amp", "type": "vca" }));
+    kit["inputs"] = json!([
+        { "name": "frequency", "to": "src", "to_port": "frequency" },
+        { "name": "gate", "to": "amp", "to_port": "level" },
+        { "name": "velocity", "to": "amp", "to_port": "audio" }
+    ]);
+    kit
+}
+
 #[test]
 fn a_write_past_a_declared_range_says_it_was_clamped_and_records_the_edge() {
     let kits = [
-        ("one alias", ranged()),
-        ("a fan-out", pair(None, Some(LEVEL))),
+        ("one alias", ranged(), json!({})),
+        ("a fan-out", pair(None, Some(LEVEL)), json!({})),
+        // Each voice declares the range, and the instance reaches them all.
+        ("two voices", played(ranged()), json!({ "voice_count": 2 })),
     ];
-    for (label, kit) in kits {
-        for (mode, mut rig) in Rig::both(&document(kit, json!({}))) {
+    for (label, kit, config) in kits {
+        for (mode, mut rig) in Rig::both(&document(kit, config)) {
             let label = format!("{label}, {mode}");
             let number = |value| Some(ControlValue::Number(value));
             assert_eq!(
@@ -98,15 +112,19 @@ fn apply_edits_set_control_outside_the_range_reads_back_clamped() {
     for (key, written, want) in [
         ("rate", 100.0, 10.0),
         ("rate", 0.001, 0.05),
-        ("level", 2.0, 1.0),
+        // Within the inner control's own range, 0 to 2.
+        ("level", 1.5, 1.0),
+        ("level", 0.5, 0.5),
     ] {
-        rig.running()
+        let report = (rig.running())
             .apply_edits(&[StructuralEdit::SetControl {
                 module_id: "v".into(),
                 key: key.into(),
                 value: ControlValue::Number(written),
             }])
             .expect("the edit batch applies");
+        let clamped = report.controls_written[0].clamped;
+        assert_eq!(clamped, written != want, "apply_edits {written}");
         assert_reads(&mut rig, key, want, &format!("apply_edits {written}"));
     }
 }
