@@ -4,12 +4,14 @@
 
 use crate::dsp::exp2;
 
+mod excitation_blocker;
 mod felt_hammer;
 mod modal;
 mod stiff_string;
 mod string;
 mod unison;
 
+pub(crate) use excitation_blocker::ExcitationBlocker;
 pub(crate) use felt_hammer::Felt;
 pub(crate) use modal::{ModalSettings, ModalVoice, MAX_MODES};
 pub(crate) use string::{KarplusString, StringSettings};

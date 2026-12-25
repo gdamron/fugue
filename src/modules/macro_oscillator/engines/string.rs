@@ -16,23 +16,17 @@
 //! the excitation alone.
 
 use super::dust::dust;
-use crate::dsp::physical::{KarplusString, StringSettings};
-use crate::dsp::{exp2, DcBlocker, Rng, Svf};
+use crate::dsp::physical::{ExcitationBlocker, KarplusString, StringSettings};
+use crate::dsp::{exp2, Rng, Svf};
 use crate::modules::macro_oscillator::engine::{EngineBlock, EngineParameters, ENGINE_BLOCK};
 
 /// How many strings take turns.
 const STRINGS: usize = 3;
 /// A string whose loop holds nothing louder than this has fallen silent.
 const SILENT: f32 = 1.0e-7;
-/// The excitation's DC blocker corner, in hertz and, for a pluck, as a
-/// fraction of the pitch (whichever is higher). Dust is one-signed and a
-/// burst of noise has an average of its own, which the string would hold
-/// as an offset. On a high note a 20 Hz blocker takes dozens of periods to
-/// take a burst's average back out, heard as a thump; two octaves under
-/// the pitch it is gone in a few periods, and the fundamental loses a
-/// quarter of a decibel.
-const EXCITATION_DC_CUTOFF_HZ: f32 = 20.0;
-const EXCITATION_DC_PER_PITCH: f32 = 0.25;
+/// The lowest corner of the excitation's DC blocker, in hertz. Dust is
+/// one-signed, and a burst of noise has an average of its own.
+const EXCITATION_DC_HZ: f32 = 20.0;
 /// How long ago, in seconds, the pitch a string keeps ringing at when the
 /// next one takes over was read: a pitch that arrives a little before its
 /// trigger then belongs to the new note, not the old one.
@@ -46,9 +40,7 @@ pub(in crate::modules::macro_oscillator) struct StringEngine {
     strings: [KarplusString; STRINGS],
     /// Each string's excitation filter and DC blocker.
     filters: [Svf; STRINGS],
-    dc_blockers: [DcBlocker; STRINGS],
-    /// Each DC blocker's corner, in hertz.
-    dc_corners: [f32; STRINGS],
+    dc_blockers: [ExcitationBlocker; STRINGS],
     /// Each string's pitch, as a fraction of the sample rate.
     pitches: [f32; STRINGS],
     /// The pitch of recent blocks, newest at `history_at`.
@@ -77,10 +69,7 @@ impl StringEngine {
                 KarplusString::new(sample_rate, true, 0x5717 + i as u64)
             }),
             filters: std::array::from_fn(|_| Svf::new(sample_rate, 1_000.0, 0.5)),
-            dc_blockers: std::array::from_fn(|_| {
-                DcBlocker::with_cutoff(sample_rate, EXCITATION_DC_CUTOFF_HZ)
-            }),
-            dc_corners: [EXCITATION_DC_CUTOFF_HZ; STRINGS],
+            dc_blockers: [ExcitationBlocker::new(sample_rate, EXCITATION_DC_HZ); STRINGS],
             pitches: [220.0 / sample_rate.max(1) as f32; STRINGS],
             history: [220.0 / sample_rate.max(1) as f32; PITCH_HISTORY],
             history_at: 0,
@@ -152,16 +141,7 @@ impl StringEngine {
                 self.filters[i].set(cutoff * self.sample_rate, q);
                 // Dust keeps the fixed corner: it never stops, so its
                 // average is steady, and its low end is part of the bow.
-                let follows = if sustain {
-                    0.0
-                } else {
-                    EXCITATION_DC_PER_PITCH
-                };
-                let corner = (follows * f0 * self.sample_rate).max(EXCITATION_DC_CUTOFF_HZ);
-                if corner != self.dc_corners[i] {
-                    self.dc_corners[i] = corner;
-                    self.dc_blockers[i].set_cutoff(self.sample_rate as u32, corner);
-                }
+                self.dc_blockers[i].follow(if sustain { 0.0 } else { f0 });
             }
             if sustain {
                 let dust_f = 0.000_05 + 0.999_95 * density * density;
