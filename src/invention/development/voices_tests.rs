@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::declared_tests::factory;
 use super::voices::{as_the_instance, requested};
 use super::*;
 use crate::modules::divisi::MAX_VOICES;
@@ -79,6 +80,59 @@ fn a_refusal_from_a_voice_drops_its_generated_id() {
     for kept in ["module 'voices': broke", "module 'voice': x", "plain"] {
         assert_eq!(as_the_instance(kept), kept);
     }
+}
+
+/// What building two voices of `definition`, as `v`, at `config` refuses.
+fn refusal(definition: &Invention, mut config: serde_json::Value) -> String {
+    config["voice_count"] = json!(2);
+    let mut factory = factory("v", serde_json::to_value(definition).unwrap());
+    factory.registry = ModuleRegistry::default();
+    match factory.build(48_000, &config) {
+        Ok(_) => panic!("{config} was taken"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn what_two_voices_refuse_is_worded_as_the_instances() {
+    // A payload reaches one inner control only.
+    let mut scale = voice(json!([{ "name": "scale", "module": "mel", "control": "degrees" }]));
+    scale
+        .modules
+        .push(module(json!({ "id": "mel", "type": "melody" })));
+    assert_eq!(
+        refusal(&scale, json!({})),
+        "control 'scale' carries a payload, which reaches one inner control only, so an \
+         instance cannot play several voices of it"
+    );
+    // A name holding what ends a quoted id is refused in the raw words.
+    scale.controls[0].name = "a': b".into();
+    assert_eq!(
+        refusal(&scale, json!({})),
+        "Development control 'a': b': a payload control reaches exactly one inner control, \
+         and 'a': b' already reaches 'voice0.a': b'"
+    );
+    // What the voice's own modules refuse names them, not the voice.
+    let mut unknown = voice(json!([]));
+    unknown
+        .modules
+        .push(module(json!({ "id": "x", "type": "nothing" })));
+    assert_eq!(
+        refusal(&unknown, json!({})),
+        "module 'x': Unknown module type: nothing"
+    );
+    // Audio is looked for before any voice is built.
+    let mut sampled = voice(json!([{ "name": "asset", "module": "s", "control": "asset" }]));
+    sampled
+        .modules
+        .push(module(json!({ "id": "s", "type": "sample_player" })));
+    let missing = refusal(&sampled, json!({ "asset": "no.such.pack@1.0.0:kick.wav" }));
+    assert!(missing.contains("no.such.pack"), "{missing}");
+    assert!(!missing.contains("module '"), "{missing}");
+}
+
+fn module(spec: serde_json::Value) -> crate::invention::ModuleSpec {
+    serde_json::from_value(spec).unwrap()
 }
 
 #[test]

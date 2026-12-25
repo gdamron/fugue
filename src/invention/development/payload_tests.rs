@@ -100,9 +100,11 @@ fn a_payload_key_reaching_two_controls_is_refused() {
         { "name": "notes", "module": "l", "control": "waveform" },
         { "name": "notes", "module": "a", "control": "notes" }
     ]);
-    for controls in [both, host] {
+    let one = "Development control 'notes': a payload control reaches exactly one inner control";
+    let and = format!("{one}, and 'notes' already reaches 'a.notes'");
+    for (controls, said) in [(both, and.as_str()), (host, one)] {
         let error = factory(controls).build(48_000, &json!({})).err().unwrap();
-        assert!(error.to_string().contains("exactly one"), "{error}");
+        assert_eq!(error.to_string(), said);
     }
 }
 
