@@ -12,6 +12,7 @@ mod overdrive;
 mod snare;
 mod synthetic_bass;
 mod synthetic_snare;
+mod trigger_pulse;
 
 pub(super) use self::bass::BassDrumEngine;
 pub(super) use self::hi_hat::HiHatEngine;

@@ -7,6 +7,7 @@
 //! Un-triggered, sines stand in for the modes.
 
 use super::super::filters::{tan_fast, ModeFilter, Rate};
+use super::trigger_pulse::TriggerPulse;
 use crate::dsp::{flush, sine, soft_clip, BlockGlide, Phase, PhaseStep, Rng};
 use crate::modules::macro_oscillator::engine::{semitones_to_ratio, EngineBlock};
 
@@ -33,13 +34,9 @@ pub(super) struct AnalogSnareDrum {
     rate: Rate,
     rng: Rng,
     noise_gain: f32,
-    trigger_pulse: usize,
-    pulse_decay: f32,
     pulse_filter: f32,
 
-    pulse_remaining: usize,
-    pulse: f32,
-    pulse_height: f32,
+    pulse: TriggerPulse,
     pulse_lp: f32,
     noise_envelope: f32,
     sustain_gain: BlockGlide,
@@ -79,12 +76,8 @@ impl AnalogSnareDrum {
             rate,
             rng: Rng::new(0x5a4e),
             noise_gain: rate.noise_gain(),
-            trigger_pulse: rate.samples(1.0e-3),
-            pulse_decay: 1.0 - rate.per_second(0.1e-3),
             pulse_filter: rate.lag(0.75),
-            pulse_remaining: 0,
-            pulse: 0.0,
-            pulse_height: 0.0,
+            pulse: TriggerPulse::new(rate, 0.1e-3),
             pulse_lp: 0.0,
             noise_envelope: 0.0,
             sustain_gain: BlockGlide::default(),
@@ -111,8 +104,7 @@ impl AnalogSnareDrum {
             .start((s.snappy * 1.1 - 0.05).clamp(0.0, 1.0), size);
 
         if s.trigger {
-            self.pulse_remaining = self.trigger_pulse;
-            self.pulse_height = 3.0 + 7.0 * s.accent;
+            self.pulse.strike(s.accent);
             self.noise_envelope = 2.0;
         }
 
@@ -133,18 +125,7 @@ impl AnalogSnareDrum {
         self.sustain_gain.start(s.accent * decay, size);
 
         for o in out.iter_mut() {
-            let pulse = if self.pulse_remaining > 0 {
-                self.pulse_remaining -= 1;
-                self.pulse = if self.pulse_remaining > 0 {
-                    self.pulse_height
-                } else {
-                    self.pulse_height - 1.0
-                };
-                self.pulse
-            } else {
-                self.pulse = flush(self.pulse * self.pulse_decay);
-                self.pulse
-            };
+            let pulse = self.pulse.next();
             let gain = self.sustain_gain.next();
             let leak = self.leak.next();
             let snappy = self.snappy.next();
