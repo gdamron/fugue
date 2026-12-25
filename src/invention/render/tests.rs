@@ -4,6 +4,7 @@
 use super::end_gate_tests::ONE_SHOT_INVENTION;
 use super::test_support::{first_difference, loaded, render_frames};
 use super::RenderEngine;
+use crate::module_config::tests::registry::base_config;
 use crate::ControlValue;
 
 pub(super) const SIMPLE_INVENTION: &str = r#"{
@@ -141,6 +142,34 @@ fn render_engine_set_control_refuses_non_finite_numbers() {
             "{value:?} left the module unchanged"
         );
     }
+}
+
+/// A write the module refuses as it is made says why in words: a note past
+/// the ones there are, and a module no longer there to take it.
+#[test]
+fn a_write_its_module_refuses_says_why() {
+    let refusal = |engine: &RenderEngine, (module, key), value| {
+        let write = engine.perform_control(module, key, ControlValue::Number(value));
+        write.unwrap_err().to_string()
+    };
+    let engine = loaded(SIMPLE_INVENTION);
+    let zones = base_config("sample_instrument");
+    engine
+        .add_module("inst", "sample_instrument", &zones)
+        .unwrap();
+    assert_eq!(
+        refusal(&engine, ("inst", "note_on"), 200.0),
+        "control error: Control 'note_on' cannot hold that value"
+    );
+
+    // Gone from the graph alone: an edit retires its surface too.
+    let graph = engine.graph.clone().unwrap();
+    graph.lock().unwrap().modules.shift_remove("vca");
+    assert_eq!(
+        refusal(&engine, ("vca", "level"), 0.5),
+        "control error: Control 'level' was not applied: \
+         its module was removed or rebuilt before it applied"
+    );
 }
 
 /// A pattern written to an offline render applies at once, even between
