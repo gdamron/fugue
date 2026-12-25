@@ -142,9 +142,37 @@ fn unknown_ports_and_controls_refuse_with_nothing_submitted() {
         .live
         .submit_when(("dial", "nope"), &one, &[beats(1)], None);
     assert!(matches!(missing, Err(GraphCommandError::ControlError(_))));
-    assert!(matches!(
-        level_on(&rig, beats(0)),
-        Err(GraphCommandError::ControlError(_))
-    ));
+    assert_eq!(rig.live.requests.watch_slots().taken(), 0);
+}
+
+#[test]
+fn a_condition_nothing_can_meet_is_refused_saying_why() {
+    let rig = rig(true);
+    let output_past = |level| Part::Signal {
+        module: "clock",
+        port: "beat",
+        edge: Edge::Rising,
+        level,
+        count: 1,
+    };
+    let control_past = |level| Part::Control {
+        module: "clock",
+        key: "bpm",
+        edge: Edge::Rising,
+        level,
+    };
+    let (zero, level) = ("a count of zero", "a level that is not a finite number");
+    let one = ControlValue::Number(1.0);
+    for (parts, why) in [
+        (vec![beats(0)], zero),
+        (vec![beats(1), beats(0)], zero),
+        (vec![output_past(f32::NAN)], level),
+        (vec![control_past(f32::INFINITY)], level),
+    ] {
+        let submitted = rig.live.submit_when(("dial", "level"), &one, &parts, None);
+        let refused = submitted.unwrap_err().to_string();
+        let said = format!("control error: This condition can never be met: it waits for {why}");
+        assert_eq!(refused, said, "{parts:?}");
+    }
     assert_eq!(rig.live.requests.watch_slots().taken(), 0);
 }
