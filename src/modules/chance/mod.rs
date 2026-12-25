@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_held, choice, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
+use crate::factory::{apply_control_keys, ModuleBuildResult, ModuleFactory};
 use crate::invention::declared::DeclaredSurface;
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::music::scales::{KEY_NAMES, SCALE_NAMES};
@@ -103,12 +103,7 @@ impl ModuleFactory for ChanceFactory {
             key != "seed" && TABLE.resolve(key).is_some()
         })?;
         let chance = Chance::with_cells(seed, cells);
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(chance)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(chance).with_controls(surface))
     }
 }
 

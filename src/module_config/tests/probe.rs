@@ -3,6 +3,7 @@
 
 use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
+use crate::modules::OscillatorFactory;
 
 /// An oscillator whose frequency is the whole number `hz`, read by the
 /// reader. Its other number controls are its `frequency_mod_depth` key and the
@@ -60,12 +61,7 @@ fn build(
     config: &serde_json::Value,
     hz: u16,
 ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
-    let reader = ConfigReader::new("probe", config);
-    let fm_amount = reader.float(&FREQUENCY_MOD_DEPTH)?.unwrap_or(0.0);
-    crate::modules::oscillator::built(
-        sample_rate,
-        [f32::from(hz), fm_amount, 0.0],
-        config,
-        |key| matches!(key, "frequency" | "amplitude_mod_depth" | "waveform"),
-    )
+    let mut config = config.as_object().cloned().unwrap_or_default();
+    config.entry("frequency").or_insert(hz.into());
+    OscillatorFactory.build(sample_rate, &config.into())
 }

@@ -5,13 +5,11 @@ use std::sync::Arc;
 use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
-use crate::factory::{ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::Module;
 
-use self::controls::{ATTACK as ATTACK_CONTROL, DECAY as DECAY_CONTROL};
-use self::controls::{RELEASE as RELEASE_CONTROL, SUSTAIN as SUSTAIN_CONTROL, TABLE};
+use self::controls::{ATTACK, DECAY, RELEASE, SUSTAIN, TABLE};
 use super::ports::{InputPorts, OutputPorts};
 
 mod controls;
@@ -28,10 +26,12 @@ const ATTACK_IN: usize = 1;
 const DECAY_IN: usize = 2;
 const SUSTAIN_IN: usize = 3;
 const RELEASE_IN: usize = 4;
-const ATTACK: ConfigKey = ConfigKey::float("attack");
-const DECAY: ConfigKey = ConfigKey::float("decay");
-const SUSTAIN: ConfigKey = ConfigKey::float("sustain");
-const RELEASE: ConfigKey = ConfigKey::float("release");
+const CONFIG_KEYS: &[ConfigKey] = &[
+    ConfigKey::float("attack"),
+    ConfigKey::float("decay"),
+    ConfigKey::float("sustain"),
+    ConfigKey::float("release"),
+];
 
 impl ModuleFactory for AdsrFactory {
     fn type_id(&self) -> &'static str {
@@ -39,7 +39,7 @@ impl ModuleFactory for AdsrFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        &[ATTACK, DECAY, SUSTAIN, RELEASE]
+        CONFIG_KEYS
     }
 
     fn build(
@@ -48,17 +48,7 @@ impl ModuleFactory for AdsrFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let attack = reader.float(&ATTACK)?.unwrap_or(0.01);
-        let decay = reader.float(&DECAY)?.unwrap_or(0.1);
-        let sustain = reader.float(&SUSTAIN)?.unwrap_or(0.7);
-        let release = reader.float(&RELEASE)?.unwrap_or(0.2);
-
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        cells.publish(ATTACK_CONTROL, RtValue::F32(attack));
-        cells.publish(DECAY_CONTROL, RtValue::F32(decay));
-        cells.publish(SUSTAIN_CONTROL, RtValue::F32(sustain));
-        cells.publish(RELEASE_CONTROL, RtValue::F32(release));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        let (cells, surface) = start_floats(&TABLE, &reader, CONFIG_KEYS)?;
         let adsr = Adsr::with_cells(sample_rate, cells);
 
         Ok(ModuleBuildResult::module(adsr).with_controls(surface))
@@ -276,13 +266,13 @@ impl Module for Adsr {
             return Err(Refusal::Unsupported);
         };
         let field = match control {
-            ATTACK_CONTROL => &mut self.attack,
-            DECAY_CONTROL => &mut self.decay,
-            SUSTAIN_CONTROL => {
+            ATTACK => &mut self.attack,
+            DECAY => &mut self.decay,
+            SUSTAIN => {
                 self.sustain = value.clamp(0.0, 1.0);
                 return Ok(RtValue::F32(self.sustain));
             }
-            RELEASE_CONTROL => &mut self.release,
+            RELEASE => &mut self.release,
             _ => return Err(Refusal::Unsupported),
         };
         *field = value.max(0.0);

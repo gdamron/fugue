@@ -36,8 +36,7 @@ use crate::control_request::{
     apply_held, ControlCells, ControlIndex, ControlTable, Refusal, RtValue,
 };
 use crate::dsp::{LinearRamp, Phase, PhaseStep};
-use crate::factory::{apply_control_keys, GraphModule, ModuleBuildResult, ModuleFactory};
-use crate::invention::declared::DeclaredSurface;
+use crate::factory::{apply_control_keys, start_floats, ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::note_division;
 use crate::modules::OscillatorType;
@@ -326,8 +325,7 @@ pub struct LfoFactory;
 const TYPE_ID: &str = "lfo";
 /// How long a `phase` change glides, in seconds.
 const PHASE_GLIDE: f32 = 0.02;
-const RATE_KEY: ConfigKey = ConfigKey::float("rate");
-const RATE_MOD_DEPTH_KEY: ConfigKey = ConfigKey::float("rate_mod_depth");
+const CONFIG_KEYS: &[ConfigKey] = &[ConfigKey::float("rate"), ConfigKey::float("rate_mod_depth")];
 
 impl ModuleFactory for LfoFactory {
     fn type_id(&self) -> &'static str {
@@ -335,7 +333,7 @@ impl ModuleFactory for LfoFactory {
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        &[RATE_KEY, RATE_MOD_DEPTH_KEY]
+        CONFIG_KEYS
     }
 
     fn build(
@@ -344,13 +342,7 @@ impl ModuleFactory for LfoFactory {
         config: &serde_json::Value,
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
-        let rate = reader.float(&RATE_KEY)?.unwrap_or(1.0);
-        let rate_mod_depth = reader.float(&RATE_MOD_DEPTH_KEY)?.unwrap_or(1.0);
-
-        let cells = Arc::new(ControlCells::new(TABLE.defaults()));
-        cells.publish(RATE, RtValue::F32(rate));
-        cells.publish(RATE_MOD_DEPTH, RtValue::F32(rate_mod_depth));
-        let surface = DeclaredSurface::new(TABLE.clone(), cells.clone());
+        let (cells, surface) = start_floats(&TABLE, &reader, CONFIG_KEYS)?;
         // Only text names a waveform; anything else leaves the
         // default.
         let named = config
@@ -361,12 +353,7 @@ impl ModuleFactory for LfoFactory {
         })?;
         let lfo = Lfo::with_cells(sample_rate, cells);
 
-        Ok(ModuleBuildResult {
-            module: GraphModule::Module(Box::new(lfo)),
-            handles: Vec::new(),
-            control_surface: Some(Arc::new(surface)),
-            sink: None,
-        })
+        Ok(ModuleBuildResult::module(lfo).with_controls(surface))
     }
 }
 
