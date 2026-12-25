@@ -18,6 +18,7 @@
   "limiter": {"ceiling":-1.0,"release":0.1},
   "macro_oscillator": {"decay":1.0,"frequency":440.0,"frequency_mod_depth":0.0,"harmonics":0.5,"key":"C","level":1.0,"model":"virtual_analog","morph":0.5,"scale":"major","timbre":0.5},
   "melody": {"degree.0":0.0,"degree.1":2.0,"degree.2":4.0,"degree.3":5.0,"degree.4":7.0,"degree.5":9.0,"degree.6":11.0,"degree_count":7.0,"note_weight.0":1.0,"note_weight.1":1.0,"note_weight.2":1.0,"note_weight.3":1.0,"note_weight.4":1.0,"note_weight.5":1.0,"note_weight.6":1.0,"root_note":60.0,"seed":-1.0},
+  "memory": {"value":1.0},
   "mixer": {"level.0":1.0,"level.1":1.0,"level.2":1.0,"level.3":1.0,"master":1.0,"pan.0":0.0,"pan.1":0.0,"pan.2":0.0,"pan.3":0.0},
   "noise": {"level":1.0},
   "oscillator": {"amplitude_mod_depth":0.0,"frequency":440.0,"frequency_mod_depth":0.0,"waveform":"sine"},

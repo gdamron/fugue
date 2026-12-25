@@ -75,6 +75,7 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
         &["frequency", "frequency_mod", "trigger", "level"],
     ),
     ("melody", &[], &["gate"]),
+    ("memory", &[], &["value", "store", "reset"]),
     (
         "mixer",
         &["audio.0", "audio.1", "audio.2", "audio.3"],

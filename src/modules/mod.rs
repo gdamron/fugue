@@ -31,6 +31,7 @@ pub mod limiter;
 mod lock_scan_tests;
 pub mod macro_oscillator;
 pub mod melody;
+pub mod memory;
 pub mod mixer;
 pub mod noise;
 pub(crate) mod note_division;
@@ -90,6 +91,7 @@ pub use lfo::Lfo;
 pub use limiter::{Limiter, LimiterFactory};
 pub use macro_oscillator::{MacroOscillator, MacroOscillatorFactory};
 pub use melody::MelodyGenerator;
+pub use memory::{Memory, MemoryFactory};
 pub use phaser::{Phaser, PhaserFactory};
 
 pub use drive::{Drive, DriveFactory};
