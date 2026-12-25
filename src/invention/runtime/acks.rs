@@ -2,6 +2,7 @@
 //! each: applied, still pending, or lost and why.
 
 use super::control_timing::timing_time;
+use super::refusal::{reason, Refused};
 use super::{GraphCommandError, RunningInvention};
 use crate::control_request::{Outcome, Refusal, Source};
 use crate::invention::declared::WriteOptions;
@@ -219,12 +220,12 @@ pub(crate) fn state_of(progress: Progress) -> (ControlRequestState, Option<Strin
         }
         Progress::Settled(Outcome::Superseded) => (ControlRequestState::Superseded, None),
         Progress::Settled(Outcome::Overridden) => (ControlRequestState::Overridden, None),
-        Progress::Settled(Outcome::Refused(Refusal::Expired)) => {
-            let reason = "its ttl ran out before it applied".to_string();
-            (ControlRequestState::Expired, Some(reason))
-        }
         Progress::Settled(Outcome::Refused(refusal)) => {
-            (ControlRequestState::Refused, Some(refused(refusal)))
+            let state = match refusal {
+                Refusal::Expired => ControlRequestState::Expired,
+                _ => ControlRequestState::Refused,
+            };
+            (state, Some(reason(Refused::Write, refusal)))
         }
     }
 }
@@ -234,18 +235,6 @@ pub(crate) fn source(source: Option<RequestSource>) -> Source {
     match source.unwrap_or_default() {
         RequestSource::User => Source::User,
         RequestSource::Agent => Source::Agent,
-    }
-}
-
-/// Why the audio thread refused a control write, for its reply.
-fn refused(refusal: Refusal) -> String {
-    match refusal {
-        Refusal::TargetGone => "its module was removed or rebuilt before it applied".into(),
-        Refusal::PendingFull => "the audio thread had no room for it".into(),
-        Refusal::Unsupported => "its module does not take that write for this control".into(),
-        Refusal::Invalid => "its value is not one the control holds".into(),
-        Refusal::Stopped => "the invention it was queued on stopped, or its audio failed".into(),
-        other => format!("refused by the audio thread ({other:?})"),
     }
 }
 

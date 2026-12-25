@@ -287,6 +287,61 @@ fn a_timed_write_waiting_as_the_invention_stops_is_announced_refused() {
     );
 }
 
+/// Why the write `ack` acknowledged was refused, as its settled event says.
+fn refused_because(sink: &RecordingSink, ack: &crate::rpc::AppliedControl) -> String {
+    let settled = settled(sink);
+    let refused = settled
+        .iter()
+        .find(|s| Some(&s.request) == ack.request.as_ref());
+    let refused = refused.expect("settled");
+    assert_eq!(refused.state, ControlRequestState::Refused);
+    refused.reason.clone().unwrap()
+}
+
+#[test]
+fn a_write_on_a_beat_of_a_clock_removed_first_says_its_clock_went() {
+    let (running, pump, sink) = start();
+    pump.render(4);
+    let ack = submit(
+        &running,
+        timed("osc", "frequency", 330.0.into(), next_bar()),
+    );
+    pump.render(1);
+    running.remove_module("clock").unwrap();
+    pump.render(4);
+    running.announce_applied();
+    assert_eq!(
+        refused_because(&sink, &ack),
+        "its clock was removed or rebuilt before it applied"
+    );
+    assert_eq!(frequency(&running), 220.0.into());
+}
+
+#[test]
+fn a_write_after_one_that_never_applied_says_what_it_waited_on_did_not() {
+    let (running, pump, sink) = start();
+    pump.render(4);
+    let expiring = ControlWrite {
+        timing: ControlTiming {
+            when: Some(next_bar()),
+            ttl_ms: Some(10),
+        },
+        ..timed("osc", "frequency", 330.0.into(), next_bar())
+    };
+    let first = submit(&running, expiring);
+    let when = ControlWhen::AfterRequest {
+        request: first.request.unwrap(),
+        offset_samples: 64,
+    };
+    let second = submit(&running, timed("tune", "degree.1", 9.0.into(), when));
+    pump.render(BAR / 64 + 4);
+    running.announce_applied();
+    assert_eq!(
+        refused_because(&sink, &second),
+        "the request it waited on did not apply"
+    );
+}
+
 #[test]
 fn writes_far_ahead_on_a_sample_never_hold_up_one_made_now() {
     let (running, pump, _sink) = start();
