@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::signal::{peak, power_db};
 
 mod mix_glide;
 mod rest;
@@ -13,29 +14,46 @@ fn silence_in_is_exact_silence_out() {
     }
 }
 
-#[test]
-fn test_impulse_produces_reverb_tail() {
+/// A wet-only reverb at `decay`, fed a tenth of a second of a 220 Hz sine.
+fn struck(decay: f32) -> Reverb {
     let mut reverb = Reverb::new(44100);
     reverb.set_control("wet", 1.0).unwrap();
     reverb.set_control("dry", 0.0).unwrap();
-
-    // Feed a single impulse
-    reverb.set_input("audio_left", 1.0).unwrap();
-    reverb.process(1);
-    reverb.set_input("audio_left", 0.0).unwrap();
-
-    // Check for non-zero output in the tail
-    let mut found_output = false;
-    for _ in 0..8000 {
+    reverb.set_control("decay", decay).unwrap();
+    for i in 0..4410 {
+        let phase = std::f32::consts::TAU * 220.0 * i as f32 / 44100.0;
+        reverb.set_input("audio_left", 0.5 * phase.sin()).unwrap();
         reverb.process(1);
-        let l = reverb.get_output("audio_left").unwrap();
-        let r = reverb.get_output("audio_right").unwrap();
-        if l.abs() > 1e-6 || r.abs() > 1e-6 {
-            found_output = true;
-            break;
-        }
     }
-    assert!(found_output, "Expected reverb tail after impulse");
+    reverb.set_input("audio_left", 0.0).unwrap();
+    reverb
+}
+
+/// Both sides' output over the next `seconds`, a sample of each in turn.
+fn heard(reverb: &mut Reverb, seconds: f32) -> Vec<f32> {
+    (0..(seconds * 44100.0) as usize)
+        .flat_map(|_| {
+            reverb.process(1);
+            [0, 1].map(|side| reverb.output_block(side)[0])
+        })
+        .collect()
+}
+
+/// A resonant room may ring louder than the sine that struck it, never
+/// twice as loud, and at a decay of 0.9 loses some 4 dB a second.
+#[test]
+fn a_tail_rings_no_louder_than_twice_its_input_and_dies_away() {
+    let out = heard(&mut struck(0.9), 6.0);
+    assert!(peak(&out) < 1.0, "peaked at {}", peak(&out));
+    for side in [0, 1] {
+        let first: Vec<_> = out[side..2 * 44100].iter().step_by(2).copied().collect();
+        let level = power_db(&first);
+        assert!(level > -20.0, "side {side} has no tail: {level} dB");
+    }
+    let seconds: Vec<_> = out.chunks(2 * 44100).map(power_db).collect();
+    for pair in seconds.windows(2) {
+        assert!(pair[1] < pair[0] - 3.0, "it lingers: {seconds:?}");
+    }
 }
 
 #[test]
@@ -67,65 +85,19 @@ fn test_dry_passthrough() {
 }
 
 #[test]
-fn test_freeze_sustains_output() {
-    let mut reverb = Reverb::new(44100);
-    reverb.set_control("wet", 1.0).unwrap();
-    reverb.set_control("dry", 0.0).unwrap();
-
-    // Feed signal
-    for _ in 0..2000 {
-        reverb.set_input("audio_left", 0.5).unwrap();
-        reverb.process(1);
-    }
-    reverb.set_input("audio_left", 0.0).unwrap();
-
-    // Enable freeze
-    reverb.set_control("freeze", 1.0).unwrap();
-
-    // Output should remain non-zero (frozen feedback)
-    let mut energy = 0.0f32;
-    for _ in 0..4000 {
-        reverb.process(1);
-        energy += reverb.get_output("audio_left").unwrap().abs();
-    }
-    assert!(
-        energy > 1.0,
-        "Freeze mode should sustain output, got total energy {}",
-        energy
-    );
-}
-
-#[test]
-fn test_no_denormal_explosion() {
-    let mut reverb = Reverb::new(44100);
-    reverb.set_control("wet", 1.0).unwrap();
-    reverb.set_control("decay", 0.9).unwrap();
-
-    // Feed a brief signal then silence
-    for _ in 0..100 {
-        reverb.set_input("audio_left", 0.1).unwrap();
-        reverb.process(1);
-    }
-    reverb.set_input("audio_left", 0.0).unwrap();
-
-    // Run many samples of silence — output should stay bounded
-    for i in 0..50000 {
-        reverb.process(1);
-        let l = reverb.get_output("audio_left").unwrap();
-        let r = reverb.get_output("audio_right").unwrap();
-        assert!(
-            l.abs() < 100.0,
-            "Left output exploded at sample {}: {}",
-            i,
-            l
-        );
-        assert!(
-            r.abs() < 100.0,
-            "Right output exploded at sample {}: {}",
-            i,
-            r
-        );
-    }
+fn freeze_holds_a_tail_that_would_otherwise_fall() {
+    // The tail's level in each of its first four seconds.
+    let levels = |freeze: f32| -> Vec<_> {
+        let mut reverb = struck(0.5);
+        reverb.set_control("freeze", freeze).unwrap();
+        let out = heard(&mut reverb, 4.0);
+        out.chunks(2 * 44100).map(power_db).collect()
+    };
+    let (frozen, free) = (levels(1.0), levels(0.0));
+    assert!((frozen[3] - frozen[1]).abs() < 1.0, "it moved: {frozen:?}");
+    assert!(free[3] - free[1] < -10.0, "it lingers: {free:?}");
+    // Held where freeze caught it, above any second of the same tail falling.
+    assert!(frozen[1] > free[0], "held at {frozen:?}, against {free:?}");
 }
 
 #[test]
@@ -165,7 +137,8 @@ fn test_factory() {
         "damping": 0.4,
         "wet": 0.5,
         "dry": 0.8,
-        "freeze": false
+        "width": 0.3,
+        "freeze": true
     });
 
     let result = factory.build(44100, &config).unwrap();
@@ -173,8 +146,20 @@ fn test_factory() {
     let module = result.module.module();
     assert_eq!(module.name(), "Reverb");
     assert!(result.handles.is_empty());
-    assert!(result.control_surface.is_some());
     assert!(result.sink.is_none());
+
+    let surface = result.control_surface.unwrap();
+    for (key, value) in [
+        ("room_size", 0.7.into()),
+        ("decay", 0.6.into()),
+        ("damping", 0.4.into()),
+        ("wet", 0.5.into()),
+        ("dry", 0.8.into()),
+        ("width", 0.3.into()),
+        ("freeze", crate::ControlValue::Bool(true)),
+    ] {
+        assert_eq!(surface.get_control(key).unwrap(), value, "{key}");
+    }
 }
 
 /// A wet-only reverb fed a sustained 220 Hz sine, one sample at a time.
