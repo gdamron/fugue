@@ -31,9 +31,11 @@ pub(super) struct AliasedControl {
     /// How the name's value lands in this entry's control, when the entry
     /// declares a `target_range` (see `entries`).
     map: Option<TargetMap>,
-    /// The name's range, when an entry of it maps it: the name then keeps
-    /// its own value, which no inner control holds.
-    mapped: Option<(f32, f32)>,
+    /// The range the name's entries declare, which holds every write to it.
+    range: Option<(f32, f32)>,
+    /// Whether an entry of the name maps it: the name then keeps its own
+    /// value, which no inner control holds.
+    mapped: bool,
 }
 
 impl AliasedControl {
@@ -41,7 +43,7 @@ impl AliasedControl {
     /// within the name's range and mapped when the entry maps it, else
     /// `value` as is.
     fn handed(&self, value: ControlValue) -> ControlValue {
-        match (self.map, self.mapped, &value) {
+        match (self.map, self.range, &value) {
             (Some(map), Some((min, max)), ControlValue::Number(number)) => {
                 ControlValue::Number(map.forward(number.max(min).min(max)))
             }
@@ -157,7 +159,8 @@ impl DevelopmentControlSurface {
                 module_id: control.module.clone(),
                 key: control.control.clone(),
                 map,
-                mapped: range.filter(|_| named.mapped(&control.name)),
+                range,
+                mapped: named.mapped(&control.name),
             });
         }
         // Each entry with what its name lists: its first entry's listing.
@@ -213,9 +216,9 @@ impl DevelopmentControlSurface {
             .ok_or_else(|| format!("Unknown control module: {}", entry.module_id))
     }
 
-    /// The range of `key`, when an entry of it maps it (see `entries`).
-    fn mapped(&self, key: &str) -> Option<(f32, f32)> {
-        self.entries(key).next()?.mapped
+    /// Whether an entry of `key` maps it (see `entries`).
+    fn mapped(&self, key: &str) -> bool {
+        self.entries(key).next().is_some_and(|entry| entry.mapped)
     }
 
     /// The declared part, when `key` is one of its controls.
@@ -282,11 +285,7 @@ impl ControlSurface for DevelopmentControlSurface {
         // A mapped key reads its own value, which no alias holds.
         let keeping = (self.keeping.as_ref()).is_some_and(|k| k.load(Ordering::Acquire));
         if let Some(declared) = self.declared(key) {
-            if declared.is_building()
-                || keeping
-                || declared.is_payload(key)
-                || self.mapped(key).is_some()
-            {
+            if declared.is_building() || keeping || declared.is_payload(key) || self.mapped(key) {
                 return declared.get_control(key);
             }
         }
@@ -454,11 +453,11 @@ impl ControlSurface for DevelopmentControlSurface {
         self.declared(key)?.declaration(key)
     }
 
-    /// The range every inner control `key` aliases holds, when they all
-    /// hold the same one; `None` otherwise, as each alias then clamps a
-    /// write for itself. A mapped key holds its own range.
+    /// The range `key` declares; without one, the range every inner control
+    /// it aliases holds, when they all hold the same one; `None` otherwise,
+    /// as each alias then clamps a write for itself.
     fn held_range(&self, key: &str) -> Option<(f32, f32)> {
-        if let Some(range) = self.mapped(key) {
+        if let Some(range) = self.entries(key).next()?.range {
             return Some(range);
         }
         let mut ranges =
