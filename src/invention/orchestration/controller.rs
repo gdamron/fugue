@@ -79,8 +79,10 @@ impl RuntimeController {
             }
             EditedGraph::Offline(offline) => {
                 let registry = &offline.registry;
-                let built =
-                    GraphChange::build(registry, self.sample_rate, module_id, module_type, config)?;
+                let ranges =
+                    (self.snapshot.state.lock().unwrap()).ranges_of(module_id, module_type);
+                let spec = (module_id, module_type, config);
+                let built = GraphChange::build_within(registry, self.sample_rate, spec, &ranges)?;
                 self.edit_offline(offline, |change| {
                     change.upsert(module_id, built);
                     Ok(())

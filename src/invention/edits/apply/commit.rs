@@ -62,13 +62,10 @@ impl RunningInvention {
         }
         let build = |spec: &ModuleSpec| -> Result<BuiltModule, Refused> {
             let config = batch.resolved.get(&spec.id).unwrap_or(&spec.config);
-            let mut module = GraphChange::build(
-                &registry,
-                self.sample_rate,
-                &spec.id,
-                &spec.module_type,
-                config,
-            )?;
+            let ranges = (batch.candidate.document).ranges_of(&spec.id, &spec.module_type);
+            let built = (spec.id.as_str(), spec.module_type.as_str(), config);
+            let mut module =
+                GraphChange::build_within(&registry, self.sample_rate, built, &ranges)?;
             write_built(&mut module, &spec.id, &batch.candidate)?;
             Ok(module)
         };

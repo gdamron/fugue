@@ -11,10 +11,13 @@ use crate::invention::builder::resolve_invention_assets;
 use crate::invention::declared::{DeclaredSurface, Route};
 use crate::invention::edits::{control_kinds, EditFacts, ModuleFacts};
 use crate::invention::format::{Invention, ModuleSpec};
+use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::PendingWrite;
 use crate::invention::reload::LoadedDevelopments;
 use crate::invention::runtime::{ControlSurfaceInstance, RunningInvention};
+use crate::invention::shown_controls::ranges::build_within;
+use crate::invention::shown_controls::ShownControl;
 use crate::module_config::ConfigKey;
 use crate::modules::control_scheduler::name_unattached_from_handles;
 use crate::traits::{ControlSurface, ControlSurfaceMap};
@@ -206,11 +209,16 @@ impl<'d> LiveFacts<'d> {
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        ranges: &[ShownControl],
     ) -> Result<ModuleBuildResult, String> {
         let config = self.resolve(id, module_type, config)?;
-        let built = (self.registry.for_validation())
-            .build(module_type, self.sample_rate, &config)
-            .map_err(|error| error.to_string())?;
+        let (registry, spec) = (self.registry.for_validation(), (module_type, &config));
+        let build = ModuleRegistry::build;
+        // What the build that plays warns of is said there.
+        let (built, _) = load_warnings::collected(|| {
+            build_within(&registry, spec, self.sample_rate, ranges, build)
+        });
+        let built = built.map_err(|error| error.to_string())?;
         name_unattached_from_handles(id, &built.handles);
         Ok(built)
     }
@@ -234,7 +242,11 @@ impl<'d> LiveFacts<'d> {
             .authored
             .get(id)
             .ok_or_else(|| "the module is not in the authored document".to_string())?;
-        let built = match self.build_copy(id, module_type, config) {
+        let ranges: Vec<_> = (self.assets.shown_controls.iter())
+            .filter(|entry| entry.module == id && entry.range.is_some())
+            .cloned()
+            .collect();
+        let built = match self.build_copy(id, module_type, config, &ranges) {
             Ok(built) => built,
             Err(error) => {
                 if self.surfaces.contains_key(id) {
@@ -336,8 +348,9 @@ impl EditFacts for LiveFacts<'_> {
         id: &str,
         module_type: &str,
         config: &serde_json::Value,
+        ranges: &[ShownControl],
     ) -> Result<ModuleFacts, String> {
-        let built = self.build_copy(id, module_type, config)?;
+        let built = self.build_copy(id, module_type, config, ranges)?;
         let facts = ModuleFacts::from_instance(
             &built.module,
             built.control_surface.as_deref().map(|surface| surface as _),

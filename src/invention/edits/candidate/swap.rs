@@ -32,9 +32,10 @@ impl<F: EditFacts> Candidate<'_, F> {
         let keeps_writes = self.keeps_writes(id, module_type, config);
         // Nothing kept for the instance replaced is checked against again.
         self.facts.forget(id);
+        let ranges = self.document.ranges_of(id, module_type);
         let facts = self
             .facts
-            .describe(id, module_type, config)
+            .describe(id, module_type, config, &ranges)
             .map_err(|error| refused_config(id, module_type, &error))?;
         let ports = ModulePorts {
             inputs: facts.inputs.clone(),

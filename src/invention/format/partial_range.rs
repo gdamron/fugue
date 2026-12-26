@@ -75,13 +75,15 @@ impl From<written::ControlRange> for ControlRange {
     }
 }
 
-/// The bounds `range` was written without, if any.
-fn missing(range: ControlRange) -> Option<&'static str> {
-    match (range.min.is_nan(), range.max.is_nan()) {
-        (false, false) => None,
-        (true, true) => Some("`min` and `max`"),
-        (true, false) => Some("`min`"),
-        (false, true) => Some("`max`"),
+impl ControlRange {
+    /// The bounds it was written without, if any.
+    fn missing(self) -> Option<&'static str> {
+        match (self.min.is_nan(), self.max.is_nan()) {
+            (false, false) => None,
+            (true, true) => Some("`min` and `max`"),
+            (true, false) => Some("`min`"),
+            (false, true) => Some("`max`"),
+        }
     }
 }
 
@@ -99,7 +101,7 @@ pub(crate) fn refuse_partial_ranges(
             ("target_range", control.target_range),
         ];
         for (field, range) in ranges {
-            if let Some(missing) = range.and_then(missing) {
+            if let Some(missing) = range.and_then(ControlRange::missing) {
                 return Err(format!(
                     "{whose}control '{}': {field} is missing {missing}: \
                      a range needs both `min` and `max`",

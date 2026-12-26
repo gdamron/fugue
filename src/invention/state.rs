@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::invention::format::{Connection, Invention};
 use crate::invention::reload::scalar_control_value;
 use crate::invention::runtime::ControlSurfaceInstance;
-use crate::invention::shown_controls::surface_has;
+use crate::invention::shown_controls::{surface_has, ShownControl};
 use crate::invention::{audio_assets, authored_document};
 use crate::module_config::{names, replaced_by, ConfigKey};
 use std::collections::HashMap;
@@ -351,6 +351,13 @@ impl RuntimeState {
             // controls are not asked.
             _ => self.document_upsert_module(id, info, None),
         }
+    }
+
+    /// The entries of the retained document narrowing the controls of module
+    /// `id`, built anew as a `module_type`.
+    pub(crate) fn ranges_of(&self, id: &str, module_type: &str) -> Vec<ShownControl> {
+        let document = self.document.as_ref();
+        document.map_or_else(Vec::new, |document| document.ranges_of(id, module_type))
     }
 
     /// Removes a module from the retained document.

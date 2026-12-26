@@ -178,7 +178,7 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         }
         let facts = self
             .facts
-            .describe(id, module_type, config)
+            .describe(id, module_type, config, &[])
             .map_err(|error| refused_config(id, module_type, &error))?;
         let has = |key: &str| facts.controls.contains_key(key);
         authored_document::upsert_module(&mut self.document, id, module_type, config, has);

@@ -364,6 +364,7 @@ fn a_log_with_timed_edits_round_trips_and_one_from_before_them_still_reads() {
                 key: "frequency".into(),
                 value: crate::ControlValue::Number(220.0),
             }],
+            ranges: Vec::new(),
         }],
         connections: vec![crate::LoggedConnection {
             from: "osc2".into(),

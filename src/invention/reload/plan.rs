@@ -12,6 +12,7 @@ use super::config_diff::{
     configs_equal, control_updates_for, implicit_restores, stateless_keys, without,
 };
 use crate::invention::format::ModuleSpec;
+use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo, WrittenSince};
 
 /// The runtime mutations that turn the current graph into the new document.
@@ -42,9 +43,18 @@ pub(crate) struct ReloadPlan {
     pub(crate) removed_connections: Vec<RuntimeConnectionInfo>,
     pub(crate) added_connections: Vec<RuntimeConnectionInfo>,
     pub(crate) unchanged: Vec<String>,
+    /// The document's entries narrowing a control, within which the modules
+    /// in `added` and `swapped` are built.
+    pub(crate) ranges: Vec<ShownControl>,
 }
 
 impl ReloadPlan {
+    /// Those of its `ranges` narrowing the controls of module `id`.
+    pub(crate) fn ranges_of(&self, id: &str) -> Vec<ShownControl> {
+        let named = |entry: &&ShownControl| entry.module == id;
+        self.ranges.iter().filter(named).cloned().collect()
+    }
+
     /// Rebuilds from `spec` a module it keeps, whose build then sets what
     /// it writes, stores and warns of.
     pub(super) fn rebuild(&mut self, spec: ModuleSpec) {

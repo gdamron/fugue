@@ -129,7 +129,9 @@ impl LiveGraph {
         loop {
             let registry = self.registry.current();
             let policy = self.graph_policy();
-            let build = || GraphChange::build(&registry, sample_rate, id, module_type, config);
+            let ranges = (self.state.lock().unwrap()).ranges_of(id, module_type);
+            let spec = (id, module_type, config);
+            let build = || GraphChange::build_within(&registry, sample_rate, spec, &ranges);
             let refused = match policy.run(build) {
                 Ok(built) => match commit(built, &registry, &policy) {
                     Err(GraphCommandError::TopologyMoved) => GraphCommandError::TopologyMoved,

@@ -25,7 +25,7 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use super::format::Invention;
+use super::format::{ControlRange, Invention};
 use super::names::breaks_the_line;
 use super::runtime::ControlSurfaceInstance;
 use crate::ControlMeta;
@@ -34,7 +34,7 @@ use crate::ControlMeta;
 pub const MAX_LABEL_CHARS: usize = 32;
 
 /// One control a piece asks to show.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct ShownControl {
     /// The module's id.
@@ -44,7 +44,13 @@ pub struct ShownControl {
     /// What a person reads for the control, in place of its type's label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The range to hold it within, no wider than its module's own (see
+    /// [`ranges`]). No document says one yet.
+    #[serde(skip)]
+    pub range: Option<ControlRange>,
 }
+
+pub(crate) mod ranges;
 
 impl ShownControl {
     fn named(&self) -> String {

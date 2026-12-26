@@ -18,6 +18,8 @@ use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
 use crate::invention::publish::rebind::Packed;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, ModuleInstance};
+use crate::invention::shown_controls::ranges::build_within;
+use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeModuleInfo;
 use crate::modules::control_scheduler::{
     attach_from_handle_resolving, SurfaceDirectory, CONTROL_SCHEDULER_TYPE_ID,
@@ -59,6 +61,8 @@ pub(crate) struct BuiltModule {
     /// (an edit batch's to a module it builds), so the request log can
     /// make them again.
     pub(crate) writes: Vec<(String, crate::ControlValue)>,
+    /// The entries it was built within the ranges of.
+    pub(crate) ranges: Vec<ShownControl>,
     /// What building it set aside without refusing it (a development's
     /// starting value its control refuses), each naming the module.
     pub(crate) warnings: Vec<String>,
@@ -152,7 +156,8 @@ impl GraphChange {
         self.mirror.modules.contains_key(id)
     }
 
-    /// Builds a module instance without adding it.
+    /// [`Self::build_within`] no ranges.
+    #[cfg(test)]
     pub(crate) fn build(
         registry: &ModuleRegistry,
         sample_rate: u32,
@@ -160,14 +165,26 @@ impl GraphChange {
         module_type: &str,
         config: &serde_json::Value,
     ) -> Result<BuiltModule, GraphCommandError> {
+        Self::build_within(registry, sample_rate, (id, module_type, config), &[])
+    }
+
+    /// Builds a module instance without adding it: its id, type and config,
+    /// and the entries of the piece's list that narrow its controls (see
+    /// [`Invention::ranges_of`](crate::Invention::ranges_of)).
+    pub(crate) fn build_within(
+        registry: &ModuleRegistry,
+        sample_rate: u32,
+        (id, module_type, config): (&str, &str, &serde_json::Value),
+        ranges: &[ShownControl],
+    ) -> Result<BuiltModule, GraphCommandError> {
         if !registry.has_type(module_type) {
             return Err(GraphCommandError::UnknownModuleType(
                 module_type.to_string(),
             ));
         }
         let (result, warnings) = load_warnings::collected(|| {
-            registry
-                .build(module_type, sample_rate, config)
+            let (spec, build) = ((module_type, config), ModuleRegistry::build);
+            build_within(registry, spec, sample_rate, ranges, build)
                 .map_err(|e| GraphCommandError::ModuleBuildFailed(format!("module '{id}': {e}")))
         });
         let result = result?;
@@ -195,6 +212,7 @@ impl GraphChange {
             surface: result.control_surface,
             handles: result.handles,
             writes: Vec::new(),
+            ranges: ranges.to_vec(),
             warnings,
             carried: false,
             kept: false,

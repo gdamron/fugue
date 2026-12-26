@@ -77,19 +77,23 @@ impl<'a> Ranges<'a> {
     }
 }
 
-/// Refuses `range`, declared for exposed control `name` of `development`,
-/// unless it narrows `alias`, the inner control `decl` declares: a number
+/// How a refusal names exposed control `name` of `development`.
+pub(super) fn named(development: &str, name: &str) -> String {
+    format!("Development '{development}' control '{name}'")
+}
+
+/// Refuses `range`, declared by what `prefix` names (see [`named`]; a
+/// piece's `shown_controls` entry declares one too), unless it narrows
+/// `alias`, the inner control `decl` declares: a number
 /// control whose own range holds it, from a finite min up to a finite max,
 /// whole numbers for a control held whole (so what it reads back is what
 /// it plays).
-pub(super) fn check(
-    development: &str,
-    name: &str,
+pub(in crate::invention) fn check(
+    prefix: &str,
     (min, max): (f32, f32),
     alias: &str,
     decl: &ControlDecl,
 ) -> Result<(), String> {
-    let prefix = format!("Development '{development}' control '{name}'");
     let DeclKind::Number {
         min: own_min,
         max: own_max,
@@ -121,18 +125,16 @@ pub(super) fn check(
     Ok(())
 }
 
-/// Why `range`, declared for exposed control `name` of `development`, is
-/// refused when one of its aliases, `alias`, is not declared: its writes
-/// reach that alias on a control thread, never through the development's
-/// own clamp.
-pub(super) fn undeclared(
-    development: &str,
-    name: &str,
+/// Why `range`, declared by what `prefix` names, is refused when the
+/// control it narrows, `alias`, is not declared: its writes are made on a
+/// control thread, never through the range.
+pub(in crate::invention) fn undeclared(
+    prefix: &str,
     (min, max): (f32, f32),
     alias: &str,
 ) -> String {
     format!(
-        "Development '{development}' control '{name}': a range ({min} to {max}) narrows \
+        "{prefix}: a range ({min} to {max}) narrows \
          only a declared number control, and '{alias}' is not one"
     )
 }

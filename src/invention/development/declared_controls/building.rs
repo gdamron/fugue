@@ -163,10 +163,16 @@ fn check_entry(
             entries::check_target(development, name, &alias, control, &found.decl)
         }
         (Some(_), _, None) => Err(entries::undeclared(development, name, &alias)),
-        (None, Some(range), Some(found)) => {
-            ranges::check(development, name, range, &alias, &found.decl)
+        (None, Some(range), Some(found)) => ranges::check(
+            &ranges::named(development, name),
+            range,
+            &alias,
+            &found.decl,
+        ),
+        (None, Some(range), None) => {
+            let named = ranges::named(development, name);
+            Err(ranges::undeclared(&named, range, &alias))
         }
-        (None, Some(range), None) => Err(ranges::undeclared(development, name, range, &alias)),
         (None, None, _) => Ok(()),
     }
 }

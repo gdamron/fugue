@@ -22,13 +22,9 @@ impl RenderEngine {
         config: &serde_json::Value,
     ) -> Result<(), GraphCommandError> {
         let graph = self.loaded()?;
-        let built = GraphChange::build(
-            &self.registry,
-            self.sample_rate,
-            module_id,
-            module_type,
-            config,
-        )?;
+        let ranges = (self.state.lock().unwrap()).ranges_of(module_id, module_type);
+        let spec = (module_id, module_type, config);
+        let built = GraphChange::build_within(&self.registry, self.sample_rate, spec, &ranges)?;
         let committed = self.edit(graph, |change| {
             change.upsert(module_id, built);
             Ok(())
