@@ -32,6 +32,32 @@ fn replayed(log: &RequestLog, played: &[f32]) -> RenderEngine {
     engine
 }
 
+/// A timed reload that adds a module within a range replays within it.
+#[test]
+fn a_replayed_reload_narrows_what_it_did_live() {
+    let mut piece: serde_json::Value = serde_json::from_str(&document(0)).unwrap();
+    let tone = serde_json::json!({ "id": "tone", "type": "oscillator" });
+    piece["modules"].as_array_mut().unwrap().push(tone);
+    let wire = serde_json::json!({
+        "from": "tone", "from_port": "audio", "to": "dac", "to_port": "audio_right"
+    });
+    piece["connections"].as_array_mut().unwrap().push(wire);
+    piece["shown_controls"] = serde_json::json!([
+        { "module": "tone", "control": "frequency", "range": { "min": 55.0, "max": 110.0 } }
+    ]);
+    let mut session = Session::start(&document(0));
+    let at = EditWhen::AtSample { sample: 6_400 };
+    let piece = serde_json::from_value(piece).unwrap();
+    session.running.reload_at(piece, &at, None).unwrap();
+    session.play(200);
+    let (log, played) = session.finish();
+    assert!(log.is_exact(), "{log:#?}");
+    assert_eq!(log.timed_edits[0].built[0].ranges.len(), 1);
+    let engine = replayed(&log, &played);
+    let pitch = engine.get_control("tone", "frequency").unwrap();
+    assert_eq!(pitch, ControlValue::Number(110.0));
+}
+
 fn add_tone() -> StructuralEdit {
     add("tone", "oscillator", serde_json::json!({}))
 }

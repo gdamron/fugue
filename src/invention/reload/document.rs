@@ -17,6 +17,7 @@ use crate::control_request::Writer;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::load_warnings;
 use crate::invention::runtime::ControlSurfaceInstance;
+use crate::invention::shown_controls::ranges::refuse_changes;
 use crate::invention::state::RuntimeState;
 use crate::module_config::ConfigKind;
 use crate::{Invention, ModuleRegistry};
@@ -158,6 +159,7 @@ pub(crate) fn plan(
     let changed_types = changed_development_types(&state.developments, &validated.definitions);
     let (current_modules, current_connections) = (state.modules.clone(), state.connections.clone());
     let written = state.written_since.clone();
+    let ranged = (state.document.as_ref()).map(|document| document.shown_controls.clone());
     #[cfg(not(target_arch = "wasm32"))]
     let built_under = state.built_under.clone();
     drop(state);
@@ -206,10 +208,16 @@ pub(crate) fn plan(
     if running.governed {
         super::governed::rebuild_under_another_policy(&mut plan, validated, &built_under);
     }
-    plan.ranges = (validated.resolved.shown_controls.iter())
+    let shown = &validated.resolved.shown_controls;
+    plan.ranges = (shown.iter())
         .filter(|entry| entry.range.is_some())
         .cloned()
         .collect();
+    let kept = [&plan.unchanged, &plan.carried, &plan.kept];
+    refuse_changes(&ranged.unwrap_or_default(), shown, &|id| {
+        kept.iter().any(|ids| ids.iter().any(|kept| kept == id))
+    })
+    .map_err(ReloadError::Invalid)?;
     // A build reports what it set aside; a module kept with a new config
     // gets none but the validation build's.
     let changed = |id: &String| {

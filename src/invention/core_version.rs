@@ -37,6 +37,9 @@ impl CoreVersion {
     /// (and `reuse_pitch` beside it).
     pub const DEVELOPMENT_VOICES: CoreVersion = CoreVersion::new(2026, 12, 0);
 
+    /// The core that first holds a piece's shown control within a `range`.
+    pub const SHOWN_CONTROL_RANGES: CoreVersion = CoreVersion::new(2026, 12, 1);
+
     /// Version `year.month.patch`.
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
@@ -164,10 +167,13 @@ impl Invention {
                     || control.scale.is_some()
             })
             .then_some(CoreVersion::DEVELOPMENT_CONTROL_MAPS);
+        let shown = (self.shown_controls.iter())
+            .any(|entry| entry.range.is_some())
+            .then_some(CoreVersion::SHOWN_CONTROL_RANGES);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())
             .filter_map(|definition| definition.features_minimum_within(&developments));
-        (ranges.into_iter().chain(maps).chain(voices))
+        (ranges.into_iter().chain(maps).chain(voices).chain(shown))
             .chain(definitions)
             .max()
     }

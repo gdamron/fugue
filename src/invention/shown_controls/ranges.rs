@@ -43,6 +43,31 @@ impl Invention {
     }
 }
 
+/// Refuses a reload from the list `old` to `new` that gives, moves or lifts
+/// the range of a control on a module `plays_on` says it keeps: only a
+/// module's build takes a range yet.
+pub(crate) fn refuse_changes(
+    old: &[ShownControl],
+    new: &[ShownControl],
+    plays_on: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let range_in = |list: &[ShownControl], entry: &ShownControl| {
+        let mut entries = list.iter();
+        entries
+            .find(|other| (&other.module, &other.control) == (&entry.module, &entry.control))
+            .and_then(|entry| entry.range)
+    };
+    let changed = (old.iter().chain(new))
+        .find(|entry| plays_on(&entry.module) && range_in(old, entry) != range_in(new, entry));
+    changed.map_or(Ok(()), |entry| {
+        Err(format!(
+            "{}: its range cannot change while '{}' plays on; load the piece instead",
+            entry.named(),
+            entry.module
+        ))
+    })
+}
+
 /// Builds a module as `build` does, starting each control `ranges` narrows
 /// within its range, which holds it from then on. Warns of each value it
 /// moved. An entry naming a control the module lacks narrows nothing.

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod parsed;
-mod partial_range;
+pub(super) mod partial_range;
 pub(crate) use partial_range::refuse_partial_ranges;
 #[cfg(test)]
 mod parsed_tests;
@@ -96,8 +96,9 @@ pub struct Invention {
     pub main_clock: Option<String>,
 
     /// The controls the piece asks a surface to show, in order, each with
-    /// an optional label; presentation only (see
-    /// [`super::shown_controls`]). Omitted when empty, so a document
+    /// an optional label, which are presentation only, and an optional
+    /// range the piece holds it within (see [`super::shown_controls`]).
+    /// Omitted when empty, so a document
     /// without one saves as it always has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown_controls: Vec<super::shown_controls::ShownControl>,
