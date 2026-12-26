@@ -9,10 +9,18 @@ use crate::{ControlMeta, ControlSurface, ControlValue, Module};
 
 impl ControlSurface for DeclaredSurface {
     fn controls(&self) -> Vec<ControlMeta> {
-        self.table.metas(|index| {
+        let mut metas = self.table.metas(|index| {
             let value = self.cells.load(index)?;
             self.table.value(index, value).or_else(|| self.shown(index))
-        })
+        });
+        if self.cells.narrows() {
+            for meta in &mut metas {
+                if let Some(range) = self.narrowed(&meta.key) {
+                    meta.narrow(range);
+                }
+            }
+        }
+        metas
     }
 
     fn get_control(&self, key: &str) -> Result<ControlValue, String> {
@@ -186,8 +194,19 @@ impl ControlSurface for DeclaredSurface {
             index,
             decl: self.table.decl(index)?.0.clone(),
             current: self.cells.load(index)?,
+            narrowed: self.cells.narrowed(index),
             queued: self.cells.queues_events(),
         })
+    }
+
+    fn narrow(&self, key: &str, range: Option<(f32, f32)>) {
+        let Some(index) = self.table.resolve(key) else {
+            return;
+        };
+        let decl = self.table.decl(index).map(|(decl, _)| decl);
+        if decl.is_some_and(|decl| matches!(decl.kind, DeclKind::Number { .. })) {
+            self.cells.narrow(index, range);
+        }
     }
 
     fn automation(&self, key: &str) -> Option<Automation> {

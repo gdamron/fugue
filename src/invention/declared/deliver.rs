@@ -80,7 +80,7 @@ impl DeclaredSurface {
         let index = target.index;
         match write {
             Write::Value(value) => {
-                let held = self.held(index, value);
+                let held = self.cells.hold_narrowed(index, self.held(index, value));
                 if target.event && self.cells.queues_events() {
                     written.push(Staged::Event(index, held));
                     return;

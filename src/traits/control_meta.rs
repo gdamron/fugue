@@ -127,6 +127,21 @@ impl ControlMeta {
         }
     }
 
+    /// Lists a number control within `min` to `max`, its declared default
+    /// included; any other kind as it is.
+    pub(crate) fn narrow(&mut self, (min, max): (f32, f32)) {
+        if let ControlKind::Number { hints, .. } = &self.kind {
+            let hints = hints.clone();
+            self.kind = ControlKind::Number { min, max, hints };
+            if let Some(ControlValue::Number(declared)) = &mut self.declared_default {
+                *declared = declared.max(min).min(max);
+            }
+            if self.declared_default.as_ref() == Some(&self.default) {
+                self.declared_default = None;
+            }
+        }
+    }
+
     /// A number from 0 to 1, starting at 0: see [`Self::with_range`] and
     /// [`Self::with_default`].
     pub fn number(key: impl Into<String>, description: impl Into<String>) -> Self {

@@ -221,6 +221,11 @@ impl DevelopmentControlSurface {
         self.entries(key).next().is_some_and(|entry| entry.mapped)
     }
 
+    /// The range the piece narrows `key` of this instance to.
+    fn narrowed(&self, key: &str) -> Option<(f32, f32)> {
+        self.declared.as_ref()?.narrowed(key)
+    }
+
     /// The declared part, when `key` is one of its controls.
     pub(super) fn declared(&self, key: &str) -> Option<&DeclaredSurface> {
         let declared = self.declared.as_ref()?;
@@ -259,6 +264,9 @@ impl ControlSurface for DevelopmentControlSurface {
                     if let Ok(now) = self.get_control(&meta.key) {
                         meta.default = now;
                     }
+                }
+                if let Some(range) = self.narrowed(&meta.key) {
+                    meta.narrow(range);
                 }
                 meta
             })
@@ -453,11 +461,19 @@ impl ControlSurface for DevelopmentControlSurface {
         self.declared(key)?.declaration(key)
     }
 
-    /// The range `key` declares; without one, the range every inner control
-    /// it aliases holds, when they all hold the same one; `None` otherwise,
-    /// as each alias then clamps a write for itself.
+    fn narrow(&self, key: &str, range: Option<(f32, f32)>) {
+        if let Some(declared) = self.declared(key) {
+            declared.narrow(key, range);
+        }
+    }
+
+    /// The range the piece narrows `key` to, else the one it declares;
+    /// without either, the range every inner control it aliases holds, when
+    /// they all hold the same one; `None` otherwise, as each alias then
+    /// clamps a write for itself.
     fn held_range(&self, key: &str) -> Option<(f32, f32)> {
-        if let Some(range) = self.entries(key).next()?.range {
+        let declared = || self.entries(key).next()?.range;
+        if let Some(range) = self.narrowed(key).or_else(declared) {
             return Some(range);
         }
         let mut ranges =

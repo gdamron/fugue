@@ -140,6 +140,12 @@ fn a_ramp_starts_from_a_staged_write() {
         (0, 0),
     );
     assert_eq!(automation.current(), Some(0.75));
+
+    // Past what the piece narrows it to, it will be at the edge.
+    surface.narrow("level", Some((0.25, 0.5)));
+    let write = (LEVEL, RtValue::F32(0.75));
+    stage(&mut *dial, &mut store.outcomes, write, 2, (1, 1));
+    assert_eq!(automation.current(), Some(0.5));
 }
 
 /// One staged at an earlier sample runs before a write at a later one is
