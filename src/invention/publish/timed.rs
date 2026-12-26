@@ -373,7 +373,8 @@ fn logged_edit(
         (_, None) => return None,
     };
     let after = (&prepared.mirror.modules, &prepared.mirror.edges[..]);
-    LoggedEdit::queued(when, &publisher.mirror().modules, after, &prepared.built)
+    let changed = (&prepared.built, &prepared.ranges[..]);
+    LoggedEdit::queued(when, &publisher.mirror().modules, after, changed)
 }
 
 /// `spec` on clock `clock`, as the request log and the ledger show it.

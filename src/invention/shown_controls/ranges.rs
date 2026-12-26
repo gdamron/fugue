@@ -43,29 +43,29 @@ impl Invention {
     }
 }
 
-/// Refuses a reload from the list `old` to `new` that gives, moves or lifts
-/// the range of a control on a module `plays_on` says it keeps: only a
-/// module's build takes a range yet.
-pub(crate) fn refuse_changes(
-    old: &[ShownControl],
-    new: &[ShownControl],
-    plays_on: &dyn Fn(&str) -> bool,
-) -> Result<(), String> {
+/// The entries of the list `new` whose control has another range than in
+/// `old`, and those of `old` whose range `new` lacks, without it: what a
+/// reload from one to the other changes.
+pub(crate) fn changed<'a>(
+    old: &'a [ShownControl],
+    new: &'a [ShownControl],
+) -> impl Iterator<Item = ShownControl> + 'a {
     let range_in = |list: &[ShownControl], entry: &ShownControl| {
         let mut entries = list.iter();
         entries
             .find(|other| (&other.module, &other.control) == (&entry.module, &entry.control))
             .and_then(|entry| entry.range)
     };
-    let changed = (old.iter().chain(new))
-        .find(|entry| plays_on(&entry.module) && range_in(old, entry) != range_in(new, entry));
-    changed.map_or(Ok(()), |entry| {
-        Err(format!(
-            "{}: its range cannot change while '{}' plays on; load the piece instead",
-            entry.named(),
-            entry.module
-        ))
-    })
+    let given = (new.iter())
+        .filter(move |entry| entry.range.is_some() && range_in(old, entry) != entry.range)
+        .cloned();
+    let lifted = (old.iter())
+        .filter(move |entry| entry.range.is_some() && range_in(new, entry).is_none())
+        .map(|entry| ShownControl {
+            range: None,
+            ..entry.clone()
+        });
+    given.chain(lifted)
 }
 
 /// Builds a module as `build` does, starting each control `ranges` narrows

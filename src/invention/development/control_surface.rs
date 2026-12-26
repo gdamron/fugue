@@ -467,6 +467,12 @@ impl ControlSurface for DevelopmentControlSurface {
         }
     }
 
+    fn make_range_room(&self) {
+        if let Some(declared) = &self.declared {
+            declared.make_range_room();
+        }
+    }
+
     /// The range the piece narrows `key` to, else the one it declares;
     /// without either, the range every inner control it aliases holds, when
     /// they all hold the same one; `None` otherwise, as each alias then

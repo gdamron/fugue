@@ -17,7 +17,7 @@ use crate::control_request::Writer;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::load_warnings;
 use crate::invention::runtime::ControlSurfaceInstance;
-use crate::invention::shown_controls::ranges::refuse_changes;
+use crate::invention::shown_controls::ranges;
 use crate::invention::state::RuntimeState;
 use crate::module_config::ConfigKind;
 use crate::{Invention, ModuleRegistry};
@@ -213,17 +213,17 @@ pub(crate) fn plan(
         .filter(|entry| entry.range.is_some())
         .cloned()
         .collect();
-    let kept = [&plan.unchanged, &plan.carried, &plan.kept];
-    refuse_changes(&ranged.unwrap_or_default(), shown, &|id| {
-        kept.iter().any(|ids| ids.iter().any(|kept| kept == id))
-    })
-    .map_err(ReloadError::Invalid)?;
-    // A build reports what it set aside; a module kept with a new config
-    // gets none but the validation build's.
+    let plays_on = [&plan.unchanged, &plan.carried, &plan.kept];
+    plan.narrowed = ranges::changed(&ranged.unwrap_or_default(), shown)
+        .filter(|entry| plays_on.iter().any(|ids| ids.contains(&entry.module)))
+        .collect();
+    // A build reports what it set aside; a module kept with a new config or
+    // range gets none but the validation build's.
     let changed = |id: &String| {
         let running = current_modules.get(id).map(|info| &info.config);
-        (plan.refreshed_configs.iter())
-            .any(|(refreshed, config)| refreshed == id && running != Some(config))
+        (plan.narrowed.iter()).any(|entry| entry.module == *id)
+            || (plan.refreshed_configs.iter())
+                .any(|(refreshed, config)| refreshed == id && running != Some(config))
     };
     plan.set_aside = (validated.set_aside.iter())
         .filter(|(id, _)| changed(id))

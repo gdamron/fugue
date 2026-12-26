@@ -19,6 +19,8 @@
 //!   before the requests logged after it (see [`payloads`]).
 //! - **Timed edits.** One that landed lands after every request logged at
 //!   or before its sample; one refused live is left out (see [`edits`]).
+//!   The ranges it changes hold those that applied once it was taken, as
+//!   live.
 //!   Requests after it resolve against the graph it left, and one naming a
 //!   control not declared there is counted refused.
 //!
@@ -163,7 +165,10 @@ impl Replay {
             latches: latches::build(log),
             ..Self::default()
         };
-        let through = replay.edits.first().map(|edit| edit.sample);
+        let through = replay.edits.first_mut().map(|edit| {
+            edit.resolve(surfaces);
+            edit.sample
+        });
         if let Some(missing) = replay.resolve_through(surfaces, through) {
             let request = &replay.due[missing];
             return Err(format!(
@@ -230,7 +235,10 @@ impl Replay {
     /// Resolves the requests due before the next timed edit against
     /// `surfaces`, as the edit just landed left them.
     pub(super) fn landed(&mut self, surfaces: &IndexMap<String, ControlSurfaceInstance>) {
-        let through = self.edits.get(self.next_edit).map(|edit| edit.sample);
+        let through = self.edits.get_mut(self.next_edit).map(|edit| {
+            edit.resolve(surfaces);
+            edit.sample
+        });
         self.resolve_through(surfaces, through);
     }
 
@@ -280,6 +288,11 @@ impl Replay {
         let now = graph.current_sample;
         loop {
             self.latch_due(graph, now);
+            let landing = self.edits.get(self.next_edit);
+            let taken = |edit: &&DueEdit| edit.sample <= now && edit.requests_before <= self.next;
+            if let Some(edit) = landing.filter(taken) {
+                edit.hold_landing_writes();
+            }
             let Some(due) = self.due.get(self.next).filter(|due| due.sample <= now) else {
                 break;
             };

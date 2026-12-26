@@ -10,7 +10,7 @@ use crate::invention::render::test_support::{
     author, edits, first_difference, loaded, pad, render,
 };
 use crate::test_support::sampler::wav;
-use crate::{Invention, RenderEngine};
+use crate::{ControlValue, ControlWrite, Invention, RenderEngine};
 
 /// A sample read from `dir` beside a sine at `frequency`, and a tone made
 /// by a development at `tone`.
@@ -122,4 +122,40 @@ fn an_instance_is_taken_over_only_where_its_config_here_changes_by_its_count_alo
     swapped.apply_edits(&edits(swap)).unwrap();
     assert_eq!(first_difference(&render(&mut swapped, 200), &heard), None);
     assert_eq!(told.document(), checked.document());
+}
+
+/// A reload that adds voices and narrows a control they share, which the
+/// voices playing on hold outside it: every voice comes within it, as a
+/// write after the reload brings them.
+#[test]
+fn it_holds_the_voices_that_play_on_when_it_adds_some() {
+    let document = |max: Option<f64>| {
+        let mut document: serde_json::Value = serde_json::from_str(&pad(8)).unwrap();
+        if let Some(max) = max {
+            document["shown_controls"] = serde_json::json!([
+                { "module": "pad", "control": "warmth", "range": { "min": 200.0, "max": max } }
+            ]);
+        }
+        serde_json::from_value::<Invention>(document).unwrap()
+    };
+    let (mut ranged, mut written) = (loaded(&pad(4)), loaded(&pad(4)));
+    for engine in [&mut ranged, &mut written] {
+        render(engine, 400);
+    }
+    let reloaded = ranged.reload(document(Some(300.0))).unwrap();
+    assert_eq!(reloaded.report.carried, ["pad"]);
+    written.reload(document(None)).unwrap();
+    let write = [ControlWrite::new(
+        "pad",
+        "warmth",
+        ControlValue::Number(300.0),
+    )];
+    written.write_controls(&write).unwrap();
+    let (heard, wanted) = (render(&mut ranged, 1_500), render(&mut written, 1_500));
+    let settled = heard.len() / 2;
+    let off = (heard[settled..].iter().zip(&wanted[settled..]))
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max);
+    assert!(wanted[settled..].iter().any(|s| s.abs() > 0.01), "it plays");
+    assert!(off < 1e-4, "{off} from a write");
 }

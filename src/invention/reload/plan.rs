@@ -46,6 +46,9 @@ pub(crate) struct ReloadPlan {
     /// The document's entries narrowing a control, within which the modules
     /// in `added` and `swapped` are built.
     pub(crate) ranges: Vec<ShownControl>,
+    /// Those whose range it changes on a module that plays on, one without
+    /// a range lifting it (see `shown_controls::ranges::changed`).
+    pub(crate) narrowed: Vec<ShownControl>,
 }
 
 impl ReloadPlan {
@@ -62,6 +65,7 @@ impl ReloadPlan {
         self.control_updates.retain(|(id, ..)| *id != spec.id);
         self.refreshed_configs.retain(|(id, _)| *id != spec.id);
         self.set_aside.retain(|(id, _)| *id != spec.id);
+        self.narrowed.retain(|entry| entry.module != spec.id);
         self.swapped.push(spec);
     }
 }

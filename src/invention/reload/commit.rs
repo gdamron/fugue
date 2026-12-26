@@ -315,6 +315,9 @@ pub(crate) fn stage<'a>(
     for conn in &plan.added_connections {
         change.connect_listed(edge(&conn.from, &conn.from_port, &conn.to, &conn.to_port))?;
     }
+    for entry in &plan.narrowed {
+        change.narrow(entry);
+    }
     let mut written = Vec::new();
     for (id, key, value) in writes {
         if let ("schedule", Ok(json)) = (key, value.as_string()) {

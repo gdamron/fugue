@@ -234,6 +234,12 @@ pub trait ControlSurface: Send + Sync {
         let _ = (key, range);
     }
 
+    /// Makes the room [`Self::narrow`] needs, once, changing no range: the
+    /// audio thread, which may not allocate, narrows a running module's
+    /// controls as a reload installs. Control thread.
+    #[doc(hidden)]
+    fn make_range_room(&self) {}
+
     /// Whether every check a batch makes of a write here reads the same on
     /// any instance built alike, whatever values it holds: the controls it
     /// lists (keys and kinds), what each write takes, the range it holds a

@@ -148,7 +148,19 @@ impl ControlCells {
     /// stays, for the caller to write again. Allocates the first time:
     /// control thread.
     pub(crate) fn narrow(&self, index: ControlIndex, range: Option<(f32, f32)>) {
+        self.make_range_room();
+        self.renarrow(index, range);
+    }
+
+    /// Makes room for a range on each control. Allocates the first time:
+    /// control thread.
+    pub(crate) fn make_range_room(&self) {
         self.narrowed.make_room(self.len());
+    }
+
+    /// [`Self::narrow`] once there is room; without, it does nothing.
+    /// Allocation- and lock-free.
+    pub(crate) fn renarrow(&self, index: ControlIndex, range: Option<(f32, f32)>) {
         self.narrowed.set(index, range);
     }
 

@@ -41,6 +41,16 @@ fn rebuilt() -> Invention {
     })
 }
 
+/// The sine held an octave or more below where it plays, which lands as a
+/// change of no module.
+fn narrowed() -> Invention {
+    edited(|document| {
+        document["shown_controls"] = serde_json::json!([
+            { "module": "osc", "control": "frequency", "range": { "min": 55.0, "max": 110.0 } }
+        ]);
+    })
+}
+
 /// The sine retuned alone: no structure changes.
 fn retuned() -> Invention {
     edited(|document| document["modules"][1]["config"]["frequency"] = 330.0.into())
@@ -62,7 +72,7 @@ fn refusal(error: ReloadError) -> String {
 
 #[test]
 fn it_lands_on_the_bar_as_the_live_engines_does() {
-    for document in [retuned_and_added(), rebuilt()] {
+    for document in [retuned_and_added(), rebuilt(), narrowed()] {
         let (mut running, pump) = daemon();
         let (mut engine, planner) = (engine(), engine());
         assert_eq!(render(&mut engine, LEAD_IN), daemon_render(&pump, LEAD_IN));
@@ -359,7 +369,7 @@ fn an_edit_or_a_write_to_a_module_it_rebuilds_cancels_it_and_its_time_can_run_ou
 
 #[test]
 fn the_render_lands_it_without_allocating() {
-    for document in [retuned_and_added(), rebuilt()] {
+    for document in [retuned_and_added(), rebuilt(), narrowed()] {
         let (mut engine, planner) = (engine(), engine());
         render(&mut engine, 1);
         let change = planner.plan_reload(document).unwrap();

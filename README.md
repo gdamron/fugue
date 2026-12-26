@@ -255,7 +255,9 @@ control on a surface leaves it in force; only an edit or reload to a document
 without it lifts it. A module whose value lies outside starts at the nearest
 end, with a load warning, and the document keeps the number as written.
 Resetting the control to its loaded value goes to that end too, not to the
-number as written. A range follows the rules a development's own follows (see
+number as written. A reload that changes a range restarts nothing: a value now
+outside moves to the nearest end, and one whose range is lifted stays where it
+is. A range follows the rules a development's own follows (see
 [module design](docs/module-design.md)): it takes both ends, narrows only a
 number control, and lies within the control's range, between whole numbers
 where the control takes only those. It is refused on a control another sets

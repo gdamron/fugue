@@ -230,37 +230,191 @@ fn a_range_its_control_cannot_take_is_refused_naming_both() {
     );
 }
 
-/// Relabeling, moving and unlisting other entries leaves a range in force:
-/// only a document without it lifts it. A module the reload builds takes
-/// its range; one that plays on is refused a new one, with nothing changed.
+/// A reload takes up the document's ranges, live, offline and on a second
+/// render making the first's change: a module it keeps plays on, brought to
+/// the edge when it is outside; relabeling an entry or listing others leaves
+/// its range in force; and one whose document lacks it lifts it.
 #[test]
-fn a_reload_builds_within_the_ranges_and_changes_none_that_plays() {
-    let entry = ranged("mix", "level.0", 0.25, 0.5);
-    let other = json!({ "module": "tone", "control": "cutoff" });
-    let mut engine = engine(&piece(json!([other, entry])));
-    let mut relabeled = entry.clone();
-    relabeled["label"] = json!("Loudness");
-    engine
-        .reload(invention(&piece(json!([relabeled]))))
-        .unwrap();
-    assert_eq!(listed(&engine, "mix", "level.0").0, (0.25, 0.5));
-
-    for shown in [json!([]), json!([ranged("mix", "level.0", 0.0, 0.5)])] {
-        let refused = engine.reload(invention(&piece(shown))).err().unwrap();
-        assert!(refused.to_string().contains("mix.level.0"), "{refused}");
-        assert_eq!(listed(&engine, "mix", "level.0").0, (0.25, 0.5));
+fn a_reload_narrows_and_lifts_ranges_on_modules_that_play_on() {
+    let entries = |max: f64, label: &str| {
+        let mut entries = ["mix", "kit"].map(|id| {
+            ranged(
+                id,
+                if id == "mix" { "level.0" } else { "amount" },
+                0.25,
+                max,
+            )
+        });
+        entries[0]["label"] = json!(label);
+        let other = json!({ "module": "tone", "control": "cutoff" });
+        piece(json!([other, entries[1], entries[0]]))
+    };
+    let mut live = Settled::start(
+        InventionBuilder::new(48_000)
+            .build(invention(&piece(json!([]))))
+            .unwrap()
+            .0,
+    );
+    let (mut offline, mut second) = (engine(&piece(json!([]))), engine(&piece(json!([]))));
+    // (the document, the range from then on, the value left, whether the document's
+    // number is outside a new range, which the report says)
+    let steps = [
+        (entries(0.5, "Loudness"), (0.25, 0.5), 0.5, true),
+        (entries(0.5, "Level"), (0.25, 0.5), 0.5, false),
+        (entries(0.75, "Level"), (0.25, 0.75), 0.5, true),
+        (piece(json!([])), (0.0, 2.0), 0.5, false),
+    ];
+    for (n, (document, range, value, warned)) in steps.into_iter().enumerate() {
+        let report = live.running.reload(invention(&document)).unwrap();
+        let reloaded = offline.reload(invention(&document)).unwrap();
+        let change = serde_json::to_string(&reloaded.change).unwrap();
+        second
+            .apply_reload(serde_json::from_str(&change).unwrap())
+            .unwrap();
+        for report in [report, reloaded.report] {
+            let rebuilt = [&report.added, &report.removed, &report.swapped];
+            assert!(rebuilt.iter().all(|ids| ids.is_empty()), "{n}: {report:?}");
+            assert_eq!(
+                report.warnings.len(),
+                if warned { 2 } else { 0 },
+                "{report:?}"
+            );
+        }
+        for (module, key) in [("mix", "level.0"), ("kit", "amount")] {
+            let surface = live.control_surfaces.lock().unwrap()[module].clone();
+            assert_eq!(surface.held_range(key), Some(range), "{n}: {module}");
+            assert_eq!(live.get_control(module, key).unwrap(), number(value));
+            for engine in [&offline, &second] {
+                assert_eq!(listed(engine, module, key).0, range, "{n}: {module}");
+                assert_eq!(engine.get_control(module, key).unwrap(), number(value));
+            }
+        }
     }
+}
 
-    let mut added = piece(json!([entry, ranged("more", "level.0", 0.0, 0.5)]));
-    let modules = added["modules"].as_array_mut().unwrap();
+/// A development whose first inner level lies within a range its reload
+/// gives and whose second does not: both come within it, playing on.
+#[test]
+fn a_reload_holds_every_control_a_name_reaches() {
+    let ranges = json!([
+        ranged("pair", "amount", 0.25, 0.375),
+        ranged("mix", "level.0", 0.25, 0.375)
+    ]);
+    let mut held = engine(&pair([0.375, 0.875], json!([])));
+    let mut wanted = engine(&pair([0.375, 0.375], json!([])));
+    let mut heard = vec![0.0; 96_000];
+    for engine in [&mut held, &mut wanted] {
+        engine.render_interleaved(&mut heard[..48_000]).unwrap();
+    }
+    let reloaded = held.reload(invention(&pair([0.375, 0.875], ranges)));
+    assert!(reloaded.unwrap().report.swapped.is_empty());
+    for (engine, out) in [&mut held, &mut wanted]
+        .into_iter()
+        .zip(heard.chunks_mut(48_000))
+    {
+        engine.render_interleaved(out).unwrap();
+    }
+    let (held, wanted) = heard.split_at(48_000);
+    let settled = held.iter().zip(wanted).skip(24_000);
+    let off = settled.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(off < 1e-5, "{off} from one started within");
+}
+
+/// A mapped control reads in its own units: one already within its new range
+/// is left alone, whatever its inner control was set to since.
+#[test]
+fn a_reload_leaves_a_mapped_control_within_its_range() {
+    let document = |shown: Value| {
+        json!({
+            "version": "1.0.0",
+            "developments": [{ "name": "driven", "definition": {
+                "version": "1.0.0",
+                "modules": [{ "id": "in", "type": "mixer", "config": { "levels": [1.0] } }],
+                "connections": [],
+                "outputs": [{ "name": "audio", "from": "in", "from_port": "audio_left" }],
+                "controls": [
+                    { "name": "drive", "module": "in", "control": "level.0",
+                      "range": { "min": 0, "max": 1 }, "target_range": { "min": 0, "max": 2 } },
+                    { "name": "level", "module": "in", "control": "level.0" }
+                ]
+            } }],
+            "modules": [{ "id": "it", "type": "driven" }, { "id": "dac", "type": "dac" }],
+            "connections": [
+                { "from": "it", "from_port": "audio", "to": "dac", "to_port": "audio" }
+            ],
+            "shown_controls": shown
+        })
+    };
+    let mut engine = engine(&document(json!([])));
+    let mut out = [0.0; 1024];
+    engine.perform_control("it", "drive", 0.5.into()).unwrap();
+    engine.render_interleaved(&mut out).unwrap();
+    engine.perform_control("it", "level", 1.75.into()).unwrap();
+    engine.render_interleaved(&mut out).unwrap();
+    let shown = json!([ranged("it", "drive", 0.25, 0.75)]);
+    engine.reload(invention(&document(shown))).unwrap();
+    engine.render_interleaved(&mut out).unwrap();
+    assert_eq!(listed(&engine, "it", "drive").0, (0.25, 0.75));
+    assert_eq!(engine.get_control("it", "level").unwrap(), number(1.75));
+}
+
+/// A value and its range moved together: the new value is held by the new
+/// range alone. A module the reload adds is built within its own.
+#[test]
+fn a_reload_writes_its_values_within_its_own_ranges() {
+    let mut engine = engine(&piece(json!([ranged("mix", "level.0", 0.25, 0.5)])));
+    let mut moved = piece(json!([
+        ranged("mix", "level.0", 0.75, 1.5),
+        ranged("more", "level.0", 0.0, 0.5)
+    ]));
+    moved["modules"][0]["config"]["levels"] = json!([1.25]);
+    let modules = moved["modules"].as_array_mut().unwrap();
     modules.push(json!({ "id": "more", "type": "mixer", "config": { "levels": [0.875] } }));
-    let reloaded = engine.reload(invention(&added)).unwrap();
+    let warned = engine.reload(invention(&moved)).unwrap().report.warnings;
+    assert_eq!(engine.get_control("mix", "level.0").unwrap(), number(1.25));
     assert_eq!(engine.get_control("more", "level.0").unwrap(), number(0.5));
-    let warned = &reloaded.report.warnings;
     assert!(
         warned.iter().any(|w| w.contains("module 'more'")),
         "{warned:?}"
     );
+}
+
+/// A `pair` of mixers playing one oscillator, a side each, the left through
+/// `mix`: `amount` sets the level of both, which start at `levels`.
+fn pair(levels: [f64; 2], shown: Value) -> Value {
+    let part = |id: &str, level: f64| json!({ "id": id, "type": "mixer", "config": { "levels": [level] } });
+    let wire = |from: &str, port: &str, to: &str, to_port: &str| json!({ "from": from, "from_port": port, "to": to, "to_port": to_port });
+    json!({
+        "version": "1.0.0",
+        "developments": [{ "name": "pair", "definition": {
+            "version": "1.0.0",
+            "modules": [
+                { "id": "osc", "type": "oscillator" }, part("a", levels[0]), part("b", levels[1])
+            ],
+            "connections": [
+                wire("osc", "audio", "a", "audio.0"), wire("osc", "audio", "b", "audio.0")
+            ],
+            "outputs": [
+                { "name": "left", "from": "a", "from_port": "audio_left" },
+                { "name": "right", "from": "b", "from_port": "audio_left" }
+            ],
+            "controls": [
+                { "name": "amount", "module": "a", "control": "level.0" },
+                { "name": "amount", "module": "b", "control": "level.0" }
+            ]
+        } }],
+        "modules": [
+            { "id": "pair", "type": "pair", "config": {} },
+            part("mix", levels[1]),
+            { "id": "dac", "type": "dac" }
+        ],
+        "connections": [
+            wire("pair", "left", "mix", "audio.0"),
+            wire("mix", "audio_left", "dac", "audio_left"),
+            wire("pair", "right", "dac", "audio_right")
+        ],
+        "shown_controls": shown
+    })
 }
 
 /// The first sample already plays the edge, with no glide to it, of a
@@ -268,41 +422,6 @@ fn a_reload_builds_within_the_ranges_and_changes_none_that_plays() {
 /// and whose second does not.
 #[test]
 fn a_value_outside_its_range_is_built_at_the_edge() {
-    let document = |levels: [f64; 2], instance: Value, shown: Value| {
-        let part = |id: &str, level: f64| json!({ "id": id, "type": "mixer", "config": { "levels": [level] } });
-        let wire = |from: &str, port: &str, to: &str, to_port: &str| json!({ "from": from, "from_port": port, "to": to, "to_port": to_port });
-        json!({
-            "version": "1.0.0",
-            "developments": [{ "name": "pair", "definition": {
-                "version": "1.0.0",
-                "modules": [
-                    { "id": "osc", "type": "oscillator" }, part("a", levels[0]), part("b", levels[1])
-                ],
-                "connections": [
-                    wire("osc", "audio", "a", "audio.0"), wire("osc", "audio", "b", "audio.0")
-                ],
-                "outputs": [
-                    { "name": "left", "from": "a", "from_port": "audio_left" },
-                    { "name": "right", "from": "b", "from_port": "audio_left" }
-                ],
-                "controls": [
-                    { "name": "amount", "module": "a", "control": "level.0" },
-                    { "name": "amount", "module": "b", "control": "level.0" }
-                ]
-            } }],
-            "modules": [
-                { "id": "pair", "type": "pair", "config": instance },
-                part("mix", levels[1]),
-                { "id": "dac", "type": "dac" }
-            ],
-            "connections": [
-                wire("pair", "left", "mix", "audio.0"),
-                wire("mix", "audio_left", "dac", "audio_left"),
-                wire("pair", "right", "dac", "audio_right")
-            ],
-            "shown_controls": shown
-        })
-    };
     let ranges = json!([
         ranged("pair", "amount", 0.25, 0.375),
         ranged("mix", "level.0", 0.25, 0.375)
@@ -313,8 +432,8 @@ fn a_value_outside_its_range_is_built_at_the_edge() {
         engine.render_interleaved(&mut heard).unwrap();
         (heard, engine.load_warnings().len())
     };
-    let (held, warnings) = play(&document([0.375, 0.875], json!({}), ranges));
-    let (wanted, none) = play(&document([0.375, 0.375], json!({}), json!([])));
+    let (held, warnings) = play(&pair([0.375, 0.875], ranges));
+    let (wanted, none) = play(&pair([0.375, 0.375], json!([])));
     assert!(wanted.iter().any(|sample| *sample != 0.0));
     assert_eq!(held, wanted);
     assert_eq!((warnings, none), (2, 0));

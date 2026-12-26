@@ -241,6 +241,10 @@ impl ControlSurface for CodeControls {
         self.declared.narrow(key, range);
     }
 
+    fn make_range_room(&self) {
+        self.declared.make_range_room();
+    }
+
     #[allow(private_interfaces)]
     fn automation(&self, key: &str) -> Option<Automation> {
         self.declared.automation(key)

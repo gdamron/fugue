@@ -366,6 +366,7 @@ fn a_log_with_timed_edits_round_trips_and_one_from_before_them_still_reads() {
             }],
             ranges: Vec::new(),
         }],
+        ranges: Vec::new(),
         connections: vec![crate::LoggedConnection {
             from: "osc2".into(),
             from_port: "audio".into(),
