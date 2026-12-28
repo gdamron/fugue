@@ -14,7 +14,9 @@
 //! order, its own output, one in its feedback group) is read at the end of
 //! the segment, and the request applies before the target's next sample,
 //! reported late. A target in a feedback group, or a sink, is not split:
-//! what comes due inside its segment applies there too.
+//! what comes due inside its segment applies there too. Nor is a piece's own
+//! control, whose settings all move together: it applies as the next segment
+//! starts.
 
 use super::publication::Publication;
 use super::requests::RequestDrain;
@@ -147,6 +149,12 @@ impl SignalGraph {
     /// before a sample before it computes that sample. Allocation-, free-
     /// and lock-free.
     pub(super) fn process_conditioned(&mut self, module: usize, frames: usize) {
+        // The settings of a piece's own control are on modules that may have
+        // computed the segment, or be yet to: a write to it waits for the
+        // next one, where they all move together.
+        if self.moves_settings(module) {
+            return self.process_span(module, 0, frames);
+        }
         let spans = |graph: &mut Self, drain: &mut RequestDrain| {
             graph.process_conditioned_spans(drain, module, frames)
         };

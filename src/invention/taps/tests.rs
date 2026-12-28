@@ -24,6 +24,7 @@ fn mirror(module: &str, outputs: &[&str]) -> TopologyMirror {
         cut: None,
         held: Vec::new(),
         instance: INSTANCE,
+        piece: None,
     };
     mirror.modules.insert(module.to_string(), module_mirror);
     mirror

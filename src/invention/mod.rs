@@ -44,6 +44,7 @@ mod narrowed_tests;
 pub mod notes;
 pub mod orchestration;
 pub(crate) mod performed;
+pub(crate) mod piece_controls;
 pub mod preview;
 pub(crate) mod publish;
 pub mod reload;

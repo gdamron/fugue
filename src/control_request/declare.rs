@@ -167,6 +167,9 @@ impl DeclKind {
 pub(crate) enum Writer {
     /// Written by requests: control threads and automation.
     Parameter,
+    /// Written by requests alone: no schedule writes it yet (a control of
+    /// a piece's own).
+    Requests,
     /// Written only by the module's own `process()`, or by the one host
     /// thread that runs it (the agent's worker); read-only elsewhere.
     Telemetry,

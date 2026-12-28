@@ -35,6 +35,7 @@ mod edges;
 pub(crate) mod ended;
 mod inputs;
 mod master;
+mod moves;
 pub(crate) mod notes;
 mod offline_edits;
 mod offline_timed;

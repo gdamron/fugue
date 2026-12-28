@@ -5,6 +5,7 @@ use crate::control_request::{
     local_controls, local_get, local_set, BeatTable, ControlCells, ControlIndex, ControlTable,
     Refusal, RtValue, Timeline,
 };
+use crate::invention::piece_controls::PieceControls;
 use crate::invention::timelines::Enclosure;
 use crate::payload::{Payload, Retired};
 
@@ -461,6 +462,14 @@ pub trait Module: Send {
     #[allow(private_interfaces)]
     fn alias_value(&self, control: ControlIndex) -> Option<RtValue> {
         let _ = control;
+        None
+    }
+
+    /// A piece's own controls, when they are on this module: a write to one
+    /// moves settings on others (see `invention::piece_controls`).
+    #[doc(hidden)]
+    #[allow(private_interfaces)]
+    fn piece_controls(&self) -> Option<&PieceControls> {
         None
     }
 

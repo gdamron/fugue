@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 
 use super::development::DevelopmentFactory;
 use super::graph::RoutingConnection;
+use super::piece_controls::{PieceControls, PieceDeclared};
+use super::shown_controls::moves::PIECE;
 use super::shown_controls::ranges::{build_within, Build};
 
 mod assets;
@@ -200,11 +202,18 @@ impl InventionBuilder {
         self.validate_invention(&invention)?;
 
         // Build all module instances (including sinks)
-        let (modules, sinks, control_surfaces, handles, mut warnings) =
+        let (mut modules, sinks, mut control_surfaces, handles, mut warnings) =
             self.build_modules(&invention)?;
         // The controls the piece asks to show are read against what was
         // built, so a development's exposed controls count as its own.
         invention.refuse_unreadable_shown(&control_surfaces)?;
+        let own = PieceDeclared::of(&invention.shown_controls, &control_surfaces);
+        if let Some(own) = own {
+            let index_of = |id: &str| modules.get_index_of(id);
+            let instance = PieceControls::on(&own, index_of, &control_surfaces);
+            modules.insert(PIECE.into(), GraphModule::Module(Box::new(instance)));
+            control_surfaces.insert(PIECE.into(), own.surface());
+        }
         warnings.extend(unplaced.into_iter().map(super::load_warnings::Warning::new));
         // A build nested in a development's reports through the module it
         // builds (see `load_warnings`); the outermost one says them.
