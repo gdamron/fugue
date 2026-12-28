@@ -2,11 +2,13 @@
 //! [`piece_controls`](crate::invention::piece_controls)): all of them, at
 //! the sample the write to it applies.
 
-use super::SignalGraph;
+use super::{Publication, SignalGraph};
 use crate::control_request::{
-    apply_declared, flush_staged_before, take_automation, Before, ControlIndex, Outcomes, Refusal,
+    apply_declared, flush_staged_before, take_automation, Before, ControlIndex, ControlTarget,
+    Outcomes, Refusal,
 };
-use crate::invention::piece_controls::Moved;
+use crate::invention::piece_controls::{Moved, PieceControls};
+use crate::invention::shown_controls::moves::PIECE;
 
 impl SignalGraph {
     /// Where control `control` of the module at `module_idx` puts the
@@ -59,6 +61,44 @@ impl SignalGraph {
             position += 1;
             if let Some((_, instance)) = self.modules.get_index_mut(to.module) {
                 flush_staged_before(instance.module_mut(), than, outcomes);
+            }
+        }
+    }
+
+    /// Where the piece's own controls are, if it has any.
+    fn own_controls(&self) -> Option<&PieceControls> {
+        self.modules.get(PIECE)?.module().piece_controls()
+    }
+
+    /// Starts each of the piece's own controls the change just installed
+    /// starts anew. Allocation-, free- and lock-free.
+    pub(super) fn start_own_controls(&self) {
+        if let Some(own) = self.own_controls() {
+            own.start();
+        }
+    }
+
+    /// Points each of `targets` naming one of the piece's own controls on
+    /// the graph `retired`, of that generation, at the same control where
+    /// the install left it, before its module is mapped; at no module when
+    /// it is gone. Allocation-, free- and lock-free.
+    pub(super) fn follow_own_controls<'a>(
+        &self,
+        targets: impl Iterator<Item = &'a mut ControlTarget>,
+        (generation, retired): (u64, &Publication),
+    ) {
+        let Some(own) = self.own_controls() else {
+            return;
+        };
+        let was_own = |module_idx: usize| {
+            let module = retired.modules.get_index(module_idx);
+            module.is_some_and(|(_, was)| was.module().piece_controls().is_some())
+        };
+        let resolved = targets.filter(|target| target.generation == generation);
+        for target in resolved.filter(|target| was_own(target.module_idx)) {
+            match own.follow(target.control) {
+                Some(control) => target.control = control,
+                None => target.module_idx = usize::MAX,
             }
         }
     }

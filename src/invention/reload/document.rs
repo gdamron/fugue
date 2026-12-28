@@ -216,18 +216,20 @@ pub(crate) fn plan(
         .collect();
     let plays_on = [&plan.unchanged, &plan.carried, &plan.kept];
     let shown_now = shown_now.unwrap_or_default();
-    // One of the piece's own that starts anew where its first setting
-    // stands: as it plays, when it plays on, else as the document builds it.
+    // One of the piece's own that starts anew where its first setting puts
+    // it: as that plays, when it plays on, else as the document builds it.
     plan.piece = PieceChange::between(&shown_now, shown, |entry| {
         let first = entry.moves.as_ref()?.first()?;
         let mut specs = validated.resolved.modules.iter();
         let spec = specs.find(|spec| spec.id == first.module)?;
         let keys = validated.registry.config_keys(&spec.module_type);
-        let surfaces = match plan.leaves((&first.module, &first.control), keys) {
+        let plays_on = plan.leaves((&first.module, &first.control), keys);
+        let surfaces = match plays_on {
             true => running.surfaces,
             false => &*validated.fresh,
         };
-        Some(start_of(entry, &surfaces.lock().unwrap()))
+        let start = start_of(entry, &surfaces.lock().unwrap());
+        Some((start, plays_on && entry.value.is_none()))
     });
     plan.narrowed = ranges::changed(&shown_now, shown)
         .filter(|entry| plays_on.iter().any(|ids| ids.contains(&entry.module)))

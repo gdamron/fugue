@@ -66,7 +66,8 @@ impl TargetMap {
 
     /// The source value that lands on `target`, a value in the target's
     /// units held to the target's span first, so the answer is always
-    /// within the source range. Control thread (as a development builds).
+    /// within the source range. As a development builds, and once as one
+    /// of a piece's own controls starts.
     pub(crate) fn inverse(&self, target: f32) -> f32 {
         let (low, high) = (self.from.min(self.to), self.from.max(self.to));
         let target = target.max(low).min(high);

@@ -277,6 +277,9 @@ impl SignalGraph {
         // already waiting, so it replaces a write it coalesces with
         // rather than needing room of its own.
         if installed.bridges(target.generation) {
+            if let Some(retired) = installed.bridge {
+                self.follow_own_controls(std::iter::once(&mut target), retired);
+            }
             let disposed = self.dispose(
                 target.generation,
                 target.module_idx,

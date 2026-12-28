@@ -223,6 +223,12 @@ impl Watches {
             .chain(self.cursors.clocks())
     }
 
+    /// The target of every watch, a ramp's aside.
+    pub(crate) fn targets_mut(&mut self) -> impl Iterator<Item = &mut ControlTarget> {
+        let entries = self.entries.iter_mut();
+        entries.map(|watch| &mut watch.request.target)
+    }
+
     /// Maps every watch resolved against a generation older than
     /// `installed` into it, its target and its clock alike: `map` gives a
     /// module's index in the installed order, or `None` when it went away,

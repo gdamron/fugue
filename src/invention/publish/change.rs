@@ -81,9 +81,10 @@ pub(crate) struct BuiltModule {
 
 impl BuiltModule {
     /// How the module map of the publication that installs it says it is
-    /// filled.
+    /// filled. The piece's own controls take over from those that played, if
+    /// any did.
     fn origin(&self) -> Origin {
-        match (self.carried, self.kept) {
+        match (self.carried || self.module.piece.is_some(), self.kept) {
             (true, _) => Origin::Carried,
             (false, true) => Origin::Kept,
             (false, false) => Origin::Built,

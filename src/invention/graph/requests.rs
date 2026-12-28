@@ -245,6 +245,11 @@ impl SignalGraph {
         retired: Option<(u64, &Publication)>,
     ) {
         drain.installed = installed;
+        if let Some(retired) = retired {
+            let timed = drain.watches.targets_mut();
+            let timed = timed.chain(drain.conditions.targets_mut());
+            self.follow_own_controls(drain.pending.targets_mut().chain(timed), retired);
+        }
         let now = self.current_sample;
         let map = |graph: &Self, generation, module_idx, follows_carry| match graph.dispose(
             generation,
