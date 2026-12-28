@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::super::tests::{intensity, piece, setting, Both};
+use super::super::tests::{at, intensity, piece, setting, Both};
 use crate::rpc::{EditWhen, RequestState, StructuralEdit};
 use crate::{ControlWrite, Invention, RenderEngine};
 
@@ -122,6 +122,97 @@ fn a_control_a_reload_adds_starts_where_its_first_setting_plays() {
     both.turn("spare", "note_weight.0", 10.0);
     both.reload(&weighing(json!([5.0, 1.0]), own));
     both.stands(0.5, 400.0, 0.5);
+}
+
+/// One added over an instrument's setting starts where that plays, though
+/// another key moved it, and though the reload changes the voice count.
+#[test]
+fn a_control_added_over_an_instruments_setting_starts_where_that_plays() {
+    let pad = |voices: usize, shown: Value| {
+        let pad = include_str!("../../../tests/fixtures/voices/pad_voice.json");
+        let mut pad: Value = serde_json::from_str(pad).unwrap();
+        let second = json!({ "name": "glow", "module": "filter", "control": "cutoff" });
+        pad["controls"].as_array_mut().unwrap().push(second);
+        let mut document = piece(shown);
+        document["developments"] = json!([{ "name": "pad_voice", "definition": pad }]);
+        document["modules"][0] = json!({ "id": "spare", "type": "pad_voice",
+            "config": { "voice_count": voices } });
+        document
+    };
+    let own = json!([moving("spare", "warmth", 1000.0, 3000.0)]);
+    for voices in [2, 4] {
+        let mut both = Both::playing(&pad(2, json!([])));
+        both.turn("spare", "glow", 2000.0);
+        both.reload(&pad(voices, own.clone()));
+        both.stands(0.5, 400.0, 0.5);
+    }
+}
+
+/// `calm`, a second control, moving what nothing else does.
+fn calm() -> Value {
+    json!({ "control": "calm", "moves": [setting("spare", "rate", 1.0, 2.0)] })
+}
+
+/// A write waiting on a control applies to it though a change adds, drops,
+/// reorders or strips another meanwhile, and is refused once its own goes.
+#[test]
+fn a_write_waiting_on_a_control_follows_it() {
+    let alone = piece(json!([intensity(None)]));
+    let first = piece(json!([calm(), intensity(None)]));
+    let second = piece(json!([intensity(None), calm()]));
+    let cases = [
+        (&alone, Some(&first), 1.0),
+        (&first, Some(&alone), 1.0),
+        (&first, Some(&second), 1.0),
+        (&first, None, 1.0),
+    ];
+    for (n, (before, after, stands)) in cases.into_iter().enumerate() {
+        let mut both = Both::playing(before);
+        both.heard();
+        both.write(&[at(1300, "piece", "intensity", 1.0)]);
+        match after {
+            Some(after) => both.reload(after),
+            None => {
+                both.live.0.remove_module("spare").unwrap();
+                both.offline.remove_module("spare").unwrap();
+                both.heard();
+            }
+        }
+        both.stands(0.25, 400.0, 0.5);
+        let heard = both.heard();
+        assert!(heard[0] == heard[1], "case {n} sounds otherwise");
+        both.stands(stands, 1000.0, 0.25);
+    }
+
+    // Nothing of a dropped control's lands on the one now in its place.
+    let mut both = Both::playing(&first);
+    both.write(&[at(1300, "piece", "calm", 1.0)]);
+    both.reload(&alone);
+    both.heard();
+    both.heard();
+    both.stands(0.25, 400.0, 0.5);
+}
+
+/// A control a timed reload adds starts where its first setting plays as it
+/// lands, though that moved while the reload waited, and a replay agrees.
+#[test]
+fn a_control_a_timed_reload_adds_starts_where_its_setting_plays_then() {
+    let (bare, own) = (piece(json!([])), piece(json!([intensity(None)])));
+    let mut both = Both::playing(&bare);
+    let when = EditWhen::AtSample { sample: 700 };
+    let change = both.offline.plan_reload(parsed(&own)).unwrap();
+    let offline = both.offline.apply_reload_at(change, &when, None).unwrap();
+    let live = both.live.0.reload_at(parsed(&own), &when, None).unwrap();
+    both.write(&[ControlWrite::performed("osc", "frequency", 1000.0.into())]);
+    let mut heard = both.heard()[0].clone();
+    heard.extend(&both.heard()[0]);
+    let live = both.live.0.request_status(&live.id).unwrap().state;
+    let offline = both.offline.request_status(&offline.id).unwrap().state;
+    assert_eq!([live, offline], [RequestState::Adopted; 2]);
+    both.stands(1.0, 1000.0, 0.5);
+    both.write(&[ControlWrite::performed("piece", "intensity", 0.5.into())]);
+    heard.extend(&both.heard()[0]);
+    replays(&both, &bare, &heard);
 }
 
 /// Each setting whose module goes takes its move, and the last takes the
@@ -250,22 +341,25 @@ fn replays(both: &Both, document: &Value, heard: &[f32]) {
 }
 
 /// A module named `piece` that a timed reload removes for a control of the
-/// piece's own is replayed as removed, wherever it was listed.
+/// piece's own is replayed as removed, wherever it was listed, and one it
+/// adds as the control goes as added.
 #[test]
-fn a_module_giving_way_to_the_controls_replays() {
+fn a_module_and_the_controls_giving_way_to_each_other_replay() {
     let when = EditWhen::AtSample { sample: 300 };
+    let own = piece(json!([intensity(None)]));
     for place in [0, 4] {
         let mut taken = piece(json!([]));
         let modules = taken["modules"].as_array_mut().unwrap();
         modules.insert(place, json!({ "id": "piece", "type": "lfo" }));
-        let mut both = Both::playing(&taken);
-        let next = parsed(&piece(json!([intensity(None)])));
-        both.live.0.reload_at(next, &when, None).unwrap();
-        let mut heard = both.live.1.render(8);
-        let turn = ControlWrite::performed("piece", "intensity", 1.0.into());
-        let acks = both.live.0.write_controls(&[turn]);
-        assert!(acks.error.is_none(), "{:?}", acks.error);
-        heard.extend(both.live.1.render(8));
-        replays(&both, &taken, &heard);
+        for (before, after, key) in [(&taken, &own, "intensity"), (&own, &taken, "rate")] {
+            let mut both = Both::playing(before);
+            both.live.0.reload_at(parsed(after), &when, None).unwrap();
+            let mut heard = both.live.1.render(8);
+            let turn = ControlWrite::performed("piece", key, 1.0.into());
+            let acks = both.live.0.write_controls(&[turn]);
+            assert!(acks.error.is_none(), "{:?}", acks.error);
+            heard.extend(both.live.1.render(8));
+            replays(&both, before, &heard);
+        }
     }
 }

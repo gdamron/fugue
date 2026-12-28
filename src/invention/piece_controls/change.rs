@@ -1,6 +1,6 @@
 //! What a change makes of the controls a piece declares of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -22,15 +22,21 @@ pub struct PieceChange {
     /// moves with it. The rest stay where they stand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starts: BTreeMap<String, f32>,
+    /// Those of them that start where their first setting puts them, which
+    /// plays on: it may move until the change installs, so each then starts
+    /// where that setting stands.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub playing: BTreeSet<String>,
 }
 
 impl PieceChange {
     /// The change from the list `old` to `new`, one it starts anew starting
-    /// at `fresh`: `None` when what plays stays as it is.
+    /// at `fresh`, which says too whether it is one of those `playing`:
+    /// `None` when what plays stays as it is.
     pub(crate) fn between(
         old: &[ShownControl],
         new: &[ShownControl],
-        fresh: impl Fn(&ShownControl) -> Option<f32>,
+        fresh: impl Fn(&ShownControl) -> Option<(f32, bool)>,
     ) -> Option<Self> {
         let own = |list: &[ShownControl]| -> Vec<_> {
             list.iter()
@@ -43,11 +49,19 @@ impl PieceChange {
             let before = old.iter().find(|before| before.control == entry.control);
             before.is_none_or(|before| before.value != entry.value)
         };
-        let starts: BTreeMap<_, _> = (controls.iter().filter(restarts))
-            .filter_map(|entry| Some((entry.control.clone(), fresh(entry)?)))
-            .collect();
+        let (mut starts, mut playing) = (BTreeMap::new(), BTreeSet::new());
+        for entry in controls.iter().filter(restarts) {
+            if let Some((start, plays)) = fresh(entry) {
+                starts.insert(entry.control.clone(), start);
+                playing.extend(plays.then(|| entry.control.clone()));
+            }
+        }
         let same = same_declared(&old, &controls) && starts.is_empty();
-        (!same).then_some(Self { controls, starts })
+        (!same).then_some(Self {
+            controls,
+            starts,
+            playing,
+        })
     }
 
     /// The controls (module, control) it starts anew.
@@ -76,28 +90,34 @@ fn same_control(a: &ShownControl, b: &ShownControl) -> bool {
 /// audio thread as it installs.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Arriving {
-    /// Those that start anew on the cells that play on, and where.
-    starts: Vec<(ControlIndex, f32)>,
-    /// Those on new cells that go on from where one of the running cells
-    /// stands: theirs, then the running one's.
-    follows: Vec<(ControlIndex, ControlIndex)>,
+    /// Those that start anew, where, and whether that is where their first
+    /// setting puts them (see [`PieceChange::playing`]).
+    pub(super) starts: Vec<(ControlIndex, f32, bool)>,
+    /// On new cells, those that were among the running ones: where each is,
+    /// then where it was. `None` on the running cells.
+    follows: Option<Vec<(ControlIndex, ControlIndex)>>,
 }
 
 impl Arriving {
-    /// Brings `declared` to where its controls stand, taking over from the
-    /// cells `previous`, and returns whether those play on. Allocation- and
-    /// lock-free.
-    pub(super) fn take_over(&self, declared: &PieceDeclared, previous: &ControlCells) -> bool {
-        let cells = &*declared.cells;
-        for &(control, start) in &self.starts {
-            cells.publish(control, RtValue::F32(start));
-        }
-        for &(control, was) in &self.follows {
+    /// Brings each control of `declared` that was among those on the cells
+    /// `previous` to where it stands there. Allocation- and lock-free.
+    pub(super) fn take_over(&self, declared: &PieceDeclared, previous: &ControlCells) {
+        for &(control, was) in self.follows.iter().flatten() {
             if let Some(RtValue::F32(value)) = previous.load(was) {
-                cells.publish(control, RtValue::F32(declared.within(control, value)));
+                let value = RtValue::F32(declared.within(control, value));
+                declared.cells.publish(control, value);
             }
         }
-        std::ptr::eq(cells, previous)
+    }
+
+    /// Where the control that was `was` is now; `None` once it is gone.
+    /// Allocation- and lock-free.
+    pub(super) fn follow(&self, was: ControlIndex) -> Option<ControlIndex> {
+        let Some(follows) = &self.follows else {
+            return Some(was);
+        };
+        let found = follows.iter().find(|(_, before)| *before == was);
+        found.map(|(now, _)| *now)
     }
 }
 
@@ -136,43 +156,47 @@ impl PieceDeclared {
     /// controls, whatever each moves.
     pub(crate) fn changed(
         running: Option<&Self>,
-        PieceChange { controls, starts }: &PieceChange,
+        change: &PieceChange,
         surfaces: &SurfaceMap,
     ) -> (Self, Arriving) {
-        let mut arriving = Arriving::default();
+        let PieceChange {
+            controls, starts, ..
+        } = change;
         let same = |running: &&Self| {
             let paired = running.entries.iter().zip(controls);
             running.entries.len() == controls.len() && { paired }.all(|(a, b)| same_control(a, b))
         };
-        if let Some(running) = running.filter(same) {
-            let start = |(key, value): (&String, &f32)| Some((running.table.resolve(key)?, *value));
-            arriving.starts = starts.iter().filter_map(start).collect();
-            let declared = Self {
+        let mut follows = None;
+        let declared = match running.filter(same) {
+            Some(running) => Self {
                 entries: controls.clone(),
                 table: running.table.clone(),
                 cells: running.cells.clone(),
-            };
-            return (declared, arriving);
-        }
-        let stands = |key: &str| {
-            let running = running.filter(|_| !starts.contains_key(key))?;
-            let control = running.table.resolve(key)?;
-            match running.cells.load(control)? {
-                RtValue::F32(value) => Some((control, value)),
-                _ => None,
+            },
+            None => {
+                let was = |key: &str| running?.table.resolve(key);
+                let stands = |key: &str| match running?.cells.load(was(key)?)? {
+                    RtValue::F32(value) => Some(value),
+                    _ => None,
+                };
+                let indexed = controls.iter().enumerate();
+                let kept = indexed.filter_map(|(now, entry)| {
+                    Some((ControlIndex(now as u16), was(&entry.control)?))
+                });
+                follows = Some(kept.collect());
+                Self::starting(controls.clone(), |entry| {
+                    (starts.get(&entry.control).copied())
+                        .or_else(|| stands(&entry.control))
+                        .unwrap_or_else(|| start_of(entry, surfaces))
+                })
             }
         };
-        for (n, entry) in controls.iter().enumerate() {
-            if let Some((was, _)) = stands(&entry.control) {
-                arriving.follows.push((ControlIndex(n as u16), was));
-            }
-        }
-        let declared = Self::starting(controls.clone(), |entry| {
-            (starts.get(&entry.control).copied())
-                .or_else(|| stands(&entry.control).map(|(_, value)| value))
-                .unwrap_or_else(|| start_of(entry, surfaces))
-        });
-        (declared, arriving)
+        let start = |(key, start): (&String, &f32)| {
+            let control = declared.table.resolve(key)?;
+            Some((control, *start, change.playing.contains(key)))
+        };
+        let starts = starts.iter().filter_map(start).collect();
+        (declared, Arriving { starts, follows })
     }
 }
 

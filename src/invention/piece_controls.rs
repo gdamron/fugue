@@ -202,6 +202,32 @@ impl PieceControls {
         &self.declared
     }
 
+    /// Starts each control its change starts anew, once the graph it is on
+    /// is installed. Allocation- and lock-free.
+    pub(crate) fn start(&self) {
+        for &(control, start, playing) in &self.arriving.starts {
+            let playing = playing.then(|| self.first_puts(control)).flatten();
+            let start = RtValue::F32(playing.unwrap_or(start));
+            self.declared.cells.publish(control, start);
+        }
+    }
+
+    /// Where the first setting of `control`, as it stands, puts it: for one
+    /// of a development's, as the inner control it reaches stands, whichever
+    /// key or schedule last moved that.
+    fn first_puts(&self, control: ControlIndex) -> Option<f32> {
+        let first = self.settings.get(usize::from(control.0))?.first()?;
+        let stands = first.reached.current()?;
+        Some(first.map.inverse(stands))
+    }
+
+    /// Where the control that was `was` before the change that brought
+    /// these is among them; `None` when the change dropped it. Allocation-
+    /// and lock-free.
+    pub(crate) fn follow(&self, was: ControlIndex) -> Option<ControlIndex> {
+        self.arriving.follow(was)
+    }
+
     /// Where `control`, as it stands, puts the setting at `position` of
     /// those it moves. Allocation-, free- and lock-free.
     pub(crate) fn moved(&self, control: ControlIndex, position: usize) -> Option<Moved> {
@@ -269,13 +295,15 @@ impl Module for PieceControls {
     }
 
     /// It holds nothing its cells do not, which it shares with the one it
-    /// replaces unless the change makes them other controls.
+    /// replaces unless the change makes them other controls. What waited for
+    /// a control follows it (see [`Self::follow`]).
     fn take_over(&mut self, previous: &mut dyn Module) -> bool {
-        let previous = previous.piece_controls();
-        previous.is_some_and(|previous| {
-            let cells = &previous.declared.cells;
-            self.arriving.take_over(&self.declared, cells)
-        })
+        let Some(previous) = previous.piece_controls() else {
+            return false;
+        };
+        let cells = &previous.declared.cells;
+        self.arriving.take_over(&self.declared, cells);
+        true
     }
 
     #[allow(private_interfaces)]

@@ -42,8 +42,11 @@ impl GraphChange {
                 };
                 let controls = running.kept(has);
                 let changes = !running.declares(&controls);
-                let starts = Default::default();
-                (PieceChange { controls, starts }, changes)
+                let kept = PieceChange {
+                    controls,
+                    ..PieceChange::default()
+                };
+                (kept, changes)
             }
             _ => return Ok(()),
         };

@@ -244,6 +244,12 @@ impl PendingStore {
             .map(|e| e.at)
     }
 
+    /// The target of every entry.
+    pub(crate) fn targets_mut(&mut self) -> impl Iterator<Item = &mut ControlTarget> {
+        let entries = self.entries.iter_mut();
+        entries.map(|entry| &mut entry.request.target)
+    }
+
     /// Maps every entry resolved against a generation older than
     /// `installed` into it: `map`, given its target and whether it carries
     /// a payload, gives the module's index in the installed order, or

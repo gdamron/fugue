@@ -78,8 +78,9 @@ impl SignalGraph {
     /// follows the module order and the edges into the loop.
     /// Last, each survivor takes the payloads the publication carries for
     /// it (see [`Handover`](super::Handover)) and the ranges it narrows its
-    /// controls to (see [`Renarrowed`](super::Renarrowed)), and the drain takes the room
-    /// the publication carries for the tables' ramps.
+    /// controls to (see [`Renarrowed`](super::Renarrowed)), the piece's own
+    /// controls start where the change has them, and the drain takes the
+    /// room the publication carries for the tables' ramps.
     pub(super) fn install(&mut self, publication: &mut Publication) {
         self.flush_replaced(publication);
         let mut moved = 0;
@@ -135,6 +136,7 @@ impl SignalGraph {
         self.reset_installed_inputs(publication, moved);
         self.hand_over(publication);
         self.renarrow(publication);
+        self.start_own_controls();
         // Before the tables are found again on the graph it installs.
         let room = publication.ramp_room.as_mut();
         if let (Some(room), Some(drain)) = (room, self.requests.as_mut()) {
