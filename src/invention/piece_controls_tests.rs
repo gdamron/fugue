@@ -10,14 +10,14 @@ use crate::invention::orchestration::OrchestrationRuntime;
 use crate::rpc::{ControlTiming, ControlWhen, RequestSource};
 use crate::{ControlWrite, Invention, RenderEngine, RunningInvention};
 
-fn setting(module: &str, control: &str, min: f64, max: f64) -> Value {
+pub(super) fn setting(module: &str, control: &str, min: f64, max: f64) -> Value {
     let target = json!({ "min": min, "max": max });
     json!({ "module": module, "control": control, "target_range": target })
 }
 
 /// `intensity`, which raises a pitch and lowers a level, standing where its
 /// pitch puts it unless `value` says.
-fn intensity(value: Option<f64>) -> Value {
+pub(super) fn intensity(value: Option<f64>) -> Value {
     let moves = [
         setting("osc", "frequency", 200.0, 1000.0),
         setting("mix", "level.0", 0.75, 0.25),
@@ -30,7 +30,7 @@ fn intensity(value: Option<f64>) -> Value {
 }
 
 /// A sine through a mixer, starting at 400 Hz and half level, with `shown`.
-fn piece(shown: Value) -> Value {
+pub(super) fn piece(shown: Value) -> Value {
     let wire = |from: &str, from_port: &str, to: &str, to_port: &str| json!({ "from": from, "from_port": from_port, "to": to, "to_port": to_port });
     json!({
         "version": "1.0.0",
@@ -49,13 +49,13 @@ fn piece(shown: Value) -> Value {
 }
 
 /// One piece playing live and rendering offline, held to the same readings.
-struct Both {
-    live: (RunningInvention, Pump),
-    offline: RenderEngine,
+pub(super) struct Both {
+    pub(super) live: (RunningInvention, Pump),
+    pub(super) offline: RenderEngine,
 }
 
 impl Both {
-    fn playing(document: &Value) -> Self {
+    pub(super) fn playing(document: &Value) -> Self {
         let read = || Invention::from_json(&document.to_string()).unwrap();
         let mut offline = RenderEngine::new(48_000);
         offline.load_invention(read()).unwrap();
@@ -66,27 +66,27 @@ impl Both {
     }
 
     /// The left channel of the next eight blocks, live, then offline.
-    fn heard(&mut self) -> [Vec<f32>; 2] {
+    pub(super) fn heard(&mut self) -> [Vec<f32>; 2] {
         let live = self.live.1.render(8);
         let mut offline = vec![0.0; live.len() * 2];
         self.offline.render_interleaved(&mut offline).unwrap();
         [live, offline.into_iter().step_by(2).collect()]
     }
 
-    fn write(&self, writes: &[ControlWrite]) {
+    pub(super) fn write(&self, writes: &[ControlWrite]) {
         let acks = self.live.0.write_controls(writes);
         assert!(acks.error.is_none(), "{:?}", acks.error);
         self.offline.write_controls(writes).unwrap();
     }
 
     /// Performs one value and plays it.
-    fn turn(&mut self, module: &str, key: &str, value: f32) {
+    pub(super) fn turn(&mut self, module: &str, key: &str, value: f32) {
         self.write(&[ControlWrite::performed(module, key, value.into())]);
         self.heard();
     }
 
     #[track_caller]
-    fn stands(&self, intensity: f32, frequency: f32, level: f32) {
+    pub(super) fn stands(&self, intensity: f32, frequency: f32, level: f32) {
         let wanted = [
             ("piece", "intensity", intensity),
             ("osc", "frequency", frequency),

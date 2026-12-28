@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use super::LoggedBeat;
 use crate::control_request::{Outcome, Refusal};
 use crate::invention::graph::RoutingConnection;
-use crate::invention::publish::BuiltModule;
+use crate::invention::piece_controls::PieceChange;
+use crate::invention::publish::{BuiltModule, MirrorModule};
 use crate::invention::shown_controls::ShownControl;
 
 /// When a timed edit was timed for.
@@ -126,6 +127,10 @@ pub struct LoggedEdit {
     /// played on, one without a range lifting it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<ShownControl>,
+    /// What it made of the controls the piece declares of its own, when it
+    /// adopted a document that changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceChange>,
     /// Every connection after it, in order.
     #[serde(default)]
     pub connections: Vec<LoggedConnection>,
@@ -139,25 +144,35 @@ pub struct LoggedEdit {
 impl LoggedEdit {
     /// The change from the graph `before` (its modules in order) to the
     /// one `after` holds with its `edges`, building `built` and changing
-    /// `ranges`, as queued at
+    /// `ranges` and `piece`, as queued at
     /// `when`, its outcome yet to come. `None` when a replay making it
     /// would not leave the modules in the same order (one it rebuilt was
     /// removed and added again, after the rest): it is then counted as an
     /// edit the log cannot replay.
-    pub(crate) fn queued<B, A>(
+    pub(crate) fn queued<A>(
         when: LoggedWhen,
-        before: &IndexMap<String, B>,
+        before: &IndexMap<String, MirrorModule>,
         (after, edges): (&IndexMap<String, A>, &[RoutingConnection]),
-        (built, ranges): (&IndexMap<String, BuiltModule>, &[ShownControl]),
+        (built, ranges, piece): (
+            &IndexMap<String, BuiltModule>,
+            &[ShownControl],
+            Option<&PieceChange>,
+        ),
     ) -> Option<Self> {
-        let removed: Vec<String> = before
-            .keys()
-            .filter(|id| !after.contains_key(*id))
-            .cloned()
+        // The piece's own controls, where the change first declares them: the
+        // replay settles where they play itself, last as here. A module that
+        // had their id gives way to them, so it is removed.
+        let settled: Vec<&String> = (built.iter())
+            .filter(|(_, built)| built.module.piece.is_some())
+            .map(|(id, _)| id)
+            .filter(|id| before.get(*id).is_none_or(|was| was.piece.is_none()))
             .collect();
+        let stays = |id: &&String| after.contains_key(*id) && !settled.contains(id);
+        let removed: Vec<String> = (before.keys()).filter(|id| !stays(id)).cloned().collect();
         let built: Vec<LoggedModule> = after
             .keys()
             .filter_map(|id| built.get(id))
+            .filter(|module| module.module.piece.is_none())
             .map(|module| LoggedModule {
                 id: module.info.id.clone(),
                 module_type: module.info.module_type.clone(),
@@ -172,14 +187,17 @@ impl LoggedEdit {
             })
             .collect();
         // What a replay leaves: those kept in place, then those added.
-        let mut order: Vec<&String> = before.keys().filter(|id| after.contains_key(*id)).collect();
+        let mut order: Vec<&String> = before.keys().filter(stays).collect();
         order.extend(
             built
                 .iter()
                 .map(|m| &m.id)
                 .filter(|id| !before.contains_key(*id)),
         );
-        if !order.into_iter().eq(after.keys()) {
+        if !order
+            .into_iter()
+            .eq(after.keys().filter(|id| !settled.contains(id)))
+        {
             return None;
         }
         let connections = edges
@@ -200,6 +218,7 @@ impl LoggedEdit {
             removed,
             built,
             ranges: ranges.to_vec(),
+            piece: piece.cloned(),
             connections,
             requests_before: 0,
         })

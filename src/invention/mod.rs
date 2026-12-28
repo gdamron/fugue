@@ -79,6 +79,7 @@ pub use notes::{
     NOTE_WORDS_LEN,
 };
 pub use orchestration::{OrchestrationRuntime, RuntimeController, RuntimeSnapshot};
+pub use piece_controls::PieceChange;
 pub use preview::{NotePreview, DEFAULT_BARS, MAX_BARS, PREVIEW_SAMPLE_RATE};
 pub use reload::{DevelopmentDefinitions, ReloadChange, ReloadError, ReloadReport, Reloaded};
 pub use render::{

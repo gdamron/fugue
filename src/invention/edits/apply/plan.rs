@@ -16,6 +16,7 @@ use indexmap::IndexMap;
 
 use crate::invention::authored_document::{self, forget_replaced};
 use crate::invention::edits::EditedCandidate;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::reload::{plan_reload, ModuleFacts, ReloadPlan};
 use crate::invention::state::{RuntimeModuleInfo, RuntimeState};
 use crate::module_config::replaced_by;
@@ -131,6 +132,9 @@ pub(crate) fn plan_edits(
     plan.kept.clear();
     plan.control_updates.clear();
     plan.refreshed_configs.clear();
+    let shown = (state.document.as_ref()).map_or(&[][..], |document| &document.shown_controls);
+    // A batch starts no control anew: it writes none of the piece's own.
+    plan.piece = PieceChange::between(shown, &candidate.document.shown_controls, |_| None);
     Ok(plan)
 }
 

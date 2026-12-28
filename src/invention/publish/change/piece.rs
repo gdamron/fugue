@@ -1,0 +1,119 @@
+//! The controls a piece declares of its own, as a change leaves them (see
+//! `invention::piece_controls`).
+//!
+//! A change that adopts a document takes what it declares
+//! ([`GraphChange::declare`]). Any other keeps what plays, less each setting
+//! whose module it leaves without the control, as the retained document
+//! does. Every change finds the settings again on the graph it leaves,
+//! whose modules may have moved or been rebuilt.
+
+use std::sync::Arc;
+
+use super::{BuiltModule, GraphChange, MirrorModule};
+use crate::invention::piece_controls::{PieceChange, PieceControls, PieceDeclared};
+use crate::invention::runtime::{GraphCommandError, ModuleInstance};
+use crate::invention::shown_controls::moves::{refuse_unmovable, PIECE};
+use crate::invention::shown_controls::surface_has;
+use crate::invention::state::RuntimeModuleInfo;
+use crate::GraphModule;
+
+impl GraphChange {
+    /// Has the piece declare what `piece` does once the change commits.
+    pub(crate) fn declare(&mut self, piece: PieceChange) {
+        self.declaring = Some(piece);
+    }
+
+    /// Settles what the piece declares of its own on the graph the change
+    /// leaves (see the module docs), once its edits are made. Refuses a
+    /// change that leaves a control unable to move one of its settings, or
+    /// a module where those controls are reached.
+    pub(super) fn settle_piece(&mut self) -> Result<(), GraphCommandError> {
+        let running = self.piece.clone();
+        let (declared, changes) = match (&self.declaring, &running) {
+            (Some(declaring), _) => (declaring.clone(), true),
+            (None, Some(running)) if !self.rescheduling.touched.is_empty() => {
+                let has = |module: &str, control: &str| {
+                    let surface = self.surfaces.get(module);
+                    surface.is_some_and(|surface| surface_has(surface, control))
+                };
+                let controls = running.kept(has);
+                let changes = !running.declares(&controls);
+                let starts = Default::default();
+                (PieceChange { controls, starts }, changes)
+            }
+            _ => return Ok(()),
+        };
+        let has_module = |id: &str| self.contains(id);
+        for entry in &declared.controls {
+            refuse_unmovable(&declared.controls, entry, &has_module, &self.surfaces)
+                .map_err(GraphCommandError::ControlError)?;
+        }
+        if !changes {
+            return Ok(());
+        }
+        if declared.controls.is_empty() {
+            if self.piece.take().is_some() && !self.contains(PIECE) {
+                self.mirror.remove(PIECE);
+                self.surfaces.shift_remove(PIECE);
+                self.edits += 1;
+            }
+            return Ok(());
+        }
+        let running = running.as_deref();
+        let (settled, arriving) = PieceDeclared::changed(running, &declared, &self.surfaces);
+        let settled = Arc::new(settled);
+        self.arriving = arriving;
+        self.piece = Some(settled.clone());
+        let shares = running.is_some_and(|running| running.shares(&settled));
+        match self.mirror.modules.get_mut(PIECE).filter(|_| shares) {
+            Some(module) => {
+                module.piece = Some(settled);
+                self.edits += 1;
+            }
+            None => self.upsert(PIECE, built(&settled)),
+        }
+        Ok(())
+    }
+
+    /// Where the piece's own controls play on the graph the change leaves:
+    /// put in place of what it built for them, or returned, to take over
+    /// from where they play now.
+    pub(super) fn place_piece(&mut self) -> Option<ModuleInstance> {
+        let declared = self.mirror.modules.get(PIECE)?.piece.clone()?;
+        let index_of = |id: &str| self.mirror.modules.get_index_of(id);
+        let arriving = std::mem::take(&mut self.arriving);
+        let placed = PieceControls::on(&declared, index_of, &self.surfaces).arriving(arriving);
+        let placed = GraphModule::Module(Box::new(placed));
+        match self.built.get_mut(PIECE) {
+            Some(built) => {
+                built.instance = Some(placed);
+                None
+            }
+            None => Some(placed),
+        }
+    }
+}
+
+/// A module built to play `declared`, placed as the change compiles (see
+/// [`GraphChange::place_piece`]).
+fn built(declared: &Arc<PieceDeclared>) -> BuiltModule {
+    let nowhere = PieceControls::on(declared, |_| None, &Default::default());
+    let instance = GraphModule::Module(Box::new(nowhere));
+    BuiltModule {
+        module: MirrorModule::of(&instance),
+        instance: Some(instance),
+        info: RuntimeModuleInfo {
+            id: PIECE.to_string(),
+            module_type: PIECE.to_string(),
+            config: serde_json::Value::Null,
+            name: None,
+        },
+        surface: Some(declared.surface()),
+        handles: Vec::new(),
+        writes: Vec::new(),
+        ranges: Vec::new(),
+        warnings: Vec::new(),
+        carried: false,
+        kept: false,
+    }
+}

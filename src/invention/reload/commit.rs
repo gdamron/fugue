@@ -318,6 +318,9 @@ pub(crate) fn stage<'a>(
     for entry in &plan.narrowed {
         change.narrow(entry);
     }
+    if let Some(piece) = &plan.piece {
+        change.declare(piece.clone());
+    }
     let mut written = Vec::new();
     for (id, key, value) in writes {
         if let ("schedule", Ok(json)) = (key, value.as_string()) {

@@ -11,6 +11,7 @@ use super::{CandidateWrite, EditFacts, EditedCandidate, ModuleFacts};
 use crate::invention::format::{Connection, Invention, ModuleSpec};
 use crate::invention::layout::Position;
 use crate::invention::names::PresentationChanges;
+use crate::invention::shown_controls::moves::PIECE;
 use crate::invention::state::RuntimeConnectionInfo;
 use crate::invention::write_rule::{
     as_offered, fits_kind, hold, setter_refused, unknown_control, wrong_kind,
@@ -248,6 +249,12 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         key: &str,
         value: &ControlValue,
     ) -> Applied {
+        if module_id == PIECE && self.document.has_own_controls() {
+            return Err(invalid_value(format!(
+                "'{module_id}.{key}' is a control of the piece's own, which an edit batch cannot \
+                 set yet: write it live, alone or in a group with other controls"
+            )));
+        }
         self.named_modules.insert(module_id.to_string());
         self.read_authored_controls(module_id);
         let facts = self.module_facts(module_id)?;
