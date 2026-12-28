@@ -20,8 +20,8 @@ fn built(
     let entry = ShownControl {
         module: "it".into(),
         control: control.into(),
-        label: None,
         range: Some(ControlRange { min, max }),
+        ..Default::default()
     };
     let (built, warnings) = load_warnings::collected(|| {
         let registry = ModuleRegistry::default();

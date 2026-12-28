@@ -53,7 +53,7 @@ mod definition_starts;
 // Read by the package catalog, which the browser engine lacks.
 #[cfg(not(target_arch = "wasm32"))]
 mod described;
-mod entries;
+pub(super) mod entries;
 #[cfg(test)]
 mod exact_tests;
 mod external_ports;

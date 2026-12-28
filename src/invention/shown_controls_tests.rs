@@ -211,8 +211,7 @@ fn removing_a_module_drops_its_entries_on_both_engines() {
     let kept = vec![ShownControl {
         module: "mix".into(),
         control: "master".into(),
-        label: None,
-        range: None,
+        ..Default::default()
     }];
     assert_eq!(running.document().unwrap().shown_controls, kept);
     assert_eq!(engine.document().unwrap().shown_controls, kept);
@@ -258,8 +257,7 @@ fn lists_only_the_master(saved: Invention) {
     let master = vec![ShownControl {
         module: "mix".into(),
         control: "master".into(),
-        label: None,
-        range: None,
+        ..Default::default()
     }];
     assert_eq!(saved.shown_controls, master);
     let rebuilt = InventionBuilder::new(48_000).build(saved);
