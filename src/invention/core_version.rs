@@ -40,6 +40,10 @@ impl CoreVersion {
     /// The core that first holds a piece's shown control within a `range`.
     pub const SHOWN_CONTROL_RANGES: CoreVersion = CoreVersion::new(2026, 12, 1);
 
+    /// The core that first plays a control of the piece's own, which moves
+    /// several settings.
+    pub const PIECE_CONTROLS: CoreVersion = CoreVersion::new(2026, 12, 1);
+
     /// Version `year.month.patch`.
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
@@ -170,10 +174,13 @@ impl Invention {
         let shown = (self.shown_controls.iter())
             .any(|entry| entry.range.is_some())
             .then_some(CoreVersion::SHOWN_CONTROL_RANGES);
+        let own = (self.has_own_controls()).then_some(CoreVersion::PIECE_CONTROLS);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())
             .filter_map(|definition| definition.features_minimum_within(&developments));
-        (ranges.into_iter().chain(maps).chain(voices).chain(shown))
+        (ranges.into_iter().chain(maps).chain(voices))
+            .chain(shown)
+            .chain(own)
             .chain(definitions)
             .max()
     }
@@ -280,6 +287,7 @@ mod tests {
         assert!(CoreVersion::DEVELOPMENT_CONTROL_RANGES <= CoreVersion::running());
         assert!(CoreVersion::DEVELOPMENT_CONTROL_MAPS <= CoreVersion::running());
         assert!(CoreVersion::DEVELOPMENT_VOICES <= CoreVersion::running());
+        assert!(CoreVersion::PIECE_CONTROLS <= CoreVersion::running());
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub(crate) fn changed<'a>(
     old: &'a [ShownControl],
     new: &'a [ShownControl],
 ) -> impl Iterator<Item = ShownControl> + 'a {
+    // The range of one of the piece's own controls is its declaration's.
+    let narrows = |entry: &&ShownControl| entry.range.is_some() && !entry.is_own();
     let range_in = |list: &[ShownControl], entry: &ShownControl| {
         let mut entries = list.iter();
         entries
@@ -57,10 +59,12 @@ pub(crate) fn changed<'a>(
             .and_then(|entry| entry.range)
     };
     let given = (new.iter())
-        .filter(move |entry| entry.range.is_some() && range_in(old, entry) != entry.range)
+        .filter(narrows)
+        .filter(move |entry| range_in(old, entry) != entry.range)
         .cloned();
     let lifted = (old.iter())
-        .filter(move |entry| entry.range.is_some() && range_in(new, entry).is_none())
+        .filter(narrows)
+        .filter(move |entry| range_in(new, entry).is_none())
         .map(|entry| ShownControl {
             range: None,
             ..entry.clone()

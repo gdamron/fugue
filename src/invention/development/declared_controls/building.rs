@@ -158,11 +158,13 @@ fn check_entry(
 ) -> Result<(), String> {
     let name = &control.name;
     let alias = format!("{}.{}", control.module, control.control);
-    match (map, range, found) {
-        (Some(_), _, Some(found)) => {
-            entries::check_target(development, name, &alias, control, &found.decl)
+    let entry = entries::named(development, name, &alias);
+    match (control.target_range.filter(|_| map.is_some()), range, found) {
+        (Some(target), _, Some(found)) => {
+            let ends = entries::target_ends(&entry, target)?;
+            entries::check_target(&entry, &alias, ends, &found.decl)
         }
-        (Some(_), _, None) => Err(entries::undeclared(development, name, &alias)),
+        (Some(_), _, None) => Err(entries::undeclared(&entry, &alias)),
         (None, Some(range), Some(found)) => ranges::check(
             &ranges::named(development, name),
             range,

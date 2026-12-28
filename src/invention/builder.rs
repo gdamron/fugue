@@ -481,7 +481,9 @@ impl InventionBuilder {
                     (definition, scope)
                 }
             };
-            // Its own list narrows it as a piece, not as a development.
+            // What its own list plays, it plays as a piece, not as a
+            // development.
+            definition.shown_controls.retain(|entry| !entry.is_own());
             (definition.shown_controls.iter_mut()).for_each(|entry| entry.range = None);
             let factory = DevelopmentFactory {
                 name: development.name.clone(),

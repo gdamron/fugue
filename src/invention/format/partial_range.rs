@@ -84,6 +84,21 @@ pub(in crate::invention) fn deserialize<'de, D: Deserializer<'de>>(
     Ok(written.map(ControlRange::from))
 }
 
+/// Reads a `target_range` its entry must have, as [`deserialize`] does.
+pub(in crate::invention) fn deserialize_required<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ControlRange, D::Error> {
+    Ok(deserialize(deserializer)?.unwrap_or_else(unwritten))
+}
+
+/// A range written with neither bound.
+pub(in crate::invention) fn unwritten() -> ControlRange {
+    ControlRange {
+        min: f64::NAN,
+        max: f64::NAN,
+    }
+}
+
 impl ControlRange {
     /// The bounds it was written without, if any.
     pub(in crate::invention) fn missing(self) -> Option<&'static str> {
@@ -127,6 +142,18 @@ pub(crate) fn refuse_partial_ranges(
                 entry.named()
             )
             .into());
+        }
+        for setting in entry.moves.iter().flatten() {
+            if let Some(missing) = setting.target_range.missing() {
+                return Err(format!(
+                    "{whose}{} moving '{}.{}': target_range is missing {missing}: \
+                     a range needs both `min` and `max`",
+                    entry.named(),
+                    setting.module,
+                    setting.control
+                )
+                .into());
+            }
         }
     }
     Ok(())

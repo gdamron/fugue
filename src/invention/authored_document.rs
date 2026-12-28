@@ -34,7 +34,7 @@ pub(crate) fn upsert_module(
             if retyped {
                 forget_main_clock(&mut document.main_clock, id);
             }
-            keep_shown(document, id, |key| !retyped && has_control(key));
+            document.forget_shown(id, retyped, has_control);
         }
         None => document.modules.push(ModuleSpec {
             id: id.to_string(),
@@ -52,13 +52,7 @@ pub(crate) fn remove_module(document: &mut Invention, id: &str) {
     document.modules.retain(|spec| spec.id != id);
     document.layout.modules.remove(id);
     forget_main_clock(&mut document.main_clock, id);
-    document.forget_shown(id);
-}
-
-/// Drops the shown controls' entries for module `id` whose control
-/// `has_control` says it lacks.
-pub(crate) fn keep_shown(document: &mut Invention, id: &str, has_control: impl Fn(&str) -> bool) {
-    (document.shown_controls).retain(|entry| entry.module != id || has_control(&entry.control));
+    document.forget_shown(id, false, |_| false);
 }
 
 /// Clears `main_clock` when it names module `id`.

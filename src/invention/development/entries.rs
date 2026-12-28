@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 
 use crate::control_request::{ControlDecl, DeclKind, MapScale, TargetMap};
+use crate::invention::format::ControlRange;
 use crate::invention::DevelopmentControl;
 use crate::{ControlScale, Invention};
 
@@ -137,10 +138,8 @@ pub(super) fn entry_map(
     control: &DevelopmentControl,
     range: Option<(f32, f32)>,
 ) -> Result<Option<TargetMap>, String> {
-    let entry = format!(
-        "Development '{development}' control '{}' entry '{}.{}'",
-        control.name, control.module, control.control
-    );
+    let alias = format!("{}.{}", control.module, control.control);
+    let entry = named(development, &control.name, &alias);
     let scale = match control.scale.as_deref() {
         None => MapScale::Linear,
         Some(word) => scale_of(word)
@@ -149,8 +148,8 @@ pub(super) fn entry_map(
     let Some(target) = control.target_range else {
         return Ok(None);
     };
-    let (from, to) = (target.min as f32, target.max as f32);
     let Some((min, max)) = range else {
+        let (from, to) = (target.min, target.max);
         return Err(format!(
             "{entry}: a target_range ({from} to {to}) needs the name to declare a range, \
              the one the control shows"
@@ -162,11 +161,7 @@ pub(super) fn entry_map(
              below its max, not {min} to {max}"
         ));
     }
-    if !(from.is_finite() && to.is_finite()) || from == to {
-        return Err(format!(
-            "{entry}: target_range {from} to {to} needs two different, finite ends"
-        ));
-    }
+    let (from, to) = target_ends(&entry, target)?;
     if scale == MapScale::Log && (from <= 0.0 || to <= 0.0) {
         return Err(format!(
             "{entry}: a log map needs both ends of its target_range above zero, \
@@ -176,21 +171,36 @@ pub(super) fn entry_map(
     Ok(Some(TargetMap::new((min, max), (from, to), scale)))
 }
 
-/// Refuses `map`'s target range, for entry `alias` of `development`'s
-/// control `name`, unless the inner control `decl` declares is a
-/// continuous number whose own range holds it.
-pub(super) fn check_target(
-    development: &str,
-    name: &str,
+/// The ends of `target`, a `target_range` declared by what `entry` names,
+/// as controls hold them, unless they span nothing.
+pub(in crate::invention) fn target_ends(
+    entry: &str,
+    target: ControlRange,
+) -> Result<(f32, f32), String> {
+    let (from, to) = (target.min as f32, target.max as f32);
+    if !(from.is_finite() && to.is_finite()) || from == to {
+        return Err(format!(
+            "{entry}: target_range {from} to {to} needs two different, finite ends"
+        ));
+    }
+    Ok((from, to))
+}
+
+/// How a refusal names entry `alias` of `development`'s control `name`.
+pub(super) fn named(development: &str, name: &str, alias: &str) -> String {
+    format!("Development '{development}' control '{name}' entry '{alias}'")
+}
+
+/// Refuses the target range `from` to `to`, declared by what `entry` names
+/// (see [`named`]; a control of a piece's own declares them too), unless
+/// `alias`, the control `decl` declares, is a continuous number whose own
+/// range holds it.
+pub(in crate::invention) fn check_target(
+    entry: &str,
     alias: &str,
-    control: &DevelopmentControl,
+    (from, to): (f32, f32),
     decl: &ControlDecl,
 ) -> Result<(), String> {
-    let entry = format!("Development '{development}' control '{name}' entry '{alias}'");
-    let Some(target) = control.target_range else {
-        return Ok(());
-    };
-    let (from, to) = (target.min as f32, target.max as f32);
     let DeclKind::Number { min, max } = decl.kind else {
         return Err(format!(
             "{entry}: a target_range maps only onto a continuous number control, and \
@@ -216,12 +226,12 @@ pub(super) fn check_target(
     Ok(())
 }
 
-/// Why a `target_range` is refused on `alias`, an inner control that is not
-/// declared: its writes reach it on a control thread, never through the
-/// development's map.
-pub(super) fn undeclared(development: &str, name: &str, alias: &str) -> String {
+/// Why the `target_range` of `entry` is refused on `alias`, an inner control
+/// that is not declared: its writes reach it on a control thread, never
+/// through the development's map.
+pub(super) fn undeclared(entry: &str, alias: &str) -> String {
     format!(
-        "Development '{development}' control '{name}' entry '{alias}': a target_range \
-         maps only onto a declared number control, and '{alias}' is not one"
+        "{entry}: a target_range maps only onto a declared number control, and '{alias}' is \
+         not one"
     )
 }
