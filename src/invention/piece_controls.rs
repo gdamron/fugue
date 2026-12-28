@@ -31,6 +31,10 @@ use crate::control_request::{
 use crate::invention::declared::DeclaredSurface;
 use crate::Module;
 
+mod change;
+pub(crate) use change::Arriving;
+pub use change::PieceChange;
+
 /// What a piece declares of its own controls, and the cells holding where
 /// each stands.
 pub(crate) struct PieceDeclared {
@@ -55,17 +59,23 @@ pub(crate) fn map_of(entry: &ShownControl, setting: &ControlMove) -> TargetMap {
     )
 }
 
+/// `value` held within the range the control `entry` declares runs over.
+fn within(entry: &ShownControl, value: f32) -> f32 {
+    let (min, max) = entry.own_range();
+    value.max(min).min(max)
+}
+
 /// Where `entry` stands as its piece loads (see the module docs), its
 /// settings read from `surfaces`.
-fn start_of(entry: &ShownControl, surfaces: &SurfaceMap) -> f32 {
-    let (min, max) = entry.own_range();
+pub(crate) fn start_of(entry: &ShownControl, surfaces: &SurfaceMap) -> f32 {
     let first = || {
         let setting = entry.moves.as_ref()?.first()?;
         let stands = (surfaces.get(&setting.module)?).read_number(&setting.control)?;
         Some(map_of(entry, setting).inverse(stands))
     };
     let written = entry.value.map(|value| value as f32);
-    written.or_else(first).unwrap_or(min).max(min).min(max)
+    let start = written.or_else(first);
+    within(entry, start.unwrap_or(f32::NEG_INFINITY))
 }
 
 impl PieceDeclared {
@@ -77,8 +87,16 @@ impl PieceDeclared {
             .filter(|entry| entry.is_own())
             .cloned()
             .collect();
+        let start = |entry: &ShownControl| start_of(entry, surfaces);
+        (!entries.is_empty()).then(|| Arc::new(Self::starting(entries, start)))
+    }
+
+    /// What `entries` declare, on cells of their own, each control starting
+    /// where `start` says.
+    fn starting(entries: Vec<ShownControl>, start: impl Fn(&ShownControl) -> f32) -> Self {
         let decls = entries.iter().map(|entry| {
-            let ((min, max), start) = (entry.own_range(), start_of(entry, surfaces));
+            let (min, max) = entry.own_range();
+            let start = within(entry, start(entry));
             ControlDecl {
                 key: Cow::Owned(entry.control.clone()),
                 writer: Writer::Requests,
@@ -91,16 +109,19 @@ impl PieceDeclared {
                 .clamped(min, max)
             }
         });
-        if entries.is_empty() {
-            return None;
-        }
         let table = ControlTable::built(decls.collect()).expect("a checked list");
         let cells = Arc::new(ControlCells::new(table.defaults()));
-        Some(Arc::new(Self {
+        Self {
             entries,
             table,
             cells,
-        }))
+        }
+    }
+
+    /// `value` held within the range `control` runs over.
+    fn within(&self, control: ControlIndex, value: f32) -> f32 {
+        let range = (self.table.decl(control)).and_then(|(decl, _)| decl.clamp);
+        range.map_or(value, |(min, max)| value.max(min).min(max))
     }
 
     /// The surface its controls are reached through.
@@ -135,6 +156,7 @@ pub(crate) struct PieceControls {
     declared: Arc<PieceDeclared>,
     /// The settings each control moves, in the order declared.
     settings: Vec<Vec<Setting>>,
+    arriving: Arriving,
 }
 
 impl PieceControls {
@@ -164,7 +186,14 @@ impl PieceControls {
         Self {
             declared: declared.clone(),
             settings,
+            arriving: Arriving::default(),
         }
+    }
+
+    /// It, its controls coming to stand as `arriving` says once it takes
+    /// over from where they play.
+    pub(crate) fn arriving(self, arriving: Arriving) -> Self {
+        Self { arriving, ..self }
     }
 
     pub(crate) fn declared(&self) -> &Arc<PieceDeclared> {
@@ -238,10 +267,13 @@ impl Module for PieceControls {
     }
 
     /// It holds nothing its cells do not, which it shares with the one it
-    /// replaces.
+    /// replaces unless the change makes them other controls.
     fn take_over(&mut self, previous: &mut dyn Module) -> bool {
-        (previous.piece_controls())
-            .is_some_and(|previous| Arc::ptr_eq(&self.declared.cells, &previous.declared.cells))
+        let previous = previous.piece_controls();
+        previous.is_some_and(|previous| {
+            let cells = &previous.declared.cells;
+            self.arriving.take_over(&self.declared, cells)
+        })
     }
 
     #[allow(private_interfaces)]
@@ -252,9 +284,8 @@ impl Module for PieceControls {
     /// Holds the value: moving the settings is the graph's.
     #[allow(private_interfaces)]
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
-        let range = (self.declared.table.decl(control)).and_then(|(decl, _)| decl.clamp);
-        match (value, range) {
-            (RtValue::F32(value), Some((min, max))) => Ok(RtValue::F32(value.max(min).min(max))),
+        match value {
+            RtValue::F32(value) => Ok(RtValue::F32(self.declared.within(control, value))),
             _ => Err(Refusal::Unsupported),
         }
     }

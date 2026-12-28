@@ -373,7 +373,11 @@ fn logged_edit(
         (_, None) => return None,
     };
     let after = (&prepared.mirror.modules, &prepared.mirror.edges[..]);
-    let changed = (&prepared.built, &prepared.ranges[..]);
+    let changed = (
+        &prepared.built,
+        &prepared.ranges[..],
+        prepared.piece.as_ref(),
+    );
     LoggedEdit::queued(when, &publisher.mirror().modules, after, changed)
 }
 

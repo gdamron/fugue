@@ -16,6 +16,7 @@ use super::{
 use crate::control_request::Writer;
 use crate::invention::builder::{resolve_invention_assets, InventionBuilder};
 use crate::invention::load_warnings;
+use crate::invention::piece_controls::{start_of, PieceChange};
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::shown_controls::ranges;
 use crate::invention::state::RuntimeState;
@@ -159,7 +160,7 @@ pub(crate) fn plan(
     let changed_types = changed_development_types(&state.developments, &validated.definitions);
     let (current_modules, current_connections) = (state.modules.clone(), state.connections.clone());
     let written = state.written_since.clone();
-    let ranged = (state.document.as_ref()).map(|document| document.shown_controls.clone());
+    let shown_now = (state.document.as_ref()).map(|document| document.shown_controls.clone());
     #[cfg(not(target_arch = "wasm32"))]
     let built_under = state.built_under.clone();
     drop(state);
@@ -214,7 +215,21 @@ pub(crate) fn plan(
         .cloned()
         .collect();
     let plays_on = [&plan.unchanged, &plan.carried, &plan.kept];
-    plan.narrowed = ranges::changed(&ranged.unwrap_or_default(), shown)
+    let shown_now = shown_now.unwrap_or_default();
+    // One of the piece's own that starts anew where its first setting
+    // stands: as it plays, when it plays on, else as the document builds it.
+    plan.piece = PieceChange::between(&shown_now, shown, |entry| {
+        let first = entry.moves.as_ref()?.first()?;
+        let mut specs = validated.resolved.modules.iter();
+        let spec = specs.find(|spec| spec.id == first.module)?;
+        let keys = validated.registry.config_keys(&spec.module_type);
+        let surfaces = match plan.leaves((&first.module, &first.control), keys) {
+            true => running.surfaces,
+            false => &*validated.fresh,
+        };
+        Some(start_of(entry, &surfaces.lock().unwrap()))
+    });
+    plan.narrowed = ranges::changed(&shown_now, shown)
         .filter(|entry| plays_on.iter().any(|ids| ids.contains(&entry.module)))
         .collect();
     // A build reports what it set aside; a module kept with a new config or

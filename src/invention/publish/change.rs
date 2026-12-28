@@ -16,8 +16,10 @@ use crate::invention::edits::refusals::{already_connected, Refusal};
 use crate::invention::graph::{Origin, Publication, Renarrowed, RoutingConnection};
 use crate::invention::load_warnings;
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::piece_controls::{Arriving, PieceChange, PieceDeclared};
 use crate::invention::publish::rebind::Packed;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError, ModuleInstance};
+use crate::invention::shown_controls::moves::PIECE;
 use crate::invention::shown_controls::ranges::build_within;
 use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeModuleInfo;
@@ -30,6 +32,7 @@ mod compile;
 mod mirror;
 mod offline;
 mod order;
+mod piece;
 mod ramp_room;
 mod rebind;
 #[cfg(test)]
@@ -110,6 +113,12 @@ pub(crate) struct GraphChange {
     built: IndexMap<String, BuiltModule>,
     /// The ranges it changes on modules that play on (see [`Self::narrow`]).
     ranges: Vec<ShownControl>,
+    /// What the piece declares of its own controls: as it plays until the
+    /// change settles it (see `change::piece`).
+    piece: Option<Arc<PieceDeclared>>,
+    /// What a change that adopts a document makes of them.
+    declaring: Option<PieceChange>,
+    arriving: Arriving,
     /// Modules an upsert replaced or a remove took out. They are kept, not
     /// dropped in place, so a change edited under the publisher lock can
     /// drop them after releasing it.
@@ -138,9 +147,13 @@ impl GraphChange {
         block_size: usize,
     ) -> Self {
         let surfaces = directory.lock().unwrap().clone();
+        let piece = mirror.modules.get(PIECE).and_then(|m| m.piece.clone());
         Self {
             base_generation,
             mirror,
+            piece,
+            declaring: None,
+            arriving: Arriving::default(),
             surfaces,
             directory,
             edits: 0,
@@ -154,9 +167,11 @@ impl GraphChange {
         }
     }
 
-    /// Whether the working topology has a module `id`.
+    /// Whether the working topology has a module `id`: where the piece's
+    /// own controls play is none of the piece's.
     pub(crate) fn contains(&self, id: &str) -> bool {
-        self.mirror.modules.contains_key(id)
+        let module = self.mirror.modules.get(id);
+        module.is_some_and(|module| module.piece.is_none())
     }
 
     /// [`Self::build_within`] no ranges.
@@ -455,6 +470,7 @@ impl GraphChange {
     /// On failure the change, and every instance it built, is still the
     /// caller's to drop where it chooses.
     pub(crate) fn attach(&mut self) -> Result<(), GraphCommandError> {
+        self.settle_piece()?;
         if self.edits == 0 {
             return Ok(());
         }
@@ -492,6 +508,7 @@ impl GraphChange {
                 surfaces: self.surfaces,
                 built: self.built,
                 ranges: Vec::new(),
+                piece: None,
                 rescheduling: Rescheduling::default(),
                 publication: None,
                 packed: Packed::default(),
@@ -505,6 +522,7 @@ impl GraphChange {
         // still on this thread; the surface takes requests only once the
         // change commits (see `LiveGraph::commit_with`), and refuses writes
         // in between, or forever if the change never commits.
+        let piece = self.place_piece();
         for module in self.built.values_mut() {
             if let Some(instance) = module.instance.as_mut() {
                 if let Some(surface) = &module.surface {
@@ -519,12 +537,8 @@ impl GraphChange {
         self.mirror.settle_timelines();
         let ramp_room = self.grow_ramp_room();
         let ranges = self.renarrowed();
-        let mut publication = build_publication(
-            &self.mirror,
-            &self.surfaces,
-            &mut self.built,
-            self.block_size,
-        );
+        let mut publication =
+            build_publication(&self.mirror, piece, &mut self.built, self.block_size);
         publication.ramp_room = ramp_room;
         publication.ranges = ranges;
         PreparedChange {
@@ -533,6 +547,7 @@ impl GraphChange {
             surfaces: self.surfaces,
             built: self.built,
             ranges: self.ranges,
+            piece: self.declaring,
             rescheduling: self.rescheduling,
             publication: Some(publication),
             packed: Packed::default(),
@@ -562,6 +577,8 @@ pub(crate) struct PreparedChange {
     pub(crate) built: IndexMap<String, BuiltModule>,
     /// The ranges its publication changes on modules that play on.
     pub(crate) ranges: Vec<ShownControl>,
+    /// What the document it adopts makes of the piece's own controls.
+    pub(crate) piece: Option<PieceChange>,
     /// What surviving schedulers re-resolve for, which the commit does
     /// under the publisher.
     pub(crate) rescheduling: Rescheduling,

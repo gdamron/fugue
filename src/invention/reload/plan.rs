@@ -12,6 +12,7 @@ use super::config_diff::{
     configs_equal, control_updates_for, implicit_restores, stateless_keys, without,
 };
 use crate::invention::format::ModuleSpec;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::{RuntimeConnectionInfo, RuntimeModuleInfo, WrittenSince};
 
@@ -49,6 +50,9 @@ pub(crate) struct ReloadPlan {
     /// Those whose range it changes on a module that plays on, one without
     /// a range lifting it (see `shown_controls::ranges::changed`).
     pub(crate) narrowed: Vec<ShownControl>,
+    /// What it makes of the controls the piece declares of its own, when it
+    /// changes them.
+    pub(crate) piece: Option<PieceChange>,
 }
 
 impl ReloadPlan {
@@ -56,6 +60,20 @@ impl ReloadPlan {
     pub(crate) fn ranges_of(&self, id: &str) -> Vec<ShownControl> {
         let named = |entry: &&ShownControl| entry.module == id;
         self.ranges.iter().filter(named).cloned().collect()
+    }
+
+    /// Whether control `key` of module `id`, of a type with the config keys
+    /// `keys`, goes on from the value it plays: its module plays on or hands
+    /// its values over, and no update writes the control or what replaces it.
+    pub(super) fn leaves(&self, (id, key): (&str, &str), keys: &[ConfigKey]) -> bool {
+        let writes = |(module, written, _): &(String, String, ControlValue)| {
+            let replaced = replaced_by(keys, written);
+            module == id && (written == key || replaced.iter().any(|gone| names(gone, key)))
+        };
+        [&self.unchanged, &self.carried]
+            .iter()
+            .any(|ids| ids.iter().any(|plays_on| plays_on == id))
+            && !self.control_updates.iter().any(writes)
     }
 
     /// Rebuilds from `spec` a module it keeps, whose build then sets what

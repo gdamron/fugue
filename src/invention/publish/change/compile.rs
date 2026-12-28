@@ -2,14 +2,13 @@
 
 use indexmap::IndexMap;
 
-use super::{order, BuiltModule, SurfaceMap, TopologyMirror};
+use super::{order, BuiltModule, TopologyMirror};
 use crate::invention::graph::{
     compile_topology, vacant, Arrival, Origin, Publication, SurvivorRemap, TopologyFacts,
 };
-use crate::invention::piece_controls::PieceControls;
 use crate::invention::runtime::ModuleInstance;
 use crate::invention::shown_controls::moves::PIECE;
-use crate::{FeedbackCut, GraphModule};
+use crate::FeedbackCut;
 
 /// Compilation facts read from a mirror, with each module's control
 /// targets read from its surface beforehand (see [`order::Targets`]).
@@ -69,26 +68,15 @@ impl TopologyFacts for MirrorFacts<'_> {
     }
 }
 
-/// Where the piece's own controls play on the graph `mirror` describes and
-/// `surfaces` reads, taking over from where they play now (see
-/// `invention::piece_controls`); `None` for a piece without any.
-fn piece_on(mirror: &TopologyMirror, surfaces: &SurfaceMap) -> Option<ModuleInstance> {
-    let declared = mirror.modules.get(PIECE)?.piece.as_ref()?;
-    let index_of = |id: &str| mirror.modules.get_index_of(id);
-    let piece = PieceControls::on(declared, index_of, surfaces);
-    Some(GraphModule::Module(Box::new(piece)))
-}
-
-/// Compiles `mirror`, whose controls `surfaces` reads, into a publication,
-/// taking each module's prepared instance out of `built` and a survivor
-/// placeholder otherwise.
+/// Compiles `mirror` into a publication, taking each module's prepared
+/// instance out of `built` and a survivor placeholder otherwise. `piece`,
+/// when given, takes over from where the piece's own controls play.
 pub(super) fn build_publication(
     mirror: &TopologyMirror,
-    surfaces: &SurfaceMap,
+    mut piece: Option<ModuleInstance>,
     built: &mut IndexMap<String, BuiltModule>,
     block_size: usize,
 ) -> Box<Publication> {
-    let mut piece = piece_on(mirror, surfaces);
     let n = mirror.modules.len();
     let mut modules = IndexMap::with_capacity(n);
     let mut arrivals = Vec::with_capacity(n);

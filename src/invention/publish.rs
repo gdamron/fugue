@@ -70,11 +70,9 @@ pub(crate) use announce::Progress;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use authored::APPLY_WAIT;
 pub(crate) use build::count_only_swap;
-#[cfg(test)]
-pub(crate) use change::MirrorModule;
 pub(crate) use change::{
-    edit_offline, edit_offline_adopting, kept_by_swap, BuiltModule, GraphChange, PreparedChange,
-    SurfaceMap, TopologyMirror,
+    edit_offline, edit_offline_adopting, kept_by_swap, BuiltModule, GraphChange, MirrorModule,
+    PreparedChange, SurfaceMap, TopologyMirror,
 };
 pub(crate) use contested::Contested;
 pub(crate) use mirrors::{Committed, Mirrors};

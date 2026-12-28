@@ -21,6 +21,7 @@ fn edit() -> LoggedEdit {
         removed: Vec::new(),
         built: Vec::new(),
         ranges: Vec::new(),
+        piece: None,
         connections: Vec::new(),
         requests_before: 0,
     }

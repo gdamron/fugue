@@ -15,6 +15,7 @@ pub(crate) use patch::{before, DocumentPatch};
 use super::{ReloadPlan, ReloadReport};
 use crate::invention::layout::InlineLayouts;
 use crate::invention::names::PresentationChanges;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeConnectionInfo;
 use crate::{ControlValue, ModuleSpec};
@@ -79,6 +80,9 @@ pub struct ReloadChange {
     pub(crate) ranges: Vec<ShownControl>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) narrowed: Vec<ShownControl>,
+    /// What it makes of the controls the piece declares of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) piece: Option<PieceChange>,
     /// What a timed reload changes of the layout and names, and the inline
     /// developments' layouts it was planned against, to make again on the
     /// document as it stands when it lands (see
@@ -114,6 +118,7 @@ impl ReloadChange {
             document,
             ranges: plan.ranges.clone(),
             narrowed: plan.narrowed.clone(),
+            piece: plan.piece.clone(),
             presentation: None,
         }
     }
@@ -135,6 +140,7 @@ impl ReloadChange {
             unchanged: Vec::new(),
             ranges: std::mem::take(&mut self.ranges),
             narrowed: std::mem::take(&mut self.narrowed),
+            piece: self.piece.take(),
         }
     }
 }

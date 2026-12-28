@@ -87,7 +87,7 @@ impl Mirrors<'_> {
         adopting: bool,
         retain: impl FnOnce(&mut RuntimeState),
     ) -> Committed {
-        let removed: Vec<String> = previous
+        let mut removed: Vec<String> = previous
             .iter()
             .filter(|id| !mirror.modules.contains_key(*id))
             .cloned()
@@ -129,6 +129,8 @@ impl Mirrors<'_> {
             .collect();
         {
             let mut state = self.state.lock().unwrap();
+            // Where the piece's own controls play was never a module of it.
+            removed.retain(|id| state.modules.contains_key(id));
             for id in &removed {
                 state.modules.shift_remove(id);
                 state.written_since.forget(id);
@@ -138,6 +140,15 @@ impl Mirrors<'_> {
                 }
             }
             for (id, module) in &built {
+                if module.module.piece.is_some() {
+                    // Unless one had its id, and is gone with it.
+                    if state.modules.shift_remove(id).is_some() {
+                        state.written_since.forget(id);
+                        state.performed.forget(id);
+                        removed.push(id.clone());
+                    }
+                    continue;
+                }
                 // A carried instance plays on with what was written to it.
                 if module.carried {
                     state.carry_module(id, &module.info, adopting);
@@ -159,6 +170,9 @@ impl Mirrors<'_> {
             ..Committed::default()
         };
         for (id, module) in built {
+            if module.module.piece.is_some() {
+                continue;
+            }
             if previous.contains(&id) {
                 committed.stopped.push(id.clone());
             }

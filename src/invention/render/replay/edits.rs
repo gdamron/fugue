@@ -4,6 +4,7 @@
 use indexmap::IndexMap;
 
 use super::super::RenderEngine;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::publish::{edge, BuiltModule, GraphChange};
 use crate::invention::runtime::ControlSurfaceInstance;
 use crate::invention::shown_controls::ShownControl;
@@ -20,6 +21,8 @@ pub(in crate::invention::render) struct DueEdit {
     connections: Vec<LoggedConnection>,
     /// The ranges it changed on modules that played on.
     ranges: Vec<ShownControl>,
+    /// What it made of the piece's own controls.
+    piece: Option<PieceChange>,
     /// The requests that applied live before it was taken, held by the
     /// ranges it replaces.
     pub(super) requests_before: usize,
@@ -96,6 +99,7 @@ pub(super) fn build(
             built,
             connections: edit.connections.clone(),
             ranges: edit.ranges.clone(),
+            piece: edit.piece.clone(),
             requests_before: edit.requests_before,
             narrows: Vec::new(),
         });
@@ -124,6 +128,9 @@ impl RenderEngine {
                 }
                 for entry in &edit.ranges {
                     change.narrow(entry);
+                }
+                if let Some(piece) = edit.piece {
+                    change.declare(piece);
                 }
                 for c in &edit.connections {
                     change.connect_listed(edge(&c.from, &c.from_port, &c.to, &c.to_port))?;
