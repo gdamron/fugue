@@ -98,6 +98,9 @@ impl SignalGraph {
                     .is_none_or(|(_, cells)| cells.staged.waits_only_at(at)),
                 "applied past a write staged before it"
             );
+            if matches!(value, RequestValue::Value(_)) {
+                self.flush_settings((index, target.control), than, outcomes);
+            }
         }
         if let (Some((applying, standing)), Some((_, instance))) =
             (weighed, self.modules.get_index(index))

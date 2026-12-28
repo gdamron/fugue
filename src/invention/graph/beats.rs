@@ -6,9 +6,9 @@
 
 use super::{Publication, RoutingConnection, SignalGraph};
 use crate::control_request::{
-    flush_staged, kept_hold, table_ramps, take_automation, BeatHost, BeatTable, ControlTarget,
-    Outcome, Outcomes, Player, RampRoom, RequestValue, RtValue, Standing, StepClock, Timeline,
-    Watches,
+    flush_staged, kept_hold, table_ramps, take_automation, BeatHost, BeatTable, ControlCells,
+    ControlIndex, ControlTarget, Outcome, Outcomes, Player, RampRoom, RequestValue, RtValue,
+    Standing, StepClock, Timeline, Watches,
 };
 
 impl BeatHost for SignalGraph {
@@ -50,10 +50,11 @@ impl BeatHost for SignalGraph {
     }
 
     fn overlaps(&self, a: &ControlTarget, b: &ControlTarget) -> bool {
-        // Two modules' controls are apart: a development's inner graph is
-        // its own.
+        // Two modules' controls are apart (a development's inner graph is
+        // its own), but for a piece's own, whose settings are on others.
         if a.module_idx != b.module_idx {
-            return false;
+            let own = self.moves_settings(a.module_idx) || self.moves_settings(b.module_idx);
+            return own && self.reach_alike(a, b);
         }
         if a.control == b.control {
             return true;
@@ -106,6 +107,28 @@ impl BeatHost for SignalGraph {
 }
 
 impl SignalGraph {
+    /// Whether some control is written by a write to `a` and by one to `b`,
+    /// two modules' controls: either itself, or one it reaches.
+    fn reach_alike(&self, a: &ControlTarget, b: &ControlTarget) -> bool {
+        let reach = |target: &ControlTarget, f: &mut dyn FnMut(&ControlCells, ControlIndex)| {
+            let Some((_, instance)) = self.modules.get_index(target.module_idx) else {
+                return;
+            };
+            let module = instance.module();
+            if let Some((_, cells)) = module.declared() {
+                f(cells, target.control);
+            }
+            module.for_each_alias(target.control, &mut |_, cells, index| f(cells, index));
+        };
+        let mut shared = false;
+        reach(a, &mut |cells, index| {
+            reach(b, &mut |other, other_index| {
+                shared |= std::ptr::eq(cells, other) && index == other_index;
+            });
+        });
+        shared
+    }
+
     /// Gives the drain room for every ramp its modules' tables can run at
     /// once (see [`RampRoom`]), when it holds less, and returns the room
     /// it holds. Allocates and frees: a control thread, before the graph

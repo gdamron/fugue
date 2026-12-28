@@ -519,7 +519,12 @@ impl GraphChange {
         self.mirror.settle_timelines();
         let ramp_room = self.grow_ramp_room();
         let ranges = self.renarrowed();
-        let mut publication = build_publication(&self.mirror, &mut self.built, self.block_size);
+        let mut publication = build_publication(
+            &self.mirror,
+            &self.surfaces,
+            &mut self.built,
+            self.block_size,
+        );
         publication.ramp_room = ramp_room;
         publication.ranges = ranges;
         PreparedChange {

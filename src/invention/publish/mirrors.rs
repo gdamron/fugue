@@ -124,6 +124,7 @@ impl Mirrors<'_> {
         *self.ports.lock().unwrap() = mirror
             .modules
             .iter()
+            .filter(|(_, module)| module.piece.is_none())
             .map(|(id, module)| (id.clone(), module.ports.clone()))
             .collect();
         {

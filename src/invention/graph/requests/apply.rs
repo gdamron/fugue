@@ -68,7 +68,8 @@ impl SignalGraph {
                     .ok_or(Refusal::TargetGone)?;
                 // Automation still waiting was written before this sample.
                 take_automation(instance.module_mut());
-                apply_declared(instance.module_mut(), control, value)
+                apply_declared(instance.module_mut(), control, value)?;
+                self.move_settings(module_idx, control)
             }
             RequestValue::Payload(payload) => {
                 let Some((_, instance)) = self.modules.get_index_mut(module_idx) else {
@@ -129,9 +130,13 @@ impl SignalGraph {
             rank,
             due: self.current_sample,
         };
-        self.apply_held(module_id, control, standing, |module| {
+        let applied = self.apply_held(module_id, control, standing, |module| {
             apply_declared(module, control, value)
-        })
+        })?;
+        if let (true, Some(module_idx)) = (applied, self.modules.get_index_of(module_id)) {
+            self.move_settings(module_idx, control)?;
+        }
+        Ok(applied)
     }
 
     /// Has the module `module_id` take a write of `standing` to `control`
@@ -165,11 +170,12 @@ impl SignalGraph {
         value: RtValue,
         due: u64,
     ) -> Result<(), Refusal> {
-        let instance = self.modules.get_mut(module_id).ok_or(Refusal::TargetGone)?;
+        let (module_idx, _, instance) =
+            (self.modules.get_full_mut(module_id)).ok_or(Refusal::TargetGone)?;
         take_automation(instance.module_mut());
         apply_declared(instance.module_mut(), control, value)?;
         take_hold(instance.module(), control, Standing::user(due));
-        Ok(())
+        self.move_settings(module_idx, control)
     }
 
     /// Keeps `payload` as declared payload control `control` of module

@@ -2,10 +2,12 @@
 
 use indexmap::IndexMap;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 use super::{order, BuiltModule};
 use crate::invention::graph::RoutingConnection;
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::piece_controls::PieceDeclared;
 use crate::invention::publish::timed_status::Touched;
 use crate::invention::runtime::{GraphCommandError, ModuleInstance};
 use crate::invention::timelines::{Context, Flow};
@@ -29,6 +31,9 @@ pub(crate) struct MirrorModule {
     /// removed or rebuilt is told from the one now under its id (see
     /// `graph::taps`).
     pub(crate) instance: u32,
+    /// What the piece declares of its own controls, when the module is
+    /// where they play (see `invention::piece_controls`).
+    pub(crate) piece: Option<Arc<PieceDeclared>>,
 }
 
 impl MirrorModule {
@@ -44,6 +49,7 @@ impl MirrorModule {
             flow: Flow::of(instance.module()),
             cut: instance.module().feedback_cut(),
             instance: next_instance(),
+            piece: (instance.module().piece_controls()).map(|piece| piece.declared().clone()),
         }
     }
 }

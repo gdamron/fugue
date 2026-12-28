@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::control_request::{TableEntry, TableTarget, TableValue};
+use crate::control_request::{TableEntry, TableTarget, TableValue, Writer};
 use crate::module_config::serde_whole;
 use crate::{ControlSurface, ControlValue};
 
@@ -300,6 +300,14 @@ fn resolve_entry(
     // A control is written by automation or not at all: a setter
     // runs on a control thread, which the audio thread never waits on.
     let automation = surface.automation(control).ok_or_else(|| {
+        let own = (surface.declaration(control))
+            .is_some_and(|found| found.decl.writer == Writer::Requests);
+        if own {
+            return format!(
+                "control '{module}.{control}' is a control of the piece's own, which a schedule \
+                 cannot write yet: schedule the settings it moves instead, an entry for each"
+            );
+        }
         format!(
             "control '{module}.{control}' cannot be scheduled \
              (a read-only, payload or undeclared control)"

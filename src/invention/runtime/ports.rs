@@ -3,7 +3,8 @@
 use super::*;
 
 /// Every module's port names, by module id: what a control thread reads
-/// while the modules themselves are the audio thread's.
+/// while the modules themselves are the audio thread's. Where a piece's own
+/// controls play is no module of the piece.
 pub(crate) fn module_ports(
     modules: &IndexMap<String, ModuleInstance>,
 ) -> IndexMap<String, ModulePorts> {
@@ -14,6 +15,7 @@ pub(crate) fn module_ports(
     };
     modules
         .iter()
+        .filter(|(_, instance)| instance.module().piece_controls().is_none())
         .map(|(id, instance)| (id.clone(), ports(instance)))
         .collect()
 }

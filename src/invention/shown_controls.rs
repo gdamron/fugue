@@ -145,10 +145,7 @@ impl Invention {
                 ));
             }
         }
-        match self.shown_controls.iter().find(|entry| entry.is_own()) {
-            Some(own) => Err(format!("{}: this engine does not play it yet", own.named())),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     /// Gives each of `controls`, module `id`'s as listed, the label the

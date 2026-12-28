@@ -115,7 +115,7 @@ pub(crate) fn refuse_unmovable(
         let found = (surface.declaration(&setting.control)).ok_or_else(unmoved)?;
         let (from, to) = target_ends(&named, setting.target_range)?;
         check_target(&named, &alias, (from, to), &found.decl)?;
-        // Moved as automation moves it.
+        // Moved as automation moves it (see `PieceControls::on`).
         surface.automation(&setting.control).ok_or_else(unmoved)?;
         let narrowed = (shown.iter())
             .find(|other| other.module == setting.module && other.control == setting.control)
