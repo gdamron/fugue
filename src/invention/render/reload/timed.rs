@@ -21,6 +21,7 @@ use super::super::RenderEngine;
 use super::{document_patch, stage_plan};
 use crate::invention::layout::InlineLayouts;
 use crate::invention::names::PresentationChanges;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::publish::{queue_offline_adopting, QueueRefused, Retain};
 use crate::invention::reload::change::{Digest, DocumentPatch};
 use crate::invention::reload::document;
@@ -130,6 +131,7 @@ impl RenderEngine {
             dropped: std::mem::take(&mut change.dropped),
             updated: (updates.iter())
                 .map(|(module_id, key, _)| (module_id.clone(), key.clone()))
+                .chain(plan.piece.iter().flat_map(PieceChange::started))
                 .collect(),
             stopped,
             carried: Arc::clone(&carried),

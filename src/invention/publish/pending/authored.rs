@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use super::PendingLog;
 use crate::control_request::RequestId;
+use crate::invention::piece_controls::OwnMove;
 use crate::ControlValue;
 
 /// An authored write as the retained document records it once it applies:
@@ -22,6 +23,9 @@ pub(crate) struct Authoring {
     /// two replacing the other, with the values the commit recorded: they
     /// applied after it, so they are recorded again after it is.
     pub(crate) then: Vec<(String, ControlValue)>,
+    /// What is left to record of a write to a control of the piece's own
+    /// that waited as a commit was made; `None` for all of it.
+    pub(crate) own: Option<OwnMove>,
     /// A timed write: ordered against a commit by when it applies, not by
     /// a fence (see `publish::timed_write`).
     pub(crate) timed: bool,
@@ -128,15 +132,14 @@ impl PendingLog {
                 .any(|(_, write)| write.authored.as_ref().is_some_and(|a| !a.timed))
     }
 
-    /// The modules of the timed authored writes waiting, or applied and
-    /// not yet recorded, listed once each.
-    pub(crate) fn timed_authored_modules(&self) -> Vec<String> {
-        let mut modules: Vec<String> = Vec::new();
-        for (module_id, _, authoring) in self.authored_writes() {
-            if authoring.timed && !modules.iter().any(|listed| listed == module_id) {
-                modules.push(module_id.to_string());
-            }
-        }
-        modules
+    /// The controls (module, control) of the timed authored writes waiting,
+    /// or applied and not yet recorded.
+    pub(crate) fn timed_authored(&self) -> Vec<(String, String)> {
+        let timed = self
+            .authored_writes()
+            .filter(|(_, _, authoring)| authoring.timed);
+        timed
+            .map(|(module_id, key, _)| (module_id.to_string(), key.to_string()))
+            .collect()
     }
 }

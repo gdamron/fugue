@@ -32,8 +32,10 @@ use crate::invention::declared::DeclaredSurface;
 use crate::Module;
 
 mod change;
+mod record;
 pub(crate) use change::Arriving;
 pub use change::PieceChange;
+pub(crate) use record::{own_control, OwnMove};
 
 /// What a piece declares of its own controls, and the cells holding where
 /// each stands.

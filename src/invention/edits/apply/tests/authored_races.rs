@@ -4,6 +4,7 @@
 
 use super::scripted::Step;
 use super::*;
+use crate::invention::state::AuthoredLog;
 use crate::ControlWriteIntent;
 
 /// A hook making each authored write and letting the audio thread apply
@@ -75,7 +76,9 @@ fn an_authored_write_landing_mid_batch_stays_unless_the_batch_writes_it() {
 fn a_batch_more_authored_writes_landed_under_than_are_kept_is_planned_again() {
     let scripted = Scripted::default();
     let (mut running, pump) = start_with(scripted.registry(), BASE);
-    let flood = (0..65).map(|step| ("osc2", 600.0 + step as f32)).collect();
+    let flood = (0..=AuthoredLog::CAPACITY)
+        .map(|step| ("osc2", 600.0 + step as f32))
+        .collect();
     let hook = authored(&running, &pump, flood);
     scripted.when_built(hook);
 
@@ -87,7 +90,10 @@ fn a_batch_more_authored_writes_landed_under_than_are_kept_is_planned_again() {
     // Refused once, then built again from the document holding them all.
     assert_eq!(scripted.builds(), 2);
     assert_eq!(frequency(&running, "osc1"), 220.0);
-    assert_eq!(frequency(&running, "osc2"), 664.0);
+    assert_eq!(
+        frequency(&running, "osc2"),
+        600.0 + AuthoredLog::CAPACITY as f64
+    );
 }
 
 #[test]
@@ -320,6 +326,7 @@ fn an_authored_payload_queued_after_a_timed_edit_landed_follows_its_write() {
         origin: None,
         safe: None,
         then: Vec::new(),
+        own: None,
         timed: false,
         chained: false,
     };

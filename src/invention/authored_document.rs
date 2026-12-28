@@ -167,9 +167,12 @@ pub(crate) fn write_entry_asset(
 
 /// What `document` holds for control `key` of module `id`, as authored:
 /// under the key in its config or, for a sample's `asset.N`, as the `asset`
-/// of the entry it names (see [`entry_asset_mut`]). `None` when it holds
-/// nothing there.
+/// of the entry it names (see [`entry_asset_mut`]), or, for a control of the
+/// piece's own, as its entry's `value`. `None` when it holds nothing there.
 pub(crate) fn held_control(document: &Invention, id: &str, key: &str) -> Option<serde_json::Value> {
+    if let Some(own) = document.own_control(id, key) {
+        return own.value.map(serde_json::Value::from);
+    }
     let config = document
         .modules
         .iter()

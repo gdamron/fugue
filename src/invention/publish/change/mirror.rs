@@ -104,6 +104,11 @@ impl TopologyMirror {
         replaces.then_some(Touched::Rebuilt)
     }
 
+    /// The piece's own controls, when module `id` is where they play.
+    pub(in crate::invention::publish) fn own_controls(&self, id: &str) -> Option<&PieceDeclared> {
+        self.modules.get(id)?.piece.as_deref()
+    }
+
     /// Mirrors the modules and edges of a graph about to go live.
     pub(crate) fn of(
         modules: &IndexMap<String, ModuleInstance>,

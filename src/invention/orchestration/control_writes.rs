@@ -91,7 +91,7 @@ impl RuntimeSnapshot {
             // A script plays its values again as it runs; an event holds none.
             if !ack.lost && options.source != Source::Script && !self.is_event(module_id, key) {
                 let mut state = self.state.lock().unwrap();
-                state.performed.mark(module_id, key);
+                state.mark_performed(module_id, key);
             }
             ack
         };
@@ -190,6 +190,7 @@ impl RuntimeSnapshot {
             origin,
             safe: None,
             then: Vec::new(),
+            own: None,
             timed: options.time.is_some(),
             chained: false,
         };
@@ -269,7 +270,7 @@ impl RuntimeSnapshot {
         if queued.id.is_none() && !queued.lost {
             self.settle_offline_authored();
             let mut state = self.state.lock().unwrap();
-            state.record_authored_control(module_id, key, &authoring.value);
+            state.record_authored_write(module_id, key, &authoring.value);
         }
         Ok(queued)
     }

@@ -108,6 +108,7 @@ fn authoring_660() -> Authoring {
         origin: None,
         safe: None,
         then: Vec::new(),
+        own: None,
         timed: false,
         chained: false,
     }

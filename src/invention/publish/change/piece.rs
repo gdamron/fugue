@@ -9,8 +9,12 @@
 
 use std::sync::Arc;
 
-use super::{BuiltModule, GraphChange, MirrorModule};
+use indexmap::IndexMap;
+
+use super::{BuiltModule, GraphChange, MirrorModule, TopologyMirror};
 use crate::invention::piece_controls::{PieceChange, PieceControls, PieceDeclared};
+use crate::invention::publish::timed_chain::lists;
+use crate::invention::publish::timed_status::Touched;
 use crate::invention::runtime::{GraphCommandError, ModuleInstance};
 use crate::invention::shown_controls::moves::{refuse_unmovable, PIECE};
 use crate::invention::shown_controls::surface_has;
@@ -92,6 +96,33 @@ impl GraphChange {
             None => Some(placed),
         }
     }
+}
+
+/// What a timed edit leaves and builds, and declares of the piece's own
+/// controls.
+pub(in crate::invention::publish) type Leaves<'a> = (
+    &'a TopologyMirror,
+    &'a IndexMap<String, BuiltModule>,
+    Option<&'a PieceChange>,
+);
+
+/// What a timed edit does to a write to the control `key` of `own`, the
+/// piece's own as they play: undoes it when it drops the control or starts
+/// it anew, and when it removes, rebuilds or writes (`chained`) a setting
+/// the write moves.
+pub(in crate::invention::publish) fn own_touched(
+    (own, key): (&PieceDeclared, &str),
+    (left, built, declares): Leaves<'_>,
+    chained: &[(String, String)],
+) -> Option<Touched> {
+    if declares.is_some_and(|declares| declares.unsets(key)) {
+        return Some(Touched::Written);
+    }
+    own.moves(key).find_map(|setting| {
+        let setting = (&*setting.module, &*setting.control);
+        let written = lists(chained, setting).then_some(Touched::Written);
+        written.or_else(|| left.touched(built, setting))
+    })
 }
 
 /// A module built to play `declared`, placed as the change compiles (see

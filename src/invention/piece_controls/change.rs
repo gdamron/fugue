@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::{start_of, PieceDeclared};
 use crate::control_request::{ControlCells, ControlIndex, RtValue};
 use crate::invention::publish::SurfaceMap;
-use crate::invention::shown_controls::ShownControl;
+use crate::invention::shown_controls::moves::PIECE;
+use crate::invention::shown_controls::{ControlMove, ShownControl};
 
 /// The controls a piece declares of its own once a change commits, and
 /// those the change starts anew.
@@ -47,6 +48,16 @@ impl PieceChange {
             .collect();
         let same = same_declared(&old, &controls) && starts.is_empty();
         (!same).then_some(Self { controls, starts })
+    }
+
+    /// The controls (module, control) it starts anew.
+    pub(crate) fn started(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        (self.starts.keys()).map(|key| (PIECE.to_string(), key.clone()))
+    }
+
+    /// Whether it drops the control `key`, or starts it anew.
+    pub(crate) fn unsets(&self, key: &str) -> bool {
+        self.starts.contains_key(key) || !self.controls.iter().any(|own| own.control == key)
     }
 }
 
@@ -102,6 +113,12 @@ impl PieceDeclared {
             !moves.is_empty()
         });
         entries
+    }
+
+    /// The settings its control `key` moves.
+    pub(crate) fn moves(&self, key: &str) -> impl Iterator<Item = &ControlMove> {
+        let own = self.entries.iter().find(|entry| entry.control == key);
+        own.and_then(|own| own.moves.as_ref()).into_iter().flatten()
     }
 
     /// Whether it plays as `controls` declares.

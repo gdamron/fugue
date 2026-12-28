@@ -105,7 +105,7 @@ impl Both {
 }
 
 /// A write timed at `sample`.
-fn at(sample: u64, module: &str, key: &str, value: f32) -> ControlWrite {
+pub(super) fn at(sample: u64, module: &str, key: &str, value: f32) -> ControlWrite {
     let when = Some(ControlWhen::AtSample { sample });
     ControlWrite {
         timing: ControlTiming { when, ttl_ms: None },

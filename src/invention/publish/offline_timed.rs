@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::change::{commit_offline, payload_to_carried, prepare_offline, OfflinePrepared};
+use super::change::{
+    commit_offline, own_touched, payload_to_carried, prepare_offline, OfflinePrepared,
+};
 use super::offline_chain::{resolve_offline_chain, submit_offline_chain, OfflineChained};
 use super::publisher::Retain;
 use super::timed::{edit_when, refuse_followed, refuse_untimable, Landing};
@@ -22,6 +24,7 @@ use crate::control_request::{QueueFull, Request, RequestId};
 use crate::invention::graph::ended::EndGates;
 use crate::invention::graph::{Fate, SignalGraph, WaitingEdit, TIMED_EDIT_MODULE};
 use crate::invention::orchestration::ModulePorts;
+use crate::invention::piece_controls::PieceDeclared;
 use crate::invention::runtime::{ControlSurfaceInstance, GraphCommandError};
 use crate::invention::state::RuntimeState;
 use crate::modules::control_scheduler::SurfaceDirectory;
@@ -59,8 +62,20 @@ pub(crate) struct OfflineAdoption {
 impl OfflineAdoption {
     /// What the edit does to module `module_id` as a write to its control
     /// `key` meets it (see [`TopologyMirror::touched`]).
-    pub(crate) fn touches(&self, module_id: &str, key: &str) -> Option<Touched> {
+    ///
+    /// `own` is the piece's own controls, when the module is where they
+    /// play, and `chained` what the edit writes as it lands.
+    fn touches(
+        &self,
+        (module_id, key): (&str, &str),
+        own: Option<&PieceDeclared>,
+        chained: &[(String, String)],
+    ) -> Option<Touched> {
         let (mirror, built) = (&self.prepared.mirror, &self.prepared.built);
+        if let Some(own) = own {
+            let edit = (mirror, built, self.prepared.piece.as_ref());
+            return own_touched((own, key), edit, chained);
+        }
         if !self.previous.contains(module_id) {
             return None;
         }
@@ -338,13 +353,17 @@ pub(crate) fn reconcile_offline(
     spared: bool,
 ) {
     let mut locked = graph.lock().unwrap();
+    let own = (locked.modules.get(module_id))
+        .and_then(|playing| playing.module().piece_controls())
+        .map(|piece| piece.declared().clone());
     let Some(offline) = locked.offline.as_mut() else {
         return;
     };
     offline.settle();
     let touches = (offline.edits.waiting()).and_then(|edit| {
         let chains = lists(&edit.chained, (module_id, key));
-        touches(edit.adoption.touches(module_id, key), chains, spared)
+        let replaces = (edit.adoption).touches((module_id, key), own.as_deref(), &edit.chained);
+        touches(replaces, chains, spared)
     });
     if let Some(touches) = touches {
         offline.cancel_edit(|| CancelCause::authored_write((module_id, key), touches));

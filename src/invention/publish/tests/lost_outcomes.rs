@@ -29,6 +29,7 @@ pub(super) fn write(value: f32, when: When) -> PendingWrite {
             origin: None,
             safe: None,
             then: Vec::new(),
+            own: None,
             timed: when != When::Now,
             chained: false,
         }),
