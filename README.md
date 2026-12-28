@@ -265,6 +265,39 @@ with the rest, such as a melody's `degree.2`. A development's own
 `shown_controls` narrow it when it plays as a piece, not where another piece
 uses it.
 
+An entry may instead declare a control of the piece's own that moves several
+settings at once. It names no module; its `moves` name the settings and the
+`target_range` the control's travel lands on in each:
+
+```json
+{ "control": "intensity", "label": "Intensity", "value": 0,
+  "moves": [
+    { "module": "clock", "control": "bpm", "target_range": { "min": 48, "max": 72 } },
+    { "module": "mix", "control": "level.0", "target_range": { "min": 0.8, "max": 0.2 } }
+  ] }
+```
+
+It is read and written like any control, under the module id `piece`, here as
+`piece.intensity`. It runs from 0 to 1 unless a `range` says otherwise, and
+every write to it sets each setting on a straight line between the two ends,
+all at the same moment; a `min` above its `max` moves that setting the other
+way. Writing a setting itself holds until the control next moves, and never
+moves the control. Loading moves nothing: the control starts at `value`, or,
+without one, where its first setting puts it, and every setting starts at its
+own value. An authored move is saved as the control's `value` and each
+setting's.
+
+A setting is a continuous number, moved within its range, or within the one
+the same list narrows it to. No control moves another of the piece's own, and
+a piece that declares one has no module named `piece`. A module that is
+removed takes its settings with it, and a control left with none goes too. A
+piece used inside another as a development does not bring these controls.
+Three things they cannot do yet: a schedule cannot name one (schedule its
+settings), an edit batch cannot write one (write it live, alone or in a
+group), and a write to one timed after another event lands at the start of
+the block's next part rather than on the exact sample, its settings still
+together.
+
 A piece, or the development a document defines, may list up to 12 everyday
 words it is found by, each at most 32 characters:
 

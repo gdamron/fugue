@@ -44,6 +44,7 @@ pub(super) use mirror::payload_to_carried;
 pub(crate) use mirror::{kept_by_swap, MirrorModule, TopologyMirror};
 pub(super) use offline::{commit_offline, prepare_offline, OfflinePrepared};
 pub(crate) use offline::{edit_offline, edit_offline_adopting};
+pub(super) use piece::own_touched;
 pub(super) use rebind::scheduler_controls;
 pub(crate) use rebind::Rescheduling;
 

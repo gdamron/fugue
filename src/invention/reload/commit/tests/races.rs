@@ -2,6 +2,7 @@
 //! with the graph.
 
 use super::*;
+use crate::invention::state::AuthoredLog;
 
 #[test]
 fn an_edit_landing_while_a_control_only_reload_is_prepared_refuses_it() {
@@ -172,7 +173,9 @@ fn an_authored_write_landing_while_a_reload_is_prepared_stays_unless_the_reload_
 fn a_reload_more_authored_writes_landed_under_than_are_kept_is_refused() {
     let retuned = BASE.replace(r#""frequency": 440.0"#, r#""frequency": 220.0"#);
     let (mut running, pump) = start(BASE);
-    let flood: Vec<_> = (0..65).map(|step| ("osc2", 600.0 + step as f32)).collect();
+    let flood: Vec<_> = (0..=AuthoredLog::CAPACITY)
+        .map(|step| ("osc2", 600.0 + step as f32))
+        .collect();
 
     let result = reload_under_authored_writes((&mut running, &pump), &retuned, &flood);
     assert!(

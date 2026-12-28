@@ -20,8 +20,9 @@ use crate::control_request::{
 };
 use crate::invention::declared::{RequestPort, WriteOptions};
 use crate::invention::graph::{Fate, TIMED_EDIT_MODULE};
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::publish::change::{
-    payload_to_carried, BuiltModule, PreparedChange, TopologyMirror,
+    own_touched, payload_to_carried, BuiltModule, PreparedChange, TopologyMirror,
 };
 use crate::invention::publish::rebind::Packed;
 use crate::invention::publish::timed::refuse_untimable;
@@ -44,6 +45,8 @@ pub(crate) struct Waiting {
     /// The topology once it lands.
     mirror: TopologyMirror,
     built: IndexMap<String, BuiltModule>,
+    /// What it makes of the piece's own controls, when it declares them.
+    piece: Option<PieceChange>,
     retain: Retain,
     /// Where its built modules' surfaces submit once adopted.
     port: RequestPort,
@@ -138,6 +141,7 @@ impl Publisher {
             fate,
             mirror: prepared.mirror,
             built: prepared.built,
+            piece: prepared.piece,
             retain,
             port,
             packed: prepared.packed,
@@ -271,7 +275,22 @@ impl Publisher {
         if !self.mirror.modules.contains_key(id) {
             return None;
         }
+        if let Some(own) = self.mirror.own_controls(id) {
+            let edit = (&waiting.mirror, &waiting.built, waiting.piece.as_ref());
+            return own_touched((own, key), edit, &waiting.chained);
+        }
         waiting.mirror.touched(&waiting.built, (id, key))
+    }
+
+    /// Whether the timed edit waiting, if any, leaves alone what a write to
+    /// control `key` of module `id` recorded: a control of the piece's own
+    /// stands where it was put though the edit undoes a setting it moved.
+    pub(crate) fn timed_keeps(&self, id: &str, key: &str) -> bool {
+        if self.mirror.own_controls(id).is_none() {
+            return self.timed_replaces(id, key).is_none();
+        }
+        let declares = self.timed.as_ref().and_then(|edit| edit.piece.as_ref());
+        !declares.is_some_and(|declares| declares.unsets(key))
     }
 
     /// Whether control `key` of module `id` is a payload to an instance the

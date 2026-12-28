@@ -33,12 +33,21 @@ impl LiveGraph {
     /// the commit has recorded its document.
     pub(crate) fn contested(&self, stopped: &[String], writes: &[(String, String)]) -> Contested {
         // The log first, then the state: never both at once.
-        let modules = PendingLog::lock(&self.pending).timed_authored_modules();
-        let contested = |(module_id, _): &&(String, String)| {
-            modules.contains(module_id) && !stopped.contains(module_id)
-        };
+        let timed = PendingLog::lock(&self.pending).timed_authored();
         let state = self.state.lock().unwrap();
         let document = state.document.as_ref();
+        // One to a control of the piece's own contests what it moves too.
+        let moves = |(module_id, key): &(String, String), written: &str| {
+            let own = document.and_then(|document| document.own_control(module_id, key));
+            let mut settings = own.and_then(|own| own.moves.as_ref()).into_iter().flatten();
+            settings.any(|setting| setting.module == written)
+        };
+        let contested = |(module_id, _): &&(String, String)| {
+            timed
+                .iter()
+                .any(|write| write.0 == *module_id || moves(write, module_id))
+                && !stopped.contains(module_id)
+        };
         let held = |(module_id, key): &(String, String)| {
             let document = document?;
             let held = authored_document::held_control(document, module_id, key)?;
@@ -47,6 +56,7 @@ impl LiveGraph {
                 origin: document.source_path.clone(),
                 safe: None,
                 then: Vec::new(),
+                own: None,
                 timed: false,
                 chained: false,
             })

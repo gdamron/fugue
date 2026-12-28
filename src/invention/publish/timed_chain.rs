@@ -249,6 +249,7 @@ fn recorded(value: &ControlValue, event: bool) -> Option<Authoring> {
         origin: None,
         safe: None,
         then: Vec::new(),
+        own: None,
         timed: true,
         chained: true,
     })

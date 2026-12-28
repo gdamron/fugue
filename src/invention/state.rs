@@ -256,8 +256,9 @@ impl AuthoredLog {
     /// How many it keeps: far more than front doors record while a batch
     /// or reload is planned and built, even one loading samples. Beyond it,
     /// the commit is planned again; each kept write holds its value, a
-    /// schedule's text among them.
-    const CAPACITY: usize = 64;
+    /// schedule's text among them. A move of a control of the piece's own
+    /// is one for it and one for each setting.
+    pub(crate) const CAPACITY: usize = 256;
 
     fn push(&mut self, write: (String, String, ControlValue)) {
         if self.0.len() == Self::CAPACITY {
@@ -415,6 +416,9 @@ impl RuntimeState {
             crate::modules::agent::plays_unrecorded(&info.module_type, &info.config, key)
         }) {
             self.written_since.mark_unrecorded(id, key);
+            return;
+        }
+        if self.record_own_value(id, key, value) {
             return;
         }
         self.document_write_control(id, key, value);

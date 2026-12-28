@@ -30,7 +30,9 @@ use super::timed_status::{CancelCause, Touched};
 use super::{Authoring, DocumentStep, LiveGraph, Mirrors, PendingLog, PreparedChange, Publisher};
 use crate::control_request::RequestId;
 use crate::invention::authored_document;
+use crate::invention::piece_controls::{own_control, OwnMove};
 use crate::invention::reload::scalar_control_value;
+use crate::invention::shown_controls::ShownControl;
 use crate::invention::state::RuntimeState;
 use crate::module_config::{names, replaced_by};
 use crate::ControlValue;
@@ -176,6 +178,9 @@ pub(super) struct Fence<'a> {
     /// safe from it follow its own, so they are not fenced.
     adopting: Option<RequestId>,
     held: Vec<((String, String), Option<serde_json::Value>)>,
+    /// The piece's own controls before the commit, which the writes to them
+    /// moved their settings by.
+    own: Vec<ShownControl>,
 }
 
 impl<'a> Fence<'a> {
@@ -188,19 +193,28 @@ impl<'a> Fence<'a> {
         later: &VecDeque<DocumentStep>,
     ) -> Self {
         let keys = fenced_keys(pending, adopting, later);
-        let held = {
+        let (held, own) = {
             let state = state.lock().unwrap();
             let with_held = |key| {
                 let held = held(&state, &key);
                 (key, held)
             };
-            keys.into_iter().map(with_held).collect()
+            let document = state.document.as_ref();
+            let own = document.map_or_else(Vec::new, |document| {
+                let own = document
+                    .shown_controls
+                    .iter()
+                    .filter(|shown| shown.is_own());
+                own.cloned().collect()
+            });
+            (keys.into_iter().map(with_held).collect(), own)
         };
         Self {
             pending,
             state,
             adopting,
             held,
+            own,
         }
     }
 
@@ -209,7 +223,9 @@ impl<'a> Fence<'a> {
     /// (to any value, the one the document holds included), or to a control
     /// whose document value it changed otherwise. Each kept one is followed
     /// by the commit's writes it would hide, made after it (see
-    /// [`overtaken`]), as the document holds them now.
+    /// [`overtaken`]), as the document holds them now. One to a control of
+    /// the piece's own is kept for each setting it moved that the commit
+    /// left alone, whatever became of the control.
     pub(super) fn close(
         self,
         stopped: &[String],
@@ -219,7 +235,7 @@ impl<'a> Fence<'a> {
         if self.held.is_empty() && stopped.is_empty() {
             return;
         }
-        let (pending, adopting) = (self.pending, self.adopting);
+        let (pending, adopting, own) = (self.pending, self.adopting, self.own);
         let replaced: Vec<_> = {
             let state = self.state.lock().unwrap();
             (self.held.into_iter())
@@ -229,8 +245,30 @@ impl<'a> Fence<'a> {
                 .map(|(key, _)| key)
                 .collect()
         };
+        let mut moved: Vec<(String, String)> = Vec::new();
+        let mut settle_own = |(module_id, key, authoring): (&str, &str, &mut Authoring)| {
+            if !authoring.fenced(adopting) {
+                return;
+            }
+            // Moved by the map before the first commit to fence it, whatever
+            // has become of the control since.
+            if authoring.own.is_none() {
+                let entry = own_control(&own, module_id, key);
+                authoring.own = entry.map(|entry| OwnMove::of(entry, &authoring.value));
+            }
+            if let Some(left) = &mut authoring.own {
+                left.stands &= !lists(&replaced, (module_id, key));
+                left.settings
+                    .retain(|(m, k, _)| !stopped.contains(m) && !lists(writes, (m, k)));
+                moved.extend(left.settings.iter().map(|(m, k, _)| (m.clone(), k.clone())));
+            }
+        };
+        (later.iter_mut().filter_map(DocumentStep::authored_mut)).for_each(&mut settle_own);
+        PendingLog::lock(pending)
+            .authored_writes_mut()
+            .for_each(&mut settle_own);
         let is_replaced = |module_id: &str, key: &str, authoring: &Authoring| {
-            if authoring.safe_from(adopting) {
+            if authoring.safe_from(adopting) || authoring.own.is_some() {
                 false
             } else if authoring.timed {
                 // One to a control the commit writes is ordered by when
@@ -246,9 +284,11 @@ impl<'a> Fence<'a> {
         // Those kept, with the commit's writes each would hide, read with
         // the log unlocked (the state is locked first elsewhere).
         let kept = fenced_keys(pending, adopting, later);
-        let follows: Vec<_> = {
+        let (follows, hidden): (Vec<_>, _) = {
             let state = self.state.lock().unwrap();
-            (kept.into_iter())
+            let moved: Vec<_> = moved.iter().map(|(m, k)| (&**m, &**k)).collect();
+            let hidden = overtaken(&state, &moved, writes);
+            let follows = (kept.into_iter())
                 .map(|(module_id, key)| {
                     let then: Vec<_> = overtaken(&state, &[(&module_id, &key)], writes)
                         .into_iter()
@@ -257,15 +297,22 @@ impl<'a> Fence<'a> {
                     (module_id, key, then)
                 })
                 .filter(|(_, _, then)| !then.is_empty())
-                .collect()
+                .collect();
+            (follows, hidden)
         };
-        if follows.is_empty() {
+        if follows.is_empty() && hidden.is_empty() {
             return;
         }
         let follow = |(module_id, key, authoring): (&str, &str, &mut Authoring)| {
             let follows = (follows.iter()).find(|(m, k, _)| m == module_id && k == key);
-            if let Some((_, _, then)) = follows.filter(|_| authoring.fenced(adopting)) {
+            if !authoring.fenced(adopting) {
+                return;
+            }
+            if let Some((_, _, then)) = follows {
                 authoring.then.extend_from_slice(then);
+            }
+            if let Some(own) = &mut authoring.own {
+                own.settings.extend_from_slice(&hidden);
             }
         };
         (later.iter_mut().filter_map(DocumentStep::authored_mut)).for_each(follow);
@@ -356,8 +403,8 @@ impl Since {
     /// module it rebuilds or a control it writes as it lands.
     pub(super) fn fold_into(self, publisher: &mut Publisher) {
         for (module_id, key, value) in self.writes {
-            let replaced = publisher.timed_replaces(&module_id, &key).is_some();
-            if !replaced && !publisher.timed_chains(&module_id, &key) {
+            let kept = publisher.timed_keeps(&module_id, &key);
+            if kept && !publisher.timed_chains(&module_id, &key) {
                 publisher.fold_timed(&module_id, &key, &value);
             }
         }
@@ -420,6 +467,10 @@ fn held(state: &RuntimeState, (module_id, key): &(String, String)) -> Option<ser
 ///   is recorded again as its copy applies (see `Publisher::keep_authored`).
 ///   A timed one is recorded all the same: the edit's write, recorded as it
 ///   applies, replaces it then, and leaves it should it never apply.
+///
+/// One to a control of the piece's own is recorded as a write to it and one
+/// to each setting it moved (see `piece_controls::record`), each under the
+/// same rule.
 fn record(
     publisher: &mut Publisher,
     state: &Mutex<RuntimeState>,
@@ -434,17 +485,28 @@ fn record(
     }
     let origin = authoring.origin.as_deref();
     let value = state.rebased(origin, (module_id, key), &authoring.value);
-    let mut record = |key: &str, value: &ControlValue| {
+    let entry = (state.document.as_ref()).and_then(|document| document.own_control(module_id, key));
+    let own = (authoring.own.clone()).or_else(|| Some(OwnMove::of(entry?, &value)));
+    let mut record = |module_id: &str, key: &str, value: &ControlValue| {
         let chained = !authoring.timed && publisher.timed_chains(module_id, key);
-        if publisher.timed_replaces(module_id, key).is_none() && !chained {
+        if publisher.timed_keeps(module_id, key) && !chained {
             publisher.fold_timed(module_id, key, value);
         }
         state.record_authored_control(module_id, key, value);
     };
-    record(key, &value);
+    if let Some(own) = own {
+        if own.stands {
+            record(module_id, key, &value);
+        }
+        for (module_id, key, value) in &own.settings {
+            record(module_id, key, value);
+        }
+        return;
+    }
+    record(module_id, key, &value);
     // The commit's writes that applied after it, in the same order, the
     // timed edit's document included.
     for (key, value) in &authoring.then {
-        record(key, value);
+        record(module_id, key, value);
     }
 }

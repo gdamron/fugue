@@ -8,6 +8,7 @@
 
 use super::{ControlFailure, DevelopmentDefinitions, ReloadPlan, ReloadReport};
 use crate::invention::orchestration::RuntimeSnapshot;
+use crate::invention::piece_controls::PieceChange;
 use crate::invention::publish::{
     edge, BuiltModule, Contested, GraphChange, PreparedChange, SurfaceMap,
 };
@@ -141,6 +142,9 @@ impl RunningInvention {
         let written = stage(&mut change, plan, swapped, added, writes)?;
         let mut prepared = change.prepare()?;
         prepared.writes = written;
+        // A control of the piece's own that starts anew is written too.
+        let started = prepared.piece.iter().flat_map(PieceChange::started);
+        prepared.writes.extend(started);
         Ok(prepared)
     }
 

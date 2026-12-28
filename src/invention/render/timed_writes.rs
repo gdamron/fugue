@@ -164,7 +164,7 @@ impl RuntimeSnapshot {
         }
         let mut state = self.state.lock().unwrap();
         for (module_id, key, value, _) in authored {
-            state.record_authored_control(&module_id, &key, &value);
+            state.record_authored_write(&module_id, &key, &value);
         }
     }
 }

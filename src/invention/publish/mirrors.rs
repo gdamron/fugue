@@ -130,7 +130,13 @@ impl Mirrors<'_> {
         {
             let mut state = self.state.lock().unwrap();
             // Where the piece's own controls play was never a module of it.
-            removed.retain(|id| state.modules.contains_key(id));
+            removed.retain(|id| {
+                let listed = state.modules.contains_key(id);
+                if !listed {
+                    state.performed.forget(id);
+                }
+                listed
+            });
             for id in &removed {
                 state.modules.shift_remove(id);
                 state.written_since.forget(id);

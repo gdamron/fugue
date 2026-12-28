@@ -1,6 +1,7 @@
 //! The comparison itself, over two documents in the save format.
 
 use super::{DiffEntry, PerformedValue, SoundingValue, Values};
+use crate::invention::shown_controls::moves::PIECE;
 use crate::rpc::inspection::fits;
 use crate::rpc::MAX_INSPECTION_VALUE_BYTES;
 use serde_json::{Map, Value};
@@ -36,7 +37,8 @@ pub(super) fn performed(current: &Value, sounding: &[SoundingValue]) -> Vec<Perf
     for value in sounding {
         let document = (modules.iter())
             .find(|module| module.get("id").and_then(Value::as_str) == Some(&value.module_id))
-            .and_then(|module| module.get("config")?.get(&value.key));
+            .and_then(|module| module.get("config")?.get(&value.key))
+            .or_else(|| own_value(current, value));
         performed.retain(|held| (held.module_id != value.module_id) || (held.key != value.key));
         if document.is_some_and(|held| sounds_as(held, &value.value)) {
             continue;
@@ -49,6 +51,16 @@ pub(super) fn performed(current: &Value, sounding: &[SoundingValue]) -> Vec<Perf
         });
     }
     performed
+}
+
+/// What `document` holds for `control`, one of the piece's own.
+fn own_value<'a>(document: &'a Value, control: &SoundingValue) -> Option<&'a Value> {
+    let declares = |entry: &&Value| {
+        entry.get("moves").is_some() && text(entry, "control") == control.key.as_str()
+    };
+    let entries = list(document, "shown_controls");
+    let own = (control.module_id == PIECE).then(|| entries.iter().find(declares))?;
+    own?.get("value")
 }
 
 fn modules(saved: &[Value], current: &[Value]) -> Vec<DiffEntry> {
