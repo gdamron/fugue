@@ -297,6 +297,7 @@ impl Key {
         // And one reserved alias (a note off) makes it reserved, so a live
         // write to it takes the room kept for one.
         self.decl.reserved |= found.decl.reserved;
+        self.decl.only_while_playing |= found.decl.only_while_playing;
         self.exposed.aliases.push(Alias {
             module,
             index: found.index,

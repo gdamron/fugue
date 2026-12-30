@@ -9,7 +9,7 @@ use crate::invention::write_rule::check_write;
 use crate::invention::RuntimeController;
 use crate::module_config::whole_number;
 use crate::modules::AgentControls;
-use crate::{ControlValue, ControlWriteIntent};
+use crate::{ControlValue, ControlWriteIntent, GraphCommandError};
 
 /// The JSON in `text`: all of it, or its outermost braces when a model wraps
 /// its answer in prose.
@@ -116,10 +116,13 @@ fn write_mapped(
         // daemon's revision. It ranks as an agent's write.
         let options = WriteOptions::performed(Source::Agent);
         let perform = ControlWriteIntent::Perform;
-        controller
-            .snapshot
-            .submit_control(target, control, value, perform, options)
-            .map_err(|err| err.to_string())?;
+        let taken = (controller.snapshot).submit_control(target, control, value, perform, options);
+        match taken {
+            // A key pressed while the piece is paused is dropped, and the
+            // rest of the response written.
+            Ok(_) | Err(GraphCommandError::Paused(_)) => {}
+            Err(error) => return Err(error.to_string()),
+        }
     }
     Ok(())
 }

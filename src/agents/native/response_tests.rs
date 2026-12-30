@@ -72,6 +72,7 @@ fn piece() -> RunningInvention {
         "version": "1.0.0",
         "modules": [
             { "id": "osc", "type": "oscillator", "config": { "frequency": 220 } },
+            { "id": "keys", "type": "note_player" },
             { "id": "dac", "type": "dac" }
         ],
         "connections": []
@@ -163,6 +164,22 @@ fn a_value_of_the_wrong_kind_for_its_control_writes_nothing() {
     assert_eq!(
         running.get_control("osc", "frequency").unwrap(),
         ControlValue::Number(220.0)
+    );
+    running.stop();
+}
+
+#[test]
+fn a_key_pressed_during_a_pause_is_dropped_and_the_rest_of_the_response_written() {
+    let running = piece();
+    running.pause();
+    let mapping = json!([
+        { "from": "press", "to": "keys", "control": "note_on" },
+        { "from": "hz", "to": "osc", "control": "frequency", "type": "number" }
+    ]);
+    apply(&running, mapping, json!({ "press": "60 0.5", "hz": 300 })).unwrap();
+    assert_eq!(
+        running.get_control("osc", "frequency").unwrap(),
+        ControlValue::Number(300.0)
     );
     running.stop();
 }

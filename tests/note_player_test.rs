@@ -2,7 +2,7 @@
 //! presses sent as any control is written, the notes they are listed as, and
 //! what an instrument wired to them plays.
 
-use fugue::rpc::{ControlTiming, ControlWhen};
+use fugue::rpc::{ControlRequestState, ControlTiming, ControlWhen, StructuralEdit};
 use fugue::{ControlValue, ControlWrite, NoteChange, RenderEngine};
 use serde_json::{json, Value};
 
@@ -207,6 +207,144 @@ fn a_held_note_plays_through_a_reload_and_ends_with_its_player() {
     }
 }
 
+/// Pauses, and renders past the fade and well into the hold.
+fn pause(rig: &mut Rig) {
+    match rig {
+        Rig::Offline(engine) => engine.pause(),
+        Rig::Live(running, _) => running.pause(),
+    }
+    rig.interleaved(20 * BLOCK);
+}
+
+fn resume(rig: &Rig) {
+    match rig {
+        Rig::Offline(engine) => engine.resume(),
+        Rig::Live(running, _) => running.resume(),
+    }
+}
+
+/// Sends `writes`, and gives why each was refused, where it was.
+fn refusals(rig: &Rig, writes: &[ControlWrite]) -> Vec<Option<String>> {
+    let entries = match rig {
+        Rig::Offline(engine) => engine.write_controls(writes).unwrap(),
+        Rig::Live(running, _) => running.write_controls(writes).controls,
+    };
+    let refused = |entry: &fugue::rpc::AppliedControl| {
+        assert_eq!(
+            entry.state == Some(ControlRequestState::Refused),
+            entry.reason.is_some()
+        );
+        entry.reason.clone()
+    };
+    entries.iter().map(refused).collect()
+}
+
+/// Kept, they would all sound at once as the piece resumes.
+#[test]
+fn keys_pressed_during_a_pause_are_dropped_and_what_else_is_written_is_kept() {
+    let why = Some("the piece is paused, so 'keys.note_on' was dropped".to_string());
+    for mode in MODES {
+        let mut rig = follow(mode, &piece(json!({})));
+        rig.interleaved(10 * BLOCK);
+        pause(&mut rig);
+        let batch = [
+            write("note_on", 60.0, 0),
+            write("velocity", 0.25, 0),
+            write("note_on", "64 1", 0),
+            write("note_hold", 64.0, 0),
+        ];
+        let expected = [why.clone(), None, why.clone(), None];
+        assert_eq!(refusals(&rig, &batch), expected, "{mode:?}");
+        rig.interleaved(10 * BLOCK);
+        assert_eq!(refusals(&rig, &batch[..2]), expected[..2], "{mode:?}");
+        // A batch of edits commits without it.
+        let press = StructuralEdit::SetControl {
+            module_id: "keys".into(),
+            key: "note_on".into(),
+            value: 67.0.into(),
+        };
+        let failed = match &mut rig {
+            Rig::Offline(engine) => engine.apply_edits(&[press]).unwrap().batch.controls_failed,
+            Rig::Live(running, _) => running.apply_edits(&[press]).unwrap().controls_failed,
+        };
+        assert_eq!(failed.len(), 1, "{mode:?}");
+        assert_eq!(Some(&failed[0].error), why.as_ref(), "{mode:?}");
+
+        resume(&rig);
+        let heard = rig.interleaved(200 * BLOCK);
+        assert_eq!(signal::peak(&heard), 0.0, "{mode:?}");
+        // One pressed as it plays again sounds, as hard as was set meanwhile.
+        assert_eq!(refusals(&rig, &batch[..1]), [None], "{mode:?}");
+        send(&rig, &[write("note_off", 60.0, 640)]);
+        rig.interleaved(100 * BLOCK);
+        let played = ended(&mut rig);
+        assert_eq!(played.len(), 1, "{mode:?}: {played:?}");
+        assert_eq!((played[0].0, played[0].1), (60.0, 0.25), "{mode:?}");
+    }
+}
+
+#[test]
+fn keys_pressed_during_a_pause_are_dropped_inside_a_development_too() {
+    for mode in MODES {
+        let mut rig = Rig::start(mode, &nested());
+        pause(&mut rig);
+        let taps = [write("note_on", 60.0, 0), write("note_off", 60.0, 0)];
+        let why = "the piece is paused, so 'keys.note_on' was dropped".to_string();
+        assert_eq!(refusals(&rig, &taps), [Some(why), None], "{mode:?}");
+        resume(&rig);
+        assert_eq!(signal::peak(&rig.interleaved(100 * BLOCK)), 0.0, "{mode:?}");
+        assert_eq!(refusals(&rig, &taps), [None, None], "{mode:?}");
+        assert!(signal::peak(&rig.interleaved(100 * BLOCK)) > 0.1);
+    }
+}
+
+/// The piece holds its place, a sounding note included, however long the
+/// pause: here longer than a note nobody holds may sound.
+#[test]
+fn a_key_held_into_a_pause_sounds_on_after_it_unless_let_go_during_it() {
+    for mode in MODES {
+        let lasted = [false, true].map(|let_go| {
+            let mut rig = follow(mode, &piece(json!({})));
+            send(&rig, &[write("note_on", 60.0, 0)]);
+            rig.interleaved(100 * BLOCK);
+            pause(&mut rig);
+            assert_eq!(signal::peak(&rig.interleaved(3200 * BLOCK)), 0.0);
+            if let_go {
+                assert_eq!(refusals(&rig, &[write("note_off", 60.0, 0)]), [None]);
+            }
+            resume(&rig);
+            rig.interleaved(100 * BLOCK);
+            send(&rig, &[write("note_off", 60.0, 0)]);
+            rig.interleaved(100 * BLOCK);
+            let played = ended(&mut rig);
+            assert_eq!(played.len(), 1, "{mode:?}: {played:?}");
+            (played[0].3 - played[0].2) as usize
+        });
+        // The piece plays on through the fade out as it pauses.
+        let paused_at = 100 * BLOCK + 480;
+        assert_eq!(lasted, [paused_at + 100 * BLOCK, paused_at], "{mode:?}");
+    }
+}
+
+/// A phrase sent whole during a pause names its times, so it waits for the
+/// piece to play them.
+#[test]
+fn a_press_timed_for_later_during_a_pause_plays_at_its_time() {
+    for mode in MODES {
+        let mut rig = follow(mode, &piece(json!({})));
+        pause(&mut rig);
+        let phrase = [write("note_on", 60.0, 640), write("note_off", 60.0, 3840)];
+        assert_eq!(refusals(&rig, &phrase), [None, None], "{mode:?}");
+        rig.interleaved(100 * BLOCK);
+        assert_eq!(ended(&mut rig), [], "{mode:?}");
+        resume(&rig);
+        rig.interleaved(100 * BLOCK);
+        // Paused on frame 480, past the fade out.
+        let expected = [(60.0, 0.8, 480 + 640, 480 + 3840)];
+        assert_eq!(ended(&mut rig), expected, "{mode:?}");
+    }
+}
+
 /// Struck strings, one for each key, so a note rings out under the next.
 fn strings() -> Value {
     let inputs = ["frequency", "gate", "velocity"]
@@ -266,20 +404,26 @@ fn a_press_leaves_the_note_it_replaces_as_it_was_however_hard_it_is() {
     }
 }
 
-/// A player inside a development, its presses exposed: it rests with every
-/// key up, and a press after a long silence is heard on its own sample.
-#[test]
-fn a_development_holding_a_player_rests_between_notes_and_sounds_the_same() {
+/// The same piece with all but its `dac` in a development, which takes the
+/// presses and releases.
+fn nested() -> Value {
     let mut hand = piece(json!({}));
     hand["modules"].as_array_mut().unwrap().pop();
     hand["connections"].as_array_mut().unwrap().pop();
     hand["outputs"] = json!([{ "name": "audio", "from": "struck", "from_port": "audio" }]);
     hand["controls"] = json!(["note_on", "note_off"]
         .map(|control| { json!({ "name": control, "module": "keys", "control": control }) }));
-    let piece = json!({ "version": "1.0.0",
+    json!({ "version": "1.0.0",
         "developments": [{ "name": "hand", "definition": hand }],
         "modules": [{ "id": "keys", "type": "hand" }, { "id": "dac", "type": "dac" }],
-        "connections": [wire("keys.audio", "dac.audio")] });
+        "connections": [wire("keys.audio", "dac.audio")] })
+}
+
+/// A player inside a development, its presses exposed: it rests with every
+/// key up, and a press after a long silence is heard on its own sample.
+#[test]
+fn a_development_holding_a_player_rests_between_notes_and_sounds_the_same() {
+    let piece = nested();
     let render = |resting: bool| {
         let mut engine = RenderEngine::new(RATE);
         engine.set_resting(resting);

@@ -19,6 +19,9 @@ pub enum GraphCommandError {
     AlreadyConnected(String),
     /// A module control operation failed (invalid key, etc.).
     ControlError(String),
+    /// The write plays something by hand (a key pressed) and the piece is
+    /// paused, so it was dropped; holds the control, as `module.key`.
+    Paused(String),
     /// The audio thread has not drained the queued input writes, so the
     /// write was not queued.
     QueueFull,
@@ -49,6 +52,9 @@ impl std::fmt::Display for GraphCommandError {
             GraphCommandError::AlreadyConnected(msg) => f.write_str(msg),
             GraphCommandError::ControlError(msg) => {
                 write!(f, "control error: {}", msg)
+            }
+            GraphCommandError::Paused(control) => {
+                write!(f, "the piece is paused, so '{control}' was dropped")
             }
             GraphCommandError::QueueFull => {
                 write!(

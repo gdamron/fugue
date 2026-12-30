@@ -15,6 +15,7 @@ use crate::invention::declared::WriteOptions;
 use crate::invention::runtime::control_timing::timing_time;
 use crate::invention::RuntimeController;
 use crate::module_workers::Stopped;
+use crate::rpc::ControlWhen;
 use crate::{ControlWriteIntent, GraphCommandError};
 
 type GraphFn = fn(&RuntimeController, &[JsValue], &mut Context) -> JsResult<JsValue>;
@@ -130,8 +131,12 @@ fn get_control(
     Ok(control_to_js(value))
 }
 
+/// What a dropped press returns for its request, which no request is named:
+/// a write following it, such as the release of its key, is dropped too.
+const DROPPED: &str = "dropped";
+
 /// Returns the write's request, for a later write to follow
-/// (`after_request`).
+/// (`after_request`), or [`DROPPED`].
 fn set_control(
     controller: &RuntimeController,
     args: &[JsValue],
@@ -141,6 +146,11 @@ fn set_control(
     let key = string_arg(args.get(1), context, "key")?;
     let value = control_from_js(args.get(2), context)?;
     let timing = timing_arg(args.get(3), context)?;
+    let dropped = || Ok(JsValue::from(js_string!(DROPPED)));
+    if matches!(&timing.when, Some(ControlWhen::AfterRequest { request, .. }) if request == DROPPED)
+    {
+        return dropped();
+    }
     let samples = |ms: u64| ms.saturating_mul(u64::from(controller.sample_rate)) / 1000;
     // A conducting script performs: its writes are live gestures, not the
     // invention's new starting state, so they stay out of the retained
@@ -152,10 +162,13 @@ fn set_control(
         ..WriteOptions::performed(Source::Script)
     };
     let perform = ControlWriteIntent::Perform;
-    let ack = controller
-        .snapshot
-        .submit_control(&module_id, &key, value, perform, options)
-        .map_err(js_err)?;
+    let taken = (controller.snapshot).submit_control(&module_id, &key, value, perform, options);
+    let ack = match taken {
+        // A script ticks on while its piece is paused: a key it presses
+        // then is dropped, which is no failure of the script's.
+        Err(GraphCommandError::Paused(_)) => return dropped(),
+        taken => taken.map_err(js_err)?,
+    };
     Ok(ack.request.map_or(JsValue::undefined(), |id| {
         JsValue::from(JsString::from(id.0.to_string()))
     }))

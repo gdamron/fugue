@@ -58,7 +58,8 @@ impl RunningInvention {
     /// the range its control holds is written as the nearer limit, and its
     /// entry says it was clamped. A write the rule accepts can still fail
     /// as it is made, on what only making it shows (a sample that does not
-    /// load, an audio thread with no room): its entry is refused, with the
+    /// load, an audio thread with no room, a key pressed while the piece is
+    /// paused): its entry is refused, with the
     /// reason, and the rest are made all the same.
     ///
     /// A reply waits a few device blocks for its writes to apply, never

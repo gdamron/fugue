@@ -36,6 +36,10 @@
 //! instrument's velocity, which is read at the strike; one wired to a bare
 //! level cuts or swells the tail of the note before.
 //!
+//! A key pressed while the piece is paused is dropped, and stays silent as the
+//! piece resumes; a press timed for later waits, and plays at its time. A key
+//! held when the piece paused sounds on, unless it was let go meanwhile.
+//!
 //! What it plays is not part of the document: presses are never recorded
 //! there, and a piece loads with every key up. At the top level of a piece
 //! the notes it plays are listed as a sequencer's are.

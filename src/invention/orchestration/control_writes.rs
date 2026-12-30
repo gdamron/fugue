@@ -57,6 +57,9 @@ impl RuntimeSnapshot {
     /// [`Self::set_control_transient`] (its retained document already holds
     /// the values), and takes back a write that failed with
     /// `RuntimeState::restore_authored_control`.
+    ///
+    /// A key pressed (a `note_player`'s `note_on`) while the piece is paused
+    /// is dropped, and refused as [`GraphCommandError::Paused`].
     pub fn set_control_with_intent(
         &self,
         module_id: &str,
@@ -425,6 +428,11 @@ impl RuntimeSnapshot {
             return Err(GraphCommandError::ControlError(format!(
                 "Control '{key}' of '{module_id}' cannot be timed: it reaches undeclared host state, written at once"
             )));
+        }
+        let now = options.time.is_none();
+        let by_hand = || (surface.declaration(key)).is_some_and(|d| d.decl.only_while_playing);
+        if now && by_hand() && self.state.lock().unwrap().paused {
+            return Err(GraphCommandError::Paused(format!("{module_id}.{key}")));
         }
         let queued = surface
             .submit(key, value, options)
