@@ -9,6 +9,7 @@ mod documents;
 mod edits;
 mod health;
 mod notes;
+mod pause;
 mod preview;
 mod reload;
 mod resting;
