@@ -469,7 +469,8 @@ These are part of the model but not wired through yet:
   another request applying) and a `ttl_ms` (see
   [`rpc/control_timing.rs`](../src/rpc/control_timing.rs)), as a
   conducting script's `graph.setControl(id, key, value, { when, ttl_ms })`
-  does, which returns the write's request for a later `after_request`; repeating
-  grids, beat ramps and signal or control conditions are implemented on the
-  audio side only.
+  does, which returns the write's request for a later `after_request` (or
+  `"dropped"` for a note played while the piece is paused, and any write that
+  follows it is dropped too); repeating grids, beat ramps and signal or
+  control conditions are implemented on the audio side only.
 - Ramp shapes, and controls declared by plugins.
