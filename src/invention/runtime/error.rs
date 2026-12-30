@@ -19,8 +19,9 @@ pub enum GraphCommandError {
     AlreadyConnected(String),
     /// A module control operation failed (invalid key, etc.).
     ControlError(String),
-    /// The write plays something by hand (a key pressed) and the piece is
-    /// paused, so it was dropped; holds the control, as `module.key`.
+    /// The write plays a note by hand (a key pressed, a drum hit) and the
+    /// piece is paused, so it was dropped; holds the control, as
+    /// `module.key`.
     Paused(String),
     /// The audio thread has not drained the queued input writes, so the
     /// write was not queued.

@@ -246,9 +246,11 @@ fn table(zones: usize) -> ControlTable {
             "note_on",
             NOTE,
             RtValue::F32(0.0),
-            "Start a note by MIDI note number (full velocity)",
+            "Start a note by MIDI note number (full velocity). Dropped during a pause \
+             unless timed",
         )
-        .event(),
+        .event()
+        .only_while_playing(),
         ControlDecl::new(
             "note_off",
             NOTE,

@@ -194,9 +194,10 @@ pub(crate) struct ControlDecl {
     /// something sounding (a note off), so a flood of other writes never
     /// shuts them out (see [`Request::reserved`](super::Request)).
     pub(crate) reserved: bool,
-    /// Whether it is played by hand (a key pressed), so a write made while
-    /// the piece is paused is dropped: kept, all of them would sound at once
-    /// as it resumes. One timed for later waits as any timed write does.
+    /// Whether it plays a note by hand (a key pressed, a drum hit), so a
+    /// write made while the piece is paused is dropped: kept, all of them
+    /// would sound at once as it resumes. One timed for later waits as any
+    /// timed write does.
     pub(crate) only_while_playing: bool,
     /// For a number its module clamps to as it applies (`min`, `max`), so
     /// automation can see the value a write will hold before it applies.

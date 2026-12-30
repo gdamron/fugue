@@ -31,8 +31,8 @@ const DECLS: &[ControlDecl] = &[
         },
         RtValue::I32(0),
         "Press a key: a note from 0 to 127 ('60' is middle C), then how hard from 0 to 1 \
-         if not as hard as velocity says ('60 0.3'). It ends the note before it. Pressed \
-         while the piece is paused it is dropped, unless timed for later",
+         if not as hard as velocity says ('60 0.3'). It ends the note before it. Dropped \
+         during a pause unless timed",
     )
     .event()
     .only_while_playing()

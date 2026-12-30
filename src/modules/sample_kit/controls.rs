@@ -141,9 +141,11 @@ fn table(slots: usize) -> ControlTable {
                 max: slots.saturating_sub(1) as i32,
             },
             RtValue::I32(0),
-            "Play a slot by key or name (e.g. '36' or 'kick')",
+            "Play a slot by key or name (e.g. '36' or 'kick'). Dropped during a pause \
+             unless timed",
         )
         .event()
+        .only_while_playing()
         .read_by(SLOT),
         ControlDecl::payload(
             "asset",

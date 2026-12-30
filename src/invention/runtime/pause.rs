@@ -11,8 +11,9 @@ impl RunningInvention {
     /// piece then holds where it stands, loaded, with its clocks, module
     /// state, control values and waiting requests kept. Control writes and
     /// edits made while it is paused apply as it holds and are heard once
-    /// it resumes, but for a key pressed (a `note_player`'s `note_on`),
-    /// which is dropped. Returns at once; the audio thread takes the request at
+    /// it resumes, but for a note played by hand (a `note_player`'s or
+    /// `sample_instrument`'s `note_on`, a `sample_kit`'s `play`), which is
+    /// dropped. Returns at once; the audio thread takes the request at
     /// its next block. Pausing a paused piece changes nothing.
     pub fn pause(&self) {
         self.request_pause(true);

@@ -58,8 +58,9 @@ impl RuntimeSnapshot {
     /// the values), and takes back a write that failed with
     /// `RuntimeState::restore_authored_control`.
     ///
-    /// A key pressed (a `note_player`'s `note_on`) while the piece is paused
-    /// is dropped, and refused as [`GraphCommandError::Paused`].
+    /// A note played by hand (a `note_player`'s or `sample_instrument`'s
+    /// `note_on`, a `sample_kit`'s `play`) while the piece is paused is
+    /// dropped, and refused as [`GraphCommandError::Paused`].
     pub fn set_control_with_intent(
         &self,
         module_id: &str,
