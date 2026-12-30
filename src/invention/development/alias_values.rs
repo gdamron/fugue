@@ -39,7 +39,12 @@ pub(super) fn convert(
 /// Whether control `alias` takes every value control `first` does, as
 /// [`convert`] hands them over: any number (each clamps for itself) or
 /// whole number, an integer domain holding `first`'s, every option by name.
+/// What a control's own reader makes of a value (a press, a kit's slot)
+/// means nothing to one read another way, whatever number holds it.
 pub(super) fn takes_all(first: &ControlDecl, alias: &ControlDecl) -> bool {
+    if first.reader != alias.reader {
+        return false;
+    }
     match (first.kind, alias.kind) {
         (DeclKind::Number { .. } | DeclKind::Integer { .. }, DeclKind::Number { .. }) => true,
         (

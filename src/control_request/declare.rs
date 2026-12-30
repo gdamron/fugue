@@ -97,7 +97,8 @@ impl ControlContext<'_> {
 /// reads a slot's key or name as the slot it names. A control read so lists
 /// as text and reads back as empty text, and no schedule writes it, since a
 /// schedule carries the value as its kind holds it. A development aliasing
-/// one holds no context, so it refuses each write with the reason.
+/// one holds no context: a reader that needs its module's refuses each write
+/// with the reason, and one that needs none (a note) reads as ever.
 #[derive(Clone, Copy)]
 pub(crate) struct ValueReader {
     pub(crate) read: fn(&ControlContext<'_>, &ControlValue) -> Result<RtValue, String>,
