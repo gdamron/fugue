@@ -3,7 +3,7 @@
 //! what an instrument wired to them plays.
 
 use fugue::rpc::{ControlTiming, ControlWhen};
-use fugue::{ControlValue, ControlWrite, NoteChange};
+use fugue::{ControlValue, ControlWrite, NoteChange, RenderEngine};
 use serde_json::{json, Value};
 
 #[path = "support/document.rs"]
@@ -24,18 +24,18 @@ fn piece(config: Value) -> Value {
             { "id": "sine", "type": "oscillator", "config": { "waveform": "sine" } },
             { "id": "env", "type": "adsr",
               "config": { "attack": 0.01, "decay": 0.01, "sustain": 0.8, "release": 0.1 } },
-            { "id": "struck", "type": "vca" },
             { "id": "level", "type": "vca" },
+            { "id": "struck", "type": "vca" },
             { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
         ],
         "connections": [
             wire("keys.frequency", "sine.frequency"),
             wire("keys.gate", "env.gate"),
-            wire("sine.audio", "struck.audio"),
-            wire("env.envelope", "struck.level"),
-            wire("struck.audio", "level.audio"),
+            wire("sine.audio", "level.audio"),
             wire("keys.velocity", "level.level"),
-            wire("level.audio", "dac.audio")
+            wire("level.audio", "struck.audio"),
+            wire("env.envelope", "struck.level"),
+            wire("struck.audio", "dac.audio")
         ] })
 }
 
@@ -204,6 +204,110 @@ fn a_held_note_plays_through_a_reload_and_ends_with_its_player() {
         }
         rig.interleaved(100 * BLOCK);
         assert_eq!(signal::peak(&rig.interleaved(100 * BLOCK)), 0.0, "{mode:?}");
+    }
+}
+
+/// Struck strings, one for each key, so a note rings out under the next.
+fn strings() -> Value {
+    let inputs = ["frequency", "gate", "velocity"]
+        .map(|port| json!({ "name": port, "to": "string", "to_port": port }));
+    let string = json!({ "version": "1.0.0",
+        "modules": [{ "id": "string", "type": "struck_string" }],
+        "connections": [],
+        "inputs": inputs,
+        "outputs": [{ "name": "audio", "from": "string", "from_port": "audio" }] });
+    json!({ "version": "1.0.0",
+        "developments": [{ "name": "strings", "definition": string }],
+        "modules": [
+            { "id": "keys", "type": "note_player" },
+            { "id": "piano", "type": "strings", "config": { "voice_count": 4 } },
+            { "id": "dac", "type": "dac", "config": { "soft_clip": false } }
+        ],
+        "connections": [
+            wire("keys.frequency", "piano.frequency"),
+            wire("keys.gate", "piano.gate"),
+            wire("keys.velocity", "piano.velocity"),
+            wire("piano.audio", "dac.audio")
+        ] })
+}
+
+/// A soft note under a hard one, and a hard one under a soft: each sounds as
+/// it does alone, so a press cannot be heard in the note it replaces.
+#[test]
+fn a_press_leaves_the_note_it_replaces_as_it_was_however_hard_it_is() {
+    for mode in MODES {
+        let play = |writes: &[ControlWrite]| {
+            let mut rig = follow(mode, &strings());
+            assert_eq!(send(&rig, writes), None);
+            let heard = rig.render(800 * BLOCK);
+            (heard, ended(&mut rig))
+        };
+        let (heard, notes) = play(&[
+            write("note_on", "57 0.1", 1000),
+            write("note_on", "64 1", 12_000),
+            write("note_on", "60 0.1", 24_000),
+            write("note_off", 60.0, 36_000),
+        ]);
+        assert_eq!(notes.len(), 3, "{mode:?}");
+        let mut apart = vec![0.0; heard.len()];
+        for (pitch, velocity, start, end) in notes {
+            let (alone, note) = play(&[
+                write("note_on", format!("{pitch} {velocity}"), start),
+                write("note_off", pitch, end),
+            ]);
+            assert_eq!(note, [(pitch, velocity, start, end)], "{mode:?}");
+            apart.iter_mut().zip(&alone).for_each(|(sum, v)| *sum += v);
+        }
+        let (loudest, differs) = (signal::peak(&heard), signal::max_diff(&heard, &apart));
+        assert!(
+            loudest > 0.01 && differs < 1e-4 * loudest,
+            "{mode:?}: {differs} of {loudest}"
+        );
+    }
+}
+
+/// A player inside a development, its presses exposed: it rests with every
+/// key up, and a press after a long silence is heard on its own sample.
+#[test]
+fn a_development_holding_a_player_rests_between_notes_and_sounds_the_same() {
+    let mut hand = piece(json!({}));
+    hand["modules"].as_array_mut().unwrap().pop();
+    hand["connections"].as_array_mut().unwrap().pop();
+    hand["outputs"] = json!([{ "name": "audio", "from": "struck", "from_port": "audio" }]);
+    hand["controls"] = json!(["note_on", "note_off"]
+        .map(|control| { json!({ "name": control, "module": "keys", "control": control }) }));
+    let piece = json!({ "version": "1.0.0",
+        "developments": [{ "name": "hand", "definition": hand }],
+        "modules": [{ "id": "keys", "type": "hand" }, { "id": "dac", "type": "dac" }],
+        "connections": [wire("keys.audio", "dac.audio")] });
+    let render = |resting: bool| {
+        let mut engine = RenderEngine::new(RATE);
+        engine.set_resting(resting);
+        engine.load_json(&piece.to_string()).unwrap();
+        let (mut heard, mut rested) = (Vec::new(), 0);
+        let mut block = [0.0f32; 2 * BLOCK];
+        for n in 0..1200 {
+            // Each lands partway through the block it is sent before.
+            let sent = match n {
+                400 => vec![write("note_on", "60 0.5", 17)],
+                500 => vec![write("note_off", 60.0, 7)],
+                1000 => vec![write("note_on", "67 0.9", 13), write("note_off", 67.0, 13)],
+                _ => vec![],
+            };
+            engine.write_controls(&sent).unwrap();
+            engine.render_interleaved(&mut block).unwrap();
+            heard.extend_from_slice(&block);
+            rested += usize::from(engine.resting_instances() > 0);
+        }
+        (heard, rested)
+    };
+    let ((awake, _), (heard, rested)) = (render(false), render(true));
+    assert!(heard == awake, "a rest changed what is heard");
+    assert!(rested > 700, "it rested through {rested} blocks of 1200");
+    for pressed in [400 * BLOCK + 17, 1000 * BLOCK + 13] {
+        let (before, after) = heard.split_at(2 * pressed);
+        assert_eq!(signal::peak(&before[before.len() - 200..]), 0.0);
+        assert!(signal::peak(&after[..800]) > 0.1, "from {pressed}");
     }
 }
 

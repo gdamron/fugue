@@ -32,6 +32,10 @@
 //! still down, which starts the 4 seconds again: a page with a key held sends
 //! one every second or so.
 //!
+//! Its `velocity` changes at once, as each note is struck. Wire it to an
+//! instrument's velocity, which is read at the strike; one wired to a bare
+//! level cuts or swells the tail of the note before.
+//!
 //! What it plays is not part of the document: presses are never recorded
 //! there, and a piece loads with every key up. At the top level of a piece
 //! the notes it plays are listed as a sequencer's are.

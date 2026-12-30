@@ -19,10 +19,11 @@ const SHORTEST: f32 = 0.01;
 /// so; once nobody does, the note ends.
 const LEASE: f32 = 4.0;
 
-/// The softest a note is struck. Some instruments take a velocity of 0 for
-/// one nobody wired, and play it at full strength, so a press of no strength
-/// at all is held just above it: the softest touch, never the hardest.
-const SOFTEST: f32 = 1e-4;
+/// The softest a note is struck: the softest press a MIDI keyboard can send.
+/// Every press is heard, and a velocity near 0 plays nothing on some
+/// instruments, while others take 0 itself for one nobody wired, and play it
+/// at full strength.
+const SOFTEST: f32 = 1.0 / 127.0;
 
 /// The most presses that wait their turn: past any hand, or two.
 pub(super) const WAITING: usize = 64;
@@ -119,12 +120,11 @@ impl Hand {
     }
 
     /// Takes word that the key of `note` is still down. One still waiting
-    /// its turn has all its time to come.
+    /// its turn has all its time to come, and ends the note before it held
+    /// or not.
     pub(super) fn hold(&mut self, note: u8) {
-        if let (Some(sounding), true) = (&mut self.sounding, self.waiting.is_empty()) {
-            if sounding.note == note {
-                sounding.lease = self.lease;
-            }
+        if let Some(sounding) = self.sounding.as_mut().filter(|s| s.note == note) {
+            sounding.lease = self.lease;
         }
     }
 

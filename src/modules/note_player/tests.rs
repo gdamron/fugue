@@ -9,6 +9,8 @@ use crate::ControlValue;
 const RATE: u32 = 48_000;
 /// The shortest a note sounds: 10 ms.
 const SHORTEST: usize = 480;
+/// The softest a note is struck.
+const SOFTEST: f32 = 1.0 / 127.0;
 /// How long one sounds with nobody holding it: 4 s.
 const LEASE: usize = 192_000;
 
@@ -99,10 +101,10 @@ fn a_press_that_names_no_strength_is_as_hard_as_the_velocity_control() {
 fn a_press_of_no_strength_is_the_softest_touch_and_never_a_velocity_of_0() {
     let mut keys = player();
     press(&mut keys, 60, Some(0.0)).unwrap();
-    assert_eq!(play(&mut keys, 1000), [(1000, Some((60, 1e-4)))]);
+    assert_eq!(play(&mut keys, 1000), [(1000, Some((60, SOFTEST)))]);
     apply_declared(&mut keys, VELOCITY, RtValue::F32(0.0)).unwrap();
     press(&mut keys, 62, None).unwrap();
-    assert_eq!(play(&mut keys, 1000)[1], (999, Some((62, 1e-4))));
+    assert_eq!(play(&mut keys, 1000)[1], (999, Some((62, SOFTEST))));
 }
 
 #[test]
@@ -160,6 +162,37 @@ fn letting_go_of_a_key_still_waiting_its_turn_ends_that_note_and_no_other() {
     assert_eq!(played, [first, (1, None), (held, Some((64, 0.8)))]);
     release(&mut player, 64);
     assert_eq!(play(&mut player, 10), [(10, None)]);
+}
+
+/// As when a finger rolls off two keys at once.
+#[test]
+fn a_key_let_go_stays_so_as_other_keys_come_up() {
+    let mut player = player();
+    press(&mut player, 60, None).unwrap();
+    release(&mut player, 60);
+    press(&mut player, 64, None).unwrap();
+    release(&mut player, 64);
+    release(&mut player, 62);
+    let played = play(&mut player, 10_000);
+    let (first, second) = (Some((60, 0.8)), Some((64, 0.8)));
+    let rest = 10_000 - 2 * SHORTEST - 1;
+    let taps = [(SHORTEST, first), (1, None), (SHORTEST, second)];
+    assert_eq!(played, [&taps[..], &[(rest, None)]].concat());
+
+    press(&mut player, 60, None).unwrap();
+    play(&mut player, 10);
+    release(&mut player, 60);
+    release(&mut player, 62);
+    let tap = [(SHORTEST - 10, first), (10_010 - SHORTEST, None)];
+    assert_eq!(play(&mut player, 10_000), tap);
+}
+
+/// Room is kept for it, so a crowd of presses cannot leave a note sounding.
+#[test]
+fn letting_go_is_never_crowded_out_and_only_presses_may_be() {
+    let reserved = |index: ControlIndex| TABLE.decl(index).unwrap().0.reserved;
+    let presses = [NOTE_ON, NOTE_HOLD, VELOCITY].map(reserved);
+    assert_eq!((reserved(NOTE_OFF), presses), (true, [false; 3]));
 }
 
 #[test]
