@@ -122,7 +122,7 @@ fn a_key_of_presses_reaches_only_controls_that_read_a_press() {
         for (first, later) in [(press, other), (other, press)] {
             let refused = build(later, first).unwrap_or_default();
             assert!(
-                refused.contains("does not take every value"),
+                refused.contains("cannot share a name; give each its own"),
                 "{first:?} then {later:?}: {refused}"
             );
         }
