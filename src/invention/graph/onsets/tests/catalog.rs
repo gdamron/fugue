@@ -85,6 +85,7 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     ("noise", &[], &[]),
+    ("note_player", &[], &[]),
     (
         "oscillator",
         &["amplitude_mod"],

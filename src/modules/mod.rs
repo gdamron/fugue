@@ -35,6 +35,7 @@ pub mod memory;
 pub mod mixer;
 pub mod noise;
 pub(crate) mod note_division;
+pub mod note_player;
 pub mod oscillator;
 pub mod phaser;
 #[cfg(test)]
@@ -92,6 +93,7 @@ pub use limiter::{Limiter, LimiterFactory};
 pub use macro_oscillator::{MacroOscillator, MacroOscillatorFactory};
 pub use melody::MelodyGenerator;
 pub use memory::{Memory, MemoryFactory};
+pub use note_player::{NotePlayer, NotePlayerFactory};
 pub use phaser::{Phaser, PhaserFactory};
 
 pub use drive::{Drive, DriveFactory};

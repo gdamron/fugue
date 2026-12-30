@@ -21,6 +21,7 @@
   "memory": {"value":1.0},
   "mixer": {"level.0":1.0,"level.1":1.0,"level.2":1.0,"level.3":1.0,"master":1.0,"pan.0":0.0,"pan.1":0.0,"pan.2":0.0,"pan.3":0.0},
   "noise": {"level":1.0},
+  "note_player": {"velocity":0.8},
   "oscillator": {"amplitude_mod_depth":0.0,"frequency":440.0,"frequency_mod_depth":0.0,"waveform":"sine"},
   "phaser": {"bpm":120.0,"depth":1.0,"division":"off","feedback":0.4,"frequency":1000.0,"mix":0.5,"rate":0.5,"stage_count":6.0,"stereo_phase":0.1},
   "resonator": {"brightness":0.5,"damping":0.5,"frequency":220.0,"level":1.0,"model":"modal","polyphony":1.0,"position":0.3,"structure":0.25},
