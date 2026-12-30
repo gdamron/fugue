@@ -102,7 +102,7 @@ impl Press {
         let step = packed % Self::PER_NOTE;
         Some(Self {
             note: (packed / Self::PER_NOTE) as u8,
-            strength: (step != Self::UNSAID).then(|| step as f32 / Self::STEPS as f32),
+            strength: (step != Self::UNSAID).then_some(step as f32 / Self::STEPS as f32),
         })
     }
 }
