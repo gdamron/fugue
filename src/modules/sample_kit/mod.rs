@@ -30,7 +30,8 @@
 //! # Controls
 //!
 //! All declared (see `controls`), and applied between blocks: the `play`
-//! event, naming a slot by key or name, and per slot `asset.N`, `level.N`
+//! event, naming a slot by key or name (dropped while the piece is paused,
+//! unless timed for later), and per slot `asset.N`, `level.N`
 //! (0 to 2) and `key.N` (fixed at build).
 //!
 //! # Config

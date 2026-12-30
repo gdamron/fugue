@@ -272,6 +272,17 @@ impl Key {
                 reached: Some(self.first.clone()),
             }));
         }
+        // What a control's own reader makes of a value (a press, a kit's
+        // slot) means nothing to one read another way, whatever number
+        // holds it.
+        if found.decl.reader != first.reader {
+            return Err(format!(
+                "Development control '{}': '{}' and '{}.{}' read what is written to them \
+                 differently, so they cannot share a name; give each its own",
+                control.name, self.first, control.module, control.control
+            )
+            .into());
+        }
         if found.decl.writer != first.writer || !takes_all(first, &found.decl) {
             return Err(format!(
                 "Development control '{}': '{}.{}' does not take every value '{}' does; \
@@ -286,6 +297,7 @@ impl Key {
         // And one reserved alias (a note off) makes it reserved, so a live
         // write to it takes the room kept for one.
         self.decl.reserved |= found.decl.reserved;
+        self.decl.only_while_playing |= found.decl.only_while_playing;
         self.exposed.aliases.push(Alias {
             module,
             index: found.index,

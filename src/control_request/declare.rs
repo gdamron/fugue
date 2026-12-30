@@ -97,7 +97,8 @@ impl ControlContext<'_> {
 /// reads a slot's key or name as the slot it names. A control read so lists
 /// as text and reads back as empty text, and no schedule writes it, since a
 /// schedule carries the value as its kind holds it. A development aliasing
-/// one holds no context, so it refuses each write with the reason.
+/// one holds no context: a reader that needs its module's refuses each write
+/// with the reason, and one that needs none (a note) reads as ever.
 #[derive(Clone, Copy)]
 pub(crate) struct ValueReader {
     pub(crate) read: fn(&ControlContext<'_>, &ControlValue) -> Result<RtValue, String>,
@@ -193,6 +194,11 @@ pub(crate) struct ControlDecl {
     /// something sounding (a note off), so a flood of other writes never
     /// shuts them out (see [`Request::reserved`](super::Request)).
     pub(crate) reserved: bool,
+    /// Whether it plays a note by hand (a key pressed, a drum hit), so a
+    /// write made while the piece is paused is dropped: kept, all of them
+    /// would sound at once as it resumes. One timed for later waits as any
+    /// timed write does.
+    pub(crate) only_while_playing: bool,
     /// For a number its module clamps to as it applies (`min`, `max`), so
     /// automation can see the value a write will hold before it applies.
     /// For an integer, its own range: it takes any whole number a client
@@ -269,6 +275,7 @@ impl ControlDecl {
             kind,
             event: false,
             reserved: false,
+            only_while_playing: false,
             clamp: None,
             spellings: &[],
             unit: "",
@@ -332,6 +339,12 @@ impl ControlDecl {
     /// sounding (see the field).
     pub(crate) const fn reserved(mut self) -> Self {
         self.reserved = true;
+        self
+    }
+
+    /// Drops its writes made while the piece is paused (see the field).
+    pub(crate) const fn only_while_playing(mut self) -> Self {
+        self.only_while_playing = true;
         self
     }
 

@@ -280,8 +280,10 @@ pub enum RpcCommand {
     /// silence over 10 ms and it holds where it stands, clocks, module
     /// state, control values and waiting requests kept, until a
     /// [`RpcCommand::ResumeInvention`]. Writes and edits made meanwhile
-    /// apply, and are heard on resume. Pausing a paused piece changes
-    /// nothing.
+    /// apply, and are heard on resume, but for a note played by hand (a
+    /// `note_player`'s or `sample_instrument`'s `note_on`, a `sample_kit`'s
+    /// `play`) with no time of its own, which is refused. Pausing a paused
+    /// piece changes nothing.
     PauseInvention,
     /// Resume a paused piece from where it held, fading in over 10 ms.
     /// Resuming a playing piece changes nothing.
@@ -317,12 +319,12 @@ pub enum RpcCommand {
     /// index and reason). A number outside the range its control holds is
     /// written as the nearer limit and reported `clamped`. A write the check
     /// accepts can still fail as it is made (no room left to wait, a sample
-    /// that cannot load); its entry is then `refused` with the reason, and
-    /// the rest are made. Each write coerces and emits a `ControlChanged`
-    /// event exactly as a single [`RpcCommand::SetControl`] would, which is
-    /// a batch of one. A batch with an authored write advances the revision
-    /// once; a refused one leaves it (see
-    /// [`RpcCommand::advances_revision_after`]).
+    /// that cannot load, a note played in a paused piece); its entry is then
+    /// `refused` with the reason, and the rest are made. Each write coerces and
+    /// emits a `ControlChanged` event exactly as a single
+    /// [`RpcCommand::SetControl`] would, which is a batch of one. A batch with
+    /// an authored write advances the revision once; a refused one leaves it
+    /// (see [`RpcCommand::advances_revision_after`]).
     SetControls { writes: Vec<ControlWrite> },
     /// Build a module and add it to the running graph. One already named
     /// `id` is replaced, and keeps the connections whose ports the new one

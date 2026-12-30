@@ -161,7 +161,9 @@ impl From<GraphCommandError> for RpcError {
             GraphCommandError::UnknownModule(_) => RpcErrorCode::UnknownModule,
             GraphCommandError::InvalidPort(_) => RpcErrorCode::InvalidPort,
             GraphCommandError::AlreadyConnected(_) => RpcErrorCode::InvalidRequest,
-            GraphCommandError::ControlError(_) => RpcErrorCode::ControlError,
+            GraphCommandError::ControlError(_) | GraphCommandError::Paused(_) => {
+                RpcErrorCode::ControlError
+            }
             // Nothing was applied; the messages say why.
             GraphCommandError::QueueFull | GraphCommandError::TopologyMoved => {
                 RpcErrorCode::Internal

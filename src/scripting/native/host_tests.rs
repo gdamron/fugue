@@ -42,6 +42,30 @@ fn a_host_shows_whether_its_script_runs_failed_or_was_stopped() {
     assert_eq!(scripts.running(), 0);
 }
 
+/// It ticks on by the wall clock, so it presses keys of a paused piece.
+#[test]
+fn a_script_pressing_keys_during_a_pause_runs_on_with_them_dropped() {
+    let (running, scripts, code) = hosted(
+        "graph.addModule('keys', 'note_player', {});
+         function reset() {
+             var last = graph.setControl('keys', 'note_on', 60);
+             const after = () => ({ when: { kind: 'after_request', request: last } });
+             last = graph.setControl('keys', 'note_off', 60, after());
+             last = graph.setControl('keys', 'note_on', 64, after());
+             graph.setControl('keys', 'velocity', 0.25)
+         }",
+    );
+    assert!(wait_until(|| code.status() == "running"));
+    running.pause();
+    scripts.reset_module("code");
+    let velocity = || running.get_control("keys", "velocity").unwrap();
+    assert!(wait_until(|| velocity() == 0.25.into()));
+    assert_eq!(
+        (code.status(), code.last_error()),
+        ("running".into(), "".into())
+    );
+}
+
 #[test]
 fn a_script_started_again_over_the_cable_it_made_runs_and_adds_none() {
     let (running, scripts, code) = hosted(

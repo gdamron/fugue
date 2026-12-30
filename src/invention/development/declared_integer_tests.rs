@@ -6,7 +6,8 @@ use serde_json::json;
 
 use super::declared_tests::{factory, outputs_a};
 use super::*;
-use crate::test_support::development::running;
+use crate::modules::NotePlayerFactory;
+use crate::test_support::development::{self, running};
 use crate::test_support::dial::DialFactory;
 
 /// Two dials: the first's clamping `steps` (1..=8) and the second's wider
@@ -88,6 +89,43 @@ fn an_integer_alias_must_take_every_whole_number_its_first_does() {
     assert!(build("steps", "index").is_err(), "index refuses 200");
     for (first, later) in [("index", "steps"), ("span", "steps"), ("steps", "level")] {
         assert!(build(first, later).is_ok(), "{first} then {later}");
+    }
+}
+
+/// A press is a note and a strength in one number: only a player reads it.
+#[test]
+fn a_key_of_presses_reaches_only_controls_that_read_a_press() {
+    let build = |later: [&str; 2], first: [&str; 2]| {
+        let mut registry = ModuleRegistry::default();
+        registry.register(NotePlayerFactory);
+        registry.register(DialFactory);
+        let reach = |[module, control]: [&str; 2]| json!({ "name": "x", "module": module, "control": control });
+        let definition = json!({
+            "version": "1.0.0",
+            "modules": [
+                { "id": "keys", "type": "note_player" },
+                { "id": "twin", "type": "note_player" },
+                { "id": "dial", "type": "dial" }
+            ],
+            "connections": [],
+            "controls": [reach(first), reach(later)]
+        });
+        let factory = development::factory("layered", definition, registry);
+        factory
+            .build(48_000, &json!({}))
+            .err()
+            .map(|e| e.to_string())
+    };
+    let press = ["keys", "note_on"];
+    assert_eq!(build(["twin", "note_on"], press), None);
+    for other in [["dial", "level"], ["twin", "note_off"]] {
+        for (first, later) in [(press, other), (other, press)] {
+            let refused = build(later, first).unwrap_or_default();
+            assert!(
+                refused.contains("cannot share a name; give each its own"),
+                "{first:?} then {later:?}: {refused}"
+            );
+        }
     }
 }
 
