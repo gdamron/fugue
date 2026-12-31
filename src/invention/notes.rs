@@ -6,7 +6,8 @@
 //! thread drains it with [`RunningInvention::take_notes`], which pairs each
 //! voice's starts and ends into [`NoteChange`]s: one as a note starts,
 //! still held, and one as it ends. A voice plays one note at a time, so a
-//! start on a voice still holding one ends that one first.
+//! start on a voice still holding one ends that one first, and the notes of
+//! a chord are listed on a voice each.
 //!
 //! Times are samples on the audio clock and, when the module has a clock
 //! (its timeline context, see `crate::invention::timelines`), beats on that
@@ -26,6 +27,7 @@ pub use history::{NoteHistory, NOTES_PER_MODULE};
 pub(crate) use played::write_words;
 pub use played::{PlayedNotes, NOTE_WORDS_LEN};
 
+use super::graph::notes::chords::ChordTap;
 use super::graph::notes::{NoteEdge, NoteOut, NoteTap, NoteTaps, TapVoice, NOTE_EDGE_CAPACITY};
 use super::publish::TopologyMirror;
 use super::timelines::Context;
@@ -311,8 +313,8 @@ impl NoteKeys {
         let mut taps = Vec::new();
         for (module_idx, (id, module)) in mirror.modules.iter().enumerate() {
             let outputs = &module.ports.outputs;
-            let voices = voices(|name| outputs.iter().position(|port| port == name));
-            if voices.is_empty() {
+            let (voices, chord) = voices(|name| outputs.iter().position(|port| port == name));
+            if voices.is_empty() && chord.is_none() {
                 continue;
             }
             let clock_idx = match mirror.timelines.get(module_idx) {
@@ -325,7 +327,7 @@ impl NoteKeys {
                 .and_then(|idx| Some((idx, mirror.modules.get_index(idx)?.0)))
                 .map(|(idx, clock)| (idx, keys.key(clock)));
             let key = keys.key(id);
-            taps.push(NoteTap::new(module_idx, key, clock, voices));
+            taps.push(NoteTap::new(module_idx, key, clock, voices, chord));
         }
         self.count.store(keys.ids.len(), Ordering::Release);
         NoteTaps(taps)
@@ -346,8 +348,9 @@ impl Keys {
 
 /// The voices a module with output ports found by `port` plays: a lone
 /// `gate` with `frequency` (and `velocity`, if any) beside it, and each
-/// numbered `gate.N` with its `frequency.N`.
-fn voices(port: impl Fn(&str) -> Option<usize>) -> Vec<TapVoice> {
+/// numbered `gate.N` with its `frequency.N`. A lone `gate` with a `note_off`
+/// beside it may hold several notes, and is returned apart.
+fn voices(port: impl Fn(&str) -> Option<usize>) -> (Vec<TapVoice>, Option<ChordTap>) {
     let voice = |id: u16, suffix: &str| {
         Some(TapVoice {
             id,
@@ -358,7 +361,11 @@ fn voices(port: impl Fn(&str) -> Option<usize>) -> Vec<TapVoice> {
         })
     };
     let numbered = (0..MAX_VOICES as u16).filter_map(|n| voice(n, &format!(".{n}")));
-    voice(0, "").into_iter().chain(numbered).collect()
+    let lone = voice(0, "");
+    match (lone, port("note_off")) {
+        (Some(gate), Some(note_off)) => (numbered.collect(), Some(ChordTap::new(gate, note_off))),
+        _ => (lone.into_iter().chain(numbered).collect(), None),
+    }
 }
 
 #[cfg(test)]

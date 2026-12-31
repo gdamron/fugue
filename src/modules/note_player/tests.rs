@@ -1,5 +1,7 @@
 use serde_json::json;
 
+mod chords;
+
 use super::controls::Press;
 use super::*;
 use crate::control_request::apply_declared;
@@ -15,7 +17,13 @@ const SOFTEST: f32 = 1.0 / 127.0;
 const LEASE: usize = 192_000;
 
 fn player() -> NotePlayer {
-    NotePlayer::with_cells(RATE, Arc::new(ControlCells::new(TABLE.defaults())))
+    player_of(1)
+}
+
+/// A player that holds up to `voices` notes at once.
+fn player_of(voices: usize) -> NotePlayer {
+    let cells = Arc::new(ControlCells::new(TABLE.defaults()));
+    NotePlayer::with_cells(RATE, voices, cells)
 }
 
 fn press(player: &mut NotePlayer, note: u8, strength: Option<f32>) -> Result<(), Refusal> {

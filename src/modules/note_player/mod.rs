@@ -27,7 +27,33 @@
 //! heard, in the order sent: several that arrive together each sound for a
 //! hundredth of a second at least, and the same key twice strikes twice.
 //!
-//! A note cannot be left sounding by whoever pressed it going away. It ends
+//! With `voice_count` it holds that many at once, so chords can be played.
+//! Its gate then says whether the note struck last is held, and `note_off`
+//! ends the others, each as its own key comes up. Wire that output to the
+//! input of the same name on the instrument (a sampled one, one given a
+//! `voice_count` of its own, or a `divisi` before single voices), beside the
+//! other three and changed by nothing on the way, as it names a note by its
+//! pitch:
+//!
+//! ```json
+//! { "modules": [
+//!     { "id": "keys", "type": "note_player", "config": { "voice_count": 8 } },
+//!     { "id": "pad", "type": "pad", "config": { "voice_count": 8 } }
+//!   ],
+//!   "connections": [
+//!     { "from": "keys", "from_port": "frequency", "to": "pad", "to_port": "frequency" },
+//!     { "from": "keys", "from_port": "gate", "to": "pad", "to_port": "gate" },
+//!     { "from": "keys", "from_port": "velocity", "to": "pad", "to_port": "velocity" },
+//!     { "from": "keys", "from_port": "note_off", "to": "pad", "to_port": "note_off" }
+//!   ] }
+//! ```
+//!
+//! Pressing one key more than it holds ends the note held longest, and
+//! letting that key go then changes nothing. Presses that arrive together
+//! are struck two samples apart. An instrument without `note_off` plays the
+//! note struck last alone, as if there were no `voice_count`.
+//!
+//! No note can be left sounding by whoever pressed it going away. Each ends
 //! by itself 4 seconds after its press unless `note_hold` says its key is
 //! still down, which starts the 4 seconds again: a page with a key held sends
 //! one every second or so.
@@ -55,6 +81,7 @@ use crate::{InputBounds, Module, Ports, Skip};
 
 use self::controls::{Press, DEFAULT_VELOCITY, NOTE_HOLD, NOTE_OFF, NOTE_ON, TABLE, VELOCITY};
 use self::hand::{Hand, Played};
+use super::divisi::MAX_VOICES;
 use super::ports::OutputPorts;
 
 mod controls;
@@ -63,9 +90,10 @@ mod hand;
 mod tests;
 
 const TYPE_ID: &str = "note_player";
-const OUTPUTS: [&str; 3] = ["frequency", "gate", "velocity"];
+const OUTPUTS: [&str; 4] = ["frequency", "gate", "velocity", "note_off"];
 
 const VELOCITY_KEY: ConfigKey = ConfigKey::float("velocity");
+const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 
 /// Factory for constructing [`NotePlayer`] modules.
 pub struct NotePlayerFactory;
@@ -80,14 +108,15 @@ impl ModuleFactory for NotePlayerFactory {
             inputs: &[],
             outputs: &[
                 ("frequency", "Pitch of the latest note in Hz, for an instrument's frequency; it stays as the note rings out, and is 0 before the first"),
-                ("gate", "Gate held while a key is down; it drops for a sample between two notes, so each one strikes"),
+                ("gate", "Gate held while the key pressed last is down; it drops for a sample between two notes, so each one strikes"),
                 ("velocity", "How hard the latest note was struck, 0 to 1, set as its gate rises"),
+                ("note_off", "Which note ends, for an instrument's note_off, so that chords hold: needed where voice_count is more than 1"),
             ],
         }
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
-        &[VELOCITY_KEY]
+        &[VELOCITY_KEY, VOICE_COUNT]
     }
 
     fn build(
@@ -97,17 +126,19 @@ impl ModuleFactory for NotePlayerFactory {
     ) -> Result<ModuleBuildResult, Box<dyn std::error::Error>> {
         let reader = ConfigReader::new(TYPE_ID, config);
         let (cells, surface) = start_floats(&TABLE, &reader, &[VELOCITY_KEY])?;
-        let player = NotePlayer::with_cells(sample_rate, cells);
+        let voices = reader.int::<usize>(&VOICE_COUNT)?.unwrap_or(1);
+        let player = NotePlayer::with_cells(sample_rate, voices, cells);
         Ok(ModuleBuildResult::module(player).with_controls(surface))
     }
 }
 
-/// Plays the notes it is sent, one at a time.
+/// Plays the notes it is sent, one at a time or as chords.
 ///
 /// # Outputs
 /// - `frequency`: the latest note's, in Hz
-/// - `gate`: high while a key is down
+/// - `gate`: high while the latest note's key is down
 /// - `velocity`: how hard the latest note was struck
+/// - `note_off`: which note ends, for an instrument's input of that name
 ///
 /// # Controls
 /// - `note_on`: presses a key: a note, and how hard if it says
@@ -117,6 +148,7 @@ impl ModuleFactory for NotePlayerFactory {
 ///
 /// # Config
 /// - `velocity`
+/// - `voice_count`: how many notes it holds at once, 1 to 16 (default 1)
 pub struct NotePlayer {
     velocity: f32,
     hand: Hand,
@@ -125,9 +157,10 @@ pub struct NotePlayer {
 }
 
 impl NotePlayer {
-    /// A player with every key up, its controls at what `cells` hold.
-    fn with_cells(sample_rate: u32, cells: Arc<ControlCells>) -> Self {
-        let hand = Hand::new(sample_rate);
+    /// A player of up to `voices` notes at once with every key up, its
+    /// controls at what `cells` hold.
+    fn with_cells(sample_rate: u32, voices: usize, cells: Arc<ControlCells>) -> Self {
+        let hand = Hand::new(sample_rate, voices);
         let mut player = Self {
             velocity: DEFAULT_VELOCITY,
             outputs: OutputPorts::new(frame(hand.played())),
@@ -142,7 +175,7 @@ impl NotePlayer {
 /// `played` in the order of [`OUTPUTS`].
 fn frame(played: Played) -> [f32; OUTPUTS.len()] {
     let gate = if played.gate { 1.0 } else { 0.0 };
-    [played.frequency, gate, played.velocity]
+    [played.frequency, gate, played.velocity, played.note_off]
 }
 
 impl Module for NotePlayer {
