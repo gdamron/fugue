@@ -22,6 +22,7 @@ mod catalog_string_voices;
 mod catalog_voice_count;
 mod catalog_voice_shrink;
 mod catalog_voices;
+mod chords_shrunk;
 mod clock_steps;
 mod declared;
 mod declared_routes;

@@ -9,7 +9,9 @@
 //! hand-wired piece sums them: the mixer's equal-power center, about 3 dB
 //! under the voice alone). An allocated input the piece leaves unwired
 //! reads 0 in every voice, as it reaches a plain instance's inner modules
-//! (an exposed input counts as wired inside a development).
+//! (an exposed input counts as wired inside a development). An instance of
+//! a development with a `gate` also takes `note_off`, which its `divisi`
+//! reads: wired beside the gate from a `note_player`, it holds chords.
 //! `"reuse_pitch": true` beside it is `divisi`'s own key, passed on.
 //!
 //! The instance is still the one module the document names. Core builds it
@@ -50,6 +52,9 @@ pub(crate) const RESERVED: [&str; 2] = [VOICE_COUNT, REUSE_PITCH];
 
 /// The inputs `divisi` gives out to the voices; every other reaches all.
 const ALLOCATED: [&str; 3] = ["frequency", "gate", "velocity"];
+
+/// Beside a `gate`, the `divisi`'s own input: which note ends.
+const NOTE_OFF: &str = "note_off";
 
 /// What an instance's config asks of its voices.
 pub(super) struct Voices {
@@ -187,8 +192,15 @@ fn wrapper(voice: &Invention, name: &str, voices: &Voices) -> Result<Invention, 
         }
         modules.push(spec);
     }
-    for input in names(voice.inputs.iter().map(|input| &input.name)) {
-        if ALLOCATED.contains(&input) {
+    let takes = names(voice.inputs.iter().map(|input| &input.name));
+    let chords = takes.contains(&"gate");
+    if chords {
+        inputs.push(json!({ "name": NOTE_OFF, "to": "div", "to_port": NOTE_OFF }));
+    }
+    for input in takes {
+        if chords && input == NOTE_OFF {
+            // A voice plays one of the notes: its gate ends it.
+        } else if ALLOCATED.contains(&input) {
             inputs.push(json!({ "name": input, "to": "div", "to_port": input }));
             for v in 0..count {
                 connections.push(json!({

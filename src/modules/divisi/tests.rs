@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod chords;
+
 fn strike(divisi: &mut Divisi, frequency: f32, velocity: f32, on: usize, off: usize) {
     divisi.set_input("frequency", frequency).unwrap();
     divisi.set_input("velocity", velocity).unwrap();

@@ -364,9 +364,11 @@ fn retiring_reverb_voices_keep_the_audio_thread_clean() {
 /// Renders clean blocks until a voice rests; then wakes the voices with an
 /// automation write and, once one rests again, with a note.
 pub(super) fn rest_and_wake(subject: &mut Subject) -> Result<(), String> {
-    // The pedal was written down with every other input: lift it, so the
-    // notes it holds end.
-    subject.rig.live.write_input(SUBJECT, "pedal", 0.0).unwrap();
+    // Every input was written high. Lift the pedal, so the notes it holds
+    // end, and `note_off`, so the gate's fall ends each note.
+    for input in ["pedal", "note_off"] {
+        subject.rig.live.write_input(SUBJECT, input, 0.0).unwrap();
+    }
     come_to_rest(subject, "resting")?;
     for clock in [0.0, 1.0] {
         let live = &subject.rig.live;

@@ -33,8 +33,12 @@ Two features were first built the other way and reworked:
   It is now the `divisi` module
   ([`src/modules/divisi/mod.rs`](../src/modules/divisi/mod.rs)): one line of
   `frequency`, `gate` and `velocity` in, `frequency.N`, `gate.N` and
-  `velocity.N` out, one set per voice. The voices are ordinary modules or
-  developments, declared one by one and connected by ordinary connections.
+  `velocity.N` out, one set per voice. A line of one gate holds one note at a
+  time; a source that holds several (`note_player`) also says which of them
+  ends, on a `note_off` output wired to the input of that name
+  ([`src/modules/note_off.rs`](../src/modules/note_off.rs)). The voices are
+  ordinary modules or developments, declared one by one and connected by
+  ordinary connections.
   Replication returns in one place only: a development instance's
   `voice_count`, which builds that many copies of the development behind a
   `divisi` (see the exception under
@@ -73,7 +77,8 @@ connections. Ask whether it could be a module, or a repeated name, instead.
 One exception: a development instance may take `voice_count`. Core builds that
 many copies of the development behind `divisi`, with every other input and
 control fanned out and outputs summed, and shows and saves it as the one
-instance it is
+instance it is. The one input it adds is the `divisi`'s own `note_off`, beside
+`gate`
 ([`src/invention/development/voices.rs`](../src/invention/development/voices.rs)).
 This is the only key that replicates modules. It exists because the copies are
 identical by construction, so no routing is hidden that the document could have

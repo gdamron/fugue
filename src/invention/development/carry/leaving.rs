@@ -1,12 +1,11 @@
 //! The voices a count change drops ring out, as they would have.
 //!
 //! A shrink keeps voices `0..new` and drops the rest. A dropped voice that
-//! may still sound (one that is not resting, or that holds the last note)
-//! leaves the pool but goes on playing in the instance that took over, in
-//! a leaving slot: it gets the pitch, level and gate it held, the
-//! instance's other inputs as every voice does, and the gate-off for the
-//! note it holds, at its frame (`divisi` keeps it for that voice: see its
-//! `carry`). The instance sums it into its outputs at the gain its channel
+//! may still sound (one that is not resting, or that holds a note) leaves
+//! the pool but goes on playing in the instance that took over, in a
+//! leaving slot: it gets the pitch, level and gate it held, the instance's
+//! other inputs as every voice does, and the end of the note it holds, at
+//! its frame (`divisi` finds it for that voice: see its `carry`). The instance sums it into its outputs at the gain its channel
 //! was last heard at, and its channel's departure is dropped, so it is not
 //! heard twice. Writes to the instance's settings that reach every voice
 //! reach it too (an event, a payload such as a sample to play, and
@@ -79,8 +78,11 @@ struct Slot {
     frequency: f32,
     velocity: f32,
     gate: f32,
-    /// Holds the last note: the next gate-off is its own.
+    /// Holds a note still to end: the last one, whose end is the next
+    /// gate-off, or with `note_off` wired any, whose end that names.
     holds: bool,
+    /// The note it holds is the latest struck.
+    latest: bool,
     /// Per output: its channel's left gain as last heard, and the master.
     gains: Box<[(f32, f32)]>,
     /// Per output: what was last heard of it, to fade from.
@@ -140,6 +142,7 @@ impl Leaving {
                 velocity: 0.0,
                 gate: 0.0,
                 holds: false,
+                latest: false,
                 gains: vec![(0.0, 0.0); outputs].into_boxed_slice(),
                 heard: vec![Heard::default(); outputs].into_boxed_slice(),
                 channel: None,
@@ -208,7 +211,7 @@ impl DevelopmentModule {
             let leaves = dropped.iter_mut().enumerate();
             for (v, rings) in leaves.take(heard).skip(count) {
                 *rings = development(old.modules[voice(v)].module())
-                    .is_some_and(|voice| !voice.rest.resting || old_divisi.holds_last_note(v));
+                    .is_some_and(|voice| !voice.rest.resting || old_divisi.holds_note(v));
             }
         }
         let dropping = dropped.iter().filter(|&&rings| rings).count();
@@ -233,6 +236,7 @@ impl DevelopmentModule {
                 into.velocity = slot.velocity;
                 into.gate = slot.gate;
                 into.holds = slot.holds;
+                into.latest = slot.latest;
                 into.gains.copy_from_slice(&slot.gains);
                 into.heard.copy_from_slice(&slot.heard);
                 into.channel = channel;
@@ -250,7 +254,8 @@ impl DevelopmentModule {
             let into = &mut mine.slots[mine.held];
             if let Some(old_divisi) = divisi(old) {
                 (into.frequency, into.velocity, into.gate) = old_divisi.latched(v);
-                into.holds = old_divisi.holds_last_note(v);
+                into.holds = old_divisi.holds_note(v);
+                into.latest = old_divisi.holds_last_note(v);
             }
             for (o, (gains, heard)) in into.gains.iter_mut().zip(&mut into.heard).enumerate() {
                 let sum = old.modules[sum(old_count, o)].module().as_any();
@@ -311,11 +316,18 @@ impl DevelopmentModule {
         if leaving.awake == 0 || frames == 0 {
             return;
         }
-        let released = divisi(&self.graph).and_then(Divisi::away_released);
+        let divisi = divisi(&self.graph);
+        let released = divisi.and_then(Divisi::away_released);
+        let by_note = divisi.filter(|divisi| divisi.ends_by_note());
         let warming = warming();
         let mut s = 0;
         while s < leaving.awake {
             let slot = &mut leaving.slots[s];
+            let ended = match by_note {
+                _ if !slot.holds => None,
+                Some(divisi) => divisi.left_ended(slot.frequency, &mut slot.latest, frames),
+                None => released,
+            };
             let voice = slot.voice.module_mut();
             for &(port, feed) in leaving.feeds.iter() {
                 let into = &mut voice.input_block_mut(port)[..frames];
@@ -324,7 +336,7 @@ impl DevelopmentModule {
                     Feed::Velocity => into.fill(slot.velocity),
                     Feed::Gate => {
                         into.fill(slot.gate);
-                        if let Some(at) = released.filter(|_| slot.holds) {
+                        if let Some(at) = ended {
                             into[at.min(frames)..].fill(0.0);
                         }
                     }
@@ -345,7 +357,7 @@ impl DevelopmentModule {
                 }
                 slot.heard[o] = slot.heard[o].after(block);
             }
-            if slot.holds && released.is_some() {
+            if ended.is_some() {
                 slot.holds = false;
                 slot.gate = 0.0;
             }

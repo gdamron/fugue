@@ -55,7 +55,11 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
     ("curve", &[], &["value"]),
     ("dac", &["audio", "audio_left", "audio_right"], &[]),
     ("delay", &["audio"], &["time_mod", "bpm"]),
-    ("divisi", &[], &["frequency", "gate", "velocity"]),
+    (
+        "divisi",
+        &[],
+        &["frequency", "gate", "velocity", "note_off"],
+    ),
     ("drive", &["audio"], &[]),
     ("drum_map", &[], &["clock", "reset"]),
     ("filter", &["audio"], &["cutoff", "cutoff_mod", "resonance"]),
@@ -98,7 +102,7 @@ const DECIDED: &[(&str, &[&str], &[&str])] = &[
     (
         "sample_instrument",
         &[],
-        &["frequency", "gate", "velocity", "pedal"],
+        &["frequency", "gate", "velocity", "pedal", "note_off"],
     ),
     ("sample_kit", &[], &["play", "key"]),
     ("sample_player", &[], &["play", "loop", "pitch_ratio"]),

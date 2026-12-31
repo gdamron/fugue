@@ -94,12 +94,13 @@ fn a_pad_playing_voices_builds_divisi_a_mixer_and_each_voice() {
     );
     for voices in [1, 8, 16] {
         // The instance, divisi, the mixer, and per voice its own instance
-        // and six modules. Frequency and gate once, audio once; per voice
+        // and six modules. Frequency, gate and which note ends once, audio
+        // once; per voice
         // pedal and the four controls, and the voice's own eight entries.
         let expected = Counted {
             definitions: 1 + voices,
             instances: 3 + voices * 7,
-            exposed: 2 + 1 + voices * (1 + 4) + voices * 8,
+            exposed: 3 + 1 + voices * (1 + 4) + voices * 8,
         };
         assert_eq!(
             built(&pad, json!({ "voice_count": voices })),
@@ -117,9 +118,9 @@ fn a_voice_exposing_many_controls_exposes_them_once_per_voice_and_again_per_inst
         // The instance, divisi, the mixer, and per voice its own instance
         // and six modules.
         instances: 3 + voices * 7,
-        // Frequency, gate and audio once; per voice the 300 controls
-        // through the instance, and the voice's own 303.
-        exposed: 3 + voices * 300 + voices * 303,
+        // Frequency, gate, which note ends and audio once; per voice the
+        // 300 controls through the instance, and the voice's own 303.
+        exposed: 4 + voices * 300 + voices * 303,
     };
     for voices in [1, 8, 16] {
         assert_eq!(
