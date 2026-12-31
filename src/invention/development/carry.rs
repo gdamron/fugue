@@ -43,6 +43,7 @@ use crate::{Invention, Module, MAX_BLOCK};
 
 mod keep;
 mod leaving;
+mod room;
 
 pub(crate) use keep::keep_over;
 pub(super) use keep::{mark_inner, Shape};

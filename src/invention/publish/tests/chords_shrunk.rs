@@ -6,6 +6,7 @@ use super::catalog_voices::{clean_block, pad_rig, VOICED};
 use super::*;
 use crate::modules::note_off::{EARLIER_TOO, LATEST_ONLY};
 use crate::test_support::signal::rms;
+use std::f32::consts::TAU;
 
 /// The pad at `count` voices, quick to sound and to fall silent.
 fn pad_at(count: usize) -> serde_json::Value {
@@ -119,4 +120,59 @@ fn a_chord_sounds_on_as_voices_are_added() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0, f32::max);
     assert!(apart < 1e-4, "{apart} apart");
+}
+
+/// A note still held outlasts those let go, however many of them ring out.
+#[test]
+fn a_held_note_on_a_voice_that_left_outlasts_the_notes_let_go() {
+    let long = |count| serde_json::json!({ "voice_count": count, "attack": 0.001, "release": 4.0 });
+    let resize = |rig: &mut Rig, count: usize| {
+        let built = rig.build("pad", VOICED, long(count));
+        rig.live
+            .edit(|change| {
+                change.upsert_carried("pad", built);
+                Ok(())
+            })
+            .unwrap();
+        rig.render(2);
+    };
+    let mut rig = pad_rig();
+    rig.render(1);
+    let built = rig.build("pad", VOICED, long(16));
+    rig.live
+        .edit(|change| {
+            change.upsert("pad", built);
+            change.connect(edge("pad", "audio", "dac", "audio"))
+        })
+        .unwrap();
+    let strike = |rig: &mut Rig, frequency: f32, lets_go: bool| {
+        frame(rig, frequency, 0.0, EARLIER_TOO);
+        frame(rig, frequency, 1.0, EARLIER_TOO);
+        if lets_go {
+            frame(rig, frequency, 1.0, frequency);
+        }
+    };
+    // How loud the held note is, among the others.
+    let held = |rig: &mut Rig| {
+        let heard = rig.render(150);
+        let step = TAU * 440.0 / SAMPLE_RATE as f32;
+        let turn = |of: fn(f32) -> f32| -> f32 {
+            let turned = heard.iter().enumerate();
+            turned.map(|(i, x)| x * of(step * i as f32)).sum()
+        };
+        turn(f32::sin).hypot(turn(f32::cos)) / heard.len() as f32
+    };
+    strike(&mut rig, 100.0, true);
+    strike(&mut rig, 440.0, false);
+    let alone = held(&mut rig);
+    for _ in 0..2 {
+        for _ in 0..14 {
+            strike(&mut rig, 100.0, true);
+        }
+        resize(&mut rig, 1);
+        resize(&mut rig, 16);
+    }
+    // Each leaves fourteen: more than may ring out at once.
+    let after = held(&mut rig);
+    assert!(alone > 0.01 && after > 0.8 * alone, "{alone}, then {after}");
 }

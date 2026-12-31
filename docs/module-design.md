@@ -78,7 +78,7 @@ One exception: a development instance may take `voice_count`. Core builds that
 many copies of the development behind `divisi`, with every other input and
 control fanned out and outputs summed, and shows and saves it as the one
 instance it is. The one input it adds is the `divisi`'s own `note_off`, beside
-`gate`
+`frequency` and `gate`
 ([`src/invention/development/voices.rs`](../src/invention/development/voices.rs)).
 This is the only key that replicates modules. It exists because the copies are
 identical by construction, so no routing is hidden that the document could have

@@ -82,9 +82,8 @@
 //! `velocity.N`), so divisi can fan a line across several instances, while a
 //! single instance still absorbs overlapping release tails on its own pool.
 //!
-//! With `note_off` wired from a source that holds several notes at once
-//! (`note_player`), the gate only starts notes and each ends by itself, so
-//! the pool holds chords.
+//! With `note_off` wired from a `note_player` that holds chords, the gate
+//! only starts notes, and each ends by itself.
 //!
 //! # Sustain looping
 //!
@@ -119,8 +118,7 @@
 //! - `velocity`: Note level, latched at note-on (1.0 when unconnected)
 //! - `pedal`: Damper pedal; above 0, a key that comes up stays held until
 //!   the pedal comes up (see `notes`)
-//! - `note_off`: Which note ends, from a `note_player`'s output of that
-//!   name; unwired, the gate's fall releases the latest
+//! - `note_off`: Which note ends; unwired, the gate's fall ends the latest
 //!
 //! # Outputs
 //! - `audio_left`, `audio_right`: Stereo mix of the voice pool
@@ -318,7 +316,6 @@ impl Module for SampleInstrument {
         self.finish_events();
 
         let by_note = self.chords.on || self.inputs.connected(NOTE_OFF_IN);
-
         for i in 0..frames {
             self.next_levels();
             let pedal = self.follow_pedal(i, release);

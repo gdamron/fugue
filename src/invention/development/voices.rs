@@ -53,7 +53,8 @@ pub(crate) const RESERVED: [&str; 2] = [VOICE_COUNT, REUSE_PITCH];
 /// The inputs `divisi` gives out to the voices; every other reaches all.
 const ALLOCATED: [&str; 3] = ["frequency", "gate", "velocity"];
 
-/// Beside a `gate`, the `divisi`'s own input: which note ends.
+/// Beside a `frequency` and a `gate`, the `divisi`'s own input: which note
+/// ends, by its pitch.
 const NOTE_OFF: &str = "note_off";
 
 /// What an instance's config asks of its voices.
@@ -193,7 +194,9 @@ fn wrapper(voice: &Invention, name: &str, voices: &Voices) -> Result<Invention, 
         modules.push(spec);
     }
     let takes = names(voice.inputs.iter().map(|input| &input.name));
-    let chords = takes.contains(&"gate");
+    let chords = ["frequency", "gate"]
+        .iter()
+        .all(|input| takes.contains(input));
     if chords {
         inputs.push(json!({ "name": NOTE_OFF, "to": "div", "to_port": NOTE_OFF }));
     }

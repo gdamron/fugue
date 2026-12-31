@@ -5,24 +5,26 @@
 //! the pool but goes on playing in the instance that took over, in a
 //! leaving slot: it gets the pitch, level and gate it held, the instance's
 //! other inputs as every voice does, and the end of the note it holds, at
-//! its frame (`divisi` finds it for that voice: see its `carry`). The instance sums it into its outputs at the gain its channel
-//! was last heard at, and its channel's departure is dropped, so it is not
-//! heard twice. Writes to the instance's settings that reach every voice
-//! reach it too (an event, a payload such as a sample to play, and
-//! automation, which lands in the voices' own slots, do not). It gets no
-//! new notes, so once it rests it is taken not to wake: from then on it
-//! costs one check a block, and the instance may rest again. (An instance
-//! input that would have woken it, one that silenced it mid-release and
-//! then let it sound, no longer reaches it: every bundled instrument's only
-//! such input is its pedal, which cannot sound a note that has ended.) It
-//! is freed with the instance, on a control thread.
+//! its frame (`divisi` finds it for that voice: see its `carry`). The
+//! instance sums it into its outputs at the gain its channel was last heard
+//! at, and its channel's departure is dropped, so it is not heard twice.
+//! Writes to the instance's settings that reach every voice reach it too (an
+//! event, a payload such as a sample to play, and automation, which lands in
+//! the voices' own slots, do not). It gets no new notes, so once it rests it
+//! is taken not to wake: from then on it costs one check a block, and the
+//! instance may rest again. (An instance input that would have woken it, one
+//! that silenced it mid-release and then let it sound, no longer reaches it:
+//! every bundled instrument's only such input is its pedal, which cannot
+//! sound a note that has ended.) It is freed with the instance, on a control
+//! thread.
 //!
 //! A later change carries the voices still ringing on to the instance that
 //! takes over, and leaves those that rest in the old one, freed with it. No
-//! more than [`BUDGET`] voices leave at once: past it, the oldest leaving
-//! voice fades out as a mixer channel an edit removes does. A voice that
-//! never rests (see `rest`), or holds a development that never does, and
-//! any voice of a change that rebuilds fresh, fades at the change.
+//! more than [`BUDGET`] voices leave at once: past it, the oldest whose note
+//! has ended (then the oldest) fades out as a mixer channel an edit removes
+//! does. A voice that never rests (see `rest`), or holds a development that
+//! never does, and any voice of a change that rebuilds fresh, fades at the
+//! change.
 //!
 //! The slots, the placeholders they hold and what they record are sized to
 //! the budget on the control thread as the change is prepared (it knows
@@ -32,6 +34,7 @@
 use super::super::compiled_graph::{CompiledDevelopmentGraph, Source};
 use super::super::rest::warming;
 use super::super::DevelopmentModule;
+use super::room::Room;
 use super::{development, sum, voice, DIVISI};
 use crate::control_request::{apply_declared, take_automation, ControlIndex, RtValue};
 use crate::factory::GraphModule;
@@ -182,9 +185,9 @@ impl DevelopmentModule {
     /// Takes the voices leaving `previous` that may still sound, as this
     /// instance takes it over at `count` voices from `old_count`: those
     /// it had leaving still ringing, oldest first, then its voices
-    /// `count..old_count`. Past the budget the oldest fade out. Audio
-    /// thread, after the summing mixers took over: allocates, frees and
-    /// locks nothing.
+    /// `count..old_count`. Past the budget some fade out (see the module
+    /// docs). Audio thread, after the summing mixers took over: allocates,
+    /// frees and locks nothing.
     pub(super) fn take_leaving(
         &mut self,
         previous: &mut DevelopmentModule,
@@ -205,26 +208,27 @@ impl DevelopmentModule {
             (false, theirs) => theirs.map_or(0, |theirs| theirs.heard.min(old_count)),
         };
         mine.heard = heard.min(count);
-        // A voice rings out if it may still sound.
-        let mut dropped = [false; BUDGET];
+        // A voice rings out if it may still sound; whether it holds a note.
+        let mut dropped = [None; BUDGET];
         if let Some(old_divisi) = divisi(old) {
             let leaves = dropped.iter_mut().enumerate();
             for (v, rings) in leaves.take(heard).skip(count) {
+                let holds = old_divisi.holds_note(v);
                 *rings = development(old.modules[voice(v)].module())
-                    .is_some_and(|voice| !voice.rest.resting || old_divisi.holds_note(v));
+                    .filter(|voice| holds || !voice.rest.resting)
+                    .map(|_| holds);
             }
         }
-        let dropping = dropped.iter().filter(|&&rings| rings).count();
         let theirs = previous.carry.leaving.as_mut();
-        let ringing = theirs.as_ref().map_or(0, |theirs| theirs.awake);
-        let mut over = (ringing + dropping).saturating_sub(BUDGET);
+        let slots = (theirs.iter()).flat_map(|theirs| &theirs.slots[..theirs.awake]);
+        let holding = slots.map(|slot| slot.holds);
+        let mut room = Room::of(BUDGET, holding.chain(dropped.into_iter().flatten()));
         if let Some(theirs) = theirs {
             for slot in &mut theirs.slots[..theirs.awake] {
                 // Heard on a channel whose departure still waits: the
                 // channel's own departure fades it, or is dropped here.
                 let channel = slot.channel.filter(|_| !played);
-                if over > 0 {
-                    over -= 1;
+                if room.lacks(slot.holds) {
                     if channel.is_none() {
                         fade(graph, count, slot);
                     }
@@ -246,15 +250,14 @@ impl DevelopmentModule {
                 mine.held += 1;
             }
         }
-        for v in (count..old_count).filter(|&v| v < BUDGET && dropped[v]) {
-            if over > 0 {
-                over -= 1;
+        for (v, holds) in dropped.into_iter().enumerate() {
+            let Some(holds) = holds.filter(|&holds| !room.lacks(holds)) else {
                 continue;
-            }
+            };
             let into = &mut mine.slots[mine.held];
             if let Some(old_divisi) = divisi(old) {
                 (into.frequency, into.velocity, into.gate) = old_divisi.latched(v);
-                into.holds = old_divisi.holds_note(v);
+                into.holds = holds;
                 into.latest = old_divisi.holds_last_note(v);
             }
             for (o, (gains, heard)) in into.gains.iter_mut().zip(&mut into.heard).enumerate() {

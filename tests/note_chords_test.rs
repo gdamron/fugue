@@ -183,3 +183,64 @@ fn each_note_is_listed_with_its_own_start_and_end() {
         );
     }
 }
+
+/// Their signals add up where both are wired to one input.
+#[test]
+fn a_note_ends_beside_a_second_player_on_the_same_instrument() {
+    for (mode, keys) in [(Mode::Offline, 1), (Mode::Offline, 4), (Mode::Live, 4)] {
+        let mut doc = piece(keys, 4);
+        let more =
+            json!({ "id": "more", "type": "note_player", "config": { "voice_count": keys } });
+        doc["modules"].as_array_mut().unwrap().push(more);
+        let wires = ["frequency", "gate", "note_off"]
+            .map(|port| wire(&format!("more.{port}"), &format!("tones.{port}")));
+        doc["connections"].as_array_mut().unwrap().extend(wires);
+        let mut rig = follow(mode, &doc);
+        rig.interleaved(BLOCK);
+        send(&rig, &[write("note_on", 60, 0)]);
+        assert_eq!(sounding(&mut rig, &CHORD), [60], "{mode:?}, {keys}");
+        send(&rig, &[write("note_off", 60, 0)]);
+        rig.interleaved(40 * BLOCK);
+        assert_eq!(sounding(&mut rig, &CHORD), [0u8; 0], "{mode:?}, {keys}");
+    }
+}
+
+/// Beats before and after are not on one line, so each note is listed as one
+/// that ended and one that began.
+#[test]
+fn a_chord_held_as_the_piece_gains_a_clock_is_listed_on_it() {
+    for mode in MODES {
+        let mut rig = follow(mode, &piece(4, 4));
+        send(&rig, &[60, 64, 67].map(|note| write("note_on", note, 0)));
+        rig.interleaved(100 * BLOCK);
+        let mut timed = piece(4, 4);
+        let clock = json!({ "id": "clock", "type": "clock", "config": { "bpm": 120 } });
+        timed["modules"].as_array_mut().unwrap().push(clock);
+        match &mut rig {
+            Rig::Offline(engine) => drop(engine.reload(either_way::parse(&timed)).unwrap()),
+            Rig::Live(running, _) => drop(running.reload(either_way::parse(&timed)).unwrap()),
+        }
+        rig.interleaved(100 * BLOCK);
+        assert_eq!(sounding(&mut rig, &CHORD), [60, 64, 67], "{mode:?}");
+        send(&rig, &[write("note_off", 64, 0)]);
+        rig.interleaved(100 * BLOCK);
+        send(&rig, &[write("note_off", 60, 0), write("note_off", 67, 0)]);
+        rig.interleaved(100 * BLOCK);
+        let notes = ended(&mut rig);
+        let listed = |at: std::ops::Range<usize>| {
+            let mut listed: Vec<_> = (notes[at].iter())
+                .map(|&(pitch, voice, ..)| (pitch, voice))
+                .collect();
+            listed.sort();
+            listed
+        };
+        let chord = [(60, 0), (64, 1), (67, 2)];
+        assert_eq!((listed(0..3), notes.len()), (chord.to_vec(), 6), "{mode:?}");
+        assert_eq!(listed(3..6), chord, "{mode:?}");
+        let changed = notes[0].3;
+        assert!(notes[..3].iter().all(|&(.., end)| end == changed));
+        assert!(notes[3..].iter().all(|&(_, _, start, _)| start == changed));
+        let end = |note| notes[3..].iter().find(|n| n.0 == note).unwrap().3;
+        assert!(end(64) < end(60) && end(60) <= end(67), "{notes:?}");
+    }
+}

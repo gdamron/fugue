@@ -159,6 +159,21 @@ fn a_held_key_pressed_again_strikes_again_alone() {
     assert_eq!(follower.play(&mut player, 1000), [(2000, 60, false)]);
 }
 
+/// The key pressed again makes its own room.
+#[test]
+fn the_latest_key_pressed_again_spares_the_one_held_longest() {
+    let (mut player, mut follower) = (player_of(2), Follower::default());
+    press(&mut player, 60, None).unwrap();
+    press(&mut player, 64, None).unwrap();
+    // Before the note has sounded as long as every note does.
+    follower.play(&mut player, 100);
+    press(&mut player, 64, None).unwrap();
+    let edges = follower.play(&mut player, 5000);
+    let played: Vec<_> = edges.iter().map(|&(_, note, on)| (note, on)).collect();
+    assert_eq!(played, [(64, false), (64, true)]);
+    assert_eq!(follower.held, [60, 64]);
+}
+
 #[test]
 fn each_key_nobody_holds_ends_by_itself() {
     let (mut player, mut follower) = (player_of(4), Follower::default());

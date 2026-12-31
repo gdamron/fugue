@@ -16,12 +16,14 @@
 //!
 //! The two constants make a held note's end certain. A source that is
 //! replaced while a chord is held never says that those notes ended, but it
-//! starts with nothing held, and says so.
+//! starts with nothing held, and says so. Cables to one input add up, and two
+//! sources add up to no more than the latest held: a chord may end early
+//! there, and no note is left sounding.
 
 /// No note is held but the latest, while the gate is high.
-pub(crate) const LATEST_ONLY: f32 = -1.0;
+pub(crate) const LATEST_ONLY: f32 = -2.0;
 /// Notes struck before the latest are held as well.
-pub(crate) const EARLIER_TOO: f32 = -2.0;
+pub(crate) const EARLIER_TOO: f32 = -1.0;
 
 /// One cent as a frequency ratio (2^(1/1200)): two pitches within it of each
 /// other are the same note.
@@ -49,15 +51,15 @@ pub(crate) enum NoteOff {
 
 impl NoteOff {
     /// Reads one sample. An input gliding to or from 0 as a connection is
-    /// edited passes through `LatestOnly`, where a gate alone would leave it.
+    /// edited passes through `EarlierToo`, which ends nothing until it is there.
     #[inline]
     pub(crate) fn read(sample: f32) -> Self {
         if sample > 0.0 {
             Self::Ends(sample)
         } else if sample <= (LATEST_ONLY + EARLIER_TOO) / 2.0 {
-            Self::EarlierToo
-        } else if sample < 0.0 {
             Self::LatestOnly
+        } else if sample < 0.0 {
+            Self::EarlierToo
         } else {
             // 0, or not a number.
             Self::Unsaid
@@ -77,10 +79,19 @@ mod tests {
             (f32::NAN, NoteOff::Unsaid),
             (440.0, NoteOff::Ends(440.0)),
             (LATEST_ONLY, NoteOff::LatestOnly),
-            (-0.01, NoteOff::LatestOnly),
             (EARLIER_TOO, NoteOff::EarlierToo),
+            (-0.01, NoteOff::EarlierToo),
         ] {
             assert_eq!(NoteOff::read(sample), said, "{sample}");
+        }
+    }
+
+    #[test]
+    fn two_sources_on_one_input_leave_no_earlier_note_held() {
+        for one in [LATEST_ONLY, EARLIER_TOO] {
+            for other in [LATEST_ONLY, EARLIER_TOO] {
+                assert_eq!(NoteOff::read(one + other), NoteOff::LatestOnly);
+            }
         }
     }
 

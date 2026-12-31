@@ -155,13 +155,13 @@ impl NoteTaps {
     /// so a note sounding across the edit is one note. Each note held on a
     /// voice no longer tapped (its module removed, or rebuilt without that
     /// voice) or whose module now counts on another clock ends at `frame`;
-    /// a gate still high starts a new note, on the new clock, as the next
+    /// what is still held starts a new note, on the new clock, as the next
     /// segment is tapped. Allocation-free.
     pub(crate) fn take_over(&mut self, previous: &NoteTaps, out: &mut NoteOut, frame: u64) {
         for old in &previous.0 {
-            let mut new = (self.0.iter_mut())
-                .find(|tap| tap.key == old.key && tap.clock_key == old.clock_key);
-            if let Some(tap) = new.as_deref_mut() {
+            let mut new = self.0.iter_mut().find(|tap| tap.key == old.key);
+            let same_clock = (new.as_ref()).is_some_and(|tap| tap.clock_key == old.clock_key);
+            if let Some(tap) = new.as_deref_mut().filter(|_| same_clock) {
                 tap.last_beats = old.last_beats;
             }
             let mut end = |voice: u16| {
@@ -178,7 +178,7 @@ impl NoteTaps {
                 });
             };
             for voice in old.voices.iter().filter(|voice| voice.held) {
-                let kept = (new.as_deref_mut())
+                let kept = (new.as_deref_mut().filter(|_| same_clock))
                     .and_then(|tap| tap.voices.iter_mut().find(|v| v.id == voice.id));
                 match kept {
                     Some(kept) => kept.held = true,
@@ -186,9 +186,12 @@ impl NoteTaps {
                 }
             }
             if let Some(chord) = &old.chord {
-                match new.and_then(|tap| tap.chord.as_mut()) {
-                    Some(kept) => kept.carry_from(chord),
-                    None => chord.held_voices().for_each(end),
+                let kept = new.and_then(|tap| tap.chord.as_mut());
+                if kept.is_none() || !same_clock {
+                    chord.listed_voices().for_each(end);
+                }
+                if let Some(kept) = kept {
+                    kept.carry_from(chord, same_clock);
                 }
             }
         }

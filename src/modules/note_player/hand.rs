@@ -188,9 +188,9 @@ impl Hand {
     fn end_one(&mut self) -> Option<u8> {
         let next = self.waiting.front().map(|press| press.note);
         let full = next.is_some() && self.held.len() == self.most;
-        let mut over = (self.held.iter())
-            .position(|held| held.owed == 0 && (held.let_go() || next == Some(held.note)));
-        if over.is_none() && full && !self.held.iter().any(Held::let_go) {
+        let goes = |held: &Held| held.let_go() || next == Some(held.note);
+        let mut over = (self.held.iter()).position(|held| held.owed == 0 && goes(held));
+        if over.is_none() && full && !self.held.iter().any(goes) {
             over = (self.held[0].owed == 0).then_some(0);
         }
         let over = over?;
