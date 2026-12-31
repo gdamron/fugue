@@ -2,6 +2,7 @@
   "version": "1.0.0",
   "title": "Chance Groove",
   "description": "One chance module plays a whole groove: divider gates drive a synthesized kick and snare, its step tick drives the hats and a filtered lead, and the lead's pitches wander in D dorian. repetition 0.8 keeps a 16-step phrase that mutates a little each pass.",
+  "picture": {"scene": "ribbon"},
   "modules": [
     {"id": "clock", "type": "clock", "config": {"bpm": 104.0}},
     {"id": "chance", "type": "chance", "config": {"seed": 7, "rate": "x4", "mode": "divider", "bias": 0.4, "repetition": 0.8, "loop_length": 16, "key": "D", "scale": "dorian", "low_note": 50, "range": 19, "steps": 0.7, "spread": 0.8, "value_bias": 0.45}},
