@@ -44,6 +44,7 @@ mod narrowed_tests;
 pub mod notes;
 pub mod orchestration;
 pub(crate) mod performed;
+pub mod picture;
 pub(crate) mod piece_controls;
 pub mod preview;
 pub(crate) mod publish;
@@ -79,6 +80,7 @@ pub use notes::{
     NOTE_WORDS_LEN,
 };
 pub use orchestration::{OrchestrationRuntime, RuntimeController, RuntimeSnapshot};
+pub use picture::{Picture, MAX_PICTURE_BYTES};
 pub use piece_controls::PieceChange;
 pub use preview::{NotePreview, DEFAULT_BARS, MAX_BARS, PREVIEW_SAMPLE_RATE};
 pub use reload::{DevelopmentDefinitions, ReloadChange, ReloadError, ReloadReport, Reloaded};

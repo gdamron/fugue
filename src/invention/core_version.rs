@@ -228,6 +228,7 @@ impl Invention {
             layout,
             main_clock,
             shown_controls,
+            picture,
             developments,
             modules,
             // What is built, or where its relative paths are found.
@@ -246,6 +247,7 @@ impl Invention {
         *layout = Default::default();
         *main_clock = None;
         shown_controls.clear();
+        *picture = None;
         for spec in modules {
             spec.name = None;
         }

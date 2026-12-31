@@ -103,6 +103,18 @@ pub struct Invention {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown_controls: Vec<super::shown_controls::ShownControl>,
 
+    /// The picture the piece asks a surface to show while it plays, an
+    /// object the surface reads and the engine only keeps; presentation only
+    /// (see [`super::picture`]). Omitted when unset, so a document without
+    /// one saves as it always has.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::picture::deserialize"
+    )]
+    #[cfg_attr(feature = "rpc-schema", schemars(with = "super::picture::Picture"))]
+    pub picture: Option<super::picture::Picture>,
+
     /// Source file path used for resolving relative development imports.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
@@ -167,6 +179,7 @@ impl Invention {
             layout,
             main_clock,
             shown_controls,
+            picture,
             source_path,
         } = self;
         Invention {
@@ -185,6 +198,7 @@ impl Invention {
             layout: layout.clone(),
             main_clock: main_clock.clone(),
             shown_controls: shown_controls.clone(),
+            picture: picture.clone(),
             source_path: source_path.clone(),
         }
     }
