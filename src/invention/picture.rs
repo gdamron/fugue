@@ -20,10 +20,13 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use crate::json_size::json_bytes;
+
 /// The longest picture, in bytes, as JSON without spaces between its parts.
 pub const MAX_PICTURE_BYTES: usize = 4096;
 
-/// What a piece's `picture` says: an object within [`MAX_PICTURE_BYTES`].
+/// What a piece's `picture` says: an object of at most 4,096 bytes as JSON
+/// without spaces.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
@@ -44,8 +47,7 @@ impl Picture {
     }
 
     fn within_the_limit(fields: Map<String, Value>) -> Result<Self, String> {
-        let json = serde_json::to_string(&fields).map_err(|error| error.to_string())?;
-        match json.len() {
+        match json_bytes(&fields).map_err(|error| error.to_string())? {
             0..=MAX_PICTURE_BYTES => Ok(Self(fields)),
             bytes => Err(format!(
                 "a `picture` is at most {MAX_PICTURE_BYTES} bytes as JSON, and this one is {bytes}"

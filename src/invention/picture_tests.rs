@@ -132,6 +132,30 @@ fn changing_only_the_picture_live_rebuilds_nothing_and_is_not_heard() {
     alone.stop();
 }
 
+/// A second render of the piece takes a reload as the first one's change, as
+/// JSON, and its document follows.
+#[test]
+fn a_reload_hands_the_picture_on_to_a_second_render() {
+    let [mut first, mut second] = [(); 2].map(|()| {
+        let mut engine = RenderEngine::new(48_000);
+        engine.load_json(&piece(Some(rain())).to_string()).unwrap();
+        engine
+    });
+    for picture in [Some(json!({ "scene": "music-box" })), None, Some(rain())] {
+        let change = first
+            .reload(invention(&piece(picture.clone())))
+            .unwrap()
+            .change;
+        let carried = serde_json::to_string(&change).unwrap();
+        let report = second
+            .apply_reload(serde_json::from_str(&carried).unwrap())
+            .unwrap();
+        assert!(report.swapped.is_empty(), "{report:?}");
+        assert_eq!(second.document(), first.document());
+        assert_eq!(saved(second.document()), picture.unwrap_or_default());
+    }
+}
+
 #[test]
 fn an_edit_or_a_reload_of_something_else_leaves_the_picture() {
     let grown = json!([
