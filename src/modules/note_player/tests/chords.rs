@@ -210,7 +210,7 @@ fn playing_chords_allocates_and_frees_nothing() {
     let ((), allocated, freed) = allocator_events(|| {
         for round in 0..4 {
             for note in 0..20 {
-                let packed = RtValue::I32((i32::from(note) + 40 + round) * 10_002);
+                let packed = RtValue::I32((note + 40 + round) * 10_002);
                 apply_declared(&mut player, NOTE_ON, packed).unwrap();
             }
             for _ in 0..100 {
