@@ -280,6 +280,7 @@ fn fields_of(document: &Invention) -> Invention {
         layout: document.layout.clone(),
         main_clock: document.main_clock.clone(),
         shown_controls: document.shown_controls.clone(),
+        picture: document.picture.clone(),
         source_path: None,
     }
 }

@@ -206,6 +206,20 @@ It is presentation only, like the layout: changing it rebuilds nothing, an id
 that names no clock of the piece is dropped with a load warning, and an older
 core drops it. With none, the piece's first clock leads.
 
+A piece may say what its own picture is while it plays, in `picture`, a JSON
+object for the surface that shows the piece to read:
+
+```json
+"picture": { "scene": "rain-on-glass", "rain": 0.5 }
+```
+
+The engine keeps the object as written and draws nothing: which scenes there
+are, and what each may set, is the surface's to say. It is presentation only,
+like the layout: a reload that changes only the picture rebuilds nothing, edits
+leave it as it was, an older core drops it when it saves, and a document
+without one saves without the key. A `picture` that isn't an object, or is
+longer than 4,096 bytes as JSON (without spaces), refuses the document.
+
 A module may carry a `name`, what the piece calls it, for surfaces and agents
 to show beside its id:
 
