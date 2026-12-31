@@ -97,6 +97,8 @@ pub(crate) struct Voice {
     /// Whether the note's key is up and the damper pedal holds it: it is
     /// still `held`, and releases as the pedal comes up.
     pub pedaled: bool,
+    /// Whether the gate struck the note, rather than the `note_on` control.
+    pub by_gate: bool,
     /// Whether a `note_on` started the voice since the instrument last
     /// rendered: it has sounded nothing yet, so a zone swap at the same
     /// instant reaches it (see [`Self::relatch`]).
@@ -147,6 +149,7 @@ impl Voice {
             active: false,
             held: false,
             pedaled: false,
+            by_gate: false,
             fresh: false,
             wraps: true,
             release_gain: 1.0,
@@ -262,6 +265,7 @@ impl Voice {
         self.velocity = velocity.max(0.0);
         self.held = true;
         self.pedaled = false;
+        self.by_gate = false;
         self.wraps = true;
         self.release_gain = 1.0;
         self.release_step = 0.0;
