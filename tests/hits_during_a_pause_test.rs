@@ -151,3 +151,31 @@ fn a_note_let_go_during_a_pause_has_ended_once_the_piece_plays_on() {
         assert_eq!(peak_after_resume(&mut rig), 0.0, "{mode:?}");
     }
 }
+
+/// A browser stops rendering as it pauses: the piece plays on from the very
+/// sample it stopped at, without a second fade, and drops the hits made
+/// meanwhile all the same.
+#[test]
+fn a_pause_nothing_is_rendered_in_leaves_no_trace_but_drops_its_hits() {
+    let folder = tempfile::tempdir().unwrap();
+    for (module, key, hits) in played_by_hand(folder.path()) {
+        let play = |paused: bool| {
+            let mut rig = start(Mode::Offline, &module);
+            assert_eq!(refusal(&rig, key, &hits[0], None), None);
+            let mut heard = rig.interleaved(10 * BLOCK);
+            let Rig::Offline(engine) = &rig else {
+                unreachable!()
+            };
+            if paused {
+                engine.pause();
+                assert!(refusal(&rig, key, &hits[1], None).is_some());
+                engine.resume();
+            }
+            heard.extend(rig.interleaved(100 * BLOCK));
+            heard
+        };
+        let (through, paused) = (play(false), play(true));
+        assert!(near(signal::peak(&through), LEVEL));
+        assert!(through == paused, "{key}");
+    }
+}
