@@ -163,6 +163,20 @@ impl SignalGraph {
         }
     }
 
+    /// Where the ramp in beats running on control `key` of module `id`, a
+    /// direction's glide or a request's, will leave it; `None` when none
+    /// runs there. A schedule's ramps are not read.
+    pub(crate) fn heading(&self, id: &str, key: &str) -> Option<f32> {
+        let (module_idx, _, instance) = self.modules.get_full(id)?;
+        let drain = self.requests.as_ref()?;
+        let target = ControlTarget {
+            generation: drain.installed,
+            module_idx,
+            control: instance.module().declared()?.0.resolve(key)?,
+        };
+        drain.watches.ramps.heading(&target, self)
+    }
+
     /// Where `change` takes `target`, whose ramp, if one runs, is `heading`
     /// for a value.
     fn arrives(

@@ -382,6 +382,20 @@ impl RenderEngine {
         Ok(control_surface.get_control(key)?)
     }
 
+    /// Where a control is heading: the value the glide running on it lands
+    /// on (one of the piece's directions, going `over_beats`), or else what
+    /// [`Self::get_control`] reads. Read between renders, never during one.
+    pub fn control_heading(
+        &self,
+        module_id: &str,
+        key: &str,
+    ) -> Result<ControlValue, Box<dyn std::error::Error>> {
+        let value = self.get_control(module_id, key)?;
+        let graph = self.graph.as_ref().map(|graph| graph.lock().unwrap());
+        let heading = graph.and_then(|graph| graph.heading(module_id, key));
+        Ok(heading.map_or(value, ControlValue::Number))
+    }
+
     /// Lists the modules of the loaded graph.
     pub fn list_modules(&self) -> Vec<RuntimeModuleInfo> {
         self.snapshot().list_modules()

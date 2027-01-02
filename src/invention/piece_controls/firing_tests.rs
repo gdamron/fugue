@@ -207,6 +207,55 @@ fn a_hand_in_a_glide_wins_and_the_rest_glide_on() {
     }
 }
 
+/// What a glide lands on is read from its first sample to its last, whether
+/// it was named, counted or picked, and a hand's value once one stops it.
+#[test]
+fn where_a_glide_is_heading_is_what_it_lands_on() {
+    let changes = json!([
+        by("osc", "frequency", 100.0),
+        between("tone", "cutoff", 300.0, 900.0),
+        to("piece", "intensity", 1),
+    ]);
+    let changes = |own: bool| match own {
+        true => json!([changes[2]]),
+        false => json!([changes[0], changes[1]]),
+    };
+    for (own, settings) in [
+        (false, [("osc", "frequency"), ("tone", "cutoff")]),
+        (true, [("piece", "intensity"), ("osc", "frequency")]),
+    ] {
+        let mut both = Both::playing(&going(changes(own), 2.0));
+        let heading = |both: &Both| {
+            settings.map(|(module, key)| {
+                let heading = both.offline.control_heading(module, key).unwrap();
+                heading.as_number().unwrap()
+            })
+        };
+        let stood = settings.map(|(module, key)| both.reads(module, key));
+        assert_eq!(heading(&both), stood, "nothing glides yet");
+        both.write(&[go(), go()]);
+        let lands = heading(&both);
+        assert_ne!(lands, stood);
+        both.play(BEAT);
+        assert_eq!(heading(&both), lands);
+        both.write(&[hand("osc", "frequency", 250.0)]);
+        both.play(3 * BEAT);
+        for ((module, key), lands) in settings.into_iter().zip(lands) {
+            let lands = if key == "frequency" { 250.0 } else { lands };
+            let landed = both.offline.get_control(module, key).unwrap();
+            assert_eq!(landed, lands.into(), "{module}.{key}");
+            assert_eq!(both.offline.control_heading(module, key).unwrap(), landed);
+        }
+    }
+    let both = Both::playing(&going(changes(false), 2.0));
+    let choice = both.offline.control_heading("tone", "filter_type");
+    assert_eq!(
+        choice.unwrap(),
+        both.offline.get_control("tone", "filter_type").unwrap()
+    );
+    assert!(both.offline.control_heading("tone", "nothing").is_err());
+}
+
 /// While the piece is paused every write applies at the sample it holds: the
 /// order they are made in still stands.
 #[test]

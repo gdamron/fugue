@@ -269,6 +269,8 @@ held as a user's write. Those it makes over beats run among the ramps, one
 **glide** for each setting, so a later write to one setting ends that glide
 alone. They take their room with the schedules' ramps, sized off the audio
 thread for every glide the piece can have running.
+What a running glide will land on is read with
+`RenderEngine::control_heading` (`getControlHeading` in the browser).
 
 ## When writes conflict
 
