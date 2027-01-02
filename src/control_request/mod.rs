@@ -69,9 +69,9 @@ pub(crate) use outcome::{
 };
 pub(crate) use pending::{expired, PendingStore};
 pub(crate) use queue::QueueConsumer;
-pub(crate) use ramps::{ramp_value, Ramps};
+pub(crate) use ramps::{ramp_value, BeatRamp, Glide, Ramps};
 #[cfg(test)]
-pub(crate) use ramps::{BeatRamp, RAMP_CAPACITY, TABLE_RAMP_LIMIT};
+pub(crate) use ramps::{RAMP_CAPACITY, TABLE_RAMP_LIMIT};
 pub(crate) use refusal::{control_refused, refusal_reason, Refused};
 pub(crate) use request::{
     BeatSpec, BeatTime, ControlIndex, ControlTarget, Intent, Request, RequestId, RequestValue,

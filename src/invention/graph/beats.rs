@@ -7,8 +7,8 @@
 use super::{Publication, RoutingConnection, SignalGraph};
 use crate::control_request::{
     flush_staged, kept_hold, table_ramps, take_automation, BeatHost, BeatTable, ControlCells,
-    ControlIndex, ControlTarget, Outcome, Outcomes, Player, RampRoom, Ramps, RequestValue, RtValue,
-    Standing, StepClock, Timeline, Watches,
+    ControlIndex, ControlTarget, Glide, Outcome, Outcomes, Player, RampRoom, Ramps, RequestValue,
+    RtValue, Standing, StepClock, Timeline, Watches,
 };
 
 impl BeatHost for SignalGraph {
@@ -70,6 +70,14 @@ impl BeatHost for SignalGraph {
             });
         });
         shared
+    }
+
+    fn glides(&self, glide: &Glide) -> bool {
+        self.holds_glide(glide)
+    }
+
+    fn glide(&mut self, glide: &Glide, value: f32, outcomes: &mut Outcomes) -> bool {
+        self.put_glide(glide, value, outcomes)
     }
 
     fn written(&mut self, target: &ControlTarget, ramps: &mut Ramps) {
@@ -134,7 +142,8 @@ impl SignalGraph {
     }
 
     /// Gives the drain room for every ramp its modules' tables can run at
-    /// once (see [`RampRoom`]), when it holds less, and returns the room
+    /// once, and every glide its piece's directions can (see [`RampRoom`]),
+    /// when it holds less, and returns the room
     /// it holds. Allocates and frees: a control thread, before the graph
     /// goes live or under an offline render's lock.
     pub(crate) fn fit_table_ramps(&mut self) -> usize {
@@ -142,7 +151,8 @@ impl SignalGraph {
             .modules
             .values()
             .filter_map(|instance| instance.module().beat_table());
-        let needed: usize = tables.map(table_ramps).sum();
+        let glides = self.own_controls().map(|own| own.declared().most_glides());
+        let needed = tables.map(table_ramps).sum::<usize>() + glides.unwrap_or(0);
         let Some(drain) = self.requests.as_mut() else {
             return 0;
         };

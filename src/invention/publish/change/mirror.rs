@@ -26,6 +26,8 @@ pub(crate) struct MirrorModule {
     /// Whether each output plays a value kept between samples (see
     /// [`crate::Module::held_output`]).
     pub(crate) held: Vec<bool>,
+    /// Whether beats are counted on it (see [`crate::Module::timeline`]).
+    pub(crate) is_clock: bool,
     /// Numbers the module instance it mirrors: each build gets a fresh
     /// number, which a module keeps while it survives edits, so a module
     /// removed or rebuilt is told from the one now under its id (see
@@ -48,6 +50,7 @@ impl MirrorModule {
             is_sink: matches!(instance, GraphModule::Sink(_)),
             flow: Flow::of(instance.module()),
             cut: instance.module().feedback_cut(),
+            is_clock: instance.module().timeline().is_some(),
             instance: next_instance(),
             piece: (instance.module().piece_controls()).map(|piece| piece.declared().clone()),
         }

@@ -261,6 +261,12 @@ impl Holds {
         }
     }
 
+    /// Takes the hold `other` keeps on its control `was` for `index`.
+    /// Allocation- and lock-free.
+    pub(crate) fn follow(&self, index: ControlIndex, other: &Holds, was: ControlIndex) {
+        self.set(index, other.word(was));
+    }
+
     /// Whether a write of `standing` may apply to `index`, or what it
     /// reports: it loses only to a higher-ranked write due at or after its
     /// own due sample (the same sample, when both are on time). A write

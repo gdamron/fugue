@@ -8,7 +8,8 @@
 //! recompiled to carry it (see `publish::retarget`), and a change
 //! publishing grows its room again for writes made since it compiled.
 //! Schedulers are the only modules with tables a drain plays, and a
-//! scheduler's surface knows the schedule it was last written.
+//! scheduler's surface knows the schedule it was last written. The glides
+//! of the piece's directions take their room there too.
 
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -76,7 +77,8 @@ impl PreparedChange {
     }
 }
 
-/// The most ramps the tables of `mirror`'s modules can run at once, summed:
+/// The most ramps the tables of `mirror`'s modules can run at once, and the
+/// glides of its piece's directions, summed:
 /// each scheduler's schedule as a live write leaves it (`written`, handed
 /// over with the publication), else the more of what its surface last
 /// recorded and what the change writes it (`schedules`), as either may
@@ -96,5 +98,10 @@ fn table_ramps(
             recorded.max(rewritten.unwrap_or(0))
         })
     };
-    mirror.modules.keys().map(ramps).sum()
+    let directions = mirror
+        .modules
+        .values()
+        .filter_map(|module| module.piece.as_ref());
+    let glides = directions.map(|piece| piece.most_glides());
+    mirror.modules.keys().map(ramps).chain(glides).sum()
 }

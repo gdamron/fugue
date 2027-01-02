@@ -261,6 +261,15 @@ arriving exactly on the sample the clock reaches the end
 other ramp shapes, and ramps given as arrays of timings, are a possible
 later extension.
 
+A piece's **directions** are events on the module that holds the piece's own
+controls ([`firing.rs`](../src/invention/piece_controls/firing.rs)). When a
+write fires one, the graph makes all its changes at that sample
+([`directions.rs`](../src/invention/graph/directions.rs)), each weighed and
+held as a user's write. Those it makes over beats run among the ramps, one
+**glide** for each setting, so a later write to one setting ends that glide
+alone. They take their room with the schedules' ramps, sized off the audio
+thread for every glide the piece can have running.
+
 ## When writes conflict
 
 [`hold.rs`](../src/control_request/hold.rs) decides who wins a control.

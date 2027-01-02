@@ -16,6 +16,7 @@ use crate::invention::directions::{Direction, DirectionChange};
 use crate::invention::publish::SurfaceMap;
 use crate::invention::seeding::{entropy, within_module};
 use crate::invention::shown_controls::moves::PIECE;
+use crate::invention::shown_controls::ShownControl;
 
 /// One setting a direction changes, found on one graph.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +52,8 @@ pub(super) struct Firing {
 /// What firing one direction does.
 struct Fires {
     changes: Vec<Change>,
+    /// The beats its numbers glide over.
+    beats: Option<f64>,
     /// Every module it writes, each once: its settings' and those its
     /// changes to the piece's own controls move.
     modules: Vec<usize>,
@@ -97,7 +100,11 @@ impl Firing {
                     .collect();
                 modules.sort_unstable();
                 modules.dedup();
-                Fires { changes, modules }
+                Fires {
+                    changes,
+                    beats: direction.over_beats.filter(|beats| *beats > 0.0),
+                    modules,
+                }
             })
             .collect();
         Self {
@@ -146,6 +153,17 @@ impl super::PieceControls {
         fires.modules.get(position).copied()
     }
 
+    /// The beats the direction `control` glides over, if it does.
+    pub(crate) fn glides_over(&self, control: ControlIndex) -> Option<f64> {
+        self.firing.fires(control, self.settings.len())?.beats
+    }
+
+    /// The module of the clock those beats are counted on, when the piece
+    /// names one.
+    pub(crate) fn main_clock(&self) -> Option<usize> {
+        self.main_clock
+    }
+
     /// The next random number, in `[0, 1)`. Allocation- and lock-free.
     pub(crate) fn draw(&mut self) -> f32 {
         self.firing.rng.as_mut().map_or(0.0, Rng::unit)
@@ -159,12 +177,38 @@ impl super::PieceControls {
     }
 }
 
+/// Whether `direction` is dropped while the piece is paused: one of its
+/// changes is (it plays a note), read from `surfaces`.
+pub(super) fn only_while_playing(direction: &Direction, surfaces: &SurfaceMap) -> bool {
+    direction.changes.iter().any(|change| {
+        let surface = surfaces.get(&change.module);
+        let found = surface.and_then(|surface| surface.declaration(&change.control));
+        found.is_some_and(|found| found.decl.only_while_playing)
+    })
+}
+
 /// Where the random numbers of `directions` start, when they draw any:
 /// under the render's seed, the same each time. Control thread.
 pub(super) fn seed(directions: &[Direction]) -> Option<u64> {
     let mut changes = directions.iter().flat_map(|direction| &direction.changes);
     let draws = changes.any(|change| change.between.is_some());
     draws.then(|| within_module(PIECE, entropy))
+}
+
+/// The most settings `directions` can have gliding at once, a control of
+/// the piece's own (among `own`) counting with each setting it moves.
+pub(crate) fn most_glides(own: &[ShownControl], directions: &[Direction]) -> usize {
+    let glides = |change: &DirectionChange| {
+        let moves = (own.iter())
+            .filter(|entry| change.module == PIECE && entry.control == change.control)
+            .map(|entry| entry.moves.as_ref().map_or(0, Vec::len));
+        1 + moves.sum::<usize>()
+    };
+    (directions.iter())
+        .filter(|direction| direction.over_beats.is_some_and(|beats| beats > 0.0))
+        .flat_map(|direction| &direction.changes)
+        .map(glides)
+        .sum()
 }
 
 #[cfg(test)]

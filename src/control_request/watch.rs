@@ -19,7 +19,7 @@ use super::conditions::{limit, WAITING_RESERVE};
 use super::hold::Standing;
 use super::outcome::{Done, Outcome, Outcomes, Refusal};
 use super::pending::expired;
-use super::ramps::{Ramps, RAMP_CAPACITY};
+use super::ramps::{Glide, Ramps, RAMP_CAPACITY};
 use super::request::{BeatSpec, ControlTarget, Request, RequestId, RequestValue, RtValue, When};
 use super::staged::Applying;
 use super::table::BeatTable;
@@ -64,6 +64,18 @@ pub(crate) trait BeatHost {
     /// Whether `a` and `b` reach a control in common: the same, or, on a
     /// development, an inner one both keys reach.
     fn overlaps(&self, a: &ControlTarget, b: &ControlTarget) -> bool;
+
+    /// Whether `glide` still holds its control (see [`Self::kept`]).
+    fn glides(&self, glide: &Glide) -> bool {
+        let _ = glide;
+        false
+    }
+
+    /// Writes `value` for `glide`; false when it cannot.
+    fn glide(&mut self, glide: &Glide, value: f32, outcomes: &mut Outcomes) -> bool {
+        let _ = (glide, value, outcomes);
+        false
+    }
 
     /// Settles a write just applied to `target` with `ramps`, the ramps
     /// running: it ends those on what it reaches, and a piece's direction
@@ -233,10 +245,11 @@ impl Watches {
             .chain(self.cursors.clocks())
     }
 
-    /// The target of every watch, a ramp's aside.
+    /// The target of every watch, and of every ramp running but a table's.
     pub(crate) fn targets_mut(&mut self) -> impl Iterator<Item = &mut ControlTarget> {
         let entries = self.entries.iter_mut();
-        entries.map(|watch| &mut watch.request.target)
+        let watches = entries.map(|watch| &mut watch.request.target);
+        watches.chain(self.ramps.targets_mut())
     }
 
     /// Maps every watch resolved against a generation older than

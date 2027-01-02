@@ -72,7 +72,7 @@ impl SignalGraph {
     }
 
     /// Where the piece's own controls are, if it has any.
-    fn own_controls(&self) -> Option<&PieceControls> {
+    pub(super) fn own_controls(&self) -> Option<&PieceControls> {
         self.modules.get(PIECE)?.module().piece_controls()
     }
 
