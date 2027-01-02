@@ -29,6 +29,7 @@ fn test_invention() -> Invention {
         layout: Default::default(),
         main_clock: None,
         shown_controls: Vec::new(),
+        directions: Vec::new(),
         picture: None,
         keywords: Vec::new(),
         title: Some("rpc-test".to_string()),

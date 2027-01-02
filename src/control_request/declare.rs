@@ -258,6 +258,10 @@ pub(crate) struct ControlDecl {
     /// instance, as a bad value in the module's own config refuses the
     /// piece.
     pub(crate) read_at_build: bool,
+    /// Whether it drives what runs beside the sound, a script or an agent,
+    /// or a development's key that does: a piece's direction never changes
+    /// one.
+    pub(crate) host: bool,
 }
 
 impl ControlDecl {
@@ -296,6 +300,7 @@ impl ControlDecl {
             widget: None,
             part: None,
             read_at_build: false,
+            host: false,
         }
     }
 
@@ -381,6 +386,12 @@ impl ControlDecl {
     /// Has its module read it only as it is built (see the field).
     pub(crate) const fn read_at_build(mut self) -> Self {
         self.read_at_build = true;
+        self
+    }
+
+    /// Has it drive a script or an agent (see the field).
+    pub(crate) const fn host(mut self) -> Self {
+        self.host = true;
         self
     }
 

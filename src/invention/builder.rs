@@ -207,6 +207,7 @@ impl InventionBuilder {
         // The controls the piece asks to show are read against what was
         // built, so a development's exposed controls count as its own.
         invention.refuse_unreadable_shown(&control_surfaces)?;
+        invention.refuse_unreadable_directions(&control_surfaces)?;
         let own = PieceDeclared::of(&invention.shown_controls, &control_surfaces);
         if let Some(own) = own {
             let index_of = |id: &str| modules.get_index_of(id);
@@ -494,6 +495,7 @@ impl InventionBuilder {
             // development.
             definition.shown_controls.retain(|entry| !entry.is_own());
             (definition.shown_controls.iter_mut()).for_each(|entry| entry.range = None);
+            definition.directions.clear();
             let factory = DevelopmentFactory {
                 name: development.name.clone(),
                 definition,

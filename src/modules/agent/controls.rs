@@ -42,7 +42,8 @@ const DECLS: &[ControlDecl] = &[
         DeclKind::Bool,
         RtValue::Bool(true),
         "Enable or disable agent requests",
-    ),
+    )
+    .host(),
     ControlDecl::new(
         "cooldown",
         DeclKind::Number {
@@ -53,7 +54,8 @@ const DECLS: &[ControlDecl] = &[
         "Minimum time between requests in seconds",
     )
     .unit("s")
-    .clamped(0.0, f32::MAX),
+    .clamped(0.0, f32::MAX)
+    .host(),
     // Written by the agent's worker alone (see `ControlCells`).
     ControlDecl::new(
         "request_count",
@@ -74,14 +76,16 @@ const DECLS: &[ControlDecl] = &[
         RtValue::Bool(false),
         "Trigger: a true write asks for a request (edges the worker sees together, or within cooldown, make one)",
     )
-    .event(),
+    .event()
+    .host(),
     ControlDecl::new(
         "reset",
         DeclKind::Bool,
         RtValue::Bool(false),
         "Trigger: a true write clears the agent's history and errors",
     )
-    .event(),
+    .event()
+    .host(),
 ];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);

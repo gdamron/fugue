@@ -26,6 +26,7 @@ pub mod core_version;
 pub(crate) mod declared;
 pub mod development;
 pub(crate) mod development_file;
+pub mod directions;
 pub(crate) mod edits;
 pub mod file;
 pub mod format;
@@ -66,6 +67,9 @@ pub(crate) mod write_rule;
 
 pub use builder::InventionBuilder;
 pub use core_version::CoreVersion;
+pub use directions::{
+    Direction, DirectionChange, MAX_DIRECTIONS, MAX_DIRECTION_BEATS, MAX_MEANS_CHARS,
+};
 pub use format::{
     AssetSpec, Connection, ControlRange, DevelopmentControl, DevelopmentInput, DevelopmentOutput,
     DevelopmentSpec, Invention, ModuleSpec, TimeSignature,

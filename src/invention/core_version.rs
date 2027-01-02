@@ -44,6 +44,9 @@ impl CoreVersion {
     /// several settings.
     pub const PIECE_CONTROLS: CoreVersion = CoreVersion::new(2026, 12, 1);
 
+    /// The core that first fires a piece's directions.
+    pub const DIRECTIONS: CoreVersion = CoreVersion::new(2027, 1, 0);
+
     /// Version `year.month.patch`.
     pub const fn new(year: u32, month: u32, patch: u32) -> Self {
         Self { year, month, patch }
@@ -175,12 +178,14 @@ impl Invention {
             .any(|entry| entry.range.is_some())
             .then_some(CoreVersion::SHOWN_CONTROL_RANGES);
         let own = (self.has_own_controls()).then_some(CoreVersion::PIECE_CONTROLS);
+        let directions = (self.has_playing_directions()).then_some(CoreVersion::DIRECTIONS);
         let definitions = (self.developments.iter())
             .filter_map(|spec| spec.definition.as_deref())
             .filter_map(|definition| definition.features_minimum_within(&developments));
         (ranges.into_iter().chain(maps).chain(voices))
             .chain(shown)
             .chain(own)
+            .chain(directions)
             .chain(definitions)
             .max()
     }
@@ -228,6 +233,7 @@ impl Invention {
             layout,
             main_clock,
             shown_controls,
+            directions,
             picture,
             developments,
             modules,
@@ -247,6 +253,7 @@ impl Invention {
         *layout = Default::default();
         *main_clock = None;
         shown_controls.clear();
+        directions.clear();
         *picture = None;
         for spec in modules {
             spec.name = None;
@@ -290,6 +297,7 @@ mod tests {
         assert!(CoreVersion::DEVELOPMENT_CONTROL_MAPS <= CoreVersion::running());
         assert!(CoreVersion::DEVELOPMENT_VOICES <= CoreVersion::running());
         assert!(CoreVersion::PIECE_CONTROLS <= CoreVersion::running());
+        assert!(CoreVersion::DIRECTIONS <= CoreVersion::running());
     }
 
     #[test]

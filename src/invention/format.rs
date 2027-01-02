@@ -103,6 +103,13 @@ pub struct Invention {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown_controls: Vec<super::shown_controls::ShownControl>,
 
+    /// The ways the piece offers to go ("Calmer"), in order, each in words
+    /// and, when it has changes, as a control that fires once (see
+    /// [`super::directions`]). Omitted when empty, so a document without
+    /// one saves as it always has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directions: Vec<super::directions::Direction>,
+
     /// The picture the piece asks a surface to show while it plays, an
     /// object the surface reads and the engine only keeps; presentation only
     /// (see [`super::picture`]). Omitted when unset, so a document without
@@ -179,6 +186,7 @@ impl Invention {
             layout,
             main_clock,
             shown_controls,
+            directions,
             picture,
             source_path,
         } = self;
@@ -198,6 +206,7 @@ impl Invention {
             layout: layout.clone(),
             main_clock: main_clock.clone(),
             shown_controls: shown_controls.clone(),
+            directions: directions.clone(),
             picture: picture.clone(),
             source_path: source_path.clone(),
         }

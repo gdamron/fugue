@@ -298,6 +298,8 @@ impl Key {
         // write to it takes the room kept for one.
         self.decl.reserved |= found.decl.reserved;
         self.decl.only_while_playing |= found.decl.only_while_playing;
+        // And one reaching a script or an agent makes it drive one.
+        self.decl.host |= found.decl.host;
         self.exposed.aliases.push(Alias {
             module,
             index: found.index,

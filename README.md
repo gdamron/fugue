@@ -180,10 +180,10 @@ and names both versions, instead of silently dropping the fields it doesn't
 know. A development document, inline or in its own file, can declare its
 own. Saving writes the minimum that the document and its inline
 development definitions need, and never lowers one already declared: a
-development control `range` needs 2026.11.0, and a shown control's needs
-2026.12.1. A development referenced by
-`path` or `ref` keeps the minimum its own file declares. Cores released
-before 2026.11.0 don't know the field and ignore it.
+development control `range` needs 2026.11.0, a shown control's needs
+2026.12.1, and a direction with `changes` needs 2027.1.0. A development
+referenced by `path` or `ref` keeps the minimum its own file declares. Cores
+released before 2026.11.0 don't know the field and ignore it.
 
 A document may also save where its modules sit on the canvas that shows the
 graph, in a `layout` section keyed by module id, in abstract canvas units:
