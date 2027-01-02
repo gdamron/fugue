@@ -257,6 +257,16 @@ impl Number {
         })
     }
 
+    /// The value it can hold that is nearest to `value`.
+    pub(crate) fn nearest(&self, value: f32) -> f32 {
+        let held = value.max(self.min).min(self.max);
+        if self.whole {
+            held.round()
+        } else {
+            held
+        }
+    }
+
     /// Refuses `value`, called `what`, outside the range.
     fn holds(&self, what: &str, value: f32) -> Result<(), String> {
         let Self { min, max, .. } = *self;

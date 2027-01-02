@@ -163,6 +163,23 @@ impl SignalGraph {
         }
     }
 
+    /// Where the ramp in beats running on control `key` of module `id`, a
+    /// direction's glide or a request's, will leave it, within the range the
+    /// piece now holds it to; `None` when none runs there. Neither a
+    /// schedule's ramp nor one on another key of a development's that
+    /// reaches the same setting is read.
+    pub(crate) fn heading(&self, id: &str, key: &str) -> Option<f32> {
+        let (module_idx, _, instance) = self.modules.get_full(id)?;
+        let drain = self.requests.as_ref()?;
+        let target = ControlTarget {
+            generation: drain.installed,
+            module_idx,
+            control: instance.module().declared()?.0.resolve(key)?,
+        };
+        let to = drain.watches.ramps.heading(&target, self)?;
+        Some((self.number(&target)).map_or(to, |number| number.nearest(to)))
+    }
+
     /// Where `change` takes `target`, whose ramp, if one runs, is `heading`
     /// for a value.
     fn arrives(
@@ -179,9 +196,7 @@ impl SignalGraph {
                 min + (max - min) * drawn
             }
         };
-        let number = self.number(target)?;
-        let held = picked.max(number.min).min(number.max);
-        let held = if number.whole { held.round() } else { held };
+        let held = self.number(target)?.nearest(picked);
         Some(match self.integer(target) {
             true => RtValue::I32(held as i32),
             false => RtValue::F32(held),
