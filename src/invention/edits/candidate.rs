@@ -249,7 +249,8 @@ impl<'f, F: EditFacts> Candidate<'f, F> {
         key: &str,
         value: &ControlValue,
     ) -> Applied {
-        if module_id == PIECE && self.document.has_own_controls() {
+        let own = self.document.has_own_controls() || self.document.has_playing_directions();
+        if module_id == PIECE && own {
             return Err(invalid_value(format!(
                 "'{module_id}.{key}' is a control of the piece's own, which an edit batch cannot \
                  set yet: write it live, alone or in a group with other controls"

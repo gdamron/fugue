@@ -473,6 +473,13 @@ pub trait Module: Send {
         None
     }
 
+    /// [`Self::piece_controls`], to draw for a direction that fired.
+    #[doc(hidden)]
+    #[allow(private_interfaces)]
+    fn piece_controls_mut(&mut self) -> Option<&mut PieceControls> {
+        None
+    }
+
     /// This module's beat timeline, when it keeps one (a clock), for the
     /// audio thread to place requests timed in beats on. Read between
     /// [`Module::process`] calls only.

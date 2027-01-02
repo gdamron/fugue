@@ -208,7 +208,7 @@ impl InventionBuilder {
         // built, so a development's exposed controls count as its own.
         invention.refuse_unreadable_shown(&control_surfaces)?;
         invention.refuse_unreadable_directions(&control_surfaces)?;
-        let own = PieceDeclared::of(&invention.shown_controls, &control_surfaces);
+        let own = PieceDeclared::of(&invention, &control_surfaces);
         if let Some(own) = own {
             let index_of = |id: &str| modules.get_index_of(id);
             let instance = PieceControls::on(&own, index_of, &control_surfaces);

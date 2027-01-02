@@ -12,7 +12,7 @@ fn parsed(document: &Value) -> Invention {
 }
 
 impl Both {
-    fn reload(&mut self, document: &Value) {
+    pub(in crate::invention::piece_controls) fn reload(&mut self, document: &Value) {
         self.live.0.reload(parsed(document)).unwrap();
         self.offline.reload(parsed(document)).unwrap();
         self.heard();

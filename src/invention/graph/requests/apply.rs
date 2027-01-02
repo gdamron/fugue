@@ -135,6 +135,7 @@ impl SignalGraph {
         })?;
         if let (true, Some(module_idx)) = (applied, self.modules.get_index_of(module_id)) {
             self.move_settings(module_idx, control)?;
+            self.settle_direct(module_idx, control);
         }
         Ok(applied)
     }
@@ -175,7 +176,9 @@ impl SignalGraph {
         take_automation(instance.module_mut());
         apply_declared(instance.module_mut(), control, value)?;
         take_hold(instance.module(), control, Standing::user(due));
-        self.move_settings(module_idx, control)
+        self.move_settings(module_idx, control)?;
+        self.settle_direct(module_idx, control);
+        Ok(())
     }
 
     /// Keeps `payload` as declared payload control `control` of module

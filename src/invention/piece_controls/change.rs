@@ -7,17 +7,22 @@ use serde::{Deserialize, Serialize};
 
 use super::{start_of, PieceDeclared};
 use crate::control_request::{ControlCells, ControlIndex, RtValue};
+use crate::invention::directions::{changes, Direction};
+use crate::invention::format::Invention;
 use crate::invention::publish::SurfaceMap;
 use crate::invention::shown_controls::moves::PIECE;
 use crate::invention::shown_controls::{ControlMove, ShownControl};
 
-/// The controls a piece declares of its own once a change commits, and
-/// those the change starts anew.
+/// The controls a piece declares of its own once a change commits, its
+/// directions among them, and those the change starts anew.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "rpc-schema", derive(schemars::JsonSchema))]
 pub struct PieceChange {
     /// Every one of them, as `shown_controls` declares it.
     pub controls: Vec<ShownControl>,
+    /// Every direction that has changes, as `directions` declares it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directions: Vec<Direction>,
     /// Where each it adds, or whose `value` it changes, starts: no setting
     /// moves with it. The rest stay where they stand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -30,38 +35,56 @@ pub struct PieceChange {
 }
 
 impl PieceChange {
-    /// The change from the list `old` to `new`, one it starts anew starting
-    /// at `fresh`, which says too whether it is one of those `playing`:
-    /// `None` when what plays stays as it is.
+    /// What `document` declares, starting nothing anew.
+    pub(crate) fn of(document: &Invention) -> Self {
+        let own = document
+            .shown_controls
+            .iter()
+            .filter(|entry| entry.is_own());
+        let plays = document.directions.iter().filter(|each| each.plays());
+        let directions: Vec<_> = plays.cloned().collect();
+        Self {
+            controls: own.cloned().collect(),
+            directions,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it declares nothing.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.controls.is_empty() && self.directions.is_empty()
+    }
+
+    /// The change from what `old` declares to what `new` does, a control it
+    /// starts anew starting at `fresh`, which says too whether it is one of
+    /// those `playing`: `None` when what plays stays as it is.
     pub(crate) fn between(
-        old: &[ShownControl],
-        new: &[ShownControl],
+        old: &Self,
+        mut new: Self,
         fresh: impl Fn(&ShownControl) -> Option<(f32, bool)>,
     ) -> Option<Self> {
-        let own = |list: &[ShownControl]| -> Vec<_> {
-            list.iter()
-                .filter(|entry| entry.is_own())
-                .cloned()
-                .collect()
-        };
-        let (old, controls) = (own(old), own(new));
         let restarts = |entry: &&ShownControl| {
-            let before = old.iter().find(|before| before.control == entry.control);
+            let mut before = old.controls.iter();
+            let before = before.find(|before| before.control == entry.control);
             before.is_none_or(|before| before.value != entry.value)
         };
-        let (mut starts, mut playing) = (BTreeMap::new(), BTreeSet::new());
-        for entry in controls.iter().filter(restarts) {
+        for entry in new.controls.iter().filter(restarts) {
             if let Some((start, plays)) = fresh(entry) {
-                starts.insert(entry.control.clone(), start);
-                playing.extend(plays.then(|| entry.control.clone()));
+                new.starts.insert(entry.control.clone(), start);
+                (new.playing).extend(plays.then(|| entry.control.clone()));
             }
         }
-        let same = same_declared(&old, &controls) && starts.is_empty();
-        (!same).then_some(Self {
-            controls,
-            starts,
-            playing,
-        })
+        let same = new.starts.is_empty() && old.plays_as(&new);
+        (!same).then_some(new)
+    }
+
+    /// Whether what it declares plays as what `other` does: only what each
+    /// is called, in words, and where it starts may differ.
+    fn plays_as(&self, other: &Self) -> bool {
+        plays_same(
+            (&self.controls, &self.directions),
+            (&other.controls, &other.directions),
+        )
     }
 
     /// The controls (module, control) it starts anew.
@@ -71,8 +94,22 @@ impl PieceChange {
 
     /// Whether it drops the control `key`, or starts it anew.
     pub(crate) fn unsets(&self, key: &str) -> bool {
-        self.starts.contains_key(key) || !self.controls.iter().any(|own| own.control == key)
+        let own = self.controls.iter().map(|own| &own.control);
+        let mut keys = own.chain(self.directions.iter().map(|each| &each.control));
+        self.starts.contains_key(key) || !keys.any(|each| each == key)
     }
+}
+
+/// A piece's own controls, and its directions with changes.
+type Declares<'a> = (&'a [ShownControl], &'a [Direction]);
+
+/// Whether `a` and `b` play the same (see [`PieceChange::plays_as`]).
+fn plays_same(a: Declares<'_>, b: Declares<'_>) -> bool {
+    let fires = |(a, b): (&Direction, &Direction)| {
+        (&a.control, &a.changes, a.over_beats) == (&b.control, &b.changes, b.over_beats)
+    };
+    let directions = a.1.len() == b.1.len() && a.1.iter().zip(b.1).all(fires);
+    same_declared(a.0, b.0) && directions
 }
 
 /// Whether two lists of a piece's own controls play the same: only what
@@ -122,17 +159,27 @@ impl Arriving {
 }
 
 impl PieceDeclared {
-    /// Its entries, less each setting `surfaces` no longer has, and each
-    /// control left with nothing to move: what the document keeps of them
-    /// too (see `Invention::forget_shown`).
-    pub(crate) fn kept(&self, has: impl Fn(&str, &str) -> bool) -> Vec<ShownControl> {
-        let mut entries = self.entries.clone();
-        entries.retain_mut(|entry| {
+    /// What it declares, less each setting `surfaces` no longer has, and
+    /// each control left with nothing to move or direction left with nothing
+    /// to change: what the document keeps of them too (see
+    /// `Invention::forget_shown`).
+    pub(crate) fn kept(&self, has: impl Fn(&str, &str) -> bool) -> PieceChange {
+        let mut controls = self.entries.clone();
+        controls.retain_mut(|entry| {
             let moves = entry.moves.get_or_insert_default();
             moves.retain(|setting| has(&setting.module, &setting.control));
             !moves.is_empty()
         });
-        entries
+        let mut directions = self.directions.clone();
+        directions.retain_mut(|direction| {
+            (direction.changes).retain(|change| changes::kept(change, &controls, &has));
+            direction.plays()
+        });
+        PieceChange {
+            controls,
+            directions,
+            ..PieceChange::default()
+        }
     }
 
     /// The settings its control `key` moves.
@@ -141,9 +188,12 @@ impl PieceDeclared {
         own.and_then(|own| own.moves.as_ref()).into_iter().flatten()
     }
 
-    /// Whether it plays as `controls` declares.
-    pub(crate) fn declares(&self, controls: &[ShownControl]) -> bool {
-        same_declared(&self.entries, controls)
+    /// Whether it plays as `change` declares.
+    pub(crate) fn declares(&self, change: &PieceChange) -> bool {
+        plays_same(
+            (&self.entries, &self.directions),
+            (&change.controls, &change.directions),
+        )
     }
 
     /// Whether `other` is on the same cells.
@@ -164,27 +214,32 @@ impl PieceDeclared {
         } = change;
         let same = |running: &&Self| {
             let paired = running.entries.iter().zip(controls);
-            running.entries.len() == controls.len() && { paired }.all(|(a, b)| same_control(a, b))
+            let fires = |each: &Direction| each.control.clone();
+            running.entries.len() == controls.len()
+                && { paired }.all(|(a, b)| same_control(a, b))
+                && { running.directions.iter().map(fires) }.eq(change.directions.iter().map(fires))
         };
         let mut follows = None;
         let declared = match running.filter(same) {
-            Some(running) => Self {
-                entries: controls.clone(),
-                table: running.table.clone(),
-                cells: running.cells.clone(),
-            },
+            Some(running) => Self::declaring(change, running.table.clone(), running.cells.clone()),
             None => {
                 let was = |key: &str| running?.table.resolve(key);
                 let stands = |key: &str| match running?.cells.load(was(key)?)? {
                     RtValue::F32(value) => Some(value),
                     _ => None,
                 };
-                let indexed = controls.iter().enumerate();
-                let kept = indexed.filter_map(|(now, entry)| {
-                    Some((ControlIndex(now as u16), was(&entry.control)?))
-                });
+                let keys = controls.iter().map(|entry| &entry.control);
+                let keys = keys.chain(change.directions.iter().map(|each| &each.control));
+                // A direction by the name of a control that was is another.
+                let own = running.map_or(0, |running| running.entries.len());
+                let same = |(now, was): &(ControlIndex, ControlIndex)| {
+                    (usize::from(now.0) < controls.len()) == (usize::from(was.0) < own)
+                };
+                let kept = (keys.enumerate())
+                    .filter_map(|(now, key)| Some((ControlIndex(now as u16), was(key)?)))
+                    .filter(same);
                 follows = Some(kept.collect());
-                Self::starting(controls.clone(), |entry| {
+                Self::starting(change, |entry| {
                     (starts.get(&entry.control).copied())
                         .or_else(|| stands(&entry.control))
                         .unwrap_or_else(|| start_of(entry, surfaces))

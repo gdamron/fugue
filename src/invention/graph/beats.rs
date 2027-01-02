@@ -7,7 +7,7 @@
 use super::{Publication, RoutingConnection, SignalGraph};
 use crate::control_request::{
     flush_staged, kept_hold, table_ramps, take_automation, BeatHost, BeatTable, ControlCells,
-    ControlIndex, ControlTarget, Outcome, Outcomes, Player, RampRoom, RequestValue, RtValue,
+    ControlIndex, ControlTarget, Outcome, Outcomes, Player, RampRoom, Ramps, RequestValue, RtValue,
     Standing, StepClock, Timeline, Watches,
 };
 
@@ -70,6 +70,10 @@ impl BeatHost for SignalGraph {
             });
         });
         shared
+    }
+
+    fn written(&mut self, target: &ControlTarget, ramps: &mut Ramps) {
+        self.settle_written(target, ramps);
     }
 
     fn finish_events(&mut self) {
