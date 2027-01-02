@@ -139,6 +139,27 @@ fn a_control_gliding_is_followed_through_a_reload() {
     assert_eq!(both.reads("piece", "depth"), 0.5);
 }
 
+/// A range the piece holds a control to only since it set off is the range it
+/// is heading within, as it is the range it lands in.
+#[test]
+fn a_glide_heads_within_the_range_the_piece_holds_now() {
+    let changes = json!([{ "module": "tone", "control": "cutoff", "to": 600 }]);
+    let mut document = going(changes, 2.0);
+    let mut both = Both::playing(&document);
+    both.write(&[go()]);
+    both.play(BEAT);
+    let heading = |both: &Both| both.offline.control_heading("tone", "cutoff").unwrap();
+    assert_eq!(heading(&both), 600.0.into());
+    let held = json!({ "min": 1000, "max": 5000 });
+    let shown = document["shown_controls"].as_array_mut().unwrap();
+    shown.push(json!({ "module": "tone", "control": "cutoff", "range": held }));
+    document.as_object_mut().unwrap().remove("directions");
+    both.reload(&document);
+    assert_eq!(heading(&both), 1000.0.into());
+    both.play(2 * BEAT);
+    assert_eq!(both.reads("tone", "cutoff"), 1000.0);
+}
+
 /// An edit that leaves a direction unable to make a change it keeps is
 /// refused, as is a batch firing one.
 #[test]

@@ -384,7 +384,10 @@ impl RenderEngine {
 
     /// Where a control is heading: the value the glide running on it lands
     /// on (one of the piece's directions, going `over_beats`), or else what
-    /// [`Self::get_control`] reads. Read between renders, never during one.
+    /// [`Self::get_control`] reads. A schedule's ramp is no glide, and a
+    /// glide is read by the key it was started on: another key of a
+    /// development's that reaches the same setting reads the value it holds.
+    /// Read between renders, never during one.
     pub fn control_heading(
         &self,
         module_id: &str,

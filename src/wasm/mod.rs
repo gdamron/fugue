@@ -312,8 +312,9 @@ impl WasmFugueEngine {
     #[wasm_bindgen(js_name = getControlHeading)]
     /// Returns where a control is heading, encoded as
     /// [`getControl`](Self::get_control_json) encodes its value: what the
-    /// glide running on it lands on, or else the value it holds. Call it
-    /// between renders, never inside one.
+    /// glide one of the piece's directions started on it lands on, or else
+    /// the value it holds, as under a schedule's ramp. Call it between
+    /// renders, never inside one.
     pub fn get_control_heading(&self, module_id: &str, key: &str) -> Result<String, JsValue> {
         let value = (self.inner.control_heading(module_id, key)).map_err(js_error)?;
         to_json(&value)
