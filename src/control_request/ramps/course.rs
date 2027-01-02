@@ -30,6 +30,11 @@ impl BeatRamp {
         }
     }
 
+    /// Where it ends.
+    pub(crate) fn to(&self) -> f32 {
+        self.to
+    }
+
     /// The beats `timeline` has begun since the ramp's count, over every
     /// reset since it started: each jumps the count to the next whole beat.
     fn resets(&self, timeline: &dyn Timeline) -> f64 {

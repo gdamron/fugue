@@ -4,7 +4,9 @@
 //! arriving exactly on the sample the clock reaches the ramp's end.
 //!
 //! A table's entry with a ramp (see `super::table`) runs among them too,
-//! written through the entry's own target rather than as a request.
+//! written through the entry's own target rather than as a request, and so
+//! does each setting a piece's direction glides (see [`Glide`]), in the
+//! room the tables' ramps take.
 //!
 //! # Bounded
 //!
@@ -53,8 +55,10 @@ use super::table::{TableTarget, TableValue};
 use super::watch::BeatHost;
 
 mod course;
+mod glide;
 
 pub(crate) use course::{ramp_value, BeatRamp};
+pub(crate) use glide::Glide;
 
 /// The most ramps in beats one graph keeps waiting for their beat or
 /// running.
@@ -86,6 +90,8 @@ enum RampOn {
         /// its control since, by any player, replaced it.
         begun: u64,
     },
+    /// A setting's, which one of the piece's directions changes.
+    Glide(Glide),
 }
 
 /// A table's entry, as a ramp finds it on the graph.
@@ -126,13 +132,27 @@ impl Running {
     /// does, its indices kept current as the tables are found again.
     fn installed(&self, installed: u64) -> bool {
         match self.on {
-            RampOn::Request { target, .. } => target.generation == installed,
+            RampOn::Request { target, .. } | RampOn::Glide(Glide { target, .. }) => {
+                target.generation == installed
+            }
             RampOn::Entry { .. } => true,
         }
     }
 
+    /// Whether it takes the tables' room: a request's has its own.
     fn is_entry(&self) -> bool {
-        matches!(self.on, RampOn::Entry { .. })
+        !matches!(self.on, RampOn::Request { .. })
+    }
+
+    /// Whether it writes what a write to `target` does: a request's or a
+    /// glide still running.
+    fn writes(&self, target: &ControlTarget, host: &impl BeatHost) -> bool {
+        match &self.on {
+            _ if self.ended => false,
+            RampOn::Request { target: on, .. } => host.overlaps(on, target),
+            RampOn::Glide(glide) => glide.reaches(target, host),
+            RampOn::Entry { .. } => false,
+        }
     }
 }
 
@@ -211,7 +231,8 @@ impl Ramps {
         self.entries.iter().filter(|running| !running.ended).count()
     }
 
-    /// How many ramps of `entries` kind (tables', or requests') it holds.
+    /// How many ramps of `entries` kind (in the tables' room, or requests')
+    /// it holds.
     fn count(&self, entries: bool) -> usize {
         let kind = |running: &&Running| running.is_entry() == entries;
         self.entries.iter().filter(kind).count()
@@ -266,8 +287,13 @@ impl Ramps {
             self.supersede_entry(target, host);
         }
         let begun = target.map_or(0, TableTarget::begun);
-        let running = Running::new(RampOn::Entry { key, begun }, clock, ramp);
-        // An ended ramp of a table's (one just replaced) gives up its room.
+        self.seat(Running::new(RampOn::Entry { key, begun }, clock, ramp))
+    }
+
+    /// Runs `running` in the tables' room; false, counting it
+    /// [`crowded`](Self::crowded), when there is none left.
+    fn seat(&mut self, running: Running) -> bool {
+        // An ended ramp of this kind (one just replaced) gives up its room.
         let ended = |running: &&mut Running| running.ended && running.is_entry();
         if let Some(slot) = self.entries.iter_mut().find(ended) {
             *slot = running;
@@ -281,28 +307,19 @@ impl Ramps {
         true
     }
 
-    /// Whether a request's ramp still runs on a control `target` reaches.
+    /// Whether a request's ramp, or a glide, still runs on a control
+    /// `target` reaches.
     pub(crate) fn ramping(&self, target: &ControlTarget, host: &impl BeatHost) -> bool {
-        self.entries.iter().any(|running| {
-            let on = match &running.on {
-                RampOn::Request { target: on, .. } if !running.ended => on,
-                _ => return false,
-            };
-            host.overlaps(on, target)
-        })
+        (self.entries.iter()).any(|running| running.writes(target, host))
     }
 
-    /// Ends every request's ramp on a control `target` reaches: another
-    /// write applied to it. (A table's ramp on a declared control ends as
-    /// a write above automation holds the control.) Allocation- and
+    /// Ends every request's ramp, and glide, on a control `target` reaches:
+    /// another write applied to it. (A table's ramp on a declared control
+    /// ends as a write above automation holds the control.) Allocation- and
     /// free-free.
     pub(crate) fn supersede(&mut self, target: &ControlTarget, host: &impl BeatHost) {
         for running in &mut self.entries {
-            if let RampOn::Request { target: on, .. } = &running.on {
-                if host.overlaps(on, target) {
-                    running.ended = true;
-                }
-            }
+            running.ended |= running.writes(target, host);
         }
     }
 
@@ -353,10 +370,10 @@ impl Ramps {
         }
     }
 
-    /// Maps every request's ramp into the `installed` generation's order:
-    /// `map` gives a module's index there, or `None` when it went away,
-    /// which ends the ramp silently (it reported where it started). A
-    /// table's ramps move as the tables are found again.
+    /// Maps every request's ramp, and glide, into the `installed`
+    /// generation's order: `map` gives a module's index there, or `None`
+    /// when it went away, which ends the ramp silently (it reported where
+    /// it started). A table's ramps move as the tables are found again.
     /// Allocation- and free-free.
     pub(crate) fn remap(
         &mut self,
@@ -364,7 +381,9 @@ impl Ramps {
         mut map: impl FnMut(u64, usize) -> Option<usize>,
     ) {
         self.entries.retain_mut(|running| {
-            let RampOn::Request { target, .. } = &mut running.on else {
+            let (RampOn::Request { target, .. } | RampOn::Glide(Glide { target, .. })) =
+                &mut running.on
+            else {
                 return true;
             };
             let generation = target.generation;
@@ -416,6 +435,7 @@ impl Ramps {
             } = running;
             let kept = match on {
                 RampOn::Request { target, standing } => host.kept(&target, standing),
+                RampOn::Glide(glide) => host.glides(&glide),
                 // Another entry on its control since, played by any table
                 // or by a scheduler itself, replaced it.
                 RampOn::Entry { key, begun } => {
@@ -437,6 +457,7 @@ impl Ramps {
                     let value = RequestValue::Value(RtValue::F32(value));
                     host.apply(&target, Some(standing), value, outcomes).is_ok()
                 }
+                RampOn::Glide(glide) => host.glide(&glide, value, outcomes),
                 // Dropped while a higher tier holds the control: it ends,
                 // and the table's next entry on the control takes it back.
                 RampOn::Entry { key, .. } => entry_target(&*host, key)

@@ -92,10 +92,17 @@ impl RuntimeSnapshot {
             self.set_control_recorded(module_id, key, value, &options)?
         } else {
             let ack = self.set_control_performed(module_id, key, value, &options)?;
-            // A script plays its values again as it runs; an event holds none.
-            if !ack.lost && options.source != Source::Script && !self.is_event(module_id, key) {
+            // A script plays its values again as it runs; an event holds
+            // none, but one of the piece's directions changes others.
+            if !ack.lost && options.source != Source::Script {
                 let mut state = self.state.lock().unwrap();
-                state.mark_performed(module_id, key);
+                match self.is_event(module_id, key) {
+                    true if ack.value == ControlValue::Bool(true) => {
+                        state.mark_fired(module_id, key)
+                    }
+                    true => {}
+                    false => state.mark_performed(module_id, key),
+                }
             }
             ack
         };

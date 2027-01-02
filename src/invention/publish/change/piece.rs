@@ -42,7 +42,12 @@ impl GraphChange {
                     let surface = self.surfaces.get(module);
                     surface.is_some_and(|surface| surface_has(surface, control))
                 };
-                let kept = running.kept(has);
+                let mut kept = running.kept(has);
+                if !self.mirror.modules.values().any(|module| module.is_clock) {
+                    kept.directions
+                        .iter_mut()
+                        .for_each(|each| each.over_beats = None);
+                }
                 let changes = !running.declares(&kept);
                 (kept, changes)
             }

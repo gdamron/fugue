@@ -312,6 +312,52 @@ group), and a write to one timed after another event lands at the start of
 the block's next part rather than on the exact sample, its settings still
 together.
 
+A piece may list up to 8 `directions`, ways for it to go that whoever plays it
+may ask for, each with a `label` of at most 32 characters and what it `means`
+in at most 160:
+
+```json
+"directions": [
+  { "control": "calmer", "label": "Calmer", "means": "Slower and darker.",
+    "changes": [
+      { "module": "clock", "control": "bpm", "by": -8 },
+      { "module": "filter", "control": "cutoff", "to": 600 }
+    ],
+    "over_beats": 8 },
+  { "control": "sparser", "label": "Sparser", "means": "Thin out the arpeggio and keep the bass." }
+]
+```
+
+A direction's `changes` say exactly what it does. Each names a setting, which
+may be one of the piece's own controls (with `piece` as its `module`), and one
+of `to` (a number, a switch or a choice), `by` (how far a number moves,
+stopping at the end of its range) or `between` (a `min` and a `max` to pick a
+number from). `over_beats`, up to 64, is how long its numbers take to arrive,
+in beats of the piece's main clock. A direction without `changes` is words
+only, for a person or an agent to carry out.
+
+One with `changes` is fired by writing `true` to it under the module id
+`piece`, here to `piece.calmer`, and reads `false` again at once. Every change
+is made where that write lands, as the same writes made by hand would be, and
+none of it is saved; `over_beats` has the numbers go from there in a straight
+line, while switches and choices change at the start. Firing it again on the
+way moves each `by` on from where it was to arrive. Writing a setting
+meanwhile keeps that one and leaves the rest on their way. Two changes of one
+direction never reach the same setting. `between` picks again each time, the
+same numbers under the same render seed. With no clock left to count on, the
+numbers change at once, and those on their way when it goes stay where they
+are. One that plays a note is refused while the piece is paused, as the note
+would be. As with the piece's own controls, a schedule cannot fire a direction
+and an edit batch cannot either.
+
+A direction never reaches a read-only control, text, or a control of a `code`
+or `agent` module, through a development or not, and never fires another. A
+list that breaks a rule refuses the document, naming the direction. Removing a
+module drops the changes that name it, and a direction left with none keeps its
+words. A piece used inside another as a development does not bring its
+directions. Words alone are presentation, which an older core drops when it
+saves.
+
 A piece, or the development a document defines, may list up to 12 everyday
 words it is found by, each at most 32 characters:
 

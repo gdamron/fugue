@@ -92,6 +92,19 @@ impl RuntimeState {
             self.performed.mark(&setting.module, &setting.control);
         }
     }
+
+    /// Notes as performed what the direction `key` changes, fired on module
+    /// `id`; nothing for any other control.
+    pub(crate) fn mark_fired(&mut self, id: &str, key: &str) {
+        let directions = (self.document.iter()).flat_map(|document| &document.directions);
+        let changes: Vec<_> = (directions.filter(|each| id == PIECE && each.control == key))
+            .flat_map(|direction| &direction.changes)
+            .map(|change| (change.module.clone(), change.control.clone()))
+            .collect();
+        for (module, control) in changes {
+            self.mark_performed(&module, &control);
+        }
+    }
 }
 
 #[cfg(test)]

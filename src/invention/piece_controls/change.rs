@@ -23,6 +23,10 @@ pub struct PieceChange {
     /// Every direction that has changes, as `directions` declares it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directions: Vec<Direction>,
+    /// The clock the directions' beats are counted on, when the piece names
+    /// one: its first otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_clock: Option<String>,
     /// Where each it adds, or whose `value` it changes, starts: no setting
     /// moves with it. The rest stay where they stand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -43,8 +47,10 @@ impl PieceChange {
             .filter(|entry| entry.is_own());
         let plays = document.directions.iter().filter(|each| each.plays());
         let directions: Vec<_> = plays.cloned().collect();
+        let clock = || document.main_clock.clone();
         Self {
             controls: own.cloned().collect(),
+            main_clock: (!directions.is_empty()).then(clock).flatten(),
             directions,
             ..Self::default()
         }
@@ -82,8 +88,8 @@ impl PieceChange {
     /// is called, in words, and where it starts may differ.
     fn plays_as(&self, other: &Self) -> bool {
         plays_same(
-            (&self.controls, &self.directions),
-            (&other.controls, &other.directions),
+            (&self.controls, &self.directions, &self.main_clock),
+            (&other.controls, &other.directions, &other.main_clock),
         )
     }
 
@@ -100,8 +106,8 @@ impl PieceChange {
     }
 }
 
-/// A piece's own controls, and its directions with changes.
-type Declares<'a> = (&'a [ShownControl], &'a [Direction]);
+/// A piece's own controls, its directions with changes and its main clock.
+type Declares<'a> = (&'a [ShownControl], &'a [Direction], &'a Option<String>);
 
 /// Whether `a` and `b` play the same (see [`PieceChange::plays_as`]).
 fn plays_same(a: Declares<'_>, b: Declares<'_>) -> bool {
@@ -109,7 +115,7 @@ fn plays_same(a: Declares<'_>, b: Declares<'_>) -> bool {
         (&a.control, &a.changes, a.over_beats) == (&b.control, &b.changes, b.over_beats)
     };
     let directions = a.1.len() == b.1.len() && a.1.iter().zip(b.1).all(fires);
-    same_declared(a.0, b.0) && directions
+    same_declared(a.0, b.0) && directions && a.2 == b.2
 }
 
 /// Whether two lists of a piece's own controls play the same: only what
@@ -137,12 +143,17 @@ pub(crate) struct Arriving {
 
 impl Arriving {
     /// Brings each control of `declared` that was among those on the cells
-    /// `previous` to where it stands there. Allocation- and lock-free.
+    /// `previous` to where it stands there, held as it is there unless it
+    /// starts anew. Allocation- and lock-free.
     pub(super) fn take_over(&self, declared: &PieceDeclared, previous: &ControlCells) {
         for &(control, was) in self.follows.iter().flatten() {
             if let Some(RtValue::F32(value)) = previous.load(was) {
                 let value = RtValue::F32(declared.within(control, value));
                 declared.cells.publish(control, value);
+            }
+            if !self.starts.iter().any(|(starts, ..)| *starts == control) {
+                let holds = &declared.cells.holds;
+                holds.follow(control, &previous.holds, was);
             }
         }
     }
@@ -178,6 +189,7 @@ impl PieceDeclared {
         PieceChange {
             controls,
             directions,
+            main_clock: self.main_clock.clone(),
             ..PieceChange::default()
         }
     }
@@ -191,8 +203,8 @@ impl PieceDeclared {
     /// Whether it plays as `change` declares.
     pub(crate) fn declares(&self, change: &PieceChange) -> bool {
         plays_same(
-            (&self.entries, &self.directions),
-            (&change.controls, &change.directions),
+            (&self.entries, &self.directions, &self.main_clock),
+            (&change.controls, &change.directions, &change.main_clock),
         )
     }
 
@@ -214,10 +226,23 @@ impl PieceDeclared {
         } = change;
         let same = |running: &&Self| {
             let paired = running.entries.iter().zip(controls);
-            let fires = |each: &Direction| each.control.clone();
+            let played = running.directions.iter().map(|each| {
+                let listed = running.table.resolve(&each.control);
+                let decl = listed.and_then(|control| running.table.decl(control));
+                (
+                    &each.control,
+                    decl.is_some_and(|(decl, _)| decl.only_while_playing),
+                )
+            });
+            let plays = (change.directions.iter()).map(|each| {
+                (
+                    &each.control,
+                    super::firing::only_while_playing(each, surfaces),
+                )
+            });
             running.entries.len() == controls.len()
                 && { paired }.all(|(a, b)| same_control(a, b))
-                && { running.directions.iter().map(fires) }.eq(change.directions.iter().map(fires))
+                && played.eq(plays)
         };
         let mut follows = None;
         let declared = match running.filter(same) {
@@ -239,7 +264,7 @@ impl PieceDeclared {
                     .filter_map(|(now, key)| Some((ControlIndex(now as u16), was(key)?)))
                     .filter(same);
                 follows = Some(kept.collect());
-                Self::starting(change, |entry| {
+                Self::starting(change, surfaces, |entry| {
                     (starts.get(&entry.control).copied())
                         .or_else(|| stands(&entry.control))
                         .unwrap_or_else(|| start_of(entry, surfaces))

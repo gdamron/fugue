@@ -23,6 +23,7 @@ fn mirror(module: &str, outputs: &[&str]) -> TopologyMirror {
         flow: Flow::Plain,
         cut: None,
         held: Vec::new(),
+        is_clock: false,
         instance: INSTANCE,
         piece: None,
     };

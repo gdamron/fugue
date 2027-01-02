@@ -51,6 +51,8 @@ pub(crate) struct PieceDeclared {
     entries: Vec<ShownControl>,
     /// The directions with changes, whose controls follow the entries'.
     directions: Vec<Direction>,
+    /// The clock their beats are counted on, when the piece names one.
+    main_clock: Option<String>,
     /// Where the random numbers they draw start, when they draw any.
     seed: Option<u64>,
     table: ControlTable,
@@ -102,12 +104,16 @@ impl PieceDeclared {
     pub(crate) fn of(document: &Invention, surfaces: &SurfaceMap) -> Option<Arc<Self>> {
         let declares = PieceChange::of(document);
         let start = |entry: &ShownControl| start_of(entry, surfaces);
-        (!declares.is_empty()).then(|| Arc::new(Self::starting(&declares, start)))
+        (!declares.is_empty()).then(|| Arc::new(Self::starting(&declares, surfaces, start)))
     }
 
     /// What `change` declares, on cells of their own, each control starting
     /// where `start` says.
-    fn starting(change: &PieceChange, start: impl Fn(&ShownControl) -> f32) -> Self {
+    fn starting(
+        change: &PieceChange,
+        surfaces: &SurfaceMap,
+        start: impl Fn(&ShownControl) -> f32,
+    ) -> Self {
         let controls = change.controls.iter().map(|entry| {
             let (min, max) = entry.own_range();
             let start = within(entry, start(entry));
@@ -126,6 +132,7 @@ impl PieceDeclared {
         let directions = change.directions.iter().map(|direction| ControlDecl {
             key: Cow::Owned(direction.control.clone()),
             writer: Writer::Requests,
+            only_while_playing: firing::only_while_playing(direction, surfaces),
             ..ControlDecl::new(
                 "",
                 DeclKind::Bool,
@@ -146,9 +153,15 @@ impl PieceDeclared {
             entries: change.controls.clone(),
             seed: firing::seed(&change.directions),
             directions: change.directions.clone(),
+            main_clock: change.main_clock.clone(),
             table,
             cells,
         }
+    }
+
+    /// The most settings its directions can have gliding at once.
+    pub(crate) fn most_glides(&self) -> usize {
+        firing::most_glides(&self.entries, &self.directions)
     }
 
     /// `value` held within the range `control` runs over.
@@ -191,6 +204,7 @@ pub(crate) struct PieceControls {
     settings: Vec<Vec<Setting>>,
     /// What its directions change.
     firing: Firing,
+    main_clock: Option<usize>,
     arriving: Arriving,
 }
 
@@ -225,6 +239,7 @@ impl PieceControls {
         Self {
             declared: declared.clone(),
             firing: Firing::on(declared, &index_of, surfaces, moved),
+            main_clock: declared.main_clock.as_deref().and_then(&index_of),
             settings,
             arriving: Arriving::default(),
         }
@@ -272,6 +287,17 @@ impl PieceControls {
         let RtValue::F32(value) = self.declared.cells.load(control)? else {
             return None;
         };
+        self.moved_by(control, value, position)
+    }
+
+    /// Where `control` standing at `value` would put the setting at
+    /// `position` of those it moves. Allocation-, free- and lock-free.
+    pub(crate) fn moved_by(
+        &self,
+        control: ControlIndex,
+        value: f32,
+        position: usize,
+    ) -> Option<Moved> {
         let setting = (self.settings.get(usize::from(control.0))?).get(position)?;
         Some(Moved {
             module: setting.module,

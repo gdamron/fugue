@@ -224,7 +224,7 @@ grow. Per graph (the constants are in
 | Requests waiting on a condition | 64 (`CONDITION_CAPACITY`) | refused before queuing |
 | Parts per condition | 4 (`MAX_PARTS`) | refused before queuing |
 | Beat ramps running | 64 (`RAMP_CAPACITY`) | `PendingFull` |
-| Schedule-table ramps running | 64 | the value is written at once, and counted |
+| Schedule-table ramps and directions' glides running | as many as the piece can run, at least 64, up to 1,024 (`TABLE_RAMP_LIMIT`) | the value is written at once, and counted |
 | Schedules the drain plays on clocks | 32 (`CURSOR_CAPACITY`) | the scheduler plays its own |
 
 ## Score and interpretation
