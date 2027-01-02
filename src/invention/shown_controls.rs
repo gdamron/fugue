@@ -82,7 +82,7 @@ impl ShownControl {
 }
 
 /// Why `label` cannot label a control, if it cannot.
-fn label_refusal(label: &str) -> Option<String> {
+pub(super) fn label_refusal(label: &str) -> Option<String> {
     if label.trim().is_empty() {
         return Some("its label is blank".to_string());
     }
@@ -157,7 +157,8 @@ impl Invention {
     /// Drops the entries listing a control of module `id` that it no longer
     /// `has`, or any once it is `retyped`, and what moves one it no longer
     /// has: a control of the piece's own left with nothing to move goes with
-    /// it. One moves what a module of another type calls the same.
+    /// it. One moves what a module of another type calls the same. So does a
+    /// direction, which keeps its words when nothing is left for it to change.
     pub(crate) fn forget_shown(&mut self, id: &str, retyped: bool, has: impl Fn(&str) -> bool) {
         let kept = |module: &str, control: &str| module != id || has(control);
         self.shown_controls
@@ -168,6 +169,7 @@ impl Invention {
                 }
                 None => entry.module != id || (!retyped && has(&entry.control)),
             });
+        self.forget_changes(id, has);
     }
 }
 

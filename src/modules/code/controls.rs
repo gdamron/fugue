@@ -26,7 +26,8 @@ const DECLS: &[ControlDecl] = &[
         DeclKind::Bool,
         RtValue::Bool(true),
         "Enable or disable script execution",
-    ),
+    )
+    .host(),
     ControlDecl::new(
         "tick_rate",
         DeclKind::Number {
@@ -38,7 +39,8 @@ const DECLS: &[ControlDecl] = &[
     )
     .unit("Hz")
     // Only negatives were ever clamped; above 1000 is held as written.
-    .clamped(0.0, f32::MAX),
+    .clamped(0.0, f32::MAX)
+    .host(),
 ];
 
 pub(super) static TABLE: ControlTable = ControlTable::of(DECLS);

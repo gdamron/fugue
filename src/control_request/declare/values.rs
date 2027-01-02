@@ -10,15 +10,11 @@ use crate::module_config::whole_number_in;
 use crate::traits::check_finite;
 use crate::{ControlMeta, ControlValue};
 
-impl ControlTable {
-    /// Coerces a write to `index` into the value its kind carries, refusing
-    /// what the kind cannot hold. Read-only controls refuse every write.
-    pub(crate) fn coerce(
-        &self,
-        index: ControlIndex,
-        value: &ControlValue,
-    ) -> Result<RtValue, String> {
-        let (decl, _) = self.decl(index).ok_or("Unknown control")?;
+impl ControlDecl {
+    /// Coerces a write into the value its kind carries, refusing what the
+    /// kind cannot hold. Read-only controls refuse every write.
+    pub(crate) fn coerce(&self, value: &ControlValue) -> Result<RtValue, String> {
+        let decl = self;
         let key = decl.key.as_ref();
         if decl.writer == Writer::Telemetry {
             return Err(format!("Control '{key}' is read-only"));
@@ -87,6 +83,19 @@ impl ControlTable {
             }
             DeclKind::Payload => Err(format!("Control '{key}' takes a payload, not a value")),
         }
+    }
+}
+
+impl ControlTable {
+    /// Coerces a write to `index` into the value its kind carries (see
+    /// [`ControlDecl::coerce`]).
+    pub(crate) fn coerce(
+        &self,
+        index: ControlIndex,
+        value: &ControlValue,
+    ) -> Result<RtValue, String> {
+        let (decl, _) = self.decl(index).ok_or("Unknown control")?;
+        decl.coerce(value)
     }
 
     /// `value`, held by `index`, as clients read it: a choice by name.
