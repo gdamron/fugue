@@ -35,6 +35,7 @@ pub mod memory;
 pub mod mixer;
 pub mod noise;
 pub(crate) mod note_division;
+pub(crate) mod note_off;
 pub mod note_player;
 pub mod oscillator;
 pub mod phaser;

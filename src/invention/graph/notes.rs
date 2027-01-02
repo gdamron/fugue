@@ -9,7 +9,8 @@
 //! control thread as a [`NoteEdge`], through a preallocated ring. A full
 //! ring drops the edge and counts it; nothing allocates, frees, locks or
 //! waits. The control side (`crate::invention::notes`) pairs the edges
-//! into notes.
+//! into notes. A module that holds several notes on one gate says which
+//! ends beside it (see [`chords`]).
 //!
 //! The taps are built on a control thread with each publication, from the
 //! publisher's mirror, and swapped in as it installs (see
@@ -17,9 +18,12 @@
 
 use std::sync::Arc;
 
+use self::chords::ChordTap;
 use super::SignalGraph;
 use crate::control_request::{EventCounter, Timeline, GATE_LEVEL};
 use crate::spsc::{Producer, Ring};
+
+pub(crate) mod chords;
 
 /// Edges the ring holds between two drains. The daemon drains it every
 /// 25 ms, when about a hundred notes a second would put a dozen edges in
@@ -97,6 +101,8 @@ pub(crate) struct NoteTap {
     /// kept across an edit from another one.
     pub(crate) clock_key: Option<u32>,
     pub(crate) voices: Vec<TapVoice>,
+    /// Its `gate`, if it may hold several notes on it; then not in `voices`.
+    pub(crate) chord: Option<ChordTap>,
     /// The beat its clock reached at the end of the latest segment: where
     /// a held note ends if the module goes away (see
     /// [`NoteTaps::take_over`]), and where the next segment's count
@@ -112,12 +118,14 @@ impl NoteTap {
     }
 
     /// The tap of the module at `module_idx`, which the feed calls `key`,
-    /// playing `voices` on `clock` (its index and key), if on any.
+    /// playing `voices`, and the notes `chord` reads, on `clock` (its index
+    /// and key), if on any.
     pub(crate) fn new(
         module_idx: usize,
         key: u32,
         clock: Option<(usize, u32)>,
         voices: Vec<TapVoice>,
+        chord: Option<ChordTap>,
     ) -> Self {
         Self {
             module_idx,
@@ -125,6 +133,7 @@ impl NoteTap {
             clock_idx: clock.map(|(idx, _)| idx),
             clock_key: clock.map(|(_, key)| key),
             voices,
+            chord,
             last_beats: f64::NAN,
         }
     }
@@ -146,31 +155,43 @@ impl NoteTaps {
     /// so a note sounding across the edit is one note. Each note held on a
     /// voice no longer tapped (its module removed, or rebuilt without that
     /// voice) or whose module now counts on another clock ends at `frame`;
-    /// a gate still high starts a new note, on the new clock, as the next
+    /// what is still held starts a new note, on the new clock, as the next
     /// segment is tapped. Allocation-free.
     pub(crate) fn take_over(&mut self, previous: &NoteTaps, out: &mut NoteOut, frame: u64) {
         for old in &previous.0 {
-            let mut new = (self.0.iter_mut())
-                .find(|tap| tap.key == old.key && tap.clock_key == old.clock_key);
-            if let Some(tap) = new.as_deref_mut() {
+            let mut new = self.0.iter_mut().find(|tap| tap.key == old.key);
+            let same_clock = (new.as_ref()).is_some_and(|tap| tap.clock_key == old.clock_key);
+            if let Some(tap) = new.as_deref_mut().filter(|_| same_clock) {
                 tap.last_beats = old.last_beats;
             }
+            let mut end = |voice: u16| {
+                out.send(NoteEdge {
+                    key: old.key,
+                    voice,
+                    on: false,
+                    frame,
+                    beats: old.last_beats,
+                    clock: old.clock_key,
+                    frequency: 0.0,
+                    velocity: 0.0,
+                    after_loss: false,
+                });
+            };
             for voice in old.voices.iter().filter(|voice| voice.held) {
-                let kept = (new.as_deref_mut())
+                let kept = (new.as_deref_mut().filter(|_| same_clock))
                     .and_then(|tap| tap.voices.iter_mut().find(|v| v.id == voice.id));
                 match kept {
                     Some(kept) => kept.held = true,
-                    None => out.send(NoteEdge {
-                        key: old.key,
-                        voice: voice.id,
-                        on: false,
-                        frame,
-                        beats: old.last_beats,
-                        clock: old.clock_key,
-                        frequency: 0.0,
-                        velocity: 0.0,
-                        after_loss: false,
-                    }),
+                    None => end(voice.id),
+                }
+            }
+            if let Some(chord) = &old.chord {
+                let kept = new.and_then(|tap| tap.chord.as_mut());
+                if kept.is_none() || !same_clock {
+                    chord.listed_voices().for_each(end);
+                }
+                if let Some(kept) = kept {
+                    kept.carry_from(chord, same_clock);
                 }
             }
         }
@@ -257,8 +278,23 @@ impl SignalGraph {
                 .and_then(|(_, instance)| instance.module().timeline())
                 .map(|timeline| ClockSpan::of(timeline, tap.last_beats));
             let beats = |i: usize| clock.map_or(f64::NAN, |clock| clock.at(i, frames));
+            let port = |port: usize| outputs.get(port * capacity..port * capacity + frames);
+            if let Some(chord) = &mut tap.chord {
+                let (key, clock) = (tap.key, tap.clock_key);
+                let edge = |i: usize| NoteEdge {
+                    key,
+                    voice: 0,
+                    on: false,
+                    frame: start + i as u64,
+                    beats: beats(i),
+                    clock,
+                    frequency: 0.0,
+                    velocity: 0.0,
+                    after_loss: false,
+                };
+                chord.read(port, frames, edge, |edge| out.send(edge));
+            }
             for voice in tap.voices.iter_mut() {
-                let port = |port: usize| outputs.get(port * capacity..port * capacity + frames);
                 let (Some(gate), Some(frequency)) = (port(voice.gate), port(voice.frequency))
                 else {
                     continue;

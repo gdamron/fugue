@@ -14,6 +14,17 @@ impl ModuleFactory for SampleInstrumentFactory {
         TYPE_ID
     }
 
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[(
+                "note_off",
+                "Which note ends, from a note_player's note_off, so that chords hold; \
+                 with nothing wired, the gate's fall ends the latest note",
+            )],
+            ..crate::PortDescriptions::NONE
+        }
+    }
+
     fn config_keys(&self) -> &'static [ConfigKey] {
         const { &[VOICE_COUNT, RELEASE, ConfigKey::json("zones"), GROUPS] }
     }

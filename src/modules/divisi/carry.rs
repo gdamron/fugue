@@ -12,7 +12,8 @@
 //! gone round carries on from its cursor. A shrunk pool wraps its cursor.
 //! A note held on a voice that went is still the one the next gate-off
 //! ends: the instance rings that voice out, and reads the gate-off's frame
-//! here ([`Divisi::away_released`]).
+//! here ([`Divisi::away_released`]). With `note_off` wired, every held note
+//! that went ends as that names it ([`Divisi::left_ended`]).
 
 use super::Divisi;
 
@@ -28,6 +29,7 @@ impl Divisi {
         self.strikes = previous.strikes;
         self.last_gate_in = previous.last_gate_in;
         self.gates_settled = previous.gates_settled;
+        self.carry_chords_from(previous, kept);
         let gone_round = previous.struck_at[..previous.voices]
             .iter()
             .all(|&stamp| stamp != 0);
@@ -59,7 +61,17 @@ impl Divisi {
 
     /// Whether voice `v` holds the most recent note, its gate still high.
     pub(crate) fn holds_last_note(&self, v: usize) -> bool {
-        v < self.voices && self.active == v && self.gate_state[v] > 0.5
+        self.active == v && self.gated(v)
+    }
+
+    /// Whether voice `v` holds a note that is still to be ended: the most
+    /// recent, or with `note_off` wired any.
+    pub(crate) fn holds_note(&self, v: usize) -> bool {
+        self.holds_last_note(v) || (self.ends_by_note() && self.gated(v))
+    }
+
+    fn gated(&self, v: usize) -> bool {
+        v < self.voices && self.gate_state[v] > 0.5
     }
 
     /// The frame of the last block's gate-off for a note held on a voice

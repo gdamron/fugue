@@ -39,6 +39,24 @@ fn only_a_count_or_a_lone_reuse_pitch_asks_for_voices() {
     assert!(requested("v", &plain, &json!({ "reuse_pitch": true })).is_err());
 }
 
+/// Which note ends is told by its pitch, so voices that are given none take
+/// the gate's word for it.
+#[test]
+fn voices_told_the_pitch_and_the_gate_take_which_note_ends() {
+    let takes_note_off = |inputs: &[&str]| {
+        let port = |name: &&str| json!({ "name": name, "to": "osc", "to_port": "frequency" });
+        let mut definition = serde_json::to_value(voice(json!([]))).unwrap();
+        definition["inputs"] = inputs.iter().map(port).collect();
+        let mut factory = factory("v", definition);
+        factory.registry = ModuleRegistry::default();
+        let built = factory.build(48_000, &json!({ "voice_count": 2 })).unwrap();
+        built.module.module().inputs().contains(&"note_off")
+    };
+    assert!(takes_note_off(&["frequency", "gate"]));
+    assert!(!takes_note_off(&["pitch", "gate"]));
+    assert!(!takes_note_off(&["frequency", "level"]));
+}
+
 #[test]
 fn a_request_the_voices_cannot_play_is_refused_saying_why() {
     let plain = voice(json!([]));

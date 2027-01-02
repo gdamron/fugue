@@ -446,6 +446,7 @@ fn test_note_control_validation() {
     assert!(err.contains("Expected numeric control value"), "{err}");
 }
 
+mod chords;
 mod config;
 mod groups;
 mod levels;

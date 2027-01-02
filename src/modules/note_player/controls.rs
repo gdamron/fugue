@@ -31,8 +31,8 @@ const DECLS: &[ControlDecl] = &[
         },
         RtValue::I32(0),
         "Press a key: a note from 0 to 127 ('60' is middle C), then how hard from 0 to 1 \
-         if not as hard as velocity says ('60 0.3'). It ends the note before it. Dropped \
-         during a pause unless timed",
+         if not as hard as velocity says ('60 0.3'). It ends the note before it, unless \
+         voice_count lets that one be held too. Dropped during a pause unless timed",
     )
     .event()
     .only_while_playing()
@@ -44,7 +44,8 @@ const DECLS: &[ControlDecl] = &[
             max: HIGHEST_NOTE,
         },
         RtValue::I32(0),
-        "Let a key go: its note, from 0 to 127. Only the key pressed last is still sounding",
+        "Let a key go: its note, from 0 to 127. A key whose note has given way to a later \
+         one changes nothing",
     )
     .event()
     .reserved()

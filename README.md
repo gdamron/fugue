@@ -128,8 +128,10 @@ An instance of a development plays several voices of it with
 `velocity` go through a `divisi`, every other input and control reaches every
 voice, and the outputs are summed through a `mixer`, as a hand-wired piece
 sums them. `"reuse_pitch": true` beside it sends a repeated pitch back to the
-voice that last played it. The instance is still one module, shown and saved
-as written.
+voice that last played it. An instance with a `frequency` and a `gate` also
+takes `note_off`: wired from a `note_player` that has a `voice_count` of its
+own, beside the other three, it holds chords, each note until its own key
+comes up. The instance is still one module, shown and saved as written.
 
 ### Run an Invention
 

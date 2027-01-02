@@ -25,6 +25,10 @@
 //! note at a frequency of zero or less, or one that is not a number, never
 //! matches a voice.
 //!
+//! With `note_off` wired from a source that holds several notes at once
+//! (`note_player`), each note ends by itself, so a chord can be held (see
+//! `chords`). Unwired, all is as above.
+//!
 //! # Configuration
 //! - `voice_count`: Pool size, 1..=16 (default 1)
 //! - `steal`: Voice-steal policy; only `"oldest"` (the default) exists today
@@ -35,6 +39,8 @@
 //! - `frequency`: Note pitch, latched per voice at note-on
 //! - `gate`: Note gate; edges drive allocation
 //! - `velocity`: Note level, latched per voice at note-on
+//! - `note_off`: Which note ends, from a `note_player`'s output of that
+//!   name; unwired, the gate's fall ends the most recent note
 //!
 //! # Outputs (per voice N in 0..voice_count)
 //! - `frequency.N`, `gate.N`, `velocity.N`
@@ -61,11 +67,14 @@
 //! ```
 
 mod carry;
+mod chords;
 mod rest;
 
+use self::chords::Chords;
 use crate::factory::{ModuleBuildResult, ModuleFactory};
 use crate::module_config::{ConfigKey, ConfigReader};
 use crate::modules::indexed_names::IndexedNames;
+use crate::modules::note_off::{same_note, NoteOff};
 use crate::modules::ports::{rises, InputPorts};
 use crate::{Module, MAX_BLOCK};
 
@@ -76,10 +85,11 @@ static FREQUENCY_NAMES: IndexedNames = IndexedNames::new("frequency", MAX_VOICES
 static GATE_NAMES: IndexedNames = IndexedNames::new("gate", MAX_VOICES);
 static VELOCITY_NAMES: IndexedNames = IndexedNames::new("velocity", MAX_VOICES);
 
-const INPUTS: [&str; 3] = ["frequency", "gate", "velocity"];
+const INPUTS: [&str; 4] = ["frequency", "gate", "velocity", "note_off"];
 const FREQUENCY_IN: usize = 0;
 const GATE_IN: usize = 1;
 const VELOCITY_IN: usize = 2;
+const NOTE_OFF_IN: usize = 3;
 
 /// Factory for constructing divisi modules from configuration.
 pub struct DivisiFactory;
@@ -88,13 +98,20 @@ const TYPE_ID: &str = "divisi";
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const REUSE_PITCH: ConfigKey = ConfigKey::boolean("reuse_pitch");
 
-/// One cent as a frequency ratio (2^(1/1200)): two pitches within it of each
-/// other are the same note.
-const CENT: f32 = 1.000_577_8;
-
 impl ModuleFactory for DivisiFactory {
     fn type_id(&self) -> &'static str {
         TYPE_ID
+    }
+
+    fn port_descriptions(&self) -> crate::PortDescriptions {
+        crate::PortDescriptions {
+            inputs: &[(
+                "note_off",
+                "Which note ends, from a note_player's note_off, so that chords hold; \
+                 with nothing wired, the gate's fall ends the latest note",
+            )],
+            ..crate::PortDescriptions::NONE
+        }
     }
 
     fn config_keys(&self) -> &'static [ConfigKey] {
@@ -158,6 +175,8 @@ pub struct Divisi {
     /// Per voice, the strike that last claimed it; 0 for a voice never
     /// struck, which holds no pitch.
     struck_at: [u64; MAX_VOICES],
+    /// How notes end while `note_off` is wired.
+    chords: Chords,
 }
 
 impl Divisi {
@@ -185,6 +204,7 @@ impl Divisi {
             reuse_pitch: false,
             strikes: 0,
             struck_at: [0; MAX_VOICES],
+            chords: Chords::default(),
         }
     }
 
@@ -206,12 +226,8 @@ impl Divisi {
             let stamp = self.struck_at[v];
             let held = self.latched_frequency[v];
             // A voice never struck holds no pitch, whatever it latched.
-            let same_note = stamp != 0
-                && frequency > 0.0
-                && held > 0.0
-                && frequency <= held * CENT
-                && held <= frequency * CENT;
-            if same_note && matched.is_none_or(|m| stamp > self.struck_at[m]) {
+            let same = stamp != 0 && same_note(frequency, held);
+            if same && matched.is_none_or(|m| stamp > self.struck_at[m]) {
                 matched = Some(v);
             }
             if stamp < self.struck_at[oldest] {
@@ -256,12 +272,21 @@ impl Module for Divisi {
         }
 
         self.away_off = None;
+        self.chords.begin(self.last_gate_in);
         let mut last = self.last_gate_in;
         for i in 0..frames {
             let gate_in = self.inputs.at(GATE_IN, i);
-            if rises(gate_in, last) {
+            let struck = rises(gate_in, last);
+            // The voices whose notes `note_off` ends on this frame.
+            let ended = match NoteOff::read(self.inputs.at(NOTE_OFF_IN, i)) {
+                NoteOff::Unsaid if !self.chords.on => 0,
+                said => self.end_as_said(said, gate_in > 0.5 && !struck, i, frames),
+            };
+            if struck {
                 // Note-on: claim the voice for this note.
-                let v = if self.reuse_pitch {
+                let v = if self.chords.on {
+                    self.claim_free(self.inputs.at(FREQUENCY_IN, i))
+                } else if self.reuse_pitch {
                     self.claim_by_pitch(self.inputs.at(FREQUENCY_IN, i))
                 } else {
                     // The least recently allocated voice.
@@ -284,11 +309,13 @@ impl Module for Divisi {
                 self.outputs[vi][i..frames].fill(velocity);
 
                 let gi = self.gate_index(v);
-                if self.gate_state[v] > 0.5 {
+                if self.gate_state[v] > 0.5 || ended & (1 << v) != 0 {
                     // A finite mono gate has always fallen, gating its voice
                     // off, before it rises again, so no such stream reaches
                     // this branch. A NaN gate fires neither edge and can
-                    // strand a gated voice: the one-sample dip then gives its
+                    // strand a gated voice, a chord can hold more notes than
+                    // there are voices, and one can end on the frame another
+                    // starts: the one-sample dip then gives the voice's
                     // envelope a fresh rising edge.
                     self.outputs[gi][i] = 0.0;
                     if i + 1 < frames {
@@ -298,7 +325,7 @@ impl Module for Divisi {
                     self.outputs[gi][i..frames].fill(1.0);
                 }
                 self.gate_state[v] = 1.0;
-            } else if gate_in <= 0.5 && last > 0.5 {
+            } else if gate_in <= 0.5 && last > 0.5 && !self.chords.on {
                 // Note-off: gate off the most recent note; older ringing
                 // voices keep whatever their envelopes are doing.
                 // The voice holding it may have left the pool in a carry,

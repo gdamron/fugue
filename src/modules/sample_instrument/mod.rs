@@ -82,6 +82,9 @@
 //! `velocity.N`), so divisi can fan a line across several instances, while a
 //! single instance still absorbs overlapping release tails on its own pool.
 //!
+//! With `note_off` wired from a `note_player` that holds chords, the gate
+//! only starts notes, and each ends by itself.
+//!
 //! # Sustain looping
 //!
 //! A zone may declare loop points (in the source file's frames) so a short
@@ -115,6 +118,7 @@
 //! - `velocity`: Note level, latched at note-on (1.0 when unconnected)
 //! - `pedal`: Damper pedal; above 0, a key that comes up stays held until
 //!   the pedal comes up (see `notes`)
+//! - `note_off`: Which note ends; unwired, the gate's fall ends the latest
 //!
 //! # Outputs
 //! - `audio_left`, `audio_right`: Stereo mix of the voice pool
@@ -134,11 +138,13 @@ pub use self::factory::SampleInstrumentFactory;
 pub use self::recordings::{zone_recordings, zone_recordings_with, ZoneRecordings};
 pub use self::voice::MAX_VOICES;
 
+use self::chords::Chords;
 use self::controls::{control_at, index_of, midi_note, InstrumentControl, ZoneAudio};
 use self::controls::{held_release, RELEASE_RANGE};
 use self::voice::{note_from_freq, Voice, ZoneRuntime};
 use super::ports::{rises, InputPorts, OutputPorts};
 
+mod chords;
 mod config;
 mod controls;
 mod factory;
@@ -153,11 +159,12 @@ const DEFAULT_VOICE_COUNT: usize = 8;
 const DEFAULT_RELEASE: f32 = 0.1;
 
 const TYPE_ID: &str = "sample_instrument";
-const INPUTS: [&str; 4] = ["frequency", "gate", "velocity", "pedal"];
+const INPUTS: [&str; 5] = ["frequency", "gate", "velocity", "pedal", "note_off"];
 const FREQUENCY_IN: usize = 0;
 const GATE_IN: usize = 1;
 const VELOCITY_IN: usize = 2;
 const PEDAL_IN: usize = 3;
+const NOTE_OFF_IN: usize = 4;
 const OUTPUTS: [&str; 2] = ["audio_left", "audio_right"];
 const VOICE_COUNT: ConfigKey = ConfigKey::integer("voice_count", 1, MAX_VOICES as i128);
 const RELEASE: ConfigKey = ConfigKey::float("release");
@@ -197,6 +204,8 @@ pub struct SampleInstrument {
     /// release of 0), fixed at build.
     declick_step: f32,
     last_gate: f32,
+    /// How notes end while `note_off` is wired (see `chords`).
+    chords: Chords,
     /// The last frame of the last block, which a rest holds.
     last_frame: usize,
     /// Whether the damper pedal was down on the last sample rendered.
@@ -270,6 +279,7 @@ impl SampleInstrument {
             sample_rate: sample_rate as f32,
             declick_step: declick_step(sample_rate as f32),
             last_gate: 0.0,
+            chords: Chords::default(),
             last_frame: 0,
             pedal_down: false,
             pedal_holds: false,
@@ -305,16 +315,22 @@ impl Module for SampleInstrument {
         // came first, and one written later never reaches back.
         self.finish_events();
 
+        let by_note = self.chords.on || self.inputs.connected(NOTE_OFF_IN);
         for i in 0..frames {
             self.next_levels();
             let pedal = self.follow_pedal(i, release);
             let gate = self.inputs.at(GATE_IN, i);
-            if rises(gate, self.last_gate) {
-                let velocity = self.inputs.patched(VELOCITY_IN, i).unwrap_or(1.0);
-                self.note_on(self.inputs.at(FREQUENCY_IN, i), velocity);
-            } else if gate <= 0.5 && self.last_gate > 0.5 {
+            let struck = rises(gate, self.last_gate);
+            let fell = gate <= 0.5 && self.last_gate > 0.5;
+            // Either the notes named as over end, or the gate ends one.
+            if !(by_note && self.end_as_said(i, gate > 0.5 && !struck, release, pedal)) && fell {
                 let note = note_from_freq(self.inputs.at(FREQUENCY_IN, i));
                 self.note_off(note, release, true, pedal);
+            }
+            if struck {
+                let velocity = self.inputs.patched(VELOCITY_IN, i).unwrap_or(1.0);
+                let slot = self.note_on(self.inputs.at(FREQUENCY_IN, i), velocity);
+                self.gate_struck(slot);
             }
             self.last_gate = gate;
 
