@@ -161,6 +161,7 @@ pub(crate) fn plan(
     let (current_modules, current_connections) = (state.modules.clone(), state.connections.clone());
     let written = state.written_since.clone();
     let shown_now = (state.document.as_ref()).map(|document| document.shown_controls.clone());
+    let declares = (state.document.as_ref()).map_or_else(PieceChange::default, PieceChange::of);
     #[cfg(not(target_arch = "wasm32"))]
     let built_under = state.built_under.clone();
     drop(state);
@@ -218,7 +219,7 @@ pub(crate) fn plan(
     let shown_now = shown_now.unwrap_or_default();
     // One of the piece's own that starts anew where its first setting puts
     // it: as that plays, when it plays on, else as the document builds it.
-    plan.piece = PieceChange::between(&shown_now, shown, |entry| {
+    plan.piece = PieceChange::between(&declares, PieceChange::of(&validated.resolved), |entry| {
         let first = entry.moves.as_ref()?.first()?;
         let mut specs = validated.resolved.modules.iter();
         let spec = specs.find(|spec| spec.id == first.module)?;

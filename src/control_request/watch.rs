@@ -65,6 +65,16 @@ pub(crate) trait BeatHost {
     /// development, an inner one both keys reach.
     fn overlaps(&self, a: &ControlTarget, b: &ControlTarget) -> bool;
 
+    /// Settles a write just applied to `target` with `ramps`, the ramps
+    /// running: it ends those on what it reaches, and a piece's direction
+    /// it fired makes its changes.
+    fn written(&mut self, target: &ControlTarget, ramps: &mut Ramps)
+    where
+        Self: Sized,
+    {
+        ramps.supersede(target, &*self);
+    }
+
     /// Finishes the events applied so far, as the pending store's caller
     /// does after a late one (see [`crate::Module::finish_events`]).
     fn finish_events(&mut self) {}
@@ -434,11 +444,11 @@ impl Watches {
         true
     }
 
-    /// Once a request settled on its beat: if it applied, ends the ramps on
-    /// what it reaches, and finishes a late event.
+    /// Once a request settled on its beat: if it applied, settles it with
+    /// the ramps running, and finishes a late event.
     fn follow(&mut self, done: &Done, host: &mut impl BeatHost) {
         if done.outcome.applied_at().is_some() {
-            self.ramps.supersede(&done.target, &*host);
+            host.written(&done.target, &mut self.ramps);
         }
         if done.finishes {
             host.finish_events();

@@ -9,6 +9,7 @@ use crate::{
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
+use super::directions::Direction;
 use super::orchestration::ModulePorts;
 use super::runtime::ControlSurfaceInstance;
 use super::shown_controls::{self, ShownControl};
@@ -158,6 +159,7 @@ impl RuntimeSnapshot {
 struct Shown {
     names: HashMap<String, String>,
     controls: Vec<ShownControl>,
+    directions: Vec<Direction>,
 }
 
 impl Shown {
@@ -170,6 +172,7 @@ impl Shown {
                 .filter_map(|spec| Some((spec.id.clone(), spec.name.clone()?)))
                 .collect(),
             controls: document.shown_controls.clone(),
+            directions: document.directions.clone(),
         }
     }
 
@@ -186,7 +189,7 @@ impl Shown {
             surface.map_or_else(Vec::new, |surface| snapshot_controls(surface.as_ref()));
         for control in &mut controls {
             let meta = std::slice::from_mut(&mut control.meta);
-            shown_controls::label(&self.controls, &info.id, meta);
+            shown_controls::label((&self.controls, &self.directions), &info.id, meta);
         }
         let ports = ports.map_or_else(RuntimePortInfo::default, |ports| RuntimePortInfo {
             inputs: ports.inputs.clone(),

@@ -12,6 +12,10 @@
 //! takes a new [`PieceControls`] resolved against what the change leaves. It
 //! shares the running one's cells, so no value moves and nothing is copied.
 //!
+//! Beside them, each of the piece's [directions](super::directions) that has
+//! changes is an event control of the same module, and firing it changes its
+//! settings at the same sample (see [`firing`]).
+//!
 //! Loading moves nothing: a control starts where its declaration says, or
 //! where its first setting's own value puts it, and every setting starts at
 //! its own.
@@ -19,7 +23,8 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::format::ControlRange;
+use super::directions::Direction;
+use super::format::{ControlRange, Invention};
 use super::publish::SurfaceMap;
 use super::runtime::ControlSurfaceInstance;
 use super::shown_controls::moves::PIECE;
@@ -32,22 +37,31 @@ use crate::invention::declared::DeclaredSurface;
 use crate::Module;
 
 mod change;
+mod firing;
 mod record;
 pub(crate) use change::Arriving;
 pub use change::PieceChange;
+pub(crate) use firing::Change;
+use firing::Firing;
 pub(crate) use record::{own_control, OwnMove};
 
 /// What a piece declares of its own controls, and the cells holding where
 /// each stands.
 pub(crate) struct PieceDeclared {
     entries: Vec<ShownControl>,
+    /// The directions with changes, whose controls follow the entries'.
+    directions: Vec<Direction>,
+    /// Where the random numbers they draw start, when they draw any.
+    seed: Option<u64>,
     table: ControlTable,
     cells: Arc<ControlCells>,
 }
 
 impl std::fmt::Debug for PieceDeclared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(&self.entries).finish()
+        (f.debug_list().entries(&self.entries))
+            .entries(&self.directions)
+            .finish()
     }
 }
 
@@ -81,22 +95,20 @@ pub(crate) fn start_of(entry: &ShownControl, surfaces: &SurfaceMap) -> f32 {
 }
 
 impl PieceDeclared {
-    /// What `shown` declares, if anything, starting beside the modules
-    /// `surfaces` reads. The list has been checked (see
-    /// `Invention::refuse_unreadable_shown`).
-    pub(crate) fn of(shown: &[ShownControl], surfaces: &SurfaceMap) -> Option<Arc<Self>> {
-        let entries: Vec<_> = (shown.iter())
-            .filter(|entry| entry.is_own())
-            .cloned()
-            .collect();
+    /// What `document` declares, if anything, starting beside the modules
+    /// `surfaces` reads. Its lists have been checked (see
+    /// `Invention::refuse_unreadable_shown` and
+    /// `Invention::refuse_unreadable_directions`).
+    pub(crate) fn of(document: &Invention, surfaces: &SurfaceMap) -> Option<Arc<Self>> {
+        let declares = PieceChange::of(document);
         let start = |entry: &ShownControl| start_of(entry, surfaces);
-        (!entries.is_empty()).then(|| Arc::new(Self::starting(entries, start)))
+        (!declares.is_empty()).then(|| Arc::new(Self::starting(&declares, start)))
     }
 
-    /// What `entries` declare, on cells of their own, each control starting
+    /// What `change` declares, on cells of their own, each control starting
     /// where `start` says.
-    fn starting(entries: Vec<ShownControl>, start: impl Fn(&ShownControl) -> f32) -> Self {
-        let decls = entries.iter().map(|entry| {
+    fn starting(change: &PieceChange, start: impl Fn(&ShownControl) -> f32) -> Self {
+        let controls = change.controls.iter().map(|entry| {
             let (min, max) = entry.own_range();
             let start = within(entry, start(entry));
             ControlDecl {
@@ -111,10 +123,29 @@ impl PieceDeclared {
                 .clamped(min, max)
             }
         });
-        let table = ControlTable::built(decls.collect()).expect("a checked list");
+        let directions = change.directions.iter().map(|direction| ControlDecl {
+            key: Cow::Owned(direction.control.clone()),
+            writer: Writer::Requests,
+            ..ControlDecl::new(
+                "",
+                DeclKind::Bool,
+                RtValue::Bool(false),
+                "Trigger: a true write takes the piece in this direction",
+            )
+            .event()
+        });
+        let table = ControlTable::built(controls.chain(directions).collect());
+        let table = table.expect("checked lists");
         let cells = Arc::new(ControlCells::new(table.defaults()));
+        Self::declaring(change, table, cells)
+    }
+
+    /// What `change` declares, on `cells` laid out by `table`.
+    fn declaring(change: &PieceChange, table: ControlTable, cells: Arc<ControlCells>) -> Self {
         Self {
-            entries,
+            entries: change.controls.clone(),
+            seed: firing::seed(&change.directions),
+            directions: change.directions.clone(),
             table,
             cells,
         }
@@ -158,6 +189,8 @@ pub(crate) struct PieceControls {
     declared: Arc<PieceDeclared>,
     /// The settings each control moves, in the order declared.
     settings: Vec<Vec<Setting>>,
+    /// What its directions change.
+    firing: Firing,
     arriving: Arriving,
 }
 
@@ -179,14 +212,19 @@ impl PieceControls {
                 reached,
             })
         };
-        let settings = (declared.entries.iter())
+        let settings: Vec<Vec<Setting>> = (declared.entries.iter())
             .map(|entry| {
                 let moves = entry.moves.iter().flatten();
                 moves.filter_map(|setting| find(entry, setting)).collect()
             })
             .collect();
+        let moved = |own: ControlIndex| {
+            let settings = settings.get(usize::from(own.0)).into_iter().flatten();
+            settings.map(|setting| setting.module).collect()
+        };
         Self {
             declared: declared.clone(),
+            firing: Firing::on(declared, &index_of, surfaces, moved),
             settings,
             arriving: Arriving::default(),
         }
@@ -231,10 +269,10 @@ impl PieceControls {
     /// Where `control`, as it stands, puts the setting at `position` of
     /// those it moves. Allocation-, free- and lock-free.
     pub(crate) fn moved(&self, control: ControlIndex, position: usize) -> Option<Moved> {
-        let setting = (self.settings.get(usize::from(control.0))?).get(position)?;
         let RtValue::F32(value) = self.declared.cells.load(control)? else {
             return None;
         };
+        let setting = (self.settings.get(usize::from(control.0))?).get(position)?;
         Some(Moved {
             module: setting.module,
             control: setting.control,
@@ -243,16 +281,15 @@ impl PieceControls {
     }
 }
 
+/// What [`walk`] reads a reached control in: none is an event, all a table
+/// is read for there, and the piece's own table declares others by its index.
+static UNDECLARED: ControlTable = ControlTable::of(&[]);
+
 /// Calls `f` with the control `reached` writes and those it reaches in turn.
-/// None is an event, all `f` reads `table` for.
-fn walk(
-    reached: &Automation,
-    table: &ControlTable,
-    f: &mut dyn FnMut(&ControlTable, &ControlCells, ControlIndex),
-) {
-    f(table, &reached.cells, reached.index);
+fn walk(reached: &Automation, f: &mut dyn FnMut(&ControlTable, &ControlCells, ControlIndex)) {
+    f(&UNDECLARED, &reached.cells, reached.index);
     for alias in reached.aliases.iter().flat_map(|aliases| aliases.iter()) {
-        walk(alias, table, f);
+        walk(alias, f);
     }
 }
 
@@ -294,15 +331,22 @@ impl Module for PieceControls {
         Some(self)
     }
 
+    #[allow(private_interfaces)]
+    fn piece_controls_mut(&mut self) -> Option<&mut PieceControls> {
+        Some(self)
+    }
+
     /// It holds nothing its cells do not, which it shares with the one it
-    /// replaces unless the change makes them other controls. What waited for
-    /// a control follows it (see [`Self::follow`]).
+    /// replaces unless the change makes them other controls, but how far its
+    /// directions have drawn. What waited for a control follows it (see
+    /// [`Self::follow`]).
     fn take_over(&mut self, previous: &mut dyn Module) -> bool {
         let Some(previous) = previous.piece_controls() else {
             return false;
         };
         let cells = &previous.declared.cells;
         self.arriving.take_over(&self.declared, cells);
+        self.draw_on(previous);
         true
     }
 
@@ -311,9 +355,13 @@ impl Module for PieceControls {
         Some((&self.declared.table, &self.declared.cells))
     }
 
-    /// Holds the value: moving the settings is the graph's.
+    /// Holds the value, or notes the direction fired: moving the settings is
+    /// the graph's.
     #[allow(private_interfaces)]
     fn apply(&mut self, control: ControlIndex, value: RtValue) -> Result<RtValue, Refusal> {
+        if let Some(pressed) = self.press(control, value) {
+            return Ok(pressed);
+        }
         match value {
             RtValue::F32(value) => Ok(RtValue::F32(self.declared.within(control, value))),
             _ => Err(Refusal::Unsupported),
@@ -332,7 +380,7 @@ impl Module for PieceControls {
             .into_iter()
             .flatten()
         {
-            walk(&setting.reached, &self.declared.table, f);
+            walk(&setting.reached, f);
         }
     }
 }

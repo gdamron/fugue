@@ -35,9 +35,9 @@ impl SignalGraph {
         self.apply_at_once(target, standing, value, applying, outcomes)
     }
 
-    /// [`Self::stage`], ending the request ramps on `target` once it
-    /// applies. A write to a ramping control applies at once, so one its
-    /// module refuses leaves the ramp running.
+    /// [`Self::stage`], settling the ramps running on `target`, and any
+    /// direction it fires, once it applies. A write to a ramping control
+    /// applies at once, so one its module refuses leaves the ramp running.
     pub(super) fn stage_over_ramps(
         &mut self,
         target: &ControlTarget,
@@ -51,7 +51,7 @@ impl SignalGraph {
             false => self.stage(target, standing, value, outcomes),
         };
         if applied.is_ok() {
-            ramps.supersede(target, &*self);
+            self.settle_written(target, ramps);
         }
         applied
     }

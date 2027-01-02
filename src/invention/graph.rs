@@ -31,6 +31,7 @@ pub(crate) mod chunks;
 mod clock_steps;
 mod compile;
 mod conditions;
+mod directions;
 mod edges;
 pub(crate) mod ended;
 mod inputs;

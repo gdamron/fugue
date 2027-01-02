@@ -37,6 +37,7 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use super::directions::Direction;
 use super::format::{ControlRange, Invention};
 use super::names::breaks_the_line;
 use super::runtime::ControlSurfaceInstance;
@@ -149,9 +150,9 @@ impl Invention {
     }
 
     /// Gives each of `controls`, module `id`'s as listed, the label the
-    /// piece declares for it.
+    /// piece declares for it, and each direction what it means.
     pub(crate) fn label_controls(&self, id: &str, controls: &mut [ControlMeta]) {
-        label(&self.shown_controls, id, controls);
+        label((&self.shown_controls, &self.directions), id, controls);
     }
 
     /// Drops the entries listing a control of module `id` that it no longer
@@ -183,9 +184,21 @@ pub(crate) fn surface_has(surface: &ControlSurfaceInstance, key: &str) -> bool {
 }
 
 /// Gives each of `controls`, module `id`'s as listed, the label `shown`
-/// declares for it.
-pub(crate) fn label(shown: &[ShownControl], id: &str, controls: &mut [ControlMeta]) {
+/// declares for it, and each of `directions` its label and what it means.
+pub(crate) fn label(
+    (shown, directions): (&[ShownControl], &[Direction]),
+    id: &str,
+    controls: &mut [ControlMeta],
+) {
+    let directions = (id == moves::PIECE).then_some(directions);
     for meta in controls {
+        let mut listed = directions.into_iter().flatten();
+        let fires = |each: &&Direction| each.plays() && each.control == meta.key;
+        if let Some(direction) = listed.find(fires) {
+            meta.label = Some(direction.label.clone());
+            meta.description = direction.means.clone();
+            continue;
+        }
         let entry = (shown.iter()).find(|entry| entry.module == id && entry.control == meta.key);
         if let Some(label) = entry.and_then(|entry| entry.label.as_deref()) {
             meta.label = Some(label.to_string());

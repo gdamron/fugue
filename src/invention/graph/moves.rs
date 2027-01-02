@@ -48,18 +48,24 @@ impl SignalGraph {
     }
 
     /// Flushes what is staged on each module `control` moves a setting of,
-    /// but for the writes that run after `than`, as is done for the module
-    /// a write is to (see [`flush_staged_before`]).
+    /// or a direction it fires changes, but for the writes that run after
+    /// `than`, as is done for the module a write is to (see
+    /// [`flush_staged_before`]).
     pub(super) fn flush_settings(
         &mut self,
         (module_idx, control): (usize, ControlIndex),
         than: Option<Before>,
         outcomes: &mut Outcomes,
     ) {
+        let written = |graph: &Self, position| {
+            let own = (graph.modules.get_index(module_idx)?.1.module()).piece_controls()?;
+            let moved = own.moved(control, position).map(|to| to.module);
+            moved.or_else(|| own.changes_on(control, position))
+        };
         let mut position = 0;
-        while let Some(to) = self.moved(module_idx, control, position) {
+        while let Some(module) = written(self, position) {
             position += 1;
-            if let Some((_, instance)) = self.modules.get_index_mut(to.module) {
+            if let Some((_, instance)) = self.modules.get_index_mut(module) {
                 flush_staged_before(instance.module_mut(), than, outcomes);
             }
         }

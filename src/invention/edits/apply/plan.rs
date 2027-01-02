@@ -132,9 +132,9 @@ pub(crate) fn plan_edits(
     plan.kept.clear();
     plan.control_updates.clear();
     plan.refreshed_configs.clear();
-    let shown = (state.document.as_ref()).map_or(&[][..], |document| &document.shown_controls);
+    let declares = (state.document.as_ref()).map_or_else(PieceChange::default, PieceChange::of);
     // A batch starts no control anew: it writes none of the piece's own.
-    plan.piece = PieceChange::between(shown, &candidate.document.shown_controls, |_| None);
+    plan.piece = PieceChange::between(&declares, PieceChange::of(&candidate.document), |_| None);
     Ok(plan)
 }
 

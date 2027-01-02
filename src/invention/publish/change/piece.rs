@@ -12,6 +12,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use super::{BuiltModule, GraphChange, MirrorModule, TopologyMirror};
+use crate::invention::directions::changes;
 use crate::invention::piece_controls::{PieceChange, PieceControls, PieceDeclared};
 use crate::invention::publish::timed_chain::lists;
 use crate::invention::publish::timed_status::Touched;
@@ -29,8 +30,9 @@ impl GraphChange {
 
     /// Settles what the piece declares of its own on the graph the change
     /// leaves (see the module docs), once its edits are made. Refuses a
-    /// change that leaves a control unable to move one of its settings, or
-    /// a module where those controls are reached.
+    /// change that leaves a control unable to move one of its settings, a
+    /// direction unable to make one of its changes, or a module where those
+    /// controls are reached.
     pub(super) fn settle_piece(&mut self) -> Result<(), GraphCommandError> {
         let running = self.piece.clone();
         let (declared, changes) = match (&self.declaring, &running) {
@@ -40,12 +42,8 @@ impl GraphChange {
                     let surface = self.surfaces.get(module);
                     surface.is_some_and(|surface| surface_has(surface, control))
                 };
-                let controls = running.kept(has);
-                let changes = !running.declares(&controls);
-                let kept = PieceChange {
-                    controls,
-                    ..PieceChange::default()
-                };
+                let kept = running.kept(has);
+                let changes = !running.declares(&kept);
                 (kept, changes)
             }
             _ => return Ok(()),
@@ -55,10 +53,16 @@ impl GraphChange {
             refuse_unmovable(&declared.controls, entry, &has_module, &self.surfaces)
                 .map_err(GraphCommandError::ControlError)?;
         }
+        let lists = (&*declared.controls, &*declared.directions);
+        for direction in &declared.directions {
+            let named = format!("direction '{}'", direction.control);
+            changes::refuse(&named, direction, lists, &has_module, &self.surfaces)
+                .map_err(GraphCommandError::ControlError)?;
+        }
         if !changes {
             return Ok(());
         }
-        if declared.controls.is_empty() {
+        if declared.is_empty() {
             if self.piece.take().is_some() && !self.contains(PIECE) {
                 self.mirror.remove(PIECE);
                 self.surfaces.shift_remove(PIECE);
